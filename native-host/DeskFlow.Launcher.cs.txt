@@ -1,0 +1,129 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("DeskFlow")]
+[assembly: AssemblyDescription("DeskFlow desktop launcher")]
+[assembly: AssemblyCompany("DeskFlow")]
+[assembly: AssemblyProduct("DeskFlow")]
+[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyFileVersion("0.1.0.0")]
+
+namespace DeskFlow.Package
+{
+    internal static class Program
+    {
+        private const string PayloadResource = "DeskFlow.Payload.zip";
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            try
+            {
+                byte[] payload = ReadPayload();
+                string version = Hash(payload).Substring(0, 16).ToLowerInvariant();
+                string appRoot = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DeskFlow", "App");
+                string versionRoot = Path.Combine(appRoot, version);
+                string application = Path.Combine(versionRoot, "DeskFlow.Native.exe");
+                if (!File.Exists(application)) Extract(payload, appRoot, versionRoot);
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = application,
+                    WorkingDirectory = versionRoot,
+                    Arguments = String.Join(" ", args.Select(Quote)),
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    "DeskFlow 无法启动。\r\n\r\n" + exception.Message,
+                    "DeskFlow",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private static byte[] ReadPayload()
+        {
+            using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource))
+            {
+                if (resource == null) throw new InvalidOperationException("应用资源不完整，请重新下载 DeskFlow.exe");
+                using (MemoryStream memory = new MemoryStream())
+                {
+                    resource.CopyTo(memory);
+                    return memory.ToArray();
+                }
+            }
+        }
+
+        private static string Hash(byte[] value)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(value)).Replace("-", "");
+        }
+
+        private static void Extract(byte[] payload, string appRoot, string versionRoot)
+        {
+            Directory.CreateDirectory(appRoot);
+            string temporaryRoot = Path.Combine(appRoot, ".install-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporaryRoot);
+            try
+            {
+                string rootPrefix = Path.GetFullPath(temporaryRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                using (MemoryStream memory = new MemoryStream(payload, false))
+                using (ZipArchive archive = new ZipArchive(memory, ZipArchiveMode.Read, false))
+                {
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        string relativePath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        string destination = Path.GetFullPath(Path.Combine(temporaryRoot, relativePath));
+                        if (!destination.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("安装包包含无效路径");
+                        if (String.IsNullOrEmpty(entry.Name))
+                        {
+                            Directory.CreateDirectory(destination);
+                            continue;
+                        }
+                        Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                        using (Stream input = entry.Open())
+                        using (FileStream output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            input.CopyTo(output);
+                    }
+                }
+
+                if (!File.Exists(Path.Combine(temporaryRoot, "DeskFlow.Native.exe")))
+                    throw new InvalidDataException("安装包缺少主程序");
+                try { Directory.Move(temporaryRoot, versionRoot); }
+                catch (IOException)
+                {
+                    if (!File.Exists(Path.Combine(versionRoot, "DeskFlow.Native.exe"))) throw;
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(temporaryRoot))
+                {
+                    try { Directory.Delete(temporaryRoot, true); }
+                    catch { }
+                }
+            }
+        }
+
+        private static string Quote(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return "\"\"";
+            if (value.IndexOfAny(new[] { ' ', '\t', '\"' }) < 0) return value;
+            return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+    }
+}

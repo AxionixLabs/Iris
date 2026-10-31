@@ -1,0 +1,76 @@
+param(
+    [switch]$SkipFrontend
+)
+
+$ErrorActionPreference = 'Stop'
+
+$hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repoRoot = Split-Path -Parent $hostRoot
+$frontendRoot = Join-Path $repoRoot 'frontend'
+$webviewLib = Join-Path $repoRoot '.venv\Lib\site-packages\webview\lib'
+$compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$output = Join-Path $hostRoot 'bin'
+
+if (-not (Test-Path -LiteralPath $compiler)) {
+    throw "C# compiler not found: $compiler"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll'))) {
+    throw 'WebView2 assemblies were not found. Install the project virtual environment first.'
+}
+
+if (-not $SkipFrontend) {
+    Push-Location $frontendRoot
+    try {
+        & npm.cmd run build
+        if ($LASTEXITCODE -ne 0) { throw "Frontend build failed with exit code $LASTEXITCODE" }
+    }
+    finally { Pop-Location }
+}
+
+New-Item -ItemType Directory -Force -Path $output | Out-Null
+$sources = Get-ChildItem -LiteralPath $hostRoot -Filter '*.cs' | ForEach-Object { $_.FullName }
+
+& $compiler `
+    /nologo `
+    /target:winexe `
+    /platform:x64 `
+    /codepage:65001 `
+    /out:"$output\DeskFlow.Native.exe" `
+    /reference:System.dll `
+    /reference:System.Core.dll `
+    /reference:System.Drawing.dll `
+    /reference:System.Windows.Forms.dll `
+    /reference:System.Web.Extensions.dll `
+    /reference:System.Security.dll `
+    /reference:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll" `
+    /reference:System.IO.Compression.dll `
+    /reference:System.IO.Compression.FileSystem.dll `
+    /reference:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
+    /reference:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
+    /reference:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `
+    /reference:"$webviewLib\Microsoft.Web.WebView2.Core.dll" `
+    /reference:"$webviewLib\Microsoft.Web.WebView2.WinForms.dll" `
+    $sources
+
+if ($LASTEXITCODE -ne 0) {
+    throw "C# compilation failed with exit code $LASTEXITCODE"
+}
+
+Copy-Item -LiteralPath (Join-Path $repoRoot 'config.json') -Destination (Join-Path $output 'config.json') -Force
+Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.Core.dll') -Destination $output -Force
+Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll') -Destination $output -Force
+Copy-Item -LiteralPath (Join-Path $webviewLib 'runtimes\win-x64\native\WebView2Loader.dll') -Destination $output -Force
+
+$frontendOutput = Join-Path $output 'frontend\dist'
+$resolvedFrontendOutput = [IO.Path]::GetFullPath($frontendOutput)
+$expectedFrontendOutput = [IO.Path]::GetFullPath((Join-Path $hostRoot 'bin\frontend\dist'))
+if ($resolvedFrontendOutput -ne $expectedFrontendOutput) {
+    throw "Unexpected frontend output path: $resolvedFrontendOutput"
+}
+if (Test-Path -LiteralPath $resolvedFrontendOutput) {
+    Remove-Item -LiteralPath $resolvedFrontendOutput -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
+Copy-Item -Path (Join-Path $frontendRoot 'dist\*') -Destination $frontendOutput -Recurse -Force
+
+Write-Host "Built: $output\DeskFlow.Native.exe"

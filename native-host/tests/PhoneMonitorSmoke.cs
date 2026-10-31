@@ -1,0 +1,96 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Threading;
+
+namespace DeskFlow.Native
+{
+    internal static class PhoneMonitorSmoke
+    {
+        private static int Main(string[] args)
+        {
+            if (args.Length < 4)
+            {
+                Console.Error.WriteLine("Usage: PhoneMonitorSmoke <adb> <scrcpy> <serial> <device-name>");
+                return 2;
+            }
+
+            DateTime logBoundary = new DateTime(2026, 10, 31, 18, 30, 0, 125);
+            if (LogcatTimeFilter.IsAtOrAfter("10-31 18:30:00.124  100  101 I Test: old", logBoundary) ||
+                !LogcatTimeFilter.IsAtOrAfter("10-31 18:30:00.125  100  101 I Test: current", logBoundary))
+                throw new InvalidOperationException("Log timestamp boundary filtering is invalid");
+
+            string output = Path.Combine(Path.GetTempPath(), "DeskFlowPhoneMonitorSmoke", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(output);
+            using (PhoneMonitorService service = new PhoneMonitorService(
+                delegate { return args[0]; }, delegate { return args[1]; }, output, null))
+            {
+                Dictionary<string, object> started = service.Start(args[2], args[3], new[]
+                {
+                    "com.neewer.neewerapp", "com.neewer.neewervideo", "com.neewer.teleprompter_x17"
+                });
+                if (!Convert.ToBoolean(started["ok"])) throw new InvalidOperationException(Convert.ToString(started["message"]));
+                Thread.Sleep(7000);
+
+                Dictionary<string, object> stopped = service.Stop();
+                if (!Convert.ToBoolean(stopped["ok"])) throw new InvalidOperationException(Convert.ToString(stopped["message"]));
+                string session = Convert.ToString(stopped["session_path"]);
+                string sessionId = Convert.ToString(stopped["session_id"]);
+                string log = Path.Combine(session, "logs", "all.log");
+                string videos = Path.Combine(session, "videos");
+                if (!File.Exists(log) || new FileInfo(log).Length == 0) throw new InvalidOperationException("Log file was not created");
+                string[] videoFiles = Directory.Exists(videos) ? Directory.GetFiles(videos, "*.mp4") : new string[0];
+                if (!videoFiles.Any(path => new FileInfo(path).Length >= 1024)) throw new InvalidOperationException("Playable video segment was not created");
+                object[] previewSegments = stopped["preview_segments"] as object[];
+                if (previewSegments == null || previewSegments.Length == 0)
+                    throw new InvalidOperationException("Preview metadata was not created");
+                Dictionary<string, object> preview = previewSegments[0] as Dictionary<string, object>;
+                if (preview == null || !Convert.ToString(preview["url"]).StartsWith("https://deskflow-device.local/"))
+                    throw new InvalidOperationException("Preview URL is invalid");
+                if (Convert.ToInt32(preview["duration_seconds"]) < 1)
+                    throw new InvalidOperationException("Preview duration is invalid");
+
+                Console.WriteLine("SESSION=" + session);
+                Console.WriteLine("LOG_BYTES=" + new FileInfo(log).Length);
+                Console.WriteLine("VIDEO_COUNT=" + videoFiles.Length);
+                Console.WriteLine("VIDEO_BYTES=" + videoFiles.Sum(path => new FileInfo(path).Length));
+
+                Dictionary<string, object> discarded = service.Discard(sessionId);
+                if (!Convert.ToBoolean(discarded["ok"]) || Directory.Exists(session))
+                    throw new InvalidOperationException("Discard did not delete the session");
+                Console.WriteLine("DISCARDED=true");
+
+                started = service.Start(args[2], args[3], new[]
+                {
+                    "com.neewer.neewerapp", "com.neewer.neewervideo", "com.neewer.teleprompter_x17"
+                });
+                if (!Convert.ToBoolean(started["ok"])) throw new InvalidOperationException(Convert.ToString(started["message"]));
+                Thread.Sleep(5000);
+                stopped = service.Stop();
+                if (!Convert.ToBoolean(stopped["ok"])) throw new InvalidOperationException(Convert.ToString(stopped["message"]));
+                Dictionary<string, object> report = service.CreateBugPackage(
+                    Convert.ToString(stopped["session_id"]), 3, 5,
+                    "com.neewer.neewerapp", "NEEWER Home");
+                if (!Convert.ToBoolean(report["ok"])) throw new InvalidOperationException(Convert.ToString(report["message"]));
+                string archivePath = Convert.ToString(report["path"]);
+                if (!File.Exists(archivePath)) throw new InvalidOperationException("Bug archive was not created");
+                using (ZipArchive archive = ZipFile.OpenRead(archivePath))
+                {
+                    if (!archive.Entries.Any(entry => entry.FullName.EndsWith("defect.txt")))
+                        throw new InvalidOperationException("Bug archive metadata is missing");
+                    if (!archive.Entries.Any(entry => entry.FullName.Replace('\\', '/').Contains("logs/") && entry.FullName.EndsWith(".log")))
+                        throw new InvalidOperationException("Filtered log is missing");
+                    if (!archive.Entries.Any(entry => entry.FullName.Replace('\\', '/').Contains("videos/") && entry.FullName.EndsWith(".mp4")))
+                        throw new InvalidOperationException("Video output is missing");
+                    Console.WriteLine("ARCHIVE_ENTRIES=" + archive.Entries.Count);
+                }
+                Console.WriteLine("ARCHIVE_BYTES=" + new FileInfo(archivePath).Length);
+                Console.WriteLine("PRECISE_VIDEO=" + Convert.ToBoolean(report["precise_video"]));
+            }
+            if (Directory.Exists(output)) Directory.Delete(output, true);
+            return 0;
+        }
+    }
+}
