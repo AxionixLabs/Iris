@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleStop, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Archive, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleStop, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Archive, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText } from 'lucide-react'
 
 declare global {
   interface Window {
@@ -23,10 +23,26 @@ type MonitorPreviewSegment = { url: string; start_second: number; duration_secon
 type MonitorTask = { active: boolean; pending: boolean; device: string; device_name: string; path: string; session_path: string; session_id: string; started_at: string; duration_seconds: number; segment_seconds: number; segment_count: number; video_error?: string; preview_segments?: MonitorPreviewSegment[] }
 type DeviceToolState = { adb_available: boolean; output_dir: string; log: DeviceTask; recording: DeviceTask; monitor: MonitorTask }
 type DeviceOperation = { id: string; feature: string; message: string; time: string; path?: string; status: 'success'|'error'|'info' }
+type DeviceLogRecord = { id: string; kind: 'monitor'|'log'; device: string; device_name: string; application: string; path: string; started_at: string; ended_at: string; duration_seconds: number; size_bytes: number; has_video: boolean; active: boolean }
 type ScreenMirrorState = { ok: boolean; active: boolean; ready: boolean; serial: string; backend: string; error: string }
+type ZentaoConnection = { visible: boolean; status: 'online'|'expired'|'reconnecting'; username: string; message: string }
+type ZentaoProduct = { id: string; name: string; status?: string }
+type ZentaoUser = { account: string; name: string; role?: string }
+type ZentaoBugType = 'codeerror'|'config'|'install'|'security'|'performance'|'standard'|'automation'|'designdefect'|'others'
 type EditorInteraction = { kind: 'select'|'move'|'resize'|'draw'; origin: Point; selection: Selection|null; handle?: string }
 type HotkeyFieldKey = 'hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
 type PywebviewApi = Record<string, (...args: any[]) => Promise<any>>
+const zentaoBugTypes: {value:ZentaoBugType; label:string}[] = [
+  {value:'codeerror',label:'代码错误'},
+  {value:'config',label:'配置相关'},
+  {value:'install',label:'安装部署'},
+  {value:'security',label:'安全相关'},
+  {value:'performance',label:'性能问题'},
+  {value:'standard',label:'标准规范'},
+  {value:'automation',label:'测试脚本'},
+  {value:'designdefect',label:'设计缺陷'},
+  {value:'others',label:'其他'},
+]
 const clampPanelPercent = (value: unknown) => {
   const numeric = Number(value)
   return Math.max(60, Math.min(100, Number.isFinite(numeric) ? numeric : 100))
@@ -39,6 +55,27 @@ const formatElapsed = (value:number) => {
   return hours > 0
     ? `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}`
     : `${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}`
+}
+const formatPreciseElapsed = (value:number) => {
+  const tenths = Math.max(0, Math.round((Number(value) || 0) * 10))
+  const seconds = Math.floor(tenths / 10)
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const tail = seconds % 60
+  const fraction = tenths % 10
+  return hours > 0
+    ? `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}.${fraction}`
+    : `${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}.${fraction}`
+}
+const formatZentaoSyncTime = (value:string) => {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', {hour12:false})
+}
+const formatFileSize = (value:number) => {
+  const bytes = Math.max(0,Number(value)||0)
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024*1024) return `${(bytes/1024).toFixed(bytes<10*1024?1:0)} KB`
+  return `${(bytes/1024/1024).toFixed(1)} MB`
 }
 const api = (): PywebviewApi | undefined => window.pywebview?.api
 const hasApiMethod = (candidate: PywebviewApi | null | undefined, name: string): candidate is PywebviewApi =>
@@ -93,13 +130,31 @@ export default function App() {
   const [deviceError, setDeviceError] = useState('')
   const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
   const [deviceOperations, setDeviceOperations] = useState<DeviceOperation[]>([])
+  const [deviceLogRecords, setDeviceLogRecords] = useState<DeviceLogRecord[]>([])
+  const [selectedLogRecordIds, setSelectedLogRecordIds] = useState<string[]>([])
+  const [logRecordsLoading, setLogRecordsLoading] = useState(false)
+  const [logRecordsBusy, setLogRecordsBusy] = useState<'delete'|'prepare'|null>(null)
+  const [logRecordsDialog, setLogRecordsDialog] = useState(false)
   const [monitorDialog, setMonitorDialog] = useState<'confirm'|'report'|null>(null)
   const [monitorSession, setMonitorSession] = useState<MonitorTask|null>(null)
+  const [monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs] = useState(false)
+  const [monitorUploadVideo, setMonitorUploadVideo] = useState(true)
   const [monitorDefectSecond, setMonitorDefectSecond] = useState(0)
   const [monitorRadius, setMonitorRadius] = useState<5|10|15|30>(15)
   const [monitorBugPackage, setMonitorBugPackage] = useState('')
+  const [monitorBugType, setMonitorBugType] = useState<ZentaoBugType>('codeerror')
+  const [monitorZentaoProducts, setMonitorZentaoProducts] = useState<ZentaoProduct[]>([])
+  const [monitorZentaoProduct, setMonitorZentaoProduct] = useState('')
+  const [monitorZentaoUsers, setMonitorZentaoUsers] = useState<ZentaoUser[]>([])
+  const [monitorZentaoAssignee, setMonitorZentaoAssignee] = useState('')
+  const [monitorAssigneeQuery, setMonitorAssigneeQuery] = useState('')
+  const [monitorAssigneeOpen, setMonitorAssigneeOpen] = useState(false)
+  const [monitorZentaoBusy, setMonitorZentaoBusy] = useState<'products'|null>(null)
   const [monitorBusy, setMonitorBusy] = useState(false)
+  const [monitorAnalysisRecordId, setMonitorAnalysisRecordId] = useState('')
+  const [monitorRecordApplication, setMonitorRecordApplication] = useState('')
   const [monitorPreviewState, setMonitorPreviewState] = useState<'idle'|'loading'|'ready'|'error'>('idle')
+  const [monitorPreviewWidth, setMonitorPreviewWidth] = useState(320)
   const [deviceTaskBusy, setDeviceTaskBusy] = useState<'log'|'recording'|null>(null)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy',error:''})
   const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', screenshot_output_dir: '', android_log_apps: [] as AndroidLogApp[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
@@ -107,7 +162,10 @@ export default function App() {
   const [zentaoPasswordVisible, setZentaoPasswordVisible] = useState(false)
   const [zentaoLoading, setZentaoLoading] = useState(false)
   const [zentaoBusy, setZentaoBusy] = useState<'validate'|'save'|null>(null)
+  const [zentaoSyncBusy, setZentaoSyncBusy] = useState(false)
   const [zentaoStatus, setZentaoStatus] = useState<{kind:'success'|'error'; message:string}|null>(null)
+  const [zentaoCatalogInfo, setZentaoCatalogInfo] = useState({syncedAt:'', stale:true})
+  const [zentaoConnection, setZentaoConnection] = useState<ZentaoConnection>({visible:false,status:'expired',username:'',message:''})
   const [toast, setToast] = useState('')
   const [shot, setShot] = useState('')
   const [screenshotActive, setScreenshotActive] = useState(false)
@@ -139,12 +197,51 @@ export default function App() {
   const textEditorRef = useRef<HTMLTextAreaElement>(null)
   const screenMirrorRef = useRef<HTMLDivElement>(null)
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
+  const monitorPreviewTargetRef = useRef(0)
+  const monitorPreviewSeekFrameRef = useRef(0)
   const deviceSelectRef = useRef<HTMLDivElement>(null)
   const logAppSelectRef = useRef<HTMLDivElement>(null)
+  const monitorAssigneeRef = useRef<HTMLDivElement>(null)
   const logAppsRequestRef = useRef(0)
+  const zentaoSessionRequestRef = useRef(0)
+  const zentaoCatalogRequestRef = useRef(0)
   const textInputRef = useRef('')
   const annotationColors = ['#ef4444','#f97316','#eab308','#22c55e','#06b6d4','#3b82f6','#8b5cf6']
   const showToast = (s:string) => { setToast(s); window.setTimeout(()=>setToast(''), 2200) }
+  const refreshZentaoSession = async (providedApi?: PywebviewApi) => {
+    const requestId = ++zentaoSessionRequestRef.current
+    const nativeApi = providedApi || await waitForApi(3000)
+    if (!nativeApi || !hasApiMethod(nativeApi, 'check_zentao_session') ||
+      !hasApiMethod(nativeApi, 'reconnect_zentao_session')) return
+    let checked:any
+    try { checked = await nativeApi.check_zentao_session() } catch { return }
+    if (requestId !== zentaoSessionRequestRef.current || !checked) return
+    if (!checked.configured || checked.status === 'unconfigured') {
+      setZentaoConnection({visible:false,status:'expired',username:'',message:String(checked.message || '')})
+      return
+    }
+    const checkedName = String(checked.display_name || checked.username || '')
+    if (checked.status === 'online') {
+      setZentaoConnection({visible:true,status:'online',username:checkedName,message:String(checked.message || '')})
+      return
+    }
+    setZentaoConnection({visible:true,status:'expired',username:checkedName,message:String(checked.message || 'Token 已过期')})
+    await new Promise(resolve => window.setTimeout(resolve, 500))
+    if (requestId !== zentaoSessionRequestRef.current) return
+    setZentaoConnection({visible:true,status:'reconnecting',username:checkedName,message:'正在重新登录禅道'})
+    let reconnected:any
+    try { reconnected = await nativeApi.reconnect_zentao_session() } catch {
+      reconnected = {configured:true,status:'expired',username:checkedName,message:'禅道重新登录失败'}
+    }
+    if (requestId !== zentaoSessionRequestRef.current) return
+    const nextName = String(reconnected?.display_name || reconnected?.username || checkedName)
+    setZentaoConnection({
+      visible: reconnected?.configured !== false,
+      status: reconnected?.status === 'online' ? 'online' : 'expired',
+      username: nextName,
+      message: String(reconnected?.message || (reconnected?.status === 'online' ? '禅道已连接' : '禅道登录已过期')),
+    })
+  }
   const addDeviceOperation = (feature:string, message:string, status:DeviceOperation['status']='success', path='') => {
     const now = new Date()
     const entry: DeviceOperation = {
@@ -174,14 +271,15 @@ export default function App() {
     return () => document.body.classList.remove('clipboard-popup-active')
   }, [clipboardPopup])
   useEffect(() => {
-    if (!deviceMenuOpen && !logAppMenuOpen) return
+    if (!deviceMenuOpen && !logAppMenuOpen && !monitorAssigneeOpen) return
     const closeMenu = (event:PointerEvent) => {
       if (!deviceSelectRef.current?.contains(event.target as Node)) setDeviceMenuOpen(false)
       if (!logAppSelectRef.current?.contains(event.target as Node)) setLogAppMenuOpen(false)
+      if (!monitorAssigneeRef.current?.contains(event.target as Node)) setMonitorAssigneeOpen(false)
     }
     document.addEventListener('pointerdown', closeMenu)
     return () => document.removeEventListener('pointerdown', closeMenu)
-  }, [deviceMenuOpen, logAppMenuOpen])
+  }, [deviceMenuOpen, logAppMenuOpen, monitorAssigneeOpen])
   useEffect(() => {
     if (deviceToolState.log.active || logAppsLoading) setLogAppMenuOpen(false)
   }, [deviceToolState.log.active, logAppsLoading])
@@ -282,6 +380,13 @@ export default function App() {
         const history = await a.get_clipboard_history('')
         if (active && history) setClips(history)
       } catch {}
+      if (active) {
+        await refreshZentaoSession(a)
+        try {
+          const catalog = await a.get_zentao_catalog()
+          if (active && (!catalog?.ok || catalog?.stale)) await a.sync_zentao_catalog()
+        } catch {}
+      }
     }
     loadInitialData()
     return () => {
@@ -314,6 +419,16 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [screenshotActive])
+  useEffect(() => {
+    if (!logRecordsDialog) return
+    const closeLogRecords = (event:KeyboardEvent) => {
+      if (event.key !== 'Escape' || logRecordsBusy) return
+      event.preventDefault()
+      setLogRecordsDialog(false)
+    }
+    window.addEventListener('keydown',closeLogRecords)
+    return () => window.removeEventListener('keydown',closeLogRecords)
+  },[logRecordsDialog,logRecordsBusy])
   useEffect(() => {
     if (!textEditorPoint) return
     window.requestAnimationFrame(() => {
@@ -477,6 +592,21 @@ export default function App() {
   const displayedLogAppName = displayedLogPackage
     ? androidLogApps.find(item => item.package === displayedLogPackage)?.name || displayedLogPackage
     : '全部'
+  const monitorAnalysisApps = useMemo<AndroidLogApp[]>(() => {
+    if (!monitorRecordApplication || monitorRecordApplication === 'all' ||
+      androidLogApps.some(item => item.package === monitorRecordApplication)) return androidLogApps
+    return [{name:monitorRecordApplication,package:monitorRecordApplication},...androidLogApps]
+  },[androidLogApps,monitorRecordApplication])
+  const selectableLogRecords = deviceLogRecords.filter(item=>!item.active)
+  const allLogRecordsSelected = selectableLogRecords.length > 0 &&
+    selectableLogRecords.every(item=>selectedLogRecordIds.includes(item.id))
+  const filteredMonitorZentaoUsers = useMemo(() => {
+    const query = monitorAssigneeQuery.trim().toLocaleLowerCase('zh-CN')
+    const selected = monitorZentaoUsers.find(user => user.account === monitorZentaoAssignee)
+    if (!query || selected?.name.toLocaleLowerCase('zh-CN') === query) return monitorZentaoUsers
+    return monitorZentaoUsers.filter(user =>
+      `${user.name} ${user.account} ${user.role || ''}`.toLocaleLowerCase('zh-CN').includes(query))
+  }, [monitorZentaoUsers, monitorZentaoAssignee, monitorAssigneeQuery])
   const monitorState = deviceToolState.monitor || {active:false,pending:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}
   const monitorPreviewSegment = useMemo(() => {
     const segments = Array.isArray(monitorSession?.preview_segments)
@@ -501,34 +631,46 @@ export default function App() {
   const monitorPreviewOffset = monitorPreviewSegment
     ? Math.max(0, Math.min(Math.max(0, monitorPreviewSegment.duration_seconds - .05), monitorDefectSecond - monitorPreviewSegment.start_second))
     : 0
+  const updateMonitorPreviewWidth = (video: HTMLVideoElement) => {
+    if (!video.videoWidth || !video.videoHeight) return
+    const stageHeight = video.parentElement?.clientHeight || video.clientHeight || 600
+    const naturalWidth = stageHeight * video.videoWidth / video.videoHeight
+    setMonitorPreviewWidth(Math.round(Math.max(260, Math.min(520, naturalWidth))))
+  }
+  const queueMonitorPreviewSeek = (video: HTMLVideoElement) => {
+    window.cancelAnimationFrame(monitorPreviewSeekFrameRef.current)
+    monitorPreviewSeekFrameRef.current = window.requestAnimationFrame(() => {
+      monitorPreviewSeekFrameRef.current = 0
+      if (video !== monitorPreviewRef.current || video.readyState < 1 || video.seeking) return
+      const duration = Number.isFinite(video.duration) ? video.duration : Number.POSITIVE_INFINITY
+      const target = Math.max(0, Math.min(Math.max(0, duration - .05), monitorPreviewTargetRef.current))
+      video.pause()
+      if (Math.abs(video.currentTime - target) < .015) {
+        setMonitorPreviewState('ready')
+        return
+      }
+      try { video.currentTime = target } catch { setMonitorPreviewState('error') }
+    })
+  }
+  const handleMonitorPreviewSeeked = (video: HTMLVideoElement) => {
+    if (video !== monitorPreviewRef.current) return
+    setMonitorPreviewState('ready')
+    // While the decoder was seeking, the slider may have moved again. Decode the
+    // newest requested frame next instead of repeatedly cancelling active seeks.
+    queueMonitorPreviewSeek(video)
+  }
   useEffect(() => {
     if (monitorDialog !== 'report' || !monitorPreviewSegment) {
+      window.cancelAnimationFrame(monitorPreviewSeekFrameRef.current)
+      monitorPreviewSeekFrameRef.current = 0
       setMonitorPreviewState('idle')
       return
     }
     const video = monitorPreviewRef.current
     if (!video) return
-    let cancelled = false
-    let seekTimer = 0
-    const seek = () => {
-      if (cancelled) return
-      const duration = Number.isFinite(video.duration) ? video.duration : monitorPreviewSegment.duration_seconds
-      const target = Math.max(0, Math.min(Math.max(0, duration - .05), monitorPreviewOffset))
-      video.pause()
-      try {
-        if (Math.abs(video.currentTime - target) < .05) return
-        const seekableVideo = video as HTMLVideoElement & { fastSeek?: (time: number) => void }
-        if (typeof seekableVideo.fastSeek === 'function') seekableVideo.fastSeek(target)
-        else video.currentTime = target
-      } catch { setMonitorPreviewState('error') }
-    }
-    if (video.readyState >= 1) seekTimer = window.setTimeout(seek, 60)
-    else video.addEventListener('loadedmetadata', seek, {once:true})
-    return () => {
-      cancelled = true
-      window.clearTimeout(seekTimer)
-      video.removeEventListener('loadedmetadata', seek)
-    }
+    monitorPreviewTargetRef.current = monitorPreviewOffset
+    if (video.readyState >= 1 && !video.seeking) queueMonitorPreviewSeek(video)
+    return () => window.cancelAnimationFrame(monitorPreviewSeekFrameRef.current)
   }, [monitorDialog, monitorPreviewSegment, monitorPreviewOffset])
   const selectedResolution = selectedDevice?.resolution?.match(/(\d+)\s*[xX×]\s*(\d+)/)
   const deviceScreenWidth = selectedResolution ? Number(selectedResolution[1]) : 9
@@ -550,6 +692,8 @@ export default function App() {
       password: String(result.password || ''),
     })
     if (result.ok === false && result.message) setZentaoStatus({kind:'error', message:String(result.message)})
+    const catalog = await call('get_zentao_catalog')
+    if (catalog) setZentaoCatalogInfo({syncedAt:String(catalog.synced_at || ''),stale:catalog.stale !== false})
   }
   const updateZentaoConfig = (key:'address'|'username'|'password', value:string) => {
     setZentaoConfig(current => ({...current, [key]:value}))
@@ -572,6 +716,27 @@ export default function App() {
     }
     setZentaoStatus({kind:result.ok?'success':'error', message:String(result.message || (result.ok?'连接验证成功':'连接验证失败'))})
   }
+  const syncZentaoCatalog = async (silent=false) => {
+    setZentaoSyncBusy(true)
+    if (!silent) setZentaoStatus(null)
+    const result = await call('sync_zentao_catalog')
+    setZentaoSyncBusy(false)
+    if (!result) {
+      if (!silent) setZentaoStatus({kind:'error',message:'禅道数据同步请求未完成'})
+      return null
+    }
+    if (result.ok) {
+      setZentaoCatalogInfo({syncedAt:String(result.synced_at || ''),stale:false})
+      if (!silent) setZentaoStatus({kind:'success',message:String(result.message || '禅道数据同步完成')})
+    } else if (!silent) {
+      setZentaoStatus({kind:'error',message:String(result.message || '禅道数据同步失败')})
+    }
+    return result
+  }
+  const manualSyncZentaoCatalog = async () => {
+    await refreshZentaoSession()
+    await syncZentaoCatalog(false)
+  }
   const saveZentaoConfig = async () => {
     if (!zentaoFieldsReady()) return
     setZentaoBusy('save')
@@ -583,7 +748,15 @@ export default function App() {
       return
     }
     setZentaoStatus({kind:result.ok?'success':'error', message:String(result.message || (result.ok?'禅道配置已保存':'保存失败'))})
-    if (result.ok) showToast('禅道配置已加密保存')
+    if (result.ok) {
+      showToast('禅道配置已加密保存')
+      await refreshZentaoSession()
+      const synced = await syncZentaoCatalog(true)
+      setZentaoStatus({
+        kind:synced?.ok?'success':'error',
+        message:String(synced?.message || (synced?.ok?'禅道配置已保存并完成数据同步':'禅道配置已保存，但数据同步失败')),
+      })
+    }
   }
   useEffect(() => {
     if (tab === 'settings' && settingsSection === 'zentao') void loadZentaoConfig()
@@ -598,6 +771,30 @@ export default function App() {
   const refreshDeviceToolState = async () => {
     const result = await call('get_device_tool_state')
     if (result?.ok) setDeviceToolState(result as DeviceToolState)
+  }
+  const refreshDeviceLogRecords = async (serial=selectedDeviceSerial) => {
+    if (!serial) {
+      setDeviceLogRecords([])
+      setSelectedLogRecordIds([])
+      return
+    }
+    setLogRecordsLoading(true)
+    const result = await call('get_android_log_records',serial)
+    setLogRecordsLoading(false)
+    if (!result?.ok || !Array.isArray(result.records)) {
+      setDeviceLogRecords([])
+      setSelectedLogRecordIds([])
+      if (result?.message) showToast(result.message)
+      return
+    }
+    const records = result.records as DeviceLogRecord[]
+    setDeviceLogRecords(records)
+    setSelectedLogRecordIds(current=>current.filter(id=>records.some(item=>item.id===id&&!item.active)))
+  }
+  const openDeviceLogRecords = async () => {
+    if (!selectedDeviceSerial) return
+    setLogRecordsDialog(true)
+    await refreshDeviceLogRecords(selectedDeviceSerial)
   }
   const refreshAndroidDevices = async (silent=false) => {
     setDeviceLoading(true)
@@ -653,6 +850,10 @@ export default function App() {
     void refreshAndroidLogApps(selectedDeviceSerial)
   }, [tab, selectedDeviceSerial, deviceReady])
   useEffect(() => {
+    if (tab !== 'device') return
+    void refreshDeviceLogRecords(selectedDeviceSerial)
+  },[tab,selectedDeviceSerial])
+  useEffect(() => {
     const enabled = tab === 'device' && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     let timer = 0
@@ -706,7 +907,7 @@ export default function App() {
     }
   }, [tab, selectedDeviceSerial, deviceReady, deviceScreenWidth, deviceScreenHeight])
   useEffect(() => {
-    const enabled = tab === 'device' && !!selectedDeviceSerial && deviceReady && !monitorDialog
+    const enabled = tab === 'device' && !!selectedDeviceSerial && deviceReady && !monitorDialog && !logRecordsDialog
     const nativeWebView = window.chrome?.webview
     if (!nativeWebView) return
     const screenWidth = deviceScreenWidth
@@ -751,7 +952,7 @@ export default function App() {
       main?.removeEventListener('scroll', onScroll)
       hide()
     }
-  }, [tab, selectedDeviceSerial, deviceScreenWidth, deviceScreenHeight, deviceReady, monitorDialog])
+  }, [tab, selectedDeviceSerial, deviceScreenWidth, deviceScreenHeight, deviceReady, monitorDialog, logRecordsDialog])
   const startDeviceLog = async () => {
     setDeviceTaskBusy('log')
     try {
@@ -759,6 +960,7 @@ export default function App() {
       showToast(result?.message || '日志任务启动失败')
       addDeviceOperation('日志抓取', result?.ok ? `已开始抓取${displayedLogAppName === '全部' ? '全部日志' : displayedLogAppName}` : (result?.message || '启动失败'), result?.ok ? 'info' : 'error')
       await refreshDeviceToolState()
+      await refreshDeviceLogRecords()
     } finally { setDeviceTaskBusy(null) }
   }
   const stopDeviceLog = async () => {
@@ -768,6 +970,7 @@ export default function App() {
       showToast(result?.message || '日志任务停止失败')
       addDeviceOperation('日志抓取', result?.ok ? '日志抓取完成' : (result?.message || '保存失败'), result?.ok ? 'success' : 'error', result?.ok ? String(result.path || '') : '')
       await refreshDeviceToolState()
+      await refreshDeviceLogRecords()
     } finally { setDeviceTaskBusy(null) }
   }
   const startDeviceRecording = async () => {
@@ -801,6 +1004,7 @@ export default function App() {
       showToast(result?.message || '手机监听启动失败')
       addDeviceOperation('手机监听', result?.ok ? '已开始监听' : (result?.message || '启动失败'), result?.ok ? 'info' : 'error')
       await refreshDeviceToolState()
+      await refreshDeviceLogRecords()
     } finally { setMonitorBusy(false) }
   }
   const stopPhoneMonitor = async () => {
@@ -816,51 +1020,232 @@ export default function App() {
       addDeviceOperation('手机监听', '监听已停止，等待确认结果', 'success', snapshot.session_path || snapshot.path || '')
       const duration = Math.max(0, Number(snapshot.duration_seconds) || 0)
       setMonitorSession(snapshot)
+      setMonitorAnalysisRecordId('')
+      setMonitorRecordApplication('')
       setMonitorDefectSecond(duration)
       setMonitorRadius(15)
       setMonitorBugPackage(androidLogApps.some(item => item.package === selectedLogPackage) ? selectedLogPackage : '')
+      setMonitorBugType('codeerror')
+      setMonitorDeleteUnusedLogs(false)
+      setMonitorUploadVideo(true)
+      setMonitorZentaoProducts([])
+      setMonitorZentaoProduct('')
+      setMonitorZentaoUsers([])
+      setMonitorZentaoAssignee('')
+      setMonitorAssigneeQuery('')
+      setMonitorAssigneeOpen(false)
       setMonitorDialog('confirm')
       await refreshDeviceToolState()
+      await refreshDeviceLogRecords()
     } finally { setMonitorBusy(false) }
   }
-  const discardPhoneMonitor = async () => {
+  const loadMonitorZentaoProducts = async () => {
+    const requestId = ++zentaoCatalogRequestRef.current
+    setMonitorZentaoBusy('products')
+    const result = await call('get_zentao_catalog')
+    if (requestId !== zentaoCatalogRequestRef.current) return
+    setMonitorZentaoBusy(null)
+    if (!result?.ok) {
+      setMonitorZentaoProducts([])
+      setMonitorZentaoUsers([])
+      showToast(result?.message || '尚未同步禅道数据，请先到设置中同步')
+      return
+    }
+    const products = (Array.isArray(result.products) ? result.products : []).flatMap((item:any) => {
+      const id = String(item?.id || '').trim()
+      const name = String(item?.name || '').trim()
+      return id && name ? [{id,name,status:String(item?.status || '')}] : []
+    })
+    const users = (Array.isArray(result.users) ? result.users : []).flatMap((item:any) => {
+      const account = String(item?.account || '').trim()
+      const name = String(item?.name || account).trim()
+      return account ? [{account,name,role:String(item?.role || '')}] : []
+    })
+    setMonitorZentaoProducts(products)
+    setMonitorZentaoUsers(users)
+    if (!products.length) showToast('禅道缓存中没有可用产品')
+  }
+  const openMonitorReport = () => {
+    setMonitorDialog('report')
+    setMonitorZentaoProduct('')
+    setMonitorZentaoUsers([])
+    setMonitorZentaoAssignee('')
+    setMonitorAssigneeQuery('')
+    setMonitorAssigneeOpen(false)
+    setMonitorBugType('codeerror')
+    setMonitorUploadVideo(true)
+    void loadMonitorZentaoProducts()
+  }
+  const toggleLogRecord = (recordId:string, checked:boolean) => {
+    setSelectedLogRecordIds(current=>checked
+      ? Array.from(new Set([...current,recordId]))
+      : current.filter(id=>id!==recordId))
+  }
+  const toggleAllLogRecords = (checked:boolean) => {
+    setSelectedLogRecordIds(checked?selectableLogRecords.map(item=>item.id):[])
+  }
+  const deleteSelectedLogRecords = async () => {
+    if (!selectedDeviceSerial||!selectedLogRecordIds.length) return
+    setLogRecordsBusy('delete')
+    const result = await call('delete_android_log_records',selectedDeviceSerial,selectedLogRecordIds)
+    setLogRecordsBusy(null)
+    showToast(result?.message||'删除日志记录失败')
+    addDeviceOperation('日志记录',result?.message||'删除日志记录失败',result?.ok?'success':'error')
+    if (result?.ok) setSelectedLogRecordIds([])
+    await refreshDeviceLogRecords()
+  }
+  const analyzeDeviceLogRecord = async (record:DeviceLogRecord) => {
+    if (!selectedDeviceSerial||record.active) return
+    setLogRecordsBusy('prepare')
+    const result = await call('prepare_android_log_record_analysis',selectedDeviceSerial,record.id)
+    setLogRecordsBusy(null)
+    if (!result?.ok) {
+      showToast(result?.message||'无法读取日志记录')
+      addDeviceOperation('日志记录',result?.message||'无法读取日志记录','error')
+      return
+    }
+    const snapshot = result as MonitorTask
+    const sourceApplication = String(result.application||record.application||'')
+    const preferredPackage = sourceApplication&&sourceApplication!=='all'
+      ? sourceApplication
+      : (androidLogApps.some(item=>item.package===selectedLogPackage)?selectedLogPackage:'')
+    setMonitorSession(snapshot)
+    setMonitorAnalysisRecordId(record.id)
+    setMonitorRecordApplication(sourceApplication&&sourceApplication!=='all'?sourceApplication:'')
+    setMonitorDefectSecond(Math.max(0,Number(snapshot.duration_seconds)||0))
+    setMonitorRadius(15)
+    setMonitorBugPackage(preferredPackage)
+    setMonitorBugType('codeerror')
+    setMonitorDeleteUnusedLogs(false)
+    setMonitorUploadVideo(!!record.has_video)
+    setMonitorZentaoProduct('')
+    setMonitorZentaoUsers([])
+    setMonitorZentaoAssignee('')
+    setMonitorAssigneeQuery('')
+    setMonitorAssigneeOpen(false)
+    setLogRecordsDialog(false)
+    setMonitorDialog('report')
+    void loadMonitorZentaoProducts()
+  }
+  const selectMonitorZentaoProduct = (productId:string) => {
+    setMonitorZentaoProduct(productId)
+  }
+  const selectMonitorZentaoAssignee = (user:ZentaoUser) => {
+    setMonitorZentaoAssignee(user.account)
+    setMonitorAssigneeQuery(user.name)
+    setMonitorAssigneeOpen(false)
+  }
+  const finishPhoneMonitorWithoutBug = async () => {
     if (!monitorSession) return
     setMonitorBusy(true)
-    const result = await call('discard_android_monitor', monitorSession.session_id)
-    setMonitorBusy(false)
-    if (!result?.ok) {
-      showToast(result?.message || '监听数据删除失败')
-      addDeviceOperation('手机监听', result?.message || '监听数据删除失败', 'error')
-      return
+    try {
+      const result = await call(
+        monitorDeleteUnusedLogs ? 'discard_android_monitor' : 'keep_android_monitor',
+        monitorSession.session_id,
+      )
+      if (!result?.ok) {
+        showToast(result?.message || '监听结果处理失败')
+        addDeviceOperation('手机监听', result?.message || '监听结果处理失败', 'error')
+        return
+      }
+      setMonitorDialog(null)
+      setMonitorSession(null)
+      showToast(result.message || (monitorDeleteUnusedLogs ? '本次监听数据已删除' : '本次监听数据已保留'))
+      addDeviceOperation(
+        '手机监听',
+        monitorDeleteUnusedLogs ? '本次监听数据已删除' : '未发现 Bug，本次监听数据已保留',
+        'success',
+        monitorDeleteUnusedLogs ? '' : String(result.path || ''),
+      )
+      await refreshDeviceToolState()
+    } finally {
+      setMonitorBusy(false)
     }
-    setMonitorDialog(null)
-    setMonitorSession(null)
-    showToast(result.message || '本次监听数据已删除')
-    addDeviceOperation('手机监听', '本次监听数据已删除', 'success')
-    await refreshDeviceToolState()
   }
-  const createPhoneMonitorPackage = async () => {
-    if (!monitorSession || !monitorBugPackage) {
-      showToast('请选择导出应用')
+  const submitPhoneMonitorAnalysis = async () => {
+    if (!monitorSession || !monitorBugPackage || !monitorZentaoProduct || !monitorZentaoAssignee) {
+      showToast('请选择导出应用、禅道产品和指派人')
       return
     }
-    const app = androidLogApps.find(item => item.package === monitorBugPackage)
+    const app = monitorAnalysisApps.find(item => item.package === monitorBugPackage)
+    const product = monitorZentaoProducts.find(item => item.id === monitorZentaoProduct)
+    const assignee = monitorZentaoUsers.find(item => item.account === monitorZentaoAssignee)
+    const analysisFeature = monitorAnalysisRecordId ? '日志记录' : '手机监听'
     setMonitorBusy(true)
-    const result = await call(
-      'create_android_monitor_bug_package', monitorSession.session_id,
-      monitorDefectSecond, monitorRadius, monitorBugPackage, app?.name || monitorBugPackage,
-    )
+    const result = monitorAnalysisRecordId
+      ? await call(
+          'submit_android_log_record_analysis', selectedDeviceSerial, monitorAnalysisRecordId,
+          monitorDefectSecond, monitorBugPackage, app?.name || monitorBugPackage,
+          monitorZentaoProduct, product?.name || monitorZentaoProduct,
+          monitorBugType, monitorZentaoAssignee, assignee?.name || monitorZentaoAssignee,
+          monitorUploadVideo, monitorRadius, 'manual_review',
+        )
+      : await call(
+          'submit_android_monitor_analysis', monitorSession.session_id,
+          monitorDefectSecond, monitorBugPackage, app?.name || monitorBugPackage,
+          monitorZentaoProduct, product?.name || monitorZentaoProduct,
+          monitorBugType, monitorZentaoAssignee, assignee?.name || monitorZentaoAssignee,
+          monitorUploadVideo, monitorRadius, 'manual_review',
+        )
     setMonitorBusy(false)
     if (!result?.ok) {
-      showToast(result?.message || '缺陷包生成失败')
-      addDeviceOperation('手机监听', result?.message || '缺陷包生成失败', 'error')
+      showToast(result?.message || '日志提交失败')
+      addDeviceOperation(analysisFeature, result?.message || '日志提交失败', 'error')
       return
     }
+    const submissionId = String(result.submission_id || '')
+    const sessionPath = String(result.path || '')
+    const screenshotPath = String(result.screenshot_path || '')
+    const videoPath = String(result.video_path || '')
+    const analysisStatus = String(result.analysis_status || '')
     setMonitorDialog(null)
     setMonitorSession(null)
-    showToast(result.message || '缺陷包已生成')
-    addDeviceOperation('手机监听', '缺陷包生成完成', 'success', String(result.path || ''))
+    setMonitorAnalysisRecordId('')
+    setMonitorRecordApplication('')
+    if (screenshotPath) {
+      addDeviceOperation(analysisFeature, '缺陷截图已保存并上传', 'success', screenshotPath)
+    }
+    if (videoPath) {
+      addDeviceOperation(analysisFeature, '缺陷录屏已裁剪并上传', 'success', videoPath)
+    } else if (monitorUploadVideo) {
+      addDeviceOperation(analysisFeature, '缺陷节点没有可上传的录屏片段', 'info', sessionPath)
+    }
+    if (analysisStatus === 'failed') {
+      showToast(result.message || '日志分析失败')
+      addDeviceOperation(analysisFeature, result.message || '日志分析失败', 'error', sessionPath)
+    } else if (analysisStatus === 'queued' || analysisStatus === 'analyzing') {
+      showToast(result.message || '日志已进入分析队列')
+      addDeviceOperation(analysisFeature, result.message || '日志已进入分析队列', 'info', sessionPath)
+      void pollPhoneMonitorAnalysis(submissionId, sessionPath, analysisFeature)
+    } else {
+      showToast(result.message || '日志分析完成')
+      addDeviceOperation(analysisFeature, result.message || '日志分析完成', 'success', sessionPath)
+    }
     await refreshDeviceToolState()
+    await refreshDeviceLogRecords()
+  }
+  const pollPhoneMonitorAnalysis = async (submissionId:string, sessionPath:string, feature='手机监听') => {
+    if (!submissionId) {
+      addDeviceOperation(feature, '日志分析任务缺少任务标识', 'error', sessionPath)
+      return
+    }
+    for (let attempt=0;attempt<90;attempt++) {
+      await new Promise(resolve=>window.setTimeout(resolve,1000))
+      const result = await call('get_android_monitor_analysis', submissionId)
+      if (!result?.ok) continue
+      const status = String(result.analysis_status || '')
+      if (status === 'analyzed') {
+        showToast(result.message || '日志分析完成')
+        addDeviceOperation(feature, result.message || '日志分析完成', 'success', sessionPath)
+        return
+      }
+      if (status === 'failed') {
+        showToast(result.message || '日志分析失败')
+        addDeviceOperation(feature, result.message || '日志分析失败', 'error', sessionPath)
+        return
+      }
+    }
+    addDeviceOperation(feature, '日志分析仍在后台运行，请稍后查看', 'info', sessionPath)
   }
   const openDeviceOutputDirectory = async () => {
     const result = await call('open_device_output_dir')
@@ -1203,7 +1588,7 @@ export default function App() {
       {toast&&<div className="screenshot-toast"><Check size={16}/>{toast}</div>}
     </div>}
     <div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}`} style={styleVariables}>
-    <header className="topbar pywebview-drag-region"><div className="brand-mark"><Command size={18}/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint">轻量 · 快捷 · 本地优先</div><div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
+    <header className="topbar pywebview-drag-region"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
     <div className="body">
       <aside className="sidebar">
         <nav className="settings-nav-list sidebar-primary-nav" aria-label="主功能">
@@ -1241,7 +1626,10 @@ export default function App() {
         {tab==='device'&&<section className="view device-tools-page">
           <div className="device-page-heading">
             <div className="eyebrow">手机工具</div>
-            <button className="tool device-folder-button" type="button" onClick={()=>void openDeviceOutputDirectory()}><FolderOpen size={15}/>保存目录</button>
+            <div className="device-page-actions">
+              <button className="tool device-log-record-button" type="button" disabled={!selectedDeviceSerial} onClick={()=>void openDeviceLogRecords()}><FileText size={15}/>日志记录</button>
+              <button className="tool device-folder-button" type="button" onClick={()=>void openDeviceOutputDirectory()}><FolderOpen size={15}/>保存目录</button>
+            </div>
           </div>
           <div className={`device-workspace${selectedDevice?'':' no-device'}`}>
             {selectedDevice&&<section className="device-screen-panel">
@@ -1289,20 +1677,8 @@ export default function App() {
               </section>
               <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
                 <div className="device-action-compact">
-                  <div className="device-action-label"><span><Radio size={18}/></span><b>手机监听</b></div>
+                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>支持缺陷一键同步禅道</small></div></div>
                   <button className={monitorState.active?'tool danger-action':'primary'} type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||(!monitorState.active&&(!deviceReady||deviceToolState.log.active||deviceToolState.recording.active))} onClick={()=>void (monitorState.active?stopPhoneMonitor():startPhoneMonitor())}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:monitorState.active?<><CircleStop size={15}/>停止监听</>:<><Radio size={15}/>开始监听</>}</button>
-                </div>
-              </section>
-              <section className={`device-action-panel${deviceToolState.log.active?' active':''}`}>
-                <div className="device-action-compact">
-                  <div className="device-action-label"><span><Terminal size={18}/></span><b>日志抓取</b></div>
-                  <button className={deviceToolState.log.active?'tool danger-action':'primary'} type="button" aria-busy={deviceTaskBusy==='log'} disabled={monitorBusy||deviceTaskBusy!==null||monitorState.active||(!deviceReady&&!deviceToolState.log.active)} onClick={()=>void (deviceToolState.log.active?stopDeviceLog():startDeviceLog())}>{deviceTaskBusy==='log'?<><LoaderCircle className="spinning" size={15}/>处理中</>:deviceToolState.log.active?<><CircleStop size={15}/>停止并保存</>:<><Terminal size={15}/>开始抓取</>}</button>
-                </div>
-              </section>
-              <section className={`device-action-panel${deviceToolState.recording.active?' active':''}`}>
-                <div className="device-action-compact">
-                  <div className="device-action-label"><span><Video size={18}/></span><b>屏幕录制</b></div>
-                  <button className={deviceToolState.recording.active?'tool danger-action':'primary'} type="button" aria-busy={deviceTaskBusy==='recording'} disabled={monitorBusy||deviceTaskBusy!==null||monitorState.active||(!deviceReady&&!deviceToolState.recording.active)} onClick={()=>void (deviceToolState.recording.active?stopDeviceRecording():startDeviceRecording())}>{deviceTaskBusy==='recording'?<><LoaderCircle className="spinning" size={15}/>处理中</>:deviceToolState.recording.active?<><CircleStop size={15}/>停止并保存</>:<><Video size={15}/>开始录屏</>}</button>
                 </div>
               </section>
               <section className="device-operation-panel" aria-label="操作记录">
@@ -1335,46 +1711,80 @@ export default function App() {
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','设置窗口','显示或隐藏设置窗口')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
-            <section className="settings-group zentao-settings-group"><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>连接地址与登录凭据</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}</div><form className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||' '}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form></section>
+            <section className="settings-group zentao-settings-group"><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>连接地址、登录凭据与本地数据</span></div>{(zentaoLoading||zentaoSyncBusy)&&<LoaderCircle className="spinning zentao-loading" size={16}/>}</div><form className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoCatalogInfo.syncedAt?`上次同步：${formatZentaoSyncTime(zentaoCatalogInfo.syncedAt)}${zentaoCatalogInfo.stale?' · 已超过一个月':''}`:'尚未同步禅道数据')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy||!zentaoConfig.address||!zentaoConfig.username||!zentaoConfig.password} onClick={()=>void manualSyncZentaoCatalog()}>{zentaoSyncBusy?<LoaderCircle className="spinning" size={15}/>:<RefreshCw size={15}/>}禅道数据同步</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form></section>
             <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>后台运行与历史容量</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
           </div>
-          <div className="about-card"><div className="brand-mark"><Command size={18}/></div><div><b>DeskFlow MVP</b><span>Python + React + pywebview · 0.1.0</span></div><span className="version-pill">MVP</span></div>
+          <div className="about-card"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>DeskFlow MVP</b><span>Python + React + pywebview · 0.1.0</span></div><span className="version-pill">MVP</span></div>
         </section>}
       </main>
     </div>
+    {logRecordsDialog&&<div className="device-log-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!logRecordsBusy)setLogRecordsDialog(false)}}>
+      <section className="device-log-record-panel device-log-record-dialog" role="dialog" aria-modal="true" aria-labelledby="device-log-dialog-title">
+        <div className="device-log-record-heading">
+          <label className="device-log-select-all" title="选择全部可操作记录"><input type="checkbox" checked={allLogRecordsSelected} disabled={!selectableLogRecords.length||!!logRecordsBusy} onChange={event=>toggleAllLogRecords(event.target.checked)}/><span aria-hidden="true"/></label>
+          <span><FileText size={17}/><b id="device-log-dialog-title">日志记录</b><small>{selectedDevice?.model||selectedDeviceSerial} · {deviceLogRecords.length} 条</small></span>
+          <button type="button" className="device-log-delete" title="删除已选择的日志" aria-label="删除已选择的日志" disabled={!selectedLogRecordIds.length||!!logRecordsBusy} onClick={()=>void deleteSelectedLogRecords()}>{logRecordsBusy==='delete'?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}</button>
+          <button type="button" className="device-log-close" title="关闭" aria-label="关闭日志记录" disabled={!!logRecordsBusy} onClick={()=>setLogRecordsDialog(false)}><X size={16}/></button>
+        </div>
+        <div className="device-log-record-list">
+          {logRecordsLoading?<div className="device-operation-empty"><LoaderCircle className="spinning" size={18}/>正在读取日志记录</div>:deviceLogRecords.length?deviceLogRecords.map(record=>{
+            const application = record.application&&record.application!=='all'
+              ? androidLogApps.find(item=>item.package===record.application)?.name||record.application
+              : '全部日志'
+            return <div className={`device-log-record-item${record.active?' active':''}`} key={record.id}>
+              <label className="device-log-record-check" title={record.active?'当前日志不可选择':'选择日志'}><input type="checkbox" checked={selectedLogRecordIds.includes(record.id)} disabled={record.active||!!logRecordsBusy} onChange={event=>toggleLogRecord(record.id,event.target.checked)}/><span aria-hidden="true"/></label>
+              <div className="device-log-record-copy">
+                <span><b>{record.kind==='monitor'?'手机监听':application}</b>{record.active&&<em>进行中</em>}{record.has_video&&<Video size={13}/>}</span>
+                <small title={record.path}>{record.started_at} · {formatElapsed(record.duration_seconds)} · {formatFileSize(record.size_bytes)}</small>
+              </div>
+              <button type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)}>{logRecordsBusy==='prepare'?<LoaderCircle className="spinning" size={13}/>:<Bug size={13}/>}<span>缺陷分析</span></button>
+            </div>
+          }):<div className="device-operation-empty">当前设备还没有日志记录</div>}
+        </div>
+      </section>
+    </div>}
     {monitorDialog&&monitorSession&&<div className="monitor-dialog-backdrop" role="presentation">
       <section className={`monitor-dialog${monitorDialog==='report'?' monitor-dialog-report':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
         {monitorDialog==='confirm'?<>
           <div className="monitor-dialog-icon"><Bug size={22}/></div>
-          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>监听数据已停止写入。未发现问题时将直接删除本次日志和录屏。</p></div>
+          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>监听数据已停止写入，请确认本次监听结果。</p></div>
           <div className="monitor-session-summary"><span>监听时长 <b>{formatElapsed(monitorSession.duration_seconds)}</b></span><span>录屏分片 <b>{monitorSession.segment_count || 0}</b></span></div>
-          <div className="monitor-dialog-actions"><button type="button" className="tool danger-action" disabled={monitorBusy} onClick={()=>void discardPhoneMonitor()}>否，删除数据</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>setMonitorDialog('report')}>是，生成缺陷包</button></div>
+          <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>同时删除无用日志</span></label>
+          <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={openMonitorReport}>是</button></div>
         </>:<>
           <div className="monitor-dialog-icon"><Archive size={22}/></div>
           <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">整理缺陷数据</h2><p>选择导出应用和大概发生节点，日志会按应用筛选，录屏会围绕节点裁剪。</p></div>
-          <div className="monitor-report-layout">
+          <div className="monitor-report-layout" style={{'--monitor-preview-width':`${monitorPreviewWidth}px`} as CSSProperties}>
             <div className="monitor-preview-panel">
-              <div className="monitor-preview-heading"><span><Video size={15}/>录屏预览</span><time>+{formatElapsed(monitorDefectSecond)}</time></div>
+              <div className="monitor-preview-heading"><span><Video size={15}/>录屏预览</span><time>+{formatPreciseElapsed(monitorDefectSecond)}</time></div>
               <div className="monitor-preview-stage">
                 {monitorPreviewSegment?<>
-                  <video key={monitorPreviewSegment.url} ref={monitorPreviewRef} src={monitorPreviewSegment.url} controls muted playsInline preload="metadata" onLoadStart={()=>setMonitorPreviewState('loading')} onSeeked={()=>setMonitorPreviewState('ready')} onLoadedData={()=>setMonitorPreviewState('ready')} onError={()=>setMonitorPreviewState('error')}/>
+                  <video key={monitorPreviewSegment.url} ref={monitorPreviewRef} src={monitorPreviewSegment.url} muted playsInline preload="auto" onLoadStart={()=>setMonitorPreviewState('loading')} onLoadedMetadata={event=>{updateMonitorPreviewWidth(event.currentTarget);queueMonitorPreviewSeek(event.currentTarget)}} onSeeked={event=>handleMonitorPreviewSeeked(event.currentTarget)} onLoadedData={event=>{setMonitorPreviewState('ready');queueMonitorPreviewSeek(event.currentTarget)}} onError={()=>setMonitorPreviewState('error')}/>
                   {monitorPreviewState==='loading'&&<div className="monitor-preview-overlay"><LoaderCircle className="spinning" size={20}/><span>正在定位画面</span></div>}
                   {monitorPreviewState==='error'&&<div className="monitor-preview-overlay error"><Video size={20}/><span>录屏预览加载失败</span></div>}
                 </>:<div className="monitor-preview-empty"><Video size={25}/><span>本次监听没有可用录屏</span></div>}
               </div>
             </div>
             <div className="monitor-report-fields">
-              <label className="monitor-form-field"><span>导出应用</span><select value={monitorBugPackage} onChange={event=>setMonitorBugPackage(event.target.value)}><option value="" disabled>请选择导出应用</option>{androidLogApps.map(app=><option key={app.package} value={app.package}>{app.name}</option>)}</select></label>
-              <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={Math.max(1,monitorSession.duration_seconds)} step="1" value={Math.min(monitorDefectSecond,Math.max(1,monitorSession.duration_seconds))} onChange={event=>setMonitorDefectSecond(Number(event.target.value))}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatElapsed(monitorSession.duration_seconds)}</span></div></div>
-              <div className="monitor-radius-field"><span>录屏保留范围</span><div role="group" aria-label="录屏保留范围">{([5,10,15,30] as const).map(seconds=><button key={seconds} type="button" className={monitorRadius===seconds?'active':''} onClick={()=>setMonitorRadius(seconds)}>±{seconds} 秒</button>)}</div></div>
+              <div className="monitor-zentao-fields">
+                <label className="monitor-form-field"><span>禅道产品</span><select value={monitorZentaoProduct} disabled={monitorZentaoBusy==='products'} onChange={event=>selectMonitorZentaoProduct(event.target.value)}><option value="">{monitorZentaoBusy==='products'?'正在读取缓存':'请选择产品'}</option>{monitorZentaoProducts.map(product=><option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
+                <div className="monitor-form-field"><span>指派给</span><div ref={monitorAssigneeRef} className={`monitor-assignee-select${monitorAssigneeOpen?' open':''}`}><input type="text" role="combobox" aria-label="搜索并选择指派人" aria-autocomplete="list" aria-expanded={monitorAssigneeOpen} autoComplete="off" disabled={monitorZentaoBusy==='products'||!monitorZentaoUsers.length} value={monitorAssigneeQuery} placeholder={monitorZentaoBusy==='products'?'正在读取用户':'输入姓名或账号搜索'} onFocus={event=>{event.currentTarget.select();setMonitorAssigneeOpen(true)}} onChange={event=>{setMonitorAssigneeQuery(event.target.value);setMonitorZentaoAssignee('');setMonitorAssigneeOpen(true)}} onKeyDown={event=>{if(event.key==='Escape')setMonitorAssigneeOpen(false);if(event.key==='Enter'&&filteredMonitorZentaoUsers.length){event.preventDefault();selectMonitorZentaoAssignee(filteredMonitorZentaoUsers[0])}}}/><button type="button" tabIndex={-1} disabled={monitorZentaoBusy==='products'||!monitorZentaoUsers.length} aria-label={monitorAssigneeOpen?'收起用户列表':'展开用户列表'} onPointerDown={event=>event.preventDefault()} onClick={()=>setMonitorAssigneeOpen(open=>!open)}><ChevronDown size={15}/></button>{monitorAssigneeOpen&&<div className="monitor-assignee-menu" role="listbox" aria-label="禅道用户列表">{filteredMonitorZentaoUsers.length?filteredMonitorZentaoUsers.map(user=><button type="button" role="option" aria-selected={user.account===monitorZentaoAssignee} className={user.account===monitorZentaoAssignee?'selected':''} key={user.account} onPointerDown={event=>event.preventDefault()} onClick={()=>selectMonitorZentaoAssignee(user)}><span><b>{user.name}</b><small>{user.account}{user.role?` · ${user.role}`:''}</small></span>{user.account===monitorZentaoAssignee&&<Check size={14}/>}</button>):<div className="monitor-assignee-empty">没有匹配的用户</div>}</div>}</div></div>
+              </div>
+              <div className="monitor-defect-fields">
+                <label className="monitor-form-field"><span>Bug 类型</span><select value={monitorBugType} onChange={event=>setMonitorBugType(event.target.value as ZentaoBugType)}>{zentaoBugTypes.map(type=><option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
+                <label className="monitor-form-field"><span>导出应用</span><select value={monitorBugPackage} onChange={event=>setMonitorBugPackage(event.target.value)}><option value="" disabled>请选择导出应用</option>{monitorAnalysisApps.map(app=><option key={app.package} value={app.package}>{app.name}</option>)}</select></label>
+              </div>
+              <label className="monitor-upload-option"><span>是否上传录屏</span><input type="checkbox" role="switch" checked={monitorUploadVideo} disabled={monitorBusy} onChange={event=>setMonitorUploadVideo(event.target.checked)}/><i aria-hidden="true"/></label>
+              <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={Math.max(.1,monitorSession.duration_seconds)} step="0.1" value={Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds))} onChange={event=>setMonitorDefectSecond(Math.round(Number(event.target.value)*10)/10)}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorSession.duration_seconds)}</span></div></div>
+              <div className={`monitor-radius-field${monitorUploadVideo?'':' disabled'}`}><span>录屏保留范围</span><div role="group" aria-label="录屏保留范围">{([5,10,15,30] as const).map(seconds=><button key={seconds} type="button" disabled={!monitorUploadVideo} className={monitorRadius===seconds?'active':''} onClick={()=>setMonitorRadius(seconds)}>±{seconds} 秒</button>)}</div></div>
             </div>
           </div>
-          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>setMonitorDialog('confirm')}>返回</button><button type="button" className="primary" disabled={monitorBusy||!monitorBugPackage} onClick={()=>void createPhoneMonitorPackage()}>{monitorBusy?'正在处理':'生成并打包'}</button></div>
+          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>{if(monitorAnalysisRecordId){setMonitorDialog(null);setMonitorSession(null);setMonitorAnalysisRecordId('');setMonitorRecordApplication('')}else setMonitorDialog('confirm')}}>{monitorAnalysisRecordId?'关闭':'返回'}</button><button type="button" className="primary" disabled={monitorBusy||!!monitorZentaoBusy||!monitorBugPackage||!monitorZentaoProduct||!monitorZentaoAssignee} onClick={()=>void submitPhoneMonitorAnalysis()}>{monitorBusy?'正在提交':'提交分析'}</button></div>
         </>}
       </section>
     </div>}
     {toast&&<div className="toast"><Check size={16}/>{toast}</div>}
-    <footer><span><i className="status-dot"/> 本地运行</span><span>DeskFlow <b>0.1.0</b></span></footer>
+    <footer><span><i className="status-dot"/> 后台服务可用</span><span>DeskFlow <b>0.1.0</b></span></footer>
     </div>
   </>
 }

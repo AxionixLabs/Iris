@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Threading;
 
@@ -70,24 +69,32 @@ namespace DeskFlow.Native
                 Thread.Sleep(5000);
                 stopped = service.Stop();
                 if (!Convert.ToBoolean(stopped["ok"])) throw new InvalidOperationException(Convert.ToString(stopped["message"]));
-                Dictionary<string, object> report = service.CreateBugPackage(
-                    Convert.ToString(stopped["session_id"]), 3, 5,
-                    "com.neewer.neewerapp", "NEEWER Home");
-                if (!Convert.ToBoolean(report["ok"])) throw new InvalidOperationException(Convert.ToString(report["message"]));
-                string archivePath = Convert.ToString(report["path"]);
-                if (!File.Exists(archivePath)) throw new InvalidOperationException("Bug archive was not created");
-                using (ZipArchive archive = ZipFile.OpenRead(archivePath))
-                {
-                    if (!archive.Entries.Any(entry => entry.FullName.EndsWith("defect.txt")))
-                        throw new InvalidOperationException("Bug archive metadata is missing");
-                    if (!archive.Entries.Any(entry => entry.FullName.Replace('\\', '/').Contains("logs/") && entry.FullName.EndsWith(".log")))
-                        throw new InvalidOperationException("Filtered log is missing");
-                    if (!archive.Entries.Any(entry => entry.FullName.Replace('\\', '/').Contains("videos/") && entry.FullName.EndsWith(".mp4")))
-                        throw new InvalidOperationException("Video output is missing");
-                    Console.WriteLine("ARCHIVE_ENTRIES=" + archive.Entries.Count);
-                }
-                Console.WriteLine("ARCHIVE_BYTES=" + new FileInfo(archivePath).Length);
-                Console.WriteLine("PRECISE_VIDEO=" + Convert.ToBoolean(report["precise_video"]));
+                Dictionary<string, object> submission = service.SubmitAnalysis(
+                    Convert.ToString(stopped["session_id"]), 3.1,
+                    "com.neewer.neewerapp", "NEEWER Home", "12", "NEEWER App", "codeerror", "dev1", "开发一号",
+                    true, 15, "manual_review", "test-zentao-token");
+                if (!Convert.ToBoolean(submission["ok"]))
+                    throw new InvalidOperationException(Convert.ToString(submission["message"]));
+                string submittedLog = Convert.ToString(submission["log_path"]);
+                if (!File.Exists(submittedLog)) throw new InvalidOperationException("Submitted log was not preserved");
+                string defectScreenshot = Convert.ToString(submission["screenshot_path"]);
+                if (!File.Exists(defectScreenshot) || new FileInfo(defectScreenshot).Length <= 128)
+                    throw new InvalidOperationException("Defect screenshot was not preserved");
+                string defectVideo = Convert.ToString(submission["video_path"]);
+                if (!File.Exists(defectVideo) || new FileInfo(defectVideo).Length < 1024)
+                    throw new InvalidOperationException("Defect video was not preserved");
+                if (Convert.ToInt32(submission["attachment_count"]) != 3)
+                    throw new InvalidOperationException("Submission attachment count is invalid");
+                string submittedText = File.ReadAllText(submittedLog);
+                if (!submittedText.Contains("Defect position: +3.1s") ||
+                    !submittedText.Contains("Product: NEEWER App (ID 12)"))
+                    throw new InvalidOperationException("Submission metadata was not preserved");
+                if (Directory.GetFiles(session, "*.zip", SearchOption.AllDirectories).Length > 0)
+                    throw new InvalidOperationException("Submission unexpectedly created an archive");
+                Console.WriteLine("SUBMISSION_ID=" + Convert.ToString(submission["submission_id"]));
+                Console.WriteLine("SUBMITTED_LOG_BYTES=" + new FileInfo(submittedLog).Length);
+                Console.WriteLine("DEFECT_SCREENSHOT=" + defectScreenshot);
+                Console.WriteLine("DEFECT_VIDEO=" + defectVideo);
             }
             if (Directory.Exists(output)) Directory.Delete(output, true);
             return 0;

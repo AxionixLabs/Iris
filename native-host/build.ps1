@@ -10,12 +10,16 @@ $frontendRoot = Join-Path $repoRoot 'frontend'
 $webviewLib = Join-Path $repoRoot '.venv\Lib\site-packages\webview\lib'
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $output = Join-Path $hostRoot 'bin'
+$icon = Join-Path $hostRoot 'DeskFlow.ico'
 
 if (-not (Test-Path -LiteralPath $compiler)) {
     throw "C# compiler not found: $compiler"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll'))) {
     throw 'WebView2 assemblies were not found. Install the project virtual environment first.'
+}
+if (-not (Test-Path -LiteralPath $icon)) {
+    throw "Application icon not found: $icon"
 }
 
 if (-not $SkipFrontend) {
@@ -35,6 +39,7 @@ $sources = Get-ChildItem -LiteralPath $hostRoot -Filter '*.cs' | ForEach-Object 
     /target:winexe `
     /platform:x64 `
     /codepage:65001 `
+    /win32icon:"$icon" `
     /out:"$output\DeskFlow.Native.exe" `
     /reference:System.dll `
     /reference:System.Core.dll `
@@ -42,10 +47,12 @@ $sources = Get-ChildItem -LiteralPath $hostRoot -Filter '*.cs' | ForEach-Object 
     /reference:System.Windows.Forms.dll `
     /reference:System.Web.Extensions.dll `
     /reference:System.Security.dll `
+    /reference:System.Net.Http.dll `
     /reference:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll" `
     /reference:System.IO.Compression.dll `
     /reference:System.IO.Compression.FileSystem.dll `
     /reference:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
+    /reference:"C:\Windows\System32\WinMetadata\Windows.Graphics.winmd" `
     /reference:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
     /reference:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `
     /reference:"$webviewLib\Microsoft.Web.WebView2.Core.dll" `

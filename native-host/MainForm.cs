@@ -89,6 +89,8 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices);
 
             Text = "DeskFlow";
+            try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { }
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ClientSize = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
@@ -107,7 +109,8 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             screenMirrorHost.FormBorderStyle = FormBorderStyle.None;
             screenMirrorHost.StartPosition = FormStartPosition.Manual;
             screenMirrorHost.ShowInTaskbar = false;
-            screenMirrorHost.BackColor = Color.FromArgb(23, 28, 42);
+            screenMirrorHost.TransparencyKey = Color.FromArgb(1, 2, 3);
+            screenMirrorHost.BackColor = screenMirrorHost.TransparencyKey;
             screenMirrorHost.Visible = false;
             screenMirrorHost.TabStop = false;
             screenMirrorStatus = new Label();
@@ -227,7 +230,7 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             {
                 Show();
                 Opacity = 0;
-                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var logApps=window.pywebview.api.get_android_devices().then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config()]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,config:!!v[0],clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string'}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
+                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var devices=window.pywebview.api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config(),window.pywebview.api.get_zentao_catalog(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,config:!!v[0],clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',zentaoCatalog:!!v[7]&&Array.isArray(v[7].products),logRecords:!!v[8]&&Array.isArray(v[8].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
             else if (showOnReady) ShowMainWindow();
         }
@@ -291,6 +294,15 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
+                    String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
+                    String.Equals(method, "sync_zentao_catalog", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_log_records", StringComparison.Ordinal) ||
+                    String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
+                    String.Equals(method, "prepare_android_log_record_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "submit_android_monitor_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "submit_android_log_record_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_monitor_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
                 response["result"] = runInBackground
                     ? await Task.Run(() => router.Invoke(method, callArgs))
@@ -653,9 +665,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
 
         private void ApplyScreenMirrorStatusTheme(bool light)
         {
-            screenMirrorHost.BackColor = light
-                ? Color.FromArgb(240, 243, 248)
-                : Color.FromArgb(23, 28, 42);
             screenMirrorStatus.ForeColor = light
                 ? Color.FromArgb(43, 126, 91)
                 : Color.FromArgb(126, 225, 175);
@@ -888,7 +897,7 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { QuitApplication(); });
             trayIcon = new NotifyIcon();
-            trayIcon.Icon = SystemIcons.Application;
+            trayIcon.Icon = Icon ?? SystemIcons.Application;
             trayIcon.Text = "DeskFlow";
             trayIcon.ContextMenuStrip = menu;
             trayIcon.Visible = true;

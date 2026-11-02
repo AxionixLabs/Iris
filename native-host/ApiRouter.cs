@@ -53,6 +53,10 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
                 case "save_zentao_config": return zentao.Save(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
+                case "check_zentao_session": return zentao.CheckSession();
+                case "reconnect_zentao_session": return zentao.ReconnectSession();
+                case "get_zentao_catalog": return zentao.GetCatalog();
+                case "sync_zentao_catalog": return zentao.SyncCatalog();
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
                 case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
                 case "search_items": return launcher.Search(StringArg(args, 0));
@@ -60,6 +64,11 @@ namespace DeskFlow.Native
                 case "get_android_devices": return devices.GetDevices();
                 case "get_device_tool_state": return devices.GetState();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
+                case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
+                case "delete_android_log_records": return devices.DeleteLogRecords(
+                    StringArg(args, 0), StringListArg(args, 1));
+                case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
+                    StringArg(args, 0), StringArg(args, 1));
                 case "start_android_screen_mirror": return form.StartAndroidScreenMirror(
                     StringArg(args, 0), DoubleArg(args, 1), DoubleArg(args, 2), DoubleArg(args, 3), DoubleArg(args, 4),
                     DoubleArg(args, 5), DoubleArg(args, 6));
@@ -73,8 +82,17 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), StringListArg(args, 2));
                 case "stop_android_monitor": return devices.StopMonitor();
                 case "discard_android_monitor": return devices.DiscardMonitor(StringArg(args, 0));
-                case "create_android_monitor_bug_package": return devices.CreateMonitorBugPackage(
-                    StringArg(args, 0), IntArg(args, 1), IntArg(args, 2), StringArg(args, 3), StringArg(args, 4));
+                case "keep_android_monitor": return devices.KeepMonitor(StringArg(args, 0));
+                case "submit_android_monitor_analysis": return devices.SubmitMonitorAnalysis(
+                    StringArg(args, 0), DoubleArg(args, 1), StringArg(args, 2), StringArg(args, 3),
+                    StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7), StringArg(args, 8),
+                    BoolArg(args, 9), IntArg(args, 10), StringArg(args, 11), zentao.GetAccessToken());
+                case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(StringArg(args, 0));
+                case "submit_android_log_record_analysis": return devices.SubmitLogRecordAnalysis(
+                    StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), StringArg(args, 3),
+                    StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
+                    StringArg(args, 8), StringArg(args, 9), BoolArg(args, 10), IntArg(args, 11),
+                    StringArg(args, 12), zentao.GetAccessToken());
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));

@@ -179,10 +179,45 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopMonitor() { return phoneMonitor.Stop(); }
         internal Dictionary<string, object> DiscardMonitor(string sessionId) { return phoneMonitor.Discard(sessionId); }
-        internal Dictionary<string, object> CreateMonitorBugPackage(string sessionId, int defectSecond,
-            int radiusSeconds, string packageName, string applicationName)
+        internal Dictionary<string, object> KeepMonitor(string sessionId) { return phoneMonitor.Keep(sessionId); }
+        internal Dictionary<string, object> SubmitMonitorAnalysis(string sessionId, double defectSecond,
+            string packageName, string applicationName, string productId, string productName,
+            string bugType, string assigneeAccount, string assigneeName, bool uploadVideo, int videoRadius,
+            string submissionSource, string zentaoToken)
         {
-            return phoneMonitor.CreateBugPackage(sessionId, defectSecond, radiusSeconds, packageName, applicationName);
+            return phoneMonitor.SubmitAnalysis(sessionId, defectSecond, packageName, applicationName,
+                productId, productName, bugType, assigneeAccount, assigneeName, uploadVideo, videoRadius,
+                submissionSource, zentaoToken);
+        }
+
+        internal Dictionary<string, object> GetMonitorAnalysis(string submissionId)
+        {
+            return phoneMonitor.GetAnalysisStatus(submissionId);
+        }
+
+        internal Dictionary<string, object> GetLogRecords(string serial)
+        {
+            return phoneMonitor.GetLogRecords(serial, ActiveLogPath());
+        }
+
+        internal Dictionary<string, object> DeleteLogRecords(string serial, IEnumerable<string> recordIds)
+        {
+            return phoneMonitor.DeleteLogRecords(serial, recordIds, ActiveLogPath());
+        }
+
+        internal Dictionary<string, object> PrepareLogRecordAnalysis(string serial, string recordId)
+        {
+            return phoneMonitor.PrepareLogRecordAnalysis(serial, recordId, ActiveLogPath());
+        }
+
+        internal Dictionary<string, object> SubmitLogRecordAnalysis(string serial, string recordId,
+            double defectSecond, string packageName, string applicationName, string productId,
+            string productName, string bugType, string assigneeAccount, string assigneeName,
+            bool uploadVideo, int videoRadius, string submissionSource, string zentaoToken)
+        {
+            return phoneMonitor.SubmitLogRecordAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
+                packageName, applicationName, productId, productName, bugType, assigneeAccount,
+                assigneeName, uploadVideo, videoRadius, submissionSource, zentaoToken);
         }
 
         internal Dictionary<string, object> StartMirror(string serial, IntPtr parentHandle, Action<bool> availabilityChanged)
@@ -667,6 +702,15 @@ namespace DeskFlow.Native
             return result;
         }
 
+        private string ActiveLogPath()
+        {
+            lock (gate)
+            {
+                RefreshLogState();
+                return logProcess != null ? logPath : "";
+            }
+        }
+
         private void RefreshLogState()
         {
             if (logProcess != null && HasExited(logProcess))
@@ -889,7 +933,7 @@ namespace DeskFlow.Native
             return "--serial=" + Quote(serial) +
                 " --no-audio --no-control --window-title=" + Quote("DeskFlow Recording") +
                 " --window-x=-10000 --window-y=-10000 --window-width=64 --window-height=64 --window-borderless" +
-                " --video-bit-rate=8M --max-fps=30 --time-limit=180 --record=" + Quote(localPath);
+                " --max-size=1280 --video-bit-rate=4M --max-fps=30 --time-limit=180 --record=" + Quote(localPath);
         }
 
         private static string ScrcpyMirrorArgs(string serial, int targetWidth, int targetHeight)

@@ -10,8 +10,13 @@ $binRoot = Join-Path $hostRoot 'bin'
 $distRoot = Join-Path $repoRoot 'dist'
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $launcherSource = Join-Path $hostRoot 'DeskFlow.Launcher.cs.txt'
+$icon = Join-Path $hostRoot 'DeskFlow.ico'
 $payload = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Payload.' + [Guid]::NewGuid().ToString('N') + '.zip')
 $output = Join-Path $distRoot 'DeskFlow.exe'
+
+if (-not (Test-Path -LiteralPath $icon)) {
+    throw "Application icon not found: $icon"
+}
 
 if (-not $SkipBuild) {
     & (Join-Path $hostRoot 'build.ps1')
@@ -34,6 +39,7 @@ try {
         /target:winexe `
         /platform:x64 `
         /codepage:65001 `
+        /win32icon:"$icon" `
         $outputArgument `
         /reference:System.dll `
         /reference:System.Core.dll `
