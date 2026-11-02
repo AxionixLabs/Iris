@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleStop, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Archive, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText } from 'lucide-react'
+import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleStop, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Archive, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, CornerUpLeft } from 'lucide-react'
 
 declare global {
   interface Window {
     pywebview?: { api: any }
-    chrome?: { webview?: { postMessage: (message: unknown) => void } }
+    chrome?: { webview?: {
+      postMessage: (message: unknown) => void
+      addEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void
+      removeEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void
+    } }
     openScreenshot?: (url?: string, path?: string) => void
     openClipboard?: () => void
     focusSearch?: () => void
@@ -24,7 +28,8 @@ type MonitorTask = { active: boolean; pending: boolean; device: string; device_n
 type DeviceToolState = { adb_available: boolean; output_dir: string; log: DeviceTask; recording: DeviceTask; monitor: MonitorTask }
 type DeviceOperation = { id: string; feature: string; message: string; time: string; path?: string; status: 'success'|'error'|'info' }
 type DeviceLogRecord = { id: string; kind: 'monitor'|'log'; device: string; device_name: string; application: string; path: string; started_at: string; ended_at: string; duration_seconds: number; size_bytes: number; has_video: boolean; active: boolean }
-type ScreenMirrorState = { ok: boolean; active: boolean; ready: boolean; serial: string; backend: string; error: string }
+type ScreenMirrorState = { ok: boolean; active: boolean; ready: boolean; serial: string; backend: string; error: string; width?: number; height?: number; codec?: string }
+type ScreenRenderFrame = { x: number; y: number; width: number; height: number; sourceWidth: number; sourceHeight: number }
 type ZentaoConnection = { visible: boolean; status: 'online'|'expired'|'reconnecting'; username: string; message: string }
 type ZentaoProduct = { id: string; name: string; status?: string }
 type ZentaoUser = { account: string; name: string; role?: string }
@@ -76,6 +81,18 @@ const formatFileSize = (value:number) => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024*1024) return `${(bytes/1024).toFixed(bytes<10*1024?1:0)} KB`
   return `${(bytes/1024/1024).toFixed(1)} MB`
+}
+const decodeBase64 = (value:string) => {
+  const decoded = window.atob(value)
+  const bytes = new Uint8Array(decoded.length)
+  for (let index=0;index<decoded.length;index+=1) bytes[index] = decoded.charCodeAt(index)
+  return bytes
+}
+const joinBytes = (prefix:Uint8Array, value:Uint8Array) => {
+  const result = new Uint8Array(prefix.length + value.length)
+  result.set(prefix)
+  result.set(value, prefix.length)
+  return result
 }
 const api = (): PywebviewApi | undefined => window.pywebview?.api
 const hasApiMethod = (candidate: PywebviewApi | null | undefined, name: string): candidate is PywebviewApi =>
@@ -156,7 +173,7 @@ export default function App() {
   const [monitorPreviewState, setMonitorPreviewState] = useState<'idle'|'loading'|'ready'|'error'>('idle')
   const [monitorPreviewWidth, setMonitorPreviewWidth] = useState(320)
   const [deviceTaskBusy, setDeviceTaskBusy] = useState<'log'|'recording'|null>(null)
-  const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy',error:''})
+  const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', screenshot_output_dir: '', android_log_apps: [] as AndroidLogApp[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [zentaoConfig, setZentaoConfig] = useState({address:'', username:'', password:''})
   const [zentaoPasswordVisible, setZentaoPasswordVisible] = useState(false)
@@ -195,7 +212,15 @@ export default function App() {
   const clipSearchRef = useRef<HTMLInputElement>(null)
   const clipGridRef = useRef<HTMLDivElement>(null)
   const textEditorRef = useRef<HTMLTextAreaElement>(null)
-  const screenMirrorRef = useRef<HTMLDivElement>(null)
+  const screenCanvasRef = useRef<HTMLCanvasElement>(null)
+  const screenKeyboardRef = useRef<HTMLTextAreaElement>(null)
+  const screenDecoderRef = useRef<any>(null)
+  const screenDecoderCodecRef = useRef('')
+  const screenConfigRef = useRef<Uint8Array|null>(null)
+  const screenNeedsKeyFrameRef = useRef(true)
+  const screenSerialRef = useRef('')
+  const screenRenderFrameRef = useRef<ScreenRenderFrame|null>(null)
+  const screenPointerIdsRef = useRef(new Set<number>())
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorPreviewTargetRef = useRef(0)
   const monitorPreviewSeekFrameRef = useRef(0)
@@ -672,9 +697,6 @@ export default function App() {
     if (video.readyState >= 1 && !video.seeking) queueMonitorPreviewSeek(video)
     return () => window.cancelAnimationFrame(monitorPreviewSeekFrameRef.current)
   }, [monitorDialog, monitorPreviewSegment, monitorPreviewOffset])
-  const selectedResolution = selectedDevice?.resolution?.match(/(\d+)\s*[xX×]\s*(\d+)/)
-  const deviceScreenWidth = selectedResolution ? Number(selectedResolution[1]) : 9
-  const deviceScreenHeight = selectedResolution ? Number(selectedResolution[2]) : 16
   const call = async (name:string,...args:any[]) => {
     const a = await waitForApi(1200)
     if (!hasApiMethod(a, name)) { showToast('请在 Windows 桌面应用中运行此功能'); return null }
@@ -853,12 +875,144 @@ export default function App() {
     if (tab !== 'device') return
     void refreshDeviceLogRecords(selectedDeviceSerial)
   },[tab,selectedDeviceSerial])
+  const closeScreenDecoder = () => {
+    const decoder = screenDecoderRef.current
+    screenDecoderRef.current = null
+    screenDecoderCodecRef.current = ''
+    screenConfigRef.current = null
+    screenNeedsKeyFrameRef.current = true
+    screenRenderFrameRef.current = null
+    screenPointerIdsRef.current.clear()
+    try { if (decoder && decoder.state !== 'closed') decoder.close() } catch {}
+    const canvas = screenCanvasRef.current
+    const context = canvas?.getContext('2d')
+    if (canvas && context) context.clearRect(0,0,canvas.width,canvas.height)
+  }
+  const drawScreenFrame = (frame:any, serial:string) => {
+    try {
+      if (screenSerialRef.current !== serial) return
+      const canvas = screenCanvasRef.current
+      if (!canvas) return
+      const cssWidth = Math.max(1,canvas.clientWidth)
+      const cssHeight = Math.max(1,canvas.clientHeight)
+      const pixelRatio = Math.max(1,window.devicePixelRatio || 1)
+      const backingWidth = Math.round(cssWidth * pixelRatio)
+      const backingHeight = Math.round(cssHeight * pixelRatio)
+      if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
+        canvas.width = backingWidth
+        canvas.height = backingHeight
+      }
+      const sourceWidth = Number(frame.displayWidth || frame.codedWidth || screenMirror.width || 1)
+      const sourceHeight = Number(frame.displayHeight || frame.codedHeight || screenMirror.height || 1)
+      const scale = Math.min(cssWidth/sourceWidth,cssHeight/sourceHeight)
+      const width = sourceWidth * scale
+      const height = sourceHeight * scale
+      const x = (cssWidth-width)/2
+      const y = (cssHeight-height)/2
+      const context = canvas.getContext('2d',{alpha:true,desynchronized:true})
+      if (!context) return
+      context.setTransform(pixelRatio,0,0,pixelRatio,0,0)
+      context.clearRect(0,0,cssWidth,cssHeight)
+      context.drawImage(frame,x,y,width,height)
+      screenRenderFrameRef.current = {x,y,width,height,sourceWidth,sourceHeight}
+    } finally {
+      try { frame.close() } catch {}
+    }
+  }
+  const createScreenDecoder = (codec:string, width:number, height:number, serial:string) => {
+    const VideoDecoderConstructor = (window as any).VideoDecoder
+    if (!VideoDecoderConstructor) throw new Error('当前 WebView2 不支持实时视频解码，请更新 WebView2 Runtime')
+    const previous = screenDecoderRef.current
+    try { if (previous && previous.state !== 'closed') previous.close() } catch {}
+    const decoder = new VideoDecoderConstructor({
+      output:(frame:any)=>drawScreenFrame(frame,serial),
+      error:(error:unknown)=>setScreenMirror(current=>current.serial===serial
+        ? {...current,ok:false,ready:false,error:`视频解码失败：${String(error)}`}
+        : current),
+    })
+    decoder.configure({
+      codec:codec || 'avc1.42E01E',
+      codedWidth:Math.max(1,width),
+      codedHeight:Math.max(1,height),
+      optimizeForLatency:true,
+      hardwareAcceleration:'prefer-hardware',
+    })
+    screenDecoderRef.current = decoder
+    screenDecoderCodecRef.current = `${codec}:${width}x${height}`
+    screenNeedsKeyFrameRef.current = true
+    return decoder
+  }
+  useEffect(() => {
+    const nativeWebView = window.chrome?.webview
+    screenSerialRef.current = selectedDeviceSerial
+    closeScreenDecoder()
+    if (!nativeWebView || !selectedDeviceSerial) return
+    const onMessage = (event:MessageEvent) => {
+      const message = event.data || {}
+      if (message.kind !== 'device-screen-state' && message.kind !== 'device-screen-packet') return
+      if (message.serial && message.serial !== screenSerialRef.current) return
+      if (message.kind === 'device-screen-state') {
+        setScreenMirror({
+          ok:message.ok !== false,
+          active:!!message.active,
+          ready:!!message.ready,
+          serial:String(message.serial || selectedDeviceSerial),
+          backend:String(message.backend || 'scrcpy-stream'),
+          error:String(message.error || ''),
+          width:Number(message.width || 0),
+          height:Number(message.height || 0),
+          codec:String(message.codec || ''),
+        })
+        return
+      }
+      try {
+        const packet = decodeBase64(String(message.data || ''))
+        if (!packet.length) return
+        if (message.config) {
+          screenConfigRef.current = packet
+          return
+        }
+        const codec = String(message.codec || 'avc1.42E01E')
+        const width = Math.max(1,Number(message.width || screenMirror.width || 1))
+        const height = Math.max(1,Number(message.height || screenMirror.height || 1))
+        const decoderKey = `${codec}:${width}x${height}`
+        let decoder = screenDecoderRef.current
+        if (!decoder || decoder.state === 'closed' || screenDecoderCodecRef.current !== decoderKey) {
+          decoder = createScreenDecoder(codec,width,height,screenSerialRef.current)
+        }
+        if (decoder.decodeQueueSize > 10) {
+          decoder.reset()
+          screenNeedsKeyFrameRef.current = true
+        }
+        const keyFrame = !!message.key_frame
+        if (screenNeedsKeyFrameRef.current && !keyFrame) return
+        let data = packet
+        if (keyFrame && screenConfigRef.current) data = joinBytes(screenConfigRef.current,packet)
+        const EncodedVideoChunkConstructor = (window as any).EncodedVideoChunk
+        if (!EncodedVideoChunkConstructor) throw new Error('当前 WebView2 缺少 EncodedVideoChunk 支持')
+        decoder.decode(new EncodedVideoChunkConstructor({
+          type:keyFrame?'key':'delta',
+          timestamp:Math.max(0,Number(message.pts || 0)),
+          data,
+        }))
+        if (keyFrame) screenNeedsKeyFrameRef.current = false
+      } catch (error) {
+        setScreenMirror(current=>current.serial===selectedDeviceSerial
+          ? {...current,ok:false,ready:false,error:String(error)}
+          : current)
+      }
+    }
+    nativeWebView.addEventListener('message',onMessage)
+    return () => {
+      nativeWebView.removeEventListener('message',onMessage)
+      closeScreenDecoder()
+    }
+  },[selectedDeviceSerial])
   useEffect(() => {
     const enabled = tab === 'device' && !!selectedDeviceSerial && deviceReady
     let cancelled = false
-    let timer = 0
     if (!enabled) {
-      setScreenMirror({ok:true,active:false,ready:false,serial:selectedDeviceSerial,backend:'scrcpy',error:''})
+      setScreenMirror({ok:true,active:false,ready:false,serial:selectedDeviceSerial,backend:'scrcpy-stream',error:''})
       return
     }
 
@@ -869,90 +1023,124 @@ export default function App() {
         active: !!value.active,
         ready: !!value.ready,
         serial: value.serial || selectedDeviceSerial,
-        backend: value.backend || 'scrcpy',
+        backend: value.backend || 'scrcpy-stream',
         error: value.error || value.message || '',
+        width:Number(value.width || 0),
+        height:Number(value.height || 0),
+        codec:String(value.codec || ''),
       })
     }
     const start = async () => {
       const nativeApi = await waitForApi(1600)
       if (cancelled || !hasApiMethod(nativeApi, 'start_android_screen_mirror')) return
-      setScreenMirror({ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:'scrcpy',error:''})
+      setScreenMirror({ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:'scrcpy-stream',error:''})
       try {
-        const rect = screenMirrorRef.current?.getBoundingClientRect()
-        updateState(await nativeApi.start_android_screen_mirror(
-          selectedDeviceSerial,
-          rect?.width || 0,
-          rect?.height || 0,
-          window.innerWidth,
-          window.innerHeight,
-          deviceScreenWidth,
-          deviceScreenHeight,
-        ))
+        updateState(await nativeApi.start_android_screen_mirror(selectedDeviceSerial))
       } catch (error) {
         updateState({ok:false,active:false,ready:false,error:String(error)})
       }
-      if (cancelled || !hasApiMethod(nativeApi, 'get_android_screen_mirror_state')) return
-      const poll = async () => {
-        try { updateState(await nativeApi.get_android_screen_mirror_state(selectedDeviceSerial)) } catch {}
-      }
-      await poll()
-      timer = window.setInterval(() => void poll(), 500)
     }
     void start()
     return () => {
       cancelled = true
-      if (timer) window.clearInterval(timer)
       const nativeApi = api()
       if (hasApiMethod(nativeApi, 'stop_android_screen_mirror')) void nativeApi.stop_android_screen_mirror(selectedDeviceSerial)
     }
-  }, [tab, selectedDeviceSerial, deviceReady, deviceScreenWidth, deviceScreenHeight])
-  useEffect(() => {
-    const enabled = tab === 'device' && !!selectedDeviceSerial && deviceReady && !monitorDialog && !logRecordsDialog
-    const nativeWebView = window.chrome?.webview
-    if (!nativeWebView) return
-    const screenWidth = deviceScreenWidth
-    const screenHeight = deviceScreenHeight
-    let frame = 0
-    let scrollTimer = 0
-    const hide = () => nativeWebView.postMessage({
-      kind:'device-screen-bounds', visible:false,
-      viewport_width:window.innerWidth, viewport_height:window.innerHeight,
+  }, [tab, selectedDeviceSerial, deviceReady])
+  const postScreenControl = (message:Record<string,unknown>) => {
+    window.chrome?.webview?.postMessage({kind:'device-screen-control',...message})
+  }
+  const screenPointFromEvent = (event:React.PointerEvent<HTMLCanvasElement>, clampToFrame:boolean) => {
+    const frame = screenRenderFrameRef.current
+    const canvas = screenCanvasRef.current
+    if (!frame || !canvas || frame.width <= 0 || frame.height <= 0) return null
+    const bounds = canvas.getBoundingClientRect()
+    let localX = event.clientX-bounds.left
+    let localY = event.clientY-bounds.top
+    const inside = localX >= frame.x && localX <= frame.x+frame.width &&
+      localY >= frame.y && localY <= frame.y+frame.height
+    if (!inside && !clampToFrame) return null
+    localX = Math.max(frame.x,Math.min(frame.x+frame.width,localX))
+    localY = Math.max(frame.y,Math.min(frame.y+frame.height,localY))
+    return {
+      x:Math.max(0,Math.min(frame.sourceWidth-1,Math.round((localX-frame.x)/frame.width*frame.sourceWidth))),
+      y:Math.max(0,Math.min(frame.sourceHeight-1,Math.round((localY-frame.y)/frame.height*frame.sourceHeight))),
+      width:Math.round(frame.sourceWidth),
+      height:Math.round(frame.sourceHeight),
+    }
+  }
+  const sendScreenTouch = (event:React.PointerEvent<HTMLCanvasElement>, touchAction:0|1|2|3, clampToFrame=false) => {
+    const point = screenPointFromEvent(event,clampToFrame)
+    if (!point) return false
+    postScreenControl({
+      action:'touch',touch_action:touchAction,pointer_id:Math.max(1,event.pointerId),
+      x:point.x,y:point.y,screen_width:point.width,screen_height:point.height,
+      pressure:touchAction===1||touchAction===3?0:(event.pressure>0?event.pressure:1),buttons:1,
     })
-    const publish = () => {
-      window.cancelAnimationFrame(frame)
-      frame = window.requestAnimationFrame(() => {
-        const node = screenMirrorRef.current
-        const rect = node?.getBoundingClientRect()
-        const visible = !!(enabled && rect && rect.width > 1 && rect.height > 1 && rect.top >= 66 && rect.bottom <= window.innerHeight - 28)
-        nativeWebView.postMessage({
-          kind: 'device-screen-bounds', visible,
-          x: rect?.left || 0, y: rect?.top || 0, width: rect?.width || 0, height: rect?.height || 0,
-          screen_width: screenWidth, screen_height: screenHeight,
-          viewport_width: window.innerWidth, viewport_height: window.innerHeight,
-        })
-      })
+    return true
+  }
+  const handleScreenPointerDown = (event:React.PointerEvent<HTMLCanvasElement>) => {
+    event.preventDefault()
+    if (event.pointerType === 'mouse' && event.button === 2) {
+      postScreenControl({action:'back'})
+      return
     }
-    const observer = new ResizeObserver(publish)
-    if (screenMirrorRef.current) observer.observe(screenMirrorRef.current)
-    const main = document.querySelector('.main')
-    const onScroll = () => {
-      window.cancelAnimationFrame(frame)
-      hide()
-      window.clearTimeout(scrollTimer)
-      scrollTimer = window.setTimeout(publish, 90)
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (!sendScreenTouch(event,0)) return
+    screenPointerIdsRef.current.add(event.pointerId)
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
+    screenKeyboardRef.current?.focus({preventScroll:true})
+  }
+  const handleScreenPointerMove = (event:React.PointerEvent<HTMLCanvasElement>) => {
+    if (!screenPointerIdsRef.current.has(event.pointerId)) return
+    event.preventDefault()
+    sendScreenTouch(event,2,true)
+  }
+  const finishScreenPointer = (event:React.PointerEvent<HTMLCanvasElement>, cancelled=false) => {
+    if (!screenPointerIdsRef.current.has(event.pointerId)) return
+    event.preventDefault()
+    sendScreenTouch(event,cancelled?3:1,true)
+    screenPointerIdsRef.current.delete(event.pointerId)
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
+  }
+  const sendScreenText = (text:string) => {
+    const encoder = new TextEncoder()
+    let chunk = ''
+    for (const character of text) {
+      if (encoder.encode(chunk+character).length > 280) {
+        if (chunk) postScreenControl({action:'text',text:chunk})
+        chunk = character
+      } else chunk += character
     }
-    window.addEventListener('resize', publish)
-    main?.addEventListener('scroll', onScroll, {passive:true})
-    publish()
-    return () => {
-      window.cancelAnimationFrame(frame)
-      window.clearTimeout(scrollTimer)
-      observer.disconnect()
-      window.removeEventListener('resize', publish)
-      main?.removeEventListener('scroll', onScroll)
-      hide()
+    if (chunk) postScreenControl({action:'text',text:chunk})
+  }
+  const handleScreenTextInput = (event:React.FormEvent<HTMLTextAreaElement>) => {
+    const inputEvent = event.nativeEvent as InputEvent
+    if (inputEvent.isComposing) return
+    const value = event.currentTarget.value
+    if (value) sendScreenText(value)
+    event.currentTarget.value = ''
+  }
+  const handleScreenKeyDown = (event:React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      postScreenControl({action:'back'})
+      return
     }
-  }, [tab, selectedDeviceSerial, deviceScreenWidth, deviceScreenHeight, deviceReady, monitorDialog, logRecordsDialog])
+    const keyCodes:Record<string,number> = {
+      Backspace:67,Enter:66,Tab:61,Delete:112,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,
+      Home:122,End:123,PageUp:92,PageDown:93,
+    }
+    let keyCode = keyCodes[event.key]
+    if ((event.ctrlKey || event.metaKey) && /^[a-z]$/i.test(event.key)) keyCode = 29+event.key.toUpperCase().charCodeAt(0)-65
+    if (!keyCode && /^F(?:[1-9]|1[0-2])$/.test(event.key)) keyCode = 130+Number(event.key.slice(1))
+    if (!keyCode) return
+    event.preventDefault()
+    const metaState = (event.shiftKey?1:0)|(event.altKey?2:0)|(event.ctrlKey?4096:0)|(event.metaKey?65536:0)
+    postScreenControl({action:'key',key_action:0,key_code:keyCode,repeat:event.repeat?1:0,meta_state:metaState})
+    postScreenControl({action:'key',key_action:1,key_code:keyCode,repeat:0,meta_state:metaState})
+  }
   const startDeviceLog = async () => {
     setDeviceTaskBusy('log')
     try {
@@ -1634,10 +1822,20 @@ export default function App() {
           <div className={`device-workspace${selectedDevice?'':' no-device'}`}>
             {selectedDevice&&<section className="device-screen-panel">
               <div className="device-screen-native">
-                {!screenMirror.ready&&<div className={`device-screen-status${screenMirror.error?' error':''}`}>
-                  <span>{screenMirror.error?'离线':'连接中'}</span>
-                </div>}
-                <div ref={screenMirrorRef} className="device-screen-viewport">
+                <div className={`device-screen-status${screenMirror.ready?' ready':screenMirror.error?' error':''}`}>
+                  <span>{screenMirror.ready?'在线':screenMirror.error?'离线':'连接中'}</span>
+                </div>
+                <div className="device-screen-viewport">
+                  <canvas ref={screenCanvasRef} className="device-screen-canvas" tabIndex={0} aria-label="手机实时屏幕，可点击、滑动和输入"
+                    onPointerDown={handleScreenPointerDown} onPointerMove={handleScreenPointerMove}
+                    onPointerUp={event=>finishScreenPointer(event)} onPointerCancel={event=>finishScreenPointer(event,true)}
+                    onFocus={()=>screenKeyboardRef.current?.focus({preventScroll:true})}
+                    onContextMenu={event=>event.preventDefault()}/>
+                  <textarea ref={screenKeyboardRef} className="device-screen-keyboard" aria-label="手机键盘输入"
+                    autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                    onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
+                  {screenMirror.ready&&<button className="device-screen-back" type="button" title="返回" aria-label="手机返回键"
+                    onClick={()=>{postScreenControl({action:'back'});screenKeyboardRef.current?.focus({preventScroll:true})}}><CornerUpLeft size={15}/></button>}
                   {!screenMirror.ready&&<div className="device-screen-placeholder">
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
                     <b>{screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>

@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -50,8 +49,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
 
         private readonly JavaScriptSerializer serializer = JsonUtil.CreateSerializer();
         private readonly WebView2 browser;
-        private readonly ScreenMirrorHostForm screenMirrorHost;
-        private readonly Label screenMirrorStatus;
         private readonly ConfigStore config;
         private readonly ClipboardService clipboard;
         private readonly ScreenshotService screenshot;
@@ -69,9 +66,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
         private bool autoHideOnDeactivate;
         private Dictionary<string, object> pendingScreenshot;
         private DateTime focusGraceUntil = DateTime.MinValue;
-        private Rectangle screenMirrorBounds = Rectangle.Empty;
-        private bool screenMirrorSlotVisible;
-        private bool screenMirrorReady;
         private string activeView = "settings";
         private bool restoreMainAfterTransient;
 
@@ -105,43 +99,12 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             browser.DefaultBackgroundColor = Color.Transparent;
             Controls.Add(browser);
 
-            screenMirrorHost = new ScreenMirrorHostForm();
-            screenMirrorHost.FormBorderStyle = FormBorderStyle.None;
-            screenMirrorHost.StartPosition = FormStartPosition.Manual;
-            screenMirrorHost.ShowInTaskbar = false;
-            screenMirrorHost.TransparencyKey = Color.FromArgb(1, 2, 3);
-            screenMirrorHost.BackColor = screenMirrorHost.TransparencyKey;
-            screenMirrorHost.Visible = false;
-            screenMirrorHost.TabStop = false;
-            screenMirrorStatus = new Label();
-            screenMirrorStatus.AutoSize = false;
-            screenMirrorStatus.Size = new Size(50, 20);
-            screenMirrorStatus.Text = "● 在线";
-            screenMirrorStatus.TextAlign = ContentAlignment.MiddleCenter;
-            screenMirrorStatus.Font = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold, GraphicsUnit.Point);
-            ApplyScreenMirrorStatusTheme(false);
-            using (GraphicsPath statusPath = new GraphicsPath())
-            {
-                int diameter = 10;
-                Rectangle bounds = new Rectangle(0, 0, screenMirrorStatus.Width - 1, screenMirrorStatus.Height - 1);
-                statusPath.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
-                statusPath.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
-                statusPath.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
-                statusPath.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
-                statusPath.CloseFigure();
-                screenMirrorStatus.Region = new Region(statusPath);
-            }
-            screenMirrorStatus.Visible = false;
-            screenMirrorHost.Controls.Add(screenMirrorStatus);
-            AddOwnedForm(screenMirrorHost);
-
             clipboardTimer = new System.Windows.Forms.Timer();
             clipboardTimer.Interval = 650;
             clipboardTimer.Tick += delegate { if (!screenshotActive) clipboard.Poll(); };
 
             Shown += async delegate { await InitializeWebViewAsync(); };
             Deactivate += OnWindowDeactivated;
-            LocationChanged += delegate { PositionScreenMirrorHost(); };
             FormClosing += OnFormClosing;
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
@@ -175,7 +138,15 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
                 NativeLog.Write("initializing WebView2");
                 string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow", "WebView2Native");
                 Directory.CreateDirectory(userData);
-                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, userData);
+                CoreWebView2EnvironmentOptions environmentOptions = null;
+                int debugPort;
+                if (Int32.TryParse(Environment.GetEnvironmentVariable("DESKFLOW_WEBVIEW_DEBUG_PORT"), out debugPort) &&
+                    debugPort > 0 && debugPort <= UInt16.MaxValue)
+                {
+                    environmentOptions = new CoreWebView2EnvironmentOptions();
+                    environmentOptions.AdditionalBrowserArguments = "--remote-debugging-port=" + debugPort;
+                }
+                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, userData, environmentOptions);
                 await browser.EnsureCoreWebView2Async(environment);
                 browser.DefaultBackgroundColor = Color.Transparent;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -230,7 +201,7 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             {
                 Show();
                 Opacity = 0;
-                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var devices=window.pywebview.api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config(),window.pywebview.api.get_zentao_catalog(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,config:!!v[0],clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',zentaoCatalog:!!v[7]&&Array.isArray(v[7].products),logRecords:!!v[8]&&Array.isArray(v[8].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
+                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var devices=window.pywebview.api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config(),window.pywebview.api.get_zentao_catalog(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',zentaoCatalog:!!v[7]&&Array.isArray(v[7].products),logRecords:!!v[8]&&Array.isArray(v[8].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
             else if (showOnReady) ShowMainWindow();
         }
@@ -258,7 +229,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
                 activeView = JsonUtil.StringValue(Get(request, "view"), "settings");
                 if (!string.Equals(activeView, "device", StringComparison.Ordinal))
                 {
-                    HideScreenMirrorSlot();
                     if (string.Equals(previousView, "device", StringComparison.Ordinal))
                     {
                         StopAndroidScreenMirror("");
@@ -266,9 +236,9 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
                 }
                 return;
             }
-            if (kind == "device-screen-bounds")
+            if (kind == "device-screen-control")
             {
-                UpdateScreenMirrorBounds(request);
+                HandleScreenMirrorControl(request);
                 return;
             }
             if (kind == "self-test")
@@ -467,68 +437,39 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             WindowState = FormWindowState.Minimized;
         }
 
-        internal Dictionary<string, object> StartAndroidScreenMirror(string serial, double width, double height,
-            double viewportWidth, double viewportHeight, double sourceWidth, double sourceHeight)
+        internal Dictionary<string, object> StartAndroidScreenMirror(string serial)
         {
-            screenMirrorReady = false;
-            screenMirrorStatus.Visible = false;
-            screenMirrorHost.Visible = false;
-            if (width > 1 && height > 1 && viewportWidth > 0 && viewportHeight > 0)
-            {
-                int targetWidth = Math.Max(1, (int)Math.Round(width * browser.ClientSize.Width / viewportWidth));
-                int targetHeight = Math.Max(1, (int)Math.Round(height * browser.ClientSize.Height / viewportHeight));
-                if (sourceWidth > 0 && sourceHeight > 0)
+            return devices.StartMirror(serial,
+                delegate(ScrcpyVideoPacket packet)
                 {
-                    double fitScale = Math.Min(targetWidth / sourceWidth, targetHeight / sourceHeight);
-                    targetWidth = Math.Max(1, (int)Math.Round(sourceWidth * fitScale));
-                    targetHeight = Math.Max(1, (int)Math.Round(sourceHeight * fitScale));
-                }
-                devices.ResizeMirror(targetWidth, targetHeight);
-            }
-            return devices.StartMirror(serial, screenMirrorHost.Handle, delegate(bool available)
-            {
-                if (IsDisposed || Disposing) return;
-                try
-                {
-                    BeginInvoke((Action)delegate
+                    PostScreenMirrorMessage(new Dictionary<string, object>
                     {
-                        Dictionary<string, object> state = devices.GetMirrorState(serial);
-                        object readyValue;
-                        screenMirrorReady = available && state.TryGetValue("ready", out readyValue) &&
-                            JsonUtil.BoolValue(readyValue, false);
-                        ApplyScreenMirrorVisibility();
-                        if (screenMirrorReady && Visible)
-                        {
-                            focusGraceUntil = DateTime.UtcNow.AddMilliseconds(700);
-                            TopMost = false;
-                            Activate();
-                            BringToFront();
-                            NativeMethods.SetForegroundWindow(Handle);
-                        }
+                        { "kind", "device-screen-packet" },
+                        { "serial", serial },
+                        { "data", Convert.ToBase64String(packet.Data) },
+                        { "pts", packet.PresentationTimeUs },
+                        { "config", packet.IsConfig },
+                        { "key_frame", packet.IsKeyFrame },
+                        { "width", packet.Width },
+                        { "height", packet.Height },
+                        { "codec", packet.Codec }
                     });
-                }
-                catch { }
-            });
+                },
+                delegate(ScrcpyStreamState state)
+                {
+                    Dictionary<string, object> message = state.ToDictionary(String.IsNullOrWhiteSpace(state.Error));
+                    message["kind"] = "device-screen-state";
+                    PostScreenMirrorMessage(message);
+                });
         }
 
         internal Dictionary<string, object> GetAndroidScreenMirrorState(string serial)
         {
-            Dictionary<string, object> state = devices.GetMirrorState(serial);
-            object readyValue;
-            bool available = state.TryGetValue("ready", out readyValue) && JsonUtil.BoolValue(readyValue, false);
-            if (screenMirrorReady != available)
-            {
-                screenMirrorReady = available;
-            }
-            ApplyScreenMirrorVisibility();
-            return state;
+            return devices.GetMirrorState(serial);
         }
 
         internal Dictionary<string, object> StopAndroidScreenMirror(string serial)
         {
-            screenMirrorReady = false;
-            screenMirrorStatus.Visible = false;
-            screenMirrorHost.Visible = false;
             return devices.StopMirror(serial);
         }
 
@@ -652,7 +593,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
         {
             if (!IsHandleCreated || screenshotActive) return;
             bool light = JsonUtil.StringValue(ConfigValue("theme"), "dark") == "light";
-            ApplyScreenMirrorStatusTheme(light);
             BackColor = light ? Color.FromArgb(242, 245, 249) : Color.FromArgb(20, 23, 34);
             int dark = light ? 0 : 1;
             int corner = DwmRound;
@@ -661,16 +601,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref corner, sizeof(int));
             NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
             SetAccent(NativeMethods.AccentState.Acrylic, light ? 0x99F4F2EFu : 0x99241F1Bu);
-        }
-
-        private void ApplyScreenMirrorStatusTheme(bool light)
-        {
-            screenMirrorStatus.ForeColor = light
-                ? Color.FromArgb(43, 126, 91)
-                : Color.FromArgb(126, 225, 175);
-            screenMirrorStatus.BackColor = light
-                ? Color.FromArgb(226, 243, 235)
-                : Color.FromArgb(27, 55, 45);
         }
 
         private void ApplyScreenshotBackdrop()
@@ -756,93 +686,57 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             TopMost = keepTopMost;
         }
 
-        private void UpdateScreenMirrorBounds(Dictionary<string, object> request)
+        private void HandleScreenMirrorControl(Dictionary<string, object> request)
         {
-            screenMirrorSlotVisible = string.Equals(activeView, "device", StringComparison.Ordinal) &&
-                JsonUtil.BoolValue(Get(request, "visible"), false);
-            double viewportWidth = JsonUtil.DoubleValue(Get(request, "viewport_width"), 0);
-            double viewportHeight = JsonUtil.DoubleValue(Get(request, "viewport_height"), 0);
-            double width = JsonUtil.DoubleValue(Get(request, "width"), 0);
-            double height = JsonUtil.DoubleValue(Get(request, "height"), 0);
-            double sourceWidth = JsonUtil.DoubleValue(Get(request, "screen_width"), 0);
-            double sourceHeight = JsonUtil.DoubleValue(Get(request, "screen_height"), 0);
-            if (!screenMirrorSlotVisible || viewportWidth <= 0 || viewportHeight <= 0 || width <= 1 || height <= 1)
+            string action = JsonUtil.StringValue(Get(request, "action"), "");
+            if (action == "back")
             {
-                HideScreenMirrorSlot();
+                devices.SendMirrorBack();
                 return;
             }
-
-            double scaleX = browser.ClientSize.Width / viewportWidth;
-            double scaleY = browser.ClientSize.Height / viewportHeight;
-            int x = browser.Left + (int)Math.Round(JsonUtil.DoubleValue(Get(request, "x"), 0) * scaleX);
-            int y = browser.Top + (int)Math.Round(JsonUtil.DoubleValue(Get(request, "y"), 0) * scaleY);
-            int scaledWidth = Math.Max(1, (int)Math.Round(width * scaleX));
-            int scaledHeight = Math.Max(1, (int)Math.Round(height * scaleY));
-            if (sourceWidth > 0 && sourceHeight > 0)
+            if (action == "text")
             {
-                double fitScale = Math.Min(scaledWidth / sourceWidth, scaledHeight / sourceHeight);
-                int fittedWidth = Math.Max(1, (int)Math.Round(sourceWidth * fitScale));
-                int fittedHeight = Math.Max(1, (int)Math.Round(sourceHeight * fitScale));
-                x += (scaledWidth - fittedWidth) / 2;
-                y += (scaledHeight - fittedHeight) / 2;
-                scaledWidth = fittedWidth;
-                scaledHeight = fittedHeight;
-            }
-            Rectangle nextBounds = new Rectangle(x, y, scaledWidth, scaledHeight);
-            if (screenMirrorHost.Visible && screenMirrorBounds != nextBounds)
-            {
-                screenMirrorStatus.Visible = false;
-                screenMirrorHost.Visible = false;
-                browser.Invalidate();
-            }
-            screenMirrorBounds = nextBounds;
-            PositionScreenMirrorHost();
-            devices.ResizeMirror(screenMirrorHost.ClientSize.Width, screenMirrorHost.ClientSize.Height);
-            ApplyScreenMirrorVisibility();
-        }
-
-        private void HideScreenMirrorSlot()
-        {
-            Rectangle previousBounds = screenMirrorBounds;
-            screenMirrorSlotVisible = false;
-            screenMirrorBounds = Rectangle.Empty;
-            screenMirrorStatus.Visible = false;
-            screenMirrorHost.Visible = false;
-            browser.BringToFront();
-            if (!previousBounds.IsEmpty)
-            {
-                browser.Invalidate(true);
-                browser.Update();
-            }
-        }
-
-        private void PositionScreenMirrorHost()
-        {
-            if (screenMirrorBounds.IsEmpty || !IsHandleCreated) return;
-            Point location = PointToScreen(screenMirrorBounds.Location);
-            screenMirrorHost.Bounds = new Rectangle(location, screenMirrorBounds.Size);
-        }
-
-        private void ApplyScreenMirrorVisibility()
-        {
-            bool show = string.Equals(activeView, "device", StringComparison.Ordinal) &&
-                screenMirrorReady && screenMirrorSlotVisible && !screenMirrorBounds.IsEmpty &&
-                Visible && !screenshotActive;
-            if (!show)
-            {
-                screenMirrorStatus.Visible = false;
-                screenMirrorHost.Visible = false;
+                devices.SendMirrorText(JsonUtil.StringValue(Get(request, "text"), ""));
                 return;
             }
-            PositionScreenMirrorHost();
-            screenMirrorStatus.Visible = true;
-            screenMirrorHost.Visible = true;
-            screenMirrorHost.BringToFront();
-            devices.ResizeMirror(screenMirrorHost.ClientSize.Width, screenMirrorHost.ClientSize.Height);
-            screenMirrorStatus.Location = new Point(Math.Max(0, screenMirrorHost.ClientSize.Width - screenMirrorStatus.Width - 5), 5);
-            screenMirrorStatus.BringToFront();
-            NativeMethods.SetWindowPos(screenMirrorStatus.Handle, IntPtr.Zero, 0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            if (action == "key")
+            {
+                devices.SendMirrorKey(
+                    JsonUtil.IntValue(Get(request, "key_action"), 0),
+                    JsonUtil.IntValue(Get(request, "key_code"), 0),
+                    JsonUtil.IntValue(Get(request, "repeat"), 0),
+                    JsonUtil.IntValue(Get(request, "meta_state"), 0));
+                return;
+            }
+            if (action == "touch")
+            {
+                ulong pointerId = 1;
+                try { pointerId = Convert.ToUInt64(Get(request, "pointer_id")); } catch { }
+                devices.SendMirrorTouch(
+                    JsonUtil.IntValue(Get(request, "touch_action"), 0),
+                    pointerId,
+                    JsonUtil.IntValue(Get(request, "x"), 0),
+                    JsonUtil.IntValue(Get(request, "y"), 0),
+                    JsonUtil.IntValue(Get(request, "screen_width"), 0),
+                    JsonUtil.IntValue(Get(request, "screen_height"), 0),
+                    JsonUtil.DoubleValue(Get(request, "pressure"), 1),
+                    JsonUtil.IntValue(Get(request, "buttons"), 1));
+            }
+        }
+
+        private void PostScreenMirrorMessage(Dictionary<string, object> message)
+        {
+            if (quitting || IsDisposed || Disposing) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (quitting || !ready || browser.CoreWebView2 == null) return;
+                    try { browser.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(message)); }
+                    catch { }
+                });
+            }
+            catch { }
         }
 
         private bool HasDeskFlowFocus()
@@ -850,8 +744,7 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             if (ContainsFocus) return true;
             IntPtr foreground = NativeMethods.GetForegroundWindow();
             return foreground == Handle || (foreground != IntPtr.Zero &&
-                (NativeMethods.IsChild(Handle, foreground) || foreground == screenMirrorHost.Handle ||
-                 NativeMethods.IsChild(screenMirrorHost.Handle, foreground) || devices.OwnsMirrorWindow(foreground)));
+                NativeMethods.IsChild(Handle, foreground));
         }
 
         private void Execute(string script)
@@ -962,21 +855,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             IEnumerable sequence = value as IEnumerable;
             if (sequence == null || value is string) return new object[0];
             return sequence.Cast<object>().ToArray();
-        }
-    }
-
-    internal sealed class ScreenMirrorHostForm : Form
-    {
-        protected override bool ShowWithoutActivation { get { return true; } }
-
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams parameters = base.CreateParams;
-                parameters.ExStyle |= 0x08000000;
-                return parameters;
-            }
         }
     }
 }

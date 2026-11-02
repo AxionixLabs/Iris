@@ -12,6 +12,7 @@ frontend/node_modules/
 dist/
 frontend/dist/
 native-host/bin/
+native-host/tests/*.exe
 native-webview2-demo/bin/
 
 # Local runtime profiles, screenshots, and logs

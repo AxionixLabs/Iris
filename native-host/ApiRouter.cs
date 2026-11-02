@@ -69,9 +69,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringListArg(args, 1));
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
-                case "start_android_screen_mirror": return form.StartAndroidScreenMirror(
-                    StringArg(args, 0), DoubleArg(args, 1), DoubleArg(args, 2), DoubleArg(args, 3), DoubleArg(args, 4),
-                    DoubleArg(args, 5), DoubleArg(args, 6));
+                case "start_android_screen_mirror": return form.StartAndroidScreenMirror(StringArg(args, 0));
                 case "get_android_screen_mirror_state": return form.GetAndroidScreenMirrorState(StringArg(args, 0));
                 case "stop_android_screen_mirror": return form.StopAndroidScreenMirror(StringArg(args, 0));
                 case "start_android_log": return devices.StartLog(StringArg(args, 0), StringArg(args, 1));

@@ -39,15 +39,7 @@ namespace DeskFlow.Native
         private bool recordingUsesScrcpy;
         private IntPtr recordingWindowHandle = IntPtr.Zero;
         private StringBuilder recordingDiagnostics = new StringBuilder();
-        private Process mirrorProcess;
-        private string mirrorSerial = "";
-        private string mirrorError = "";
-        private IntPtr mirrorWindowHandle = IntPtr.Zero;
-        private IntPtr mirrorParentHandle = IntPtr.Zero;
-        private int mirrorTargetWidth;
-        private int mirrorTargetHeight;
-        private int mirrorGeneration;
-        private StringBuilder mirrorDiagnostics = new StringBuilder();
+        private ScrcpyStreamSession mirrorSession;
         private readonly ChildProcessJob childProcesses;
         private readonly PhoneMonitorService phoneMonitor;
 
@@ -220,7 +212,8 @@ namespace DeskFlow.Native
                 assigneeName, uploadVideo, videoRadius, submissionSource, zentaoToken);
         }
 
-        internal Dictionary<string, object> StartMirror(string serial, IntPtr parentHandle, Action<bool> availabilityChanged)
+        internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
+            Action<ScrcpyStreamState> stateChanged)
         {
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -229,124 +222,83 @@ namespace DeskFlow.Native
             if (String.IsNullOrWhiteSpace(recorder))
                 return Result(false, "未找到 scrcpy，请安装 scrcpy 并加入 PATH");
 
+            ScrcpyStreamSession previous = null;
+            ScrcpyStreamSession current;
             lock (gate)
             {
-                RefreshMirrorState();
-                if (mirrorProcess != null && mirrorSerial == serial && !HasExited(mirrorProcess))
-                    return MirrorState();
-
-                int requestedWidth = mirrorTargetWidth;
-                int requestedHeight = mirrorTargetHeight;
-                StopMirrorLocked();
-                mirrorTargetWidth = requestedWidth;
-                mirrorTargetHeight = requestedHeight;
-                Process process = null;
-                StringBuilder diagnostics = new StringBuilder();
-                try
-                {
-                    process = CreateProcess(recorder,
-                        ScrcpyMirrorArgs(serial, mirrorTargetWidth, mirrorTargetHeight), true);
-                    process.EnableRaisingEvents = true;
-                    process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                    {
-                        if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
-                    };
-                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                    {
-                        if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
-                    };
-                    if (!process.Start()) throw new InvalidOperationException("scrcpy 实时画面启动失败");
-                    TrackChildProcess(process);
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-
-                    mirrorGeneration++;
-                    int generation = mirrorGeneration;
-                    mirrorProcess = process;
-                    mirrorSerial = serial;
-                    mirrorError = "";
-                    mirrorWindowHandle = IntPtr.Zero;
-                    mirrorParentHandle = parentHandle;
-                    mirrorDiagnostics = diagnostics;
-                    NativeLog.Write("mirror process started serial=" + serial + " pid=" + process.Id);
-
-                    Thread attachThread = new Thread(new ThreadStart(delegate
-                    {
-                        AttachMirrorWindow(process, serial, generation, parentHandle, diagnostics, availabilityChanged);
-                    }));
-                    attachThread.IsBackground = true;
-                    attachThread.Name = "DeskFlow scrcpy window host";
-                    attachThread.Start();
-                    return MirrorState();
-                }
-                catch (Exception exception)
-                {
-                    try { if (process != null && !HasExited(process)) process.Kill(); } catch { }
-                    try { if (process != null) process.Dispose(); } catch { }
-                    mirrorProcess = null;
-                    mirrorSerial = serial;
-                    mirrorError = exception.Message;
-                    mirrorWindowHandle = IntPtr.Zero;
-                    mirrorParentHandle = IntPtr.Zero;
-                    return MirrorState(false);
-                }
+                if (mirrorSession != null && mirrorSession.State.Active && mirrorSession.State.Serial == serial)
+                    return mirrorSession.State.ToDictionary(true);
+                previous = mirrorSession;
+                current = new ScrcpyStreamSession(executable, recorder, serial, TrackChildProcess,
+                    packetReceived, stateChanged);
+                mirrorSession = current;
             }
+            if (previous != null) previous.Dispose();
+            current.Start();
+            return current.State.ToDictionary(true);
         }
 
         internal Dictionary<string, object> GetMirrorState(string serial)
         {
             lock (gate)
             {
-                RefreshMirrorState();
-                ApplyMirrorBoundsLocked(false);
-                if (!String.IsNullOrWhiteSpace(serial) && mirrorSerial != serial)
-                    return MirrorState(false, serial, "等待切换设备");
-                return MirrorState();
+                if (mirrorSession == null)
+                    return new ScrcpyStreamState { Serial = serial }.ToDictionary(true);
+                ScrcpyStreamState state = mirrorSession.State;
+                if (!String.IsNullOrWhiteSpace(serial) && state.Serial != serial)
+                {
+                    ScrcpyStreamState waiting = new ScrcpyStreamState
+                    {
+                        Serial = serial,
+                        Error = "等待切换设备"
+                    };
+                    return waiting.ToDictionary(false);
+                }
+                return state.ToDictionary(true);
             }
         }
 
         internal Dictionary<string, object> StopMirror(string serial)
         {
+            ScrcpyStreamSession session = null;
             lock (gate)
             {
-                if (!String.IsNullOrWhiteSpace(serial) && mirrorSerial != serial)
+                if (mirrorSession == null) return Result(true, "实时画面已停止");
+                if (!String.IsNullOrWhiteSpace(serial) && mirrorSession.State.Serial != serial)
                     return Result(true, "实时画面已停止");
-                StopMirrorLocked();
-                return Result(true, "实时画面已停止");
+                session = mirrorSession;
+                mirrorSession = null;
             }
+            session.Dispose();
+            return Result(true, "实时画面已停止");
         }
 
-        internal void ResizeMirror(int width, int height)
+        internal bool SendMirrorTouch(int action, ulong pointerId, int x, int y, int width, int height,
+            double pressure, int buttons)
         {
             lock (gate)
             {
-                mirrorTargetWidth = Math.Max(0, width);
-                mirrorTargetHeight = Math.Max(0, height);
-                ApplyMirrorBoundsLocked(true);
+                return mirrorSession != null && mirrorSession.SendTouch(action, pointerId, x, y, width, height,
+                    pressure, buttons);
             }
         }
 
-        private void ApplyMirrorBoundsLocked(bool updateClip)
+        internal bool SendMirrorKey(int action, int keyCode, int repeat, int metaState)
         {
-            if (mirrorWindowHandle == IntPtr.Zero || mirrorTargetWidth <= 0 || mirrorTargetHeight <= 0) return;
-            NativeMethods.SetWindowPos(mirrorWindowHandle, IntPtr.Zero, 0, 0, mirrorTargetWidth, mirrorTargetHeight,
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_FRAMECHANGED);
-        }
-
-        internal bool OwnsMirrorWindow(IntPtr windowHandle)
-        {
-            if (windowHandle == IntPtr.Zero) return false;
             lock (gate)
             {
-                if (mirrorProcess == null || HasExited(mirrorProcess)) return false;
-                try
-                {
-                    uint processId;
-                    NativeMethods.GetWindowThreadProcessId(windowHandle, out processId);
-                    return processId != 0 && processId == (uint)mirrorProcess.Id;
-                }
-                catch { return false; }
+                return mirrorSession != null && mirrorSession.SendKey(action, keyCode, repeat, metaState);
             }
+        }
+
+        internal bool SendMirrorText(string text)
+        {
+            lock (gate) return mirrorSession != null && mirrorSession.SendText(text);
+        }
+
+        internal bool SendMirrorBack()
+        {
+            lock (gate) return mirrorSession != null && mirrorSession.SendBack();
         }
 
         internal Dictionary<string, object> StartLog(string serial, string targetPackage)
@@ -732,171 +684,6 @@ namespace DeskFlow.Native
             logWriter = null;
         }
 
-        private void AttachMirrorWindow(Process process, string serial, int generation, IntPtr parentHandle,
-            StringBuilder diagnostics, Action<bool> availabilityChanged)
-        {
-            bool current = false;
-            bool attached = false;
-            try
-            {
-                IntPtr windowHandle = WaitForMainWindow(process, 10000);
-                string failure = "";
-                if (windowHandle == IntPtr.Zero)
-                {
-                    failure = Diagnostics(diagnostics);
-                    if (failure.Length == 0) failure = "scrcpy 未能创建实时画面窗口";
-                }
-                else
-                {
-                    int targetWidth;
-                    int targetHeight;
-                    lock (gate)
-                    {
-                        targetWidth = mirrorTargetWidth;
-                        targetHeight = mirrorTargetHeight;
-                    }
-                    attached = EmbedMirrorWindow(windowHandle, parentHandle, targetWidth, targetHeight);
-                    if (!attached) failure = "无法将 scrcpy 实时画面嵌入手机工具页";
-                }
-
-                lock (gate)
-                {
-                    current = generation == mirrorGeneration && mirrorProcess == process && mirrorSerial == serial;
-                    if (current)
-                    {
-                        if (attached && !HasExited(process))
-                        {
-                            mirrorWindowHandle = windowHandle;
-                            mirrorParentHandle = parentHandle;
-                            mirrorError = "";
-                        }
-                        else
-                        {
-                            mirrorWindowHandle = IntPtr.Zero;
-                            mirrorError = failure.Length > 0 ? failure : Diagnostics(diagnostics);
-                        }
-                    }
-                }
-
-                if (!current) return;
-                if (attached) NativeLog.Write("mirror window attached serial=" + serial + " hwnd=" + windowHandle);
-                else NativeLog.Write("mirror window attach failed serial=" + serial + " error=" + failure);
-                try { if (availabilityChanged != null) availabilityChanged(attached); } catch { }
-                if (!attached)
-                {
-                    try { if (!HasExited(process)) process.Kill(); } catch { }
-                    lock (gate)
-                    {
-                        if (generation == mirrorGeneration && mirrorProcess == process) mirrorProcess = null;
-                    }
-                    return;
-                }
-
-                try { process.WaitForExit(); } catch { }
-                lock (gate)
-                {
-                    current = generation == mirrorGeneration && mirrorProcess == process;
-                    if (current)
-                    {
-                        string detail = Diagnostics(diagnostics);
-                        mirrorError = detail.Length > 0 ? detail : "scrcpy 实时画面已结束";
-                        mirrorProcess = null;
-                        mirrorWindowHandle = IntPtr.Zero;
-                        mirrorParentHandle = IntPtr.Zero;
-                    }
-                }
-                if (current) try { if (availabilityChanged != null) availabilityChanged(false); } catch { }
-            }
-            catch (Exception exception)
-            {
-                NativeLog.Write("mirror host thread failed serial=" + serial + ": " + exception);
-                try { if (!HasExited(process)) process.Kill(); } catch { }
-                lock (gate)
-                {
-                    current = generation == mirrorGeneration && mirrorProcess == process;
-                    if (current)
-                    {
-                        mirrorError = "实时画面宿主异常：" + exception.Message;
-                        mirrorProcess = null;
-                        mirrorWindowHandle = IntPtr.Zero;
-                        mirrorParentHandle = IntPtr.Zero;
-                    }
-                }
-                if (current) try { if (availabilityChanged != null) availabilityChanged(false); } catch { }
-            }
-            finally
-            {
-                try { process.Dispose(); } catch { }
-            }
-        }
-
-        private static bool EmbedMirrorWindow(IntPtr windowHandle, IntPtr parentHandle, int targetWidth, int targetHeight)
-        {
-            if (windowHandle == IntPtr.Zero || parentHandle == IntPtr.Zero) return false;
-            long style = NativeMethods.GetWindowLongPtr(windowHandle, NativeMethods.GWL_STYLE).ToInt64();
-            style &= ~(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME |
-                NativeMethods.WS_MINIMIZEBOX | NativeMethods.WS_MAXIMIZEBOX | NativeMethods.WS_SYSMENU);
-            style |= NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_CLIPSIBLINGS | NativeMethods.WS_CLIPCHILDREN;
-            NativeMethods.SetWindowLongPtr(windowHandle, NativeMethods.GWL_STYLE, new IntPtr(style));
-            NativeMethods.SetParent(windowHandle, parentHandle);
-            if (NativeMethods.GetParent(windowHandle) != parentHandle) return false;
-            NativeMethods.SetWindowPos(windowHandle, IntPtr.Zero, 0, 0,
-                Math.Max(1, targetWidth), Math.Max(1, targetHeight),
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_FRAMECHANGED);
-            NativeMethods.ShowWindow(windowHandle, NativeMethods.SW_SHOW);
-            return true;
-        }
-
-        private void RefreshMirrorState()
-        {
-            if (mirrorProcess == null || !HasExited(mirrorProcess)) return;
-            string detail = Diagnostics(mirrorDiagnostics);
-            mirrorError = detail.Length > 0 ? detail : "scrcpy 实时画面已结束";
-            mirrorWindowHandle = IntPtr.Zero;
-            mirrorParentHandle = IntPtr.Zero;
-        }
-
-        private Dictionary<string, object> MirrorState(bool ok = true, string serial = null, string error = null)
-        {
-            bool active = mirrorProcess != null && !HasExited(mirrorProcess);
-            bool ready = active && mirrorWindowHandle != IntPtr.Zero && NativeMethods.IsWindow(mirrorWindowHandle);
-            return new Dictionary<string, object>
-            {
-                { "ok", ok },
-                { "active", active },
-                { "ready", ready },
-                { "serial", serial ?? mirrorSerial },
-                { "backend", "scrcpy" },
-                { "error", error ?? mirrorError }
-            };
-        }
-
-        private void StopMirrorLocked()
-        {
-            mirrorGeneration++;
-            Process process = mirrorProcess;
-            IntPtr windowHandle = mirrorWindowHandle;
-            mirrorProcess = null;
-            mirrorSerial = "";
-            mirrorError = "";
-            mirrorWindowHandle = IntPtr.Zero;
-            mirrorParentHandle = IntPtr.Zero;
-            mirrorTargetWidth = 0;
-            mirrorTargetHeight = 0;
-            mirrorDiagnostics = new StringBuilder();
-            try
-            {
-                if (windowHandle != IntPtr.Zero) NativeMethods.PostMessage(windowHandle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                if (process != null && !HasExited(process) && !process.WaitForExit(750))
-                {
-                    process.Kill();
-                    process.WaitForExit(1500);
-                }
-            }
-            catch { try { if (process != null && !HasExited(process)) process.Kill(); } catch { } }
-            if (process != null) NativeLog.Write("mirror stop requested");
-        }
-
         private void ClearRecordingState(bool keepLastPath, string path)
         {
             Process process = recordingProcess;
@@ -934,17 +721,6 @@ namespace DeskFlow.Native
                 " --no-audio --no-control --window-title=" + Quote("DeskFlow Recording") +
                 " --window-x=-10000 --window-y=-10000 --window-width=64 --window-height=64 --window-borderless" +
                 " --max-size=1280 --video-bit-rate=4M --max-fps=30 --time-limit=180 --record=" + Quote(localPath);
-        }
-
-        private static string ScrcpyMirrorArgs(string serial, int targetWidth, int targetHeight)
-        {
-            int width = targetWidth > 1 ? targetWidth : 288;
-            int height = targetHeight > 1 ? targetHeight : 640;
-            return "--serial=" + Quote(serial) +
-                " --no-audio --window-title=" + Quote("DeskFlow Live " + serial) +
-                " --window-x=-32000 --window-y=-32000 --window-width=" + width +
-                " --window-height=" + height + " --window-borderless" +
-                " --video-bit-rate=8M --max-fps=60 --stay-awake";
         }
 
         private static string Diagnostics(StringBuilder diagnostics)
