@@ -1,8 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// The production bundle is opened directly through a file:// URL by pywebview.
-// Relative asset URLs keep the generated HTML working outside a web server.
+// Relative asset URLs keep the bundle portable inside the native WebView2 host.
 export default defineConfig({
   base: './',
   plugins: [react()],

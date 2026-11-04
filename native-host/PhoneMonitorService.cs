@@ -124,6 +124,7 @@ namespace DeskFlow.Native
         private DateTime pendingStartedAt;
         private DateTime pendingStoppedAt;
         private List<VideoSegment> pendingSegments = new List<VideoSegment>();
+        private int disposed;
 
         internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, string outputDirectory,
             Action<Process> registerChildProcess, string analysisEndpoint = LocalSubmissionEndpoint)
@@ -779,8 +780,62 @@ namespace DeskFlow.Native
 
         public void Dispose()
         {
-            try { if (IsActive) Stop(); } catch { }
-            try { stopEvent.Dispose(); } catch { }
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            Shutdown();
+        }
+
+        internal void RequestShutdown()
+        {
+            lock (gate)
+            {
+                if (active)
+                {
+                    active = false;
+                    stoppedAt = DateTime.Now;
+                    generation++;
+                }
+                stopEvent.Set();
+            }
+        }
+
+        private void Shutdown()
+        {
+            Process currentLog;
+            Process currentVideo;
+            IntPtr currentVideoWindow;
+            Thread recorder;
+            Thread mapper;
+            RequestShutdown();
+            lock (gate)
+            {
+                currentLog = logProcess;
+                currentVideo = videoProcess;
+                currentVideoWindow = videoWindowHandle;
+                recorder = recordingThread;
+                mapper = processMapThread;
+            }
+
+            try { if (currentLog != null && !HasExited(currentLog)) currentLog.Kill(); } catch { }
+            CloseRecorderForShutdown(currentVideo, currentVideoWindow);
+            bool recorderStopped = recorder == null;
+            bool mapperStopped = mapper == null;
+            try
+            {
+                if (!recorderStopped && recorder != Thread.CurrentThread) recorderStopped = recorder.Join(1200);
+            }
+            catch { }
+            try
+            {
+                if (!mapperStopped && mapper != Thread.CurrentThread) mapperStopped = mapper.Join(150);
+            }
+            catch { }
+            CleanupLogProcess();
+            try { ConsolidateMonitorLog(); } catch { }
+            lock (gate) ClearCurrentSession();
+            if (recorderStopped && mapperStopped)
+            {
+                try { stopEvent.Dispose(); } catch { }
+            }
         }
 
         private void StartLogProcess(string adb)
@@ -941,25 +996,44 @@ namespace DeskFlow.Native
                     if (trackChildProcess != null) trackChildProcess(process);
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
-                    IntPtr windowHandle = WaitForMainWindow(process, 5000);
-                    if (windowHandle != IntPtr.Zero) NativeMethods.ShowWindow(windowHandle, NativeMethods.SW_HIDE);
+                    bool cancelledBeforeWindow;
                     lock (gate)
                     {
-                        if (!active || currentGeneration != generation)
+                        cancelledBeforeWindow = !active || currentGeneration != generation;
+                        if (!cancelledBeforeWindow)
                         {
-                            CloseRecorder(process, windowHandle);
-                            return;
+                            videoProcess = process;
+                            videoWindowHandle = IntPtr.Zero;
                         }
-                        videoProcess = process;
-                        videoWindowHandle = windowHandle;
-                        segments.RemoveAll(item => !IsUsableVideo(item.Path));
-                        while (segments.Count >= MaxRecordingSegments)
+                    }
+                    if (cancelledBeforeWindow)
+                    {
+                        CloseRecorderForShutdown(process, IntPtr.Zero);
+                        return;
+                    }
+                    IntPtr windowHandle = WaitForMainWindow(process, 5000);
+                    if (windowHandle != IntPtr.Zero) NativeMethods.ShowWindow(windowHandle, NativeMethods.SW_HIDE);
+                    bool cancelledAfterWindow;
+                    lock (gate)
+                    {
+                        cancelledAfterWindow = !active || currentGeneration != generation;
+                        if (!cancelledAfterWindow)
                         {
-                            VideoSegment expired = segments.OrderBy(item => item.StartedAt).First();
-                            segments.Remove(expired);
-                            expiredSegments.Add(expired.Path);
+                            if (videoProcess == process) videoWindowHandle = windowHandle;
+                            segments.RemoveAll(item => !IsUsableVideo(item.Path));
+                            while (segments.Count >= MaxRecordingSegments)
+                            {
+                                VideoSegment expired = segments.OrderBy(item => item.StartedAt).First();
+                                segments.Remove(expired);
+                                expiredSegments.Add(expired.Path);
+                            }
+                            segments.Add(segment);
                         }
-                        segments.Add(segment);
+                    }
+                    if (cancelledAfterWindow)
+                    {
+                        CloseRecorderForShutdown(process, windowHandle);
+                        return;
                     }
                     foreach (string expiredPath in expiredSegments) TryDeleteFile(expiredPath);
                     process.WaitForExit();
@@ -1938,6 +2012,22 @@ namespace DeskFlow.Native
                 {
                     try { process.Kill(); } catch { }
                     try { process.WaitForExit(1500); } catch { }
+                }
+            }
+            catch { try { if (!HasExited(process)) process.Kill(); } catch { } }
+        }
+
+        private static void CloseRecorderForShutdown(Process process, IntPtr windowHandle)
+        {
+            if (process == null || HasExited(process)) return;
+            try
+            {
+                bool sent = windowHandle != IntPtr.Zero && NativeMethods.PostMessage(
+                    windowHandle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                if (!sent) sent = process.CloseMainWindow();
+                if (!sent || !process.WaitForExit(600))
+                {
+                    try { process.Kill(); } catch { }
                 }
             }
             catch { try { if (!HasExited(process)) process.Kill(); } catch { } }

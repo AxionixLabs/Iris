@@ -3,7 +3,7 @@ import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, I
 
 declare global {
   interface Window {
-    pywebview?: { api: any }
+    deskflowNative?: { api: NativeApi }
     chrome?: { webview?: {
       postMessage: (message: unknown) => void
       addEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void
@@ -57,7 +57,7 @@ type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath
 type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 type EditorInteraction = { kind: 'select'|'move'|'resize'|'draw'; origin: Point; selection: Selection|null; handle?: string }
 type HotkeyFieldKey = 'hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
-type PywebviewApi = Record<string, (...args: any[]) => Promise<any>>
+type NativeApi = Record<string, (...args: any[]) => Promise<any>>
 type MainTab = 'settings'|'device'|'devicemesh'
 type AppTab = MainTab|'clipboard'|'screenshot'
 type SettingsSection = 'appearance'|'font'|'hotkeys'|'screenshot'|'zentao'|'ai'|'system'
@@ -170,11 +170,11 @@ const joinBytes = (prefix:Uint8Array, value:Uint8Array) => {
   result.set(value, prefix.length)
   return result
 }
-const api = (): PywebviewApi | undefined => window.pywebview?.api
-const hasApiMethod = (candidate: PywebviewApi | null | undefined, name: string): candidate is PywebviewApi =>
+const api = (): NativeApi | undefined => window.deskflowNative?.api
+const hasApiMethod = (candidate: NativeApi | null | undefined, name: string): candidate is NativeApi =>
   !!candidate && typeof candidate[name] === 'function'
-const waitForApi = (timeoutMs = 3000): Promise<PywebviewApi | null> => new Promise(resolve => {
-  if (!window.pywebview) {
+const waitForApi = (timeoutMs = 3000): Promise<NativeApi | null> => new Promise(resolve => {
+  if (!window.deskflowNative) {
     resolve(null)
     return
   }
@@ -187,20 +187,20 @@ const waitForApi = (timeoutMs = 3000): Promise<PywebviewApi | null> => new Promi
     if (hasApiMethod(candidate, 'get_config')) {
       settled = true
       window.clearTimeout(timer)
-      window.removeEventListener('pywebviewready', finish)
+      window.removeEventListener('deskflowready', finish)
       resolve(candidate)
       return
     }
     if (Date.now() - started >= timeoutMs) {
       settled = true
       window.clearTimeout(timer)
-      window.removeEventListener('pywebviewready', finish)
+      window.removeEventListener('deskflowready', finish)
       resolve(null)
       return
     }
     timer = window.setTimeout(finish, 25)
   }
-  window.addEventListener('pywebviewready', finish, { once: false })
+  window.addEventListener('deskflowready', finish, { once: false })
   finish()
 })
 export default function App() {
@@ -320,7 +320,7 @@ export default function App() {
   const textInputRef = useRef('')
   const annotationColors = ['#ef4444','#f97316','#eab308','#22c55e','#06b6d4','#3b82f6','#8b5cf6']
   const showToast = (s:string) => { setToast(s); window.setTimeout(()=>setToast(''), 2200) }
-  const refreshZentaoSession = async (providedApi?: PywebviewApi) => {
+  const refreshZentaoSession = async (providedApi?: NativeApi) => {
     const requestId = ++zentaoSessionRequestRef.current
     const nativeApi = providedApi || await waitForApi(3000)
     if (!nativeApi || !hasApiMethod(nativeApi, 'check_zentao_session') ||
@@ -2228,7 +2228,7 @@ export default function App() {
       {toast&&<div className="screenshot-toast"><Check size={16}/>{toast}</div>}
     </div>}
     <div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    <header className="topbar pywebview-drag-region"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void call('toggle_fullscreen').then(result=>{if(typeof result?.fullscreen!=='boolean')return;setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1);setWindowFullscreen(result.fullscreen)})}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
+    <header className="topbar native-drag-region"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void call('toggle_fullscreen').then(result=>{if(typeof result?.fullscreen!=='boolean')return;setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1);setWindowFullscreen(result.fullscreen)})}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
     <div className="body">
       <aside className="sidebar">
         <nav className="settings-nav-list sidebar-primary-nav" aria-label="主功能">
@@ -2380,7 +2380,7 @@ export default function App() {
             </section>
             <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>后台运行、分析服务与历史容量</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label><div className="setting-row analysis-endpoint-row"><div><b>缺陷分析服务</b><span>{config.packaged_application?'应用版默认使用线上服务':'本地源码默认使用调试服务'}</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="缺陷分析服务地址"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={config.analysis_endpoint}>{config.analysis_endpoint}</code></div></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
           </div>
-          <div className="about-card"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>DeskFlow MVP</b><span>WinForms + WebView2 + React · 0.1.0</span></div><span className="version-pill">MVP</span></div>
+          <div className="about-card"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>DeskFlow</b><span>WinForms + WebView2 + React · 0.1.0</span></div><span className="version-pill">0.1.0</span></div>
         </section>}
       </main>
     </div>

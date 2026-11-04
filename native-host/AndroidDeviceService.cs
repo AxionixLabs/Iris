@@ -64,6 +64,7 @@ namespace DeskFlow.Native
         private ScrcpyStreamSession mirrorSession;
         private readonly ChildProcessJob childProcesses;
         private readonly PhoneMonitorService phoneMonitor;
+        private int disposed;
 
         internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
         {
@@ -777,11 +778,22 @@ namespace DeskFlow.Native
 
         public void Dispose()
         {
-            try { StopMirror(""); } catch { }
-            try { phoneMonitor.Dispose(); } catch { }
-            try { StopLog(); } catch { }
-            try { if (recordingSerial.Length > 0) StopRecording(); } catch { }
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            ScrcpyStreamSession mirror = null;
+            phoneMonitor.RequestShutdown();
+            lock (gate)
+            {
+                mirror = mirrorSession;
+                mirrorSession = null;
+            }
             try { childProcesses.Dispose(); } catch { }
+            try { if (mirror != null) mirror.Shutdown(); } catch { }
+            try { phoneMonitor.Dispose(); } catch { }
+            lock (gate)
+            {
+                try { CleanupLog(); } catch { }
+                try { ClearRecordingState(false, ""); } catch { }
+            }
         }
 
         private void TrackChildProcess(Process process)

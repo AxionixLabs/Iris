@@ -222,20 +222,15 @@ frontend/src/
 
 ## 9. P2：构建、依赖和离线能力
 
-### 构建路径写死
+### 构建工具链
 
-[build.ps1](../native-host/build.ps1#L10) 写死了以下依赖：
+[build.ps1](../native-host/build.ps1) 已固定使用官方 NuGet `Microsoft.Web.WebView2`，依赖恢复到仓库忽略的 `.packages` 缓存，不再依赖其他运行环境提供程序集。当前仍使用 Windows 固定位置的 `.NET Framework64\v4.0.30319\csc.exe` 和 WinMetadata。
 
-- `.venv` 中 pywebview 附带的 WebView2 SDK。
-- `.NET Framework64\v4.0.30319\csc.exe`。
-- Windows WinMetadata 固定系统路径。
+后续可以迁移为 SDK 风格 `.csproj`：
 
-建议迁移为 SDK 风格 `.csproj`：
-
-- 使用 NuGet `Microsoft.Web.WebView2`。
 - 使用 `dotnet build` 和 `dotnet publish`。
 - 在 CI 中执行前端构建、原生编译、自检和打包。
-- 原生版本完全解除对 Python `.venv` 的构建依赖。
+- 为 NuGet 恢复增加离线缓存或内部镜像。
 
 ### 前端依赖未固定
 
@@ -263,13 +258,13 @@ frontend/src/
 
 ## 11. P2：版本与发布信息
 
-版本号目前出现在前端、`package.json`、启动器程序集属性和说明文档中，例如 [App.tsx](../frontend/src/App.tsx#L1238) 和 [DeskFlow.Launcher.cs.txt](../native-host/DeskFlow.Launcher.cs.txt#L11)。界面仍显示 `MVP`、`Python + React + pywebview`，已经与原生宿主现状不完全一致。
+版本号目前出现在前端、`package.json`、启动器程序集属性和说明文档中，例如 [App.tsx](../frontend/src/App.tsx) 和 [DeskFlow.Launcher.cs.txt](../native-host/DeskFlow.Launcher.cs.txt#L11)，发布时仍可能遗漏同步。
 
 建议：
 
 - 使用单一 `version.json` 或构建参数生成前端与程序集版本。
 - 构建产物写入 commit、构建时间和渠道信息。
-- 移除过时的 MVP/Python 描述。
+- 构建时自动生成界面和说明文档使用的版本信息。
 - 正式分发前增加 Authenticode 签名，减少 SmartScreen 警告。
 
 ## 12. 建议配置模型

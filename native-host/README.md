@@ -1,85 +1,49 @@
-# DeskFlow native WebView2 host
+# DeskFlow Native Host
 
-This host keeps the existing React UI and replaces the Python/pywebview window
-and API layer with a native WinForms + WebView2 process.
+原生宿主使用 WinForms 承载 WebView2，通过受控的 `window.deskflowNative.api` RPC 桥连接 React 界面与 Windows、文件和 Android 设备能力。
 
-Build from the repository root:
+## 构建与运行
+
+在仓库根目录执行：
 
 ```powershell
 .\native-host\build.ps1
-```
-
-Run:
-
-```powershell
 .\native-host\bin\DeskFlow.Native.exe
 ```
 
-Create the single-file distributable launcher:
+构建脚本会完成以下工作：
+
+1. 构建 `frontend`。
+2. 将固定版本的官方 WebView2 SDK 恢复到 `.packages` 缓存。
+3. 使用 Windows .NET Framework 编译器生成 x64 宿主。
+4. 将前端资源和 WebView2 加载组件复制到 `native-host\bin`。
+
+运行时仍使用系统安装的 WebView2 Runtime，不会重复打包浏览器内核。
+
+## 分发包
 
 ```powershell
 .\native-host\package.ps1
 ```
 
-The output is `dist\DeskFlow.exe`. It embeds the native host, WebView2 loader
-assemblies and frontend assets. On first run it extracts the matching build to
-`%LOCALAPPDATA%\DeskFlow\App` and starts it from there. The system WebView2
-Runtime, adb and scrcpy remain external prerequisites.
+输出为 `dist\DeskFlow.exe`。启动器内嵌宿主、前端资源和 WebView2 加载组件，并按内容哈希释放到 `%LOCALAPPDATA%\DeskFlow\App`。
 
-The app shows the main window by default. Its first run opens the Android device
-tools; later runs restore the last main page and settings section. Pass
-`--hidden` to start in the tray only. Existing config, clipboard history and
-screenshot history remain under `%APPDATA%\DeskFlow`.
-The fixed WebView2 profile is `%LOCALAPPDATA%\DeskFlow\WebView2Native`.
+## Android 工具
 
-The Python entry point is intentionally unchanged and remains available during
-the migration period.
+手机工具依赖 `adb`，录屏依赖 `scrcpy`，视频裁剪和缺陷截图可以使用 `ffmpeg`。工具可放在应用目录、Android SDK 目录或系统 `PATH` 中。
 
-## Android device tools
+当前选中的已连接设备会自动启动常驻日志和录屏采集。实时屏幕直接连接 scrcpy server，通过 WebCodecs 解码 H.264 并绘制到 WebView2 Canvas，支持触摸、滑动、键盘输入和电源控制。
 
-The **手机工具** page uses Android Debug Bridge (`adb`) to inspect connected
-Android devices and capture `logcat` output. Its low-latency live screen connects
-directly to the scrcpy server, decodes H.264 through WebCodecs and draws the
-result in the WebView2 canvas; no external scrcpy window is embedded. DeskFlow
-still uses the regular `scrcpy` executable for screen recording when available.
-Install Android Platform Tools and scrcpy, put `adb.exe` and `scrcpy.exe` on
-`PATH`, then enable USB debugging on the phone and approve the computer when
-prompted.
-
-Logs and recordings are saved to:
+采集数据保存在：
 
 ```text
 %USERPROFILE%\Documents\DeskFlow\DeviceTools
 ```
 
-The log application list is read from `%APPDATA%\DeskFlow\config.json`.
-DeskFlow always adds an `全部` option; add any application-specific entries as
-name/package pairs:
+手机监听数据按设备和开始时间分目录保存，日志进行滚动限制，录屏以分片方式保留最近的有效窗口。AI 提交流程会按缺陷时间生成截图、裁剪录屏，并以 multipart 附件提交日志、录屏、缺陷截图和补充图片。
 
-```json
-"android_log_apps": [
-  { "name": "示例应用", "package": "com.example.app" }
-]
-```
+## 本地存储
 
-Application-specific capture requires the selected application process to be
-running on the device when capture starts.
-
-The live screen supports pointer/touch gestures, display power toggling, the Android
-back action and keyboard/text injection through scrcpy's control socket. Screen recordings are
-limited to three minutes; Android's native `screenrecord` remains the fallback
-when scrcpy is unavailable.
-
-Phone monitoring captures full `logcat` output and records consecutive
-five-minute scrcpy segments in an isolated session tree:
-
-```text
-DeviceTools\PhoneMonitor\<device name>\<start time>\
-  logs\
-  videos\
-```
-
-Stopping a monitoring session requires the user to confirm whether a bug was
-found. Sessions without a bug are deleted. Bug sessions filter logs by the
-selected application, trim and join video around the selected time point with
-Windows MediaComposition, and produce a ZIP archive in the session directory.
+- 配置和历史：`%APPDATA%\DeskFlow`
+- WebView2 Profile：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
+- 原生日志：`%LOCALAPPDATA%\DeskFlow\native.log`
