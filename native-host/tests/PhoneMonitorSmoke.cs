@@ -31,6 +31,11 @@ namespace DeskFlow.Native
                     "com.neewer.neewerapp", "com.neewer.neewervideo", "com.neewer.teleprompter_x17"
                 });
                 if (!Convert.ToBoolean(started["ok"])) throw new InvalidOperationException(Convert.ToString(started["message"]));
+                Dictionary<string, object> activeState = service.GetState();
+                if (Convert.ToInt64(activeState["max_log_bytes"]) != 32L * 1024L * 1024L)
+                    throw new InvalidOperationException("Monitor log retention is not 32 MiB");
+                if (Convert.ToInt32(activeState["max_recording_seconds"]) != 30 * 60)
+                    throw new InvalidOperationException("Monitor video retention is not 30 minutes");
                 Thread.Sleep(7000);
 
                 Dictionary<string, object> stopped = service.Stop();
@@ -69,10 +74,10 @@ namespace DeskFlow.Native
                 Thread.Sleep(5000);
                 stopped = service.Stop();
                 if (!Convert.ToBoolean(stopped["ok"])) throw new InvalidOperationException(Convert.ToString(stopped["message"]));
-                Dictionary<string, object> submission = service.SubmitAnalysis(
-                    Convert.ToString(stopped["session_id"]), 3.1,
-                    "com.neewer.neewerapp", "NEEWER Home", "12", "NEEWER App", "codeerror", "dev1", "开发一号",
-                    true, 15, "manual_review", "test-zentao-token");
+                Dictionary<string, object> submission = service.SubmitAiAnalysis(
+                    Convert.ToString(stopped["session_id"]), 3.1, 15,
+                    "Neewer Home", "AI one-click system prompt", "", "",
+                    new Dictionary<string, object>[0], "test-zentao-token");
                 if (!Convert.ToBoolean(submission["ok"]))
                     throw new InvalidOperationException(Convert.ToString(submission["message"]));
                 string submittedLog = Convert.ToString(submission["log_path"]);
@@ -87,7 +92,7 @@ namespace DeskFlow.Native
                     throw new InvalidOperationException("Submission attachment count is invalid");
                 string submittedText = File.ReadAllText(submittedLog);
                 if (!submittedText.Contains("Defect position: +3.1s") ||
-                    !submittedText.Contains("Product: NEEWER App (ID 12)"))
+                    !submittedText.Contains("Submission source: manual_review"))
                     throw new InvalidOperationException("Submission metadata was not preserved");
                 if (Directory.GetFiles(session, "*.zip", SearchOption.AllDirectories).Length > 0)
                     throw new InvalidOperationException("Submission unexpectedly created an archive");

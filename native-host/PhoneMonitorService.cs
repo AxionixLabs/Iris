@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -22,11 +23,16 @@ namespace DeskFlow.Native
     internal sealed class PhoneMonitorService : IDisposable
     {
         private const int SegmentSeconds = 300;
+        private const int MaxRecordingSeconds = 30 * 60;
+        private const int MaxRecordingSegments = MaxRecordingSeconds / SegmentSeconds;
+        private const long MaxMonitorLogBytes = 32L * 1024L * 1024L;
+        private const long MonitorLogChunkBytes = MaxMonitorLogBytes / 2;
         private const long MaxSubmissionBytes = 10L * 1024L * 1024L;
         private const long MaxAttachmentBytes = 50L * 1024L * 1024L;
         private const long MaxTotalAttachmentBytes = 64L * 1024L * 1024L;
         private const int SubmissionTimeoutMilliseconds = 60000;
-        private const string DefaultSubmissionEndpoint = "http://127.0.0.1:8011/api/v1/zentao-bugs-events/submissions";
+        internal const string LocalSubmissionEndpoint = "http://127.0.0.1:8011/submissions";
+        internal const string OnlineSubmissionEndpoint = "http://192.168.2.82:8000/submissions";
         private const int HttpPreviewCharacters = 256;
         private const int BluetoothHeadBytes = 16;
         private const int BluetoothTailBytes = 8;
@@ -55,6 +61,7 @@ namespace DeskFlow.Native
             internal string Path = "";
             internal string FileName = "";
             internal string Category = "";
+            internal string Role = "";
             internal string ContentType = "application/octet-stream";
         }
 
@@ -88,7 +95,7 @@ namespace DeskFlow.Native
         private readonly Action<Process> trackChildProcess;
         private readonly string outputRoot;
         private readonly string monitorRoot;
-        private readonly string submissionEndpoint;
+        private string submissionEndpoint;
         private readonly ManualResetEvent stopEvent = new ManualResetEvent(false);
         private readonly List<VideoSegment> segments = new List<VideoSegment>();
         private readonly List<string> trackedPackages = new List<string>();
@@ -107,6 +114,7 @@ namespace DeskFlow.Native
         private string logsDirectory = "";
         private string videosDirectory = "";
         private string rawLogPath = "";
+        private string previousLogPath = "";
         private string processMapPath = "";
         private DateTime startedAt;
         private DateTime stoppedAt;
@@ -118,7 +126,7 @@ namespace DeskFlow.Native
         private List<VideoSegment> pendingSegments = new List<VideoSegment>();
 
         internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, string outputDirectory,
-            Action<Process> registerChildProcess, string analysisEndpoint = DefaultSubmissionEndpoint)
+            Action<Process> registerChildProcess, string analysisEndpoint = LocalSubmissionEndpoint)
         {
             adbProvider = getAdb;
             scrcpyProvider = getScrcpy;
@@ -126,7 +134,21 @@ namespace DeskFlow.Native
             outputRoot = Path.GetFullPath(outputDirectory);
             monitorRoot = Path.Combine(outputDirectory, "PhoneMonitor");
             submissionEndpoint = String.IsNullOrWhiteSpace(analysisEndpoint)
-                ? DefaultSubmissionEndpoint : analysisEndpoint.Trim();
+                ? LocalSubmissionEndpoint : analysisEndpoint.Trim();
+        }
+
+        internal string SubmissionEndpoint
+        {
+            get { lock (gate) return submissionEndpoint; }
+        }
+
+        internal void SetSubmissionEndpoint(string endpoint)
+        {
+            endpoint = (endpoint ?? "").Trim();
+            if (!String.Equals(endpoint, LocalSubmissionEndpoint, StringComparison.OrdinalIgnoreCase) &&
+                !String.Equals(endpoint, OnlineSubmissionEndpoint, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("不支持的日志分析请求地址", "endpoint");
+            lock (gate) submissionEndpoint = endpoint;
         }
 
         internal bool IsActive
@@ -144,7 +166,6 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (active) return Result(false, "手机监听已在运行");
-                if (pendingSessionId.Length > 0) return Result(false, "请先处理上一次手机监听结果");
 
                 serial = targetSerial;
                 deviceName = SafePart(String.IsNullOrWhiteSpace(targetDeviceName) ? targetSerial : targetDeviceName);
@@ -155,6 +176,7 @@ namespace DeskFlow.Native
                 logsDirectory = Path.Combine(sessionDirectory, "logs");
                 videosDirectory = Path.Combine(sessionDirectory, "videos");
                 rawLogPath = Path.Combine(logsDirectory, "all.log");
+                previousLogPath = Path.Combine(logsDirectory, "all.previous.log");
                 processMapPath = Path.Combine(logsDirectory, "processes.tsv");
                 videoError = "";
                 segments.Clear();
@@ -317,10 +339,11 @@ namespace DeskFlow.Native
             CloseRecorder(currentVideo, currentVideoWindow);
             try { if (recorder != null && recorder != Thread.CurrentThread) recorder.Join(15000); } catch { }
             try { if (mapper != null && mapper != Thread.CurrentThread) mapper.Join(5000); } catch { }
+            CleanupLogProcess();
+            ConsolidateMonitorLog();
 
             lock (gate)
             {
-                CleanupLogProcess();
                 pendingSessionId = sessionId;
                 pendingSessionDirectory = sessionDirectory;
                 pendingStartedAt = startedAt;
@@ -371,10 +394,10 @@ namespace DeskFlow.Native
             return Result(true, "本次监听数据已保留", path);
         }
 
-        internal Dictionary<string, object> SubmitAnalysis(string requestedSessionId, double defectSecond,
-            string packageName, string applicationName, string productId, string productName,
-            string bugType, string assigneeAccount, string assigneeName, bool uploadVideo, int videoRadius,
-            string submissionSource, string zentaoToken)
+        internal Dictionary<string, object> SubmitAiAnalysis(string requestedSessionId, double defectSecond,
+            int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
+            string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
+            string zentaoToken)
         {
             string sessionPath;
             DateTime sessionStart;
@@ -386,32 +409,34 @@ namespace DeskFlow.Native
                 sessionPath = pendingSessionDirectory;
                 sessionStart = pendingStartedAt;
                 sessionEnd = pendingStoppedAt;
-                sourceVideos = pendingSegments
-                    .Select(item => new VideoSegment
-                    {
-                        Path = item.Path,
-                        StartedAt = item.StartedAt,
-                        EndedAt = item.EndedAt
-                    })
-                    .ToList();
+                sourceVideos = pendingSegments.Select(item => new VideoSegment
+                {
+                    Path = item.Path,
+                    StartedAt = item.StartedAt,
+                    EndedAt = item.EndedAt
+                }).ToList();
             }
             string safeSessionId = Regex.Replace(requestedSessionId ?? "", @"[^A-Za-z0-9._-]", "-");
-            return SubmitAnalysisCore("deskflow-phone-" + safeSessionId, requestedSessionId, sessionPath,
+            string submissionSource = ResolveSubmissionSource(additionalContext);
+            string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-" : "deskflow-ai-";
+            return SubmitAnalysisCore(submissionPrefix + safeSessionId, requestedSessionId, sessionPath,
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
-                Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, deviceName, sourceVideos, false, true,
-                defectSecond, packageName, applicationName, productId, productName, bugType,
-                assigneeAccount, assigneeName, uploadVideo, videoRadius, submissionSource, zentaoToken);
+                Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, deviceName, sourceVideos, true,
+                defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
+                promptTitle, systemPrompt, additionalContext, supplementalImages);
         }
 
-        internal Dictionary<string, object> SubmitLogRecordAnalysis(string targetSerial, string recordId,
-            string activeLogPath, double defectSecond, string packageName, string applicationName,
-            string productId, string productName, string bugType, string assigneeAccount,
-            string assigneeName, bool uploadVideo, int videoRadius, string submissionSource, string zentaoToken)
+        internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string targetSerial, string recordId,
+            string activeLogPath, double defectSecond, int videoRadius, string promptTitle,
+            string systemPrompt, string additionalContext, string previousSubmissionId,
+            IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken)
         {
             CapturedLogRecord record = FindLogRecord(targetSerial, recordId, activeLogPath);
             if (record == null) return Result(false, "日志记录不存在或已被删除");
             if (record.Active) return Result(false, "日志仍在抓取或等待确认，暂时无法分析");
-            string submissionId = "deskflow-log-" + record.Id + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
+            string submissionSource = ResolveSubmissionSource(additionalContext);
+            string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-log-" : "deskflow-ai-log-";
+            string submissionId = submissionPrefix + record.Id + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
             string outputDirectory = record.Kind == "monitor"
                 ? Path.Combine(record.SessionPath, "logs")
                 : Path.Combine(outputRoot, "LogAnalysis", record.Id);
@@ -419,35 +444,43 @@ namespace DeskFlow.Native
                 ? Path.Combine(record.SessionPath, "logs", "processes.tsv") : "";
             return SubmitAnalysisCore(submissionId, record.SessionId, record.SessionPath, record.LogPath,
                 processMap, outputDirectory, record.StartedAt, record.EndedAt, record.DeviceName,
-                record.Videos, record.Kind != "monitor", false, defectSecond, packageName, applicationName, productId,
-                productName, bugType, assigneeAccount, assigneeName, uploadVideo, videoRadius, submissionSource,
-                zentaoToken);
+                record.Videos, false, defectSecond, videoRadius, submissionSource,
+                previousSubmissionId, zentaoToken, promptTitle, systemPrompt, additionalContext,
+                supplementalImages);
+        }
+
+        private static string ResolveSubmissionSource(string additionalContext)
+        {
+            return String.IsNullOrWhiteSpace(additionalContext) ? "ai_one_click" : "manual_review";
         }
 
         private Dictionary<string, object> SubmitAnalysisCore(string submissionId, string requestedSessionId,
             string sessionPath, string sourceLog, string processMap, string outputDirectory,
             DateTime sessionStart, DateTime sessionEnd, string sourceDeviceName, List<VideoSegment> sourceVideos,
-            bool includeAll,
-            bool clearPending, double defectSecond, string packageName, string applicationName,
-            string productId, string productName, string bugType, string assigneeAccount,
-            string assigneeName, bool uploadVideo, int videoRadius, string submissionSource, string zentaoToken)
+            bool clearPending, double defectSecond, int videoRadius, string submissionSource,
+            string previousSubmissionId, string zentaoToken, string promptTitle, string systemPrompt,
+            string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages)
         {
-            if (!Regex.IsMatch(packageName ?? "", @"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$"))
-                return Result(false, "请选择导出应用");
-            int numericProductId;
-            if (!Int32.TryParse(productId, NumberStyles.Integer, CultureInfo.InvariantCulture, out numericProductId) ||
-                numericProductId <= 0)
-                return Result(false, "请选择有效的禅道产品");
-            bugType = (bugType ?? "").Trim().ToLowerInvariant();
-            string bugTypeName = BugTypeName(bugType);
-            if (bugTypeName.Length == 0) return Result(false, "请选择有效的 Bug 类型");
+            submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
+            if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
+                return Result(false, "提交来源无效");
+            previousSubmissionId = (previousSubmissionId ?? "").Trim();
+            if (previousSubmissionId.Length > 0 &&
+                !Regex.IsMatch(previousSubmissionId, @"^[A-Za-z0-9._:-]{1,128}$"))
+                return Result(false, "上一次 AI 提交标识无效");
+            if (submissionSource != "manual_review") previousSubmissionId = "";
+            promptTitle = (promptTitle ?? "").Trim();
+            if (promptTitle.Length == 0) return Result(false, "产品名称不能为空");
+            if (promptTitle.Length > 80) return Result(false, "提示词模板标题过长");
+            systemPrompt = (systemPrompt ?? "").Trim();
+            additionalContext = (additionalContext ?? "").Trim();
+            if (systemPrompt.Length == 0) return Result(false, "系统提示词不能为空");
+            if (systemPrompt.Length > 12000) return Result(false, "系统提示词过长");
+            if (additionalContext.Length > 4000) return Result(false, "补充说明不能超过 4000 个字符");
             zentaoToken = (zentaoToken ?? "").Trim();
             if (zentaoToken.Length == 0) return Result(false, "本地没有可用的禅道 Token，请重新登录后再提交");
             if (zentaoToken.Length > 8192 || zentaoToken.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
                 return Result(false, "本地禅道 Token 格式无效，请重新登录后再提交");
-            submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
-            if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
-                return Result(false, "提交来源无效");
             double totalSeconds = Math.Max(0, (sessionEnd - sessionStart).TotalSeconds);
             defectSecond = Math.Round(Math.Max(0, Math.Min(totalSeconds, defectSecond)), 1,
                 MidpointRounding.AwayFromZero);
@@ -456,9 +489,11 @@ namespace DeskFlow.Native
             try
             {
                 DateTime defectTime = sessionStart.AddSeconds(defectSecond);
+                string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android", promptTitle,
+                    systemPrompt, additionalContext);
                 string screenshotPath = SaveDefectScreenshot(sourceVideos, sessionPath, defectTime, submissionId);
                 string videoPath = "";
-                if (uploadVideo && sourceVideos != null && sourceVideos.Count > 0)
+                if (sourceVideos != null && sourceVideos.Count > 0)
                 {
                     string submissionDirectory = Path.Combine(sessionPath, "submissions", SafePart(submissionId));
                     Directory.CreateDirectory(submissionDirectory);
@@ -469,25 +504,26 @@ namespace DeskFlow.Native
                     if (clipEnd > clipStart && CreateVideoClip(sourceVideos, submissionDirectory, clipStart, clipEnd))
                         videoPath = Path.Combine(submissionDirectory, "defect_clip.mp4");
                 }
-                string fileName = "phone_log_" + sessionStart.ToString("yyyyMMdd_HHmmss") + "_" +
-                    SafePart(packageName) + ".log";
+                if (submissionSource == "ai_one_click" && screenshotPath.Length == 0)
+                    return Result(false, "未能从录屏生成缺陷截图，请向前调整缺陷发生节点后重试", sessionPath);
+                if (submissionSource == "ai_one_click" && videoPath.Length == 0)
+                    return Result(false, "未能生成缺陷录屏，请确认该日志记录包含录屏后重试", sessionPath);
+                string fileName = "phone_log_" + sessionStart.ToString("yyyyMMdd_HHmmss") + "_all.log";
                 Directory.CreateDirectory(outputDirectory);
                 string filteredLog = Path.Combine(outputDirectory, fileName);
-                FilterApplicationLog(sourceLog, processMap, filteredLog, packageName, applicationName,
-                    new[]
-                    {
-                        "DeskFlow captured log submission",
-                        "Submission ID: " + submissionId,
-                        "Device: " + sourceDeviceName,
-                        "Session started: " + sessionStart.ToString("yyyy-MM-dd HH:mm:ss.fff"),
-                        "Defect position: +" + defectSecond.ToString("0.0", CultureInfo.InvariantCulture) +
-                            "s (" + defectTime.ToString("yyyy-MM-dd HH:mm:ss.f") + ")",
-                        "Product: " + productName + " (ID " + numericProductId + ")",
-                        "Bug type: " + bugTypeName + " (" + bugType + ")",
-                        "Assigned to: " + assigneeName + " (" + assigneeAccount + ")",
-                        "Analysis compaction: HTTP headers and Fragment visibility events are grouped; HTTP bodies are summarized; Bluetooth payloads keep the first 16 and last 8 bytes",
-                        "Sensitive request values are redacted; the original local log is unchanged"
-                    }, includeAll);
+                List<string> metadata = new List<string>
+                {
+                    "DeskFlow captured log submission",
+                    "Submission ID: " + submissionId,
+                    "Submission source: " + submissionSource,
+                    "Device: " + sourceDeviceName,
+                    "Session started: " + sessionStart.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+                    "Defect position: +" + defectSecond.ToString("0.0", CultureInfo.InvariantCulture) +
+                        "s (" + defectTime.ToString("yyyy-MM-dd HH:mm:ss.f") + ")"
+                };
+                metadata.Add("Analysis compaction: HTTP headers and Fragment visibility events are grouped; HTTP bodies are summarized; Bluetooth payloads keep the first 16 and last 8 bytes");
+                metadata.Add("Sensitive request values are redacted; the original local log is unchanged");
+                FilterApplicationLog(sourceLog, processMap, filteredLog, "", "全部应用", metadata, true);
                 FileInfo logInfo = new FileInfo(filteredLog);
                 if (logInfo.Length > MaxSubmissionBytes)
                     return Result(false, "筛选后的日志超过 10 MiB，请缩短监听时间后重试", filteredLog);
@@ -499,6 +535,7 @@ namespace DeskFlow.Native
                         Path = filteredLog,
                         FileName = fileName,
                         Category = "log",
+                        Role = "source_log",
                         ContentType = "text/plain"
                     }
                 };
@@ -508,6 +545,7 @@ namespace DeskFlow.Native
                         Path = screenshotPath,
                         FileName = Path.GetFileName(screenshotPath),
                         Category = "screenshot",
+                        Role = "defect_screenshot",
                         ContentType = String.Equals(Path.GetExtension(screenshotPath), ".png",
                             StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg"
                     });
@@ -517,14 +555,25 @@ namespace DeskFlow.Native
                         Path = videoPath,
                         FileName = Path.GetFileName(videoPath),
                         Category = "screen_recording",
+                        Role = "defect_recording",
                         ContentType = "video/mp4"
                     });
+                string supplementalError = AddSupplementalImages(attachments, supplementalImages);
+                if (supplementalError.Length > 0) return Result(false, supplementalError, sessionPath);
                 string attachmentError = ValidateSubmissionAttachments(attachments);
                 if (attachmentError.Length > 0) return Result(false, attachmentError, sessionPath);
 
+                NativeLog.Write("submitting attachments id=" + submissionId + " source=" + submissionSource +
+                    " files=" + String.Join(",", attachments.Select(item => item.Category + ":" + item.Role + ":" +
+                        item.FileName + ":" + new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
-                    numericProductId, assigneeAccount, bugType, submissionSource, zentaoToken);
-                if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false)) return result;
+                    submissionSource, previousSubmissionId, zentaoToken, prompt);
+                if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                {
+                    NativeLog.Write("submission rejected id=" + submissionId + " message=" +
+                        JsonUtil.StringValue(result.ContainsKey("message") ? result["message"] : null, ""));
+                    return result;
+                }
                 if (clearPending) lock (gate)
                 {
                     if (MatchesPending(requestedSessionId)) ClearPendingSession();
@@ -534,13 +583,14 @@ namespace DeskFlow.Native
                 result["session_path"] = sessionPath;
                 result["log_path"] = filteredLog;
                 result["submission_id"] = submissionId;
-                result["bug_type"] = bugType;
                 result["submission_source"] = submissionSource;
                 result["screenshot_path"] = screenshotPath;
                 result["screenshot_available"] = screenshotPath.Length > 0;
                 result["video_path"] = videoPath;
                 result["video_available"] = videoPath.Length > 0;
                 result["attachment_count"] = attachments.Count;
+                result["supplemental_image_count"] = attachments.Count(item =>
+                    item.Role == "expected_screenshot" || item.Role == "reference_image");
                 return result;
             }
             catch (Exception exception) { return Result(false, "提交日志分析失败：" + exception.Message); }
@@ -659,6 +709,7 @@ namespace DeskFlow.Native
                 { "id", record.Id }, { "kind", record.Kind },
                 { "device", record.DeviceSerial }, { "device_name", record.DeviceName },
                 { "application", record.Application }, { "path", record.LogPath },
+                { "session_path", record.SessionPath },
                 { "started_at", record.StartedAt.ToString("yyyy-MM-dd HH:mm:ss") },
                 { "ended_at", record.EndedAt.ToString("yyyy-MM-dd HH:mm:ss") },
                 { "duration_seconds", PreciseDuration(record.EndedAt - record.StartedAt) },
@@ -734,24 +785,19 @@ namespace DeskFlow.Native
 
         private void StartLogProcess(string adb)
         {
-            StreamWriter writer = new StreamWriter(rawLogPath, false, new UTF8Encoding(false));
-            writer.AutoFlush = true;
-            writer.WriteLine("# DeskFlow phone monitor log");
-            writer.WriteLine("# Device: " + serial);
-            writer.WriteLine("# Started: " + startedAt.ToString("yyyy-MM-dd HH:mm:ss.fff"));
-            writer.WriteLine();
+            StreamWriter writer = OpenMonitorLogWriter(rawLogPath, false, startedAt);
             Process process = CreateProcess(adb,
                 DeviceArgs(serial, LogcatTimeFilter.BuildCommand(startedAt, "")), true);
             process.EnableRaisingEvents = true;
             process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
             {
                 if (!LogcatTimeFilter.IsAtOrAfter(args.Data, startedAt)) return;
-                lock (gate) { if (logProcess == process && logWriter != null) logWriter.WriteLine(args.Data); }
+                WriteMonitorLogLine(process, args.Data);
             };
             process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
             {
                 if (args.Data == null) return;
-                lock (gate) { if (logProcess == process && logWriter != null) logWriter.WriteLine("[adb] " + args.Data); }
+                WriteMonitorLogLine(process, "[adb] " + args.Data);
             };
             if (!process.Start())
             {
@@ -763,6 +809,97 @@ namespace DeskFlow.Native
             logWriter = writer;
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+        }
+
+        private StreamWriter OpenMonitorLogWriter(string targetPath, bool append, DateTime boundary)
+        {
+            StreamWriter writer = new StreamWriter(targetPath, append, new UTF8Encoding(false));
+            writer.AutoFlush = true;
+            if (!append || new FileInfo(targetPath).Length == 0)
+            {
+                writer.WriteLine("# DeskFlow phone monitor log");
+                writer.WriteLine("# Device: " + serial);
+                writer.WriteLine("# Started: " + boundary.ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                writer.WriteLine();
+            }
+            return writer;
+        }
+
+        private void WriteMonitorLogLine(Process process, string line)
+        {
+            if (line == null) return;
+            lock (gate)
+            {
+                if (logProcess != process || logWriter == null) return;
+                try
+                {
+                    if (logWriter.BaseStream.Length >= MonitorLogChunkBytes) RotateMonitorLogLocked();
+                    logWriter.WriteLine(line);
+                }
+                catch (Exception exception)
+                {
+                    NativeLog.Write("phone monitor log write failed: " + exception.Message);
+                }
+            }
+        }
+
+        private void RotateMonitorLogLocked()
+        {
+            StreamWriter current = logWriter;
+            logWriter = null;
+            try { if (current != null) current.Dispose(); } catch { }
+            TryDeleteFile(previousLogPath);
+            if (File.Exists(rawLogPath)) File.Move(rawLogPath, previousLogPath);
+            logWriter = OpenMonitorLogWriter(rawLogPath, false, DateTime.Now);
+        }
+
+        private void ConsolidateMonitorLog()
+        {
+            if (String.IsNullOrWhiteSpace(rawLogPath) || !File.Exists(previousLogPath)) return;
+            string combinedPath = rawLogPath + ".combined";
+            try
+            {
+                using (FileStream output = new FileStream(combinedPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    using (FileStream previous = new FileStream(previousLogPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        previous.CopyTo(output);
+                    using (FileStream current = new FileStream(rawLogPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        current.CopyTo(output);
+                }
+                if (new FileInfo(combinedPath).Length > MaxMonitorLogBytes)
+                    TrimLogFileToMaximum(combinedPath, MaxMonitorLogBytes);
+                TryDeleteFile(rawLogPath);
+                File.Move(combinedPath, rawLogPath);
+                TryDeleteFile(previousLogPath);
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("phone monitor log consolidation failed: " + exception.Message);
+                TryDeleteFile(combinedPath);
+            }
+        }
+
+        private static void TrimLogFileToMaximum(string path, long maximumBytes)
+        {
+            string trimmedPath = path + ".trimmed";
+            try
+            {
+                using (FileStream source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    if (source.Length <= maximumBytes) return;
+                    source.Seek(source.Length - maximumBytes, SeekOrigin.Begin);
+                    while (source.Position < source.Length)
+                    {
+                        int value = source.ReadByte();
+                        if (value == '\n') break;
+                    }
+                    using (FileStream target = new FileStream(trimmedPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        source.CopyTo(target);
+                }
+                TryDeleteFile(path);
+                File.Move(trimmedPath, path);
+            }
+            finally { TryDeleteFile(trimmedPath); }
         }
 
         private void RecordingLoop(int currentGeneration)
@@ -787,6 +924,7 @@ namespace DeskFlow.Native
                 StringBuilder diagnostics = new StringBuilder();
                 VideoSegment segment = new VideoSegment { Path = path, StartedAt = segmentStart, EndedAt = segmentStart };
                 bool segmentCompleted = false;
+                List<string> expiredSegments = new List<string>();
                 try
                 {
                     process = CreateProcess(scrcpyProvider(), ScrcpyRecordingArgs(currentSerial, path), true);
@@ -814,8 +952,16 @@ namespace DeskFlow.Native
                         }
                         videoProcess = process;
                         videoWindowHandle = windowHandle;
+                        segments.RemoveAll(item => !IsUsableVideo(item.Path));
+                        while (segments.Count >= MaxRecordingSegments)
+                        {
+                            VideoSegment expired = segments.OrderBy(item => item.StartedAt).First();
+                            segments.Remove(expired);
+                            expiredSegments.Add(expired.Path);
+                        }
                         segments.Add(segment);
                     }
+                    foreach (string expiredPath in expiredSegments) TryDeleteFile(expiredPath);
                     process.WaitForExit();
                     segment.EndedAt = DateTime.Now;
                     lock (gate)
@@ -948,12 +1094,13 @@ namespace DeskFlow.Native
         private string SaveDefectScreenshot(IEnumerable<VideoSegment> sourceSegments, string sessionPath,
             DateTime defectTime, string submissionId)
         {
-            VideoSegment segment = (sourceSegments ?? Enumerable.Empty<VideoSegment>())
-                .Where(item => item != null && IsUsableVideo(item.Path) &&
-                    item.StartedAt <= defectTime && EffectiveEnd(item) >= defectTime)
-                .OrderByDescending(item => item.StartedAt)
-                .FirstOrDefault();
-            if (segment == null) return "";
+            VideoSegment segment = SelectScreenshotSegment(sourceSegments, defectTime);
+            if (segment == null)
+            {
+                NativeLog.Write("defect screenshot unavailable: no usable video segment at " +
+                    defectTime.ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                return "";
+            }
 
             try
             {
@@ -973,11 +1120,12 @@ namespace DeskFlow.Native
                     SafePart(submissionId);
                 string output = Path.Combine(screenshotDirectory, baseName + ".jpg");
                 TryDeleteFile(output);
-                if (TryWindowsMediaFrame(segment.Path, output, offset)) return output;
+                if (TryWindowsMediaFrameWithFallback(segment.Path, output, offset)) return output;
 
                 output = Path.Combine(screenshotDirectory, baseName + ".png");
                 TryDeleteFile(output);
-                if (TryFfmpegFrame(segment.Path, output, offset)) return output;
+                foreach (double candidate in ScreenshotFrameOffsets(offset))
+                    if (TryFfmpegFrame(segment.Path, output, candidate)) return output;
                 TryDeleteFile(output);
             }
             catch (Exception exception)
@@ -985,6 +1133,50 @@ namespace DeskFlow.Native
                 NativeLog.Write("defect screenshot failed: " + exception.Message);
             }
             return "";
+        }
+
+        private static bool TryWindowsMediaFrameWithFallback(string sourcePath, string destination,
+            double offset)
+        {
+            foreach (double candidate in ScreenshotFrameOffsets(offset))
+                if (TryWindowsMediaFrame(sourcePath, destination, candidate)) return true;
+            return false;
+        }
+
+        private static double[] ScreenshotFrameOffsets(double offset)
+        {
+            return new[]
+            {
+                offset,
+                Math.Max(0, offset - .25),
+                Math.Max(0, offset - 1),
+                Math.Max(0, offset - 2),
+                Math.Max(0, offset - 5),
+                Math.Min(Math.Max(0, offset), 1),
+                0
+            }
+            .Select(value => Math.Round(value, 3, MidpointRounding.AwayFromZero))
+            .Distinct()
+            .ToArray();
+        }
+
+        private static VideoSegment SelectScreenshotSegment(IEnumerable<VideoSegment> sourceSegments,
+            DateTime defectTime)
+        {
+            List<VideoSegment> usable = (sourceSegments ?? Enumerable.Empty<VideoSegment>())
+                .Where(item => item != null && IsUsableVideo(item.Path))
+                .ToList();
+            VideoSegment covering = usable
+                .Where(item => item.StartedAt <= defectTime && EffectiveEnd(item) >= defectTime)
+                .OrderByDescending(item => item.StartedAt)
+                .FirstOrDefault();
+            if (covering != null) return covering;
+            return usable
+                .OrderBy(item => defectTime < item.StartedAt
+                    ? (item.StartedAt - defectTime).TotalSeconds
+                    : (defectTime - EffectiveEnd(item)).TotalSeconds)
+                .ThenByDescending(item => item.StartedAt)
+                .FirstOrDefault();
         }
 
         private static bool TryWindowsMediaFrame(string sourcePath, string destination, double offset)
@@ -1359,6 +1551,68 @@ namespace DeskFlow.Native
             }
         }
 
+        private static string AddSupplementalImages(List<SubmissionAttachment> attachments,
+            IEnumerable<Dictionary<string, object>> supplementalImages)
+        {
+            List<Dictionary<string, object>> images = (supplementalImages ??
+                Enumerable.Empty<Dictionary<string, object>>()).Where(item => item != null).ToList();
+            if (images.Count > 5) return "补充图片不能超过 5 张";
+            HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int index = 0;
+            foreach (Dictionary<string, object> image in images)
+            {
+                object rawPath;
+                string path = image.TryGetValue("path", out rawPath)
+                    ? JsonUtil.StringValue(rawPath, "").Trim() : "";
+                if (path.Length == 0) return "补充图片路径无效";
+                try { path = Path.GetFullPath(path); }
+                catch { return "补充图片路径无效"; }
+                if (!paths.Add(path)) continue;
+                if (!File.Exists(path)) return "补充图片不存在：" + Path.GetFileName(path);
+
+                string extension = Path.GetExtension(path).ToLowerInvariant();
+                if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
+                    return "补充图片只支持 PNG、JPG 或 JPEG：" + Path.GetFileName(path);
+                if (new FileInfo(path).Length > 10L * 1024L * 1024L)
+                    return "补充图片不能超过 10 MiB：" + Path.GetFileName(path);
+                try
+                {
+                    using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (Image source = Image.FromStream(input, true, true))
+                    {
+                        if (source.Width <= 0 || source.Height <= 0)
+                            return "补充图片内容无效：" + Path.GetFileName(path);
+                    }
+                }
+                catch { return "无法读取补充图片：" + Path.GetFileName(path); }
+
+                object rawRole;
+                string role = image.TryGetValue("role", out rawRole)
+                    ? JsonUtil.StringValue(rawRole, "").Trim().ToLowerInvariant()
+                    : "expected_screenshot";
+                if (role != "expected_screenshot" && role != "reference_image")
+                    return "补充图片用途无效：" + Path.GetFileName(path);
+
+                index++;
+                string originalName = Regex.Replace(Path.GetFileNameWithoutExtension(path),
+                    @"[^A-Za-z0-9._-]+", "-").Trim('-');
+                if (originalName.Length == 0) originalName = "image";
+                if (originalName.Length > 48) originalName = originalName.Substring(0, 48);
+                string normalizedExtension = extension == ".jpeg" ? ".jpg" : extension;
+                string prefix = role == "expected_screenshot" ? "expected" : "reference";
+                attachments.Add(new SubmissionAttachment
+                {
+                    Path = path,
+                    FileName = prefix + "_" + index.ToString("00", CultureInfo.InvariantCulture) +
+                        "_" + originalName + normalizedExtension,
+                    Category = "screenshot",
+                    Role = role,
+                    ContentType = normalizedExtension == ".png" ? "image/png" : "image/jpeg"
+                });
+            }
+            return "";
+        }
+
         private static string ValidateSubmissionAttachments(IList<SubmissionAttachment> attachments)
         {
             if (attachments == null || attachments.Count == 0) return "提交内容至少需要包含一个日志文件";
@@ -1377,6 +1631,10 @@ namespace DeskFlow.Native
                 if (attachment.FileName.Length == 0) return "提交附件名称无效";
                 if (!names.Add(attachment.FileName)) return "提交附件文件名不能重复：" + attachment.FileName;
                 if (!categories.Contains(attachment.Category ?? "")) return "提交附件类别无效";
+                if (String.IsNullOrWhiteSpace(attachment.Role))
+                    attachment.Role = DefaultAttachmentRole(attachment.Category);
+                if (!ValidAttachmentRole(attachment.Category, attachment.Role))
+                    return "提交附件用途与类别不匹配：" + attachment.FileName;
                 long bytes = new FileInfo(attachment.Path).Length;
                 long maximum = attachment.Category == "log" ? MaxSubmissionBytes : MaxAttachmentBytes;
                 if (bytes > maximum)
@@ -1390,10 +1648,47 @@ namespace DeskFlow.Native
             return "";
         }
 
-        private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
-            string submissionId, int productId, string assignedTo, string bugType, string submissionSource,
-            string zentaoToken)
+        private static string DefaultAttachmentRole(string category)
         {
+            if (category == "log") return "source_log";
+            if (category == "screen_recording") return "defect_recording";
+            if (category == "screenshot") return "defect_screenshot";
+            return "other";
+        }
+
+        private static bool ValidAttachmentRole(string category, string role)
+        {
+            if (category == "log") return role == "source_log";
+            if (category == "screen_recording") return role == "defect_recording";
+            if (category == "screenshot")
+                return role == "defect_screenshot" || role == "expected_screenshot" ||
+                    role == "reference_image";
+            return category == "other" && role == "other";
+        }
+
+        private static string BuildAiPrompt(DateTime defectTime, string sourceDeviceName, string platform,
+            string productName, string systemPrompt, string additionalContext)
+        {
+            string device = String.IsNullOrWhiteSpace(sourceDeviceName) ? "未知设备" : sourceDeviceName.Trim();
+            string devicePlatform = String.IsNullOrWhiteSpace(platform) ? "未知" : platform.Trim();
+            StringBuilder prompt = new StringBuilder();
+            prompt.Append("缺陷发生时间：").Append(defectTime.ToString("yyyy-MM-dd HH:mm:ss"));
+            prompt.AppendLine().Append("设备名称：").Append(device);
+            prompt.AppendLine().Append("平台：").Append(devicePlatform);
+            prompt.AppendLine().Append("产品名称：").Append((productName ?? "").Trim());
+            prompt.AppendLine().Append("影响版本：trunk");
+            prompt.AppendLine().Append("附件用途：缺陷节点自动截取的图片是实际结果；用户补充图片是预期结果。");
+            prompt.AppendLine().Append((systemPrompt ?? "").Trim());
+            if (!String.IsNullOrWhiteSpace(additionalContext))
+                prompt.AppendLine().Append("补充说明：").Append(additionalContext.Trim());
+            return prompt.ToString();
+        }
+
+        private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
+            string submissionId, string submissionSource, string previousSubmissionId,
+            string zentaoToken, string prompt)
+        {
+            string endpoint = SubmissionEndpoint;
             try
             {
                 using (HttpClientHandler handler = new HttpClientHandler
@@ -1409,47 +1704,55 @@ namespace DeskFlow.Native
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("DeskFlow/1.0");
                     form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
                     form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
+                    if (!String.IsNullOrWhiteSpace(previousSubmissionId))
+                        form.Add(new StringContent(previousSubmissionId, Encoding.UTF8), "previousSubmissionId");
                     form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");
-                    form.Add(new StringContent(productId.ToString(CultureInfo.InvariantCulture), Encoding.UTF8),
-                        "productID");
-                    if (!String.IsNullOrWhiteSpace(assignedTo))
-                        form.Add(new StringContent(assignedTo.Trim(), Encoding.UTF8), "assignedTo");
-                    form.Add(new StringContent(bugType ?? "", Encoding.UTF8), "type");
+                    form.Add(new StringContent(prompt ?? "", Encoding.UTF8), "prompt");
 
                     foreach (SubmissionAttachment attachment in attachments)
                     {
+                        if (String.IsNullOrWhiteSpace(attachment.Role))
+                            attachment.Role = DefaultAttachmentRole(attachment.Category);
                         StreamContent file = new StreamContent(File.OpenRead(attachment.Path));
                         file.Headers.ContentType = new MediaTypeHeaderValue(attachment.ContentType);
                         form.Add(file, "files[]", attachment.FileName);
                         form.Add(new StringContent(attachment.Category, Encoding.UTF8), "categories[]");
+                        form.Add(new StringContent(attachment.Role, Encoding.UTF8), "attachmentRoles[]");
                     }
 
-                    using (HttpResponseMessage response = client.PostAsync(submissionEndpoint, form)
+                    using (HttpResponseMessage response = client.PostAsync(endpoint, form)
                         .GetAwaiter().GetResult())
                     {
                         string body = response.Content == null ? "" : response.Content.ReadAsStringAsync()
                             .GetAwaiter().GetResult();
-                        return SubmissionResponse(response.StatusCode, body, submissionId);
+                        Dictionary<string, object> result = SubmissionResponse(response.StatusCode, body, submissionId);
+                        result["analysis_endpoint"] = endpoint;
+                        return result;
                     }
                 }
             }
             catch (System.Threading.Tasks.TaskCanceledException)
             {
-                return Result(false, "日志分析接口请求超时");
+                return EndpointResult(false, "日志分析接口请求超时", endpoint);
             }
-            catch (HttpRequestException exception) { return Result(false, "无法连接日志分析接口：" + exception.Message); }
-            catch (Exception exception) { return Result(false, "提交附件失败：" + exception.Message); }
+            catch (HttpRequestException exception) { return EndpointResult(false, "无法连接日志分析接口：" + exception.Message, endpoint); }
+            catch (Exception exception) { return EndpointResult(false, "提交附件失败：" + exception.Message, endpoint); }
         }
 
-        internal Dictionary<string, object> GetAnalysisStatus(string submissionId)
+        internal Dictionary<string, object> GetAnalysisStatus(string submissionId, string requestedEndpoint = "")
         {
             submissionId = (submissionId ?? "").Trim();
             if (!Regex.IsMatch(submissionId, @"^[A-Za-z0-9._:-]{1,128}$"))
                 return Result(false, "日志分析任务标识无效");
+            string endpoint = SubmissionEndpoint;
+            requestedEndpoint = (requestedEndpoint ?? "").Trim();
+            if (String.Equals(requestedEndpoint, LocalSubmissionEndpoint, StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(requestedEndpoint, OnlineSubmissionEndpoint, StringComparison.OrdinalIgnoreCase))
+                endpoint = requestedEndpoint;
             try
             {
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(
-                    submissionEndpoint.TrimEnd('/') + "/" + Uri.EscapeDataString(submissionId));
+                    endpoint.TrimEnd('/') + "/" + Uri.EscapeDataString(submissionId));
                 request.Method = "GET";
                 request.Accept = "application/json";
                 request.UserAgent = "DeskFlow/1.0";
@@ -1459,7 +1762,12 @@ namespace DeskFlow.Native
                 request.KeepAlive = false;
                 request.Proxy = null;
                 using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                    return SubmissionResponse(response.StatusCode, ReadResponseBody(response), submissionId);
+                {
+                    Dictionary<string, object> result = SubmissionResponse(
+                        response.StatusCode, ReadResponseBody(response), submissionId);
+                    result["analysis_endpoint"] = endpoint;
+                    return result;
+                }
             }
             catch (WebException exception)
             {
@@ -1467,11 +1775,23 @@ namespace DeskFlow.Native
                 if (response != null)
                 {
                     using (response)
-                        return SubmissionResponse(response.StatusCode, ReadResponseBody(response), submissionId);
+                    {
+                        Dictionary<string, object> result = SubmissionResponse(
+                            response.StatusCode, ReadResponseBody(response), submissionId);
+                        result["analysis_endpoint"] = endpoint;
+                        return result;
+                    }
                 }
-                return Result(false, exception.Status == WebExceptionStatus.Timeout
-                    ? "查询日志分析状态超时" : "无法查询日志分析状态：" + exception.Message);
+                return EndpointResult(false, exception.Status == WebExceptionStatus.Timeout
+                    ? "查询日志分析状态超时" : "无法查询日志分析状态：" + exception.Message, endpoint);
             }
+        }
+
+        private static Dictionary<string, object> EndpointResult(bool ok, string message, string endpoint)
+        {
+            Dictionary<string, object> result = Result(ok, message);
+            result["analysis_endpoint"] = endpoint ?? "";
+            return result;
         }
 
         private static Dictionary<string, object> SubmissionResponse(HttpStatusCode statusCode, string body,
@@ -1500,11 +1820,13 @@ namespace DeskFlow.Native
             object rawStatus;
             string analysisStatus = parsed.TryGetValue("status", out rawStatus)
                 ? (Convert.ToString(rawStatus) ?? "").Trim().ToLowerInvariant() : "";
-            if (code == (int)HttpStatusCode.Accepted && analysisStatus != "analyzed" && analysisStatus != "failed")
-                analysisStatus = analysisStatus == "analyzing" || analysisStatus == "processing"
-                    ? "analyzing" : "queued";
+            if (analysisStatus == "processing") analysisStatus = "analyzing";
+            if (!new[] { "queued", "analyzing", "creating_bug", "analyzed", "failed" }
+                .Contains(analysisStatus))
+                analysisStatus = code == (int)HttpStatusCode.Accepted ? "queued" : analysisStatus;
             string defaultMessage = analysisStatus == "queued" ? "日志已进入分析队列" :
                 analysisStatus == "analyzing" ? "日志分析中" :
+                analysisStatus == "creating_bug" ? "分析完成，正在创建禅道 BUG" :
                 analysisStatus == "analyzed" ? "日志分析完成" :
                 analysisStatus == "failed" ? "日志分析失败" : "日志已提交分析";
             Dictionary<string, object> result = Result(ok,
@@ -1531,20 +1853,26 @@ namespace DeskFlow.Native
                 "Device: " + deviceName + Environment.NewLine +
                 "Serial: " + serial + Environment.NewLine +
                 "Started: " + startedAt.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine +
-                "Video segment: " + SegmentSeconds + " seconds" + Environment.NewLine,
+                "Video segment: " + SegmentSeconds + " seconds" + Environment.NewLine +
+                "Video retention: " + MaxRecordingSeconds + " seconds" + Environment.NewLine +
+                "Log retention: " + MaxMonitorLogBytes + " bytes" + Environment.NewLine,
                 new UTF8Encoding(false));
         }
 
         private Dictionary<string, object> State(bool ok, string message)
         {
             DateTime end = active ? DateTime.Now : (stoppedAt == DateTime.MinValue ? startedAt : stoppedAt);
+            bool captureHealthy = active && logProcess != null && !HasExited(logProcess) &&
+                recordingThread != null && recordingThread.IsAlive;
             return new Dictionary<string, object>
             {
                 { "ok", ok }, { "message", message }, { "active", active },
+                { "capture_healthy", captureHealthy },
                 { "pending", pendingSessionId.Length > 0 }, { "device", serial }, { "device_name", deviceName },
                 { "path", sessionDirectory }, { "started_at", startedAt == DateTime.MinValue ? "" : startedAt.ToString("HH:mm:ss") },
                 { "duration_seconds", startedAt == DateTime.MinValue ? 0 : PreciseDuration(end - startedAt) },
                 { "segment_seconds", SegmentSeconds }, { "segment_count", segments.Count(item => IsUsableVideo(item.Path)) },
+                { "max_recording_seconds", MaxRecordingSeconds }, { "max_log_bytes", MaxMonitorLogBytes },
                 { "video_error", videoError }, { "session_id", active ? sessionId : pendingSessionId },
                 { "session_path", active ? sessionDirectory : pendingSessionDirectory }
             };
@@ -1569,6 +1897,7 @@ namespace DeskFlow.Native
             logsDirectory = "";
             videosDirectory = "";
             rawLogPath = "";
+            previousLogPath = "";
             processMapPath = "";
             segments.Clear();
             trackedPackages.Clear();

@@ -31,6 +31,19 @@ internal static class DefectScreenshotSmoke
         Console.WriteLine("SCREENSHOT=" + output);
         Console.WriteLine("BYTES=" + new FileInfo(output).Length);
 
+        MethodInfo extractWithFallback = service.GetMethod("TryWindowsMediaFrameWithFallback",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        string endBoundaryOutput = Path.Combine(Path.GetDirectoryName(output), "defect-end-boundary.jpg");
+        bool endBoundaryScreenshot = Convert.ToBoolean(extractWithFallback.Invoke(null, new object[]
+        {
+            Path.GetFullPath(args[1]), endBoundaryOutput, 30.0
+        }));
+        if (!endBoundaryScreenshot || !File.Exists(endBoundaryOutput) ||
+            new FileInfo(endBoundaryOutput).Length <= 128)
+            throw new InvalidOperationException("End-boundary screenshot fallback was not created");
+        Console.WriteLine("END_BOUNDARY_SCREENSHOT=" + endBoundaryOutput);
+        Console.WriteLine("END_BOUNDARY_BYTES=" + new FileInfo(endBoundaryOutput).Length);
+
         Type segmentType = host.GetType("DeskFlow.Native.PhoneMonitorService+VideoSegment", true);
         IList segments = (IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>)
             .MakeGenericType(segmentType));
@@ -42,6 +55,15 @@ internal static class DefectScreenshotSmoke
         segmentType.GetField("EndedAt", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(segment,
             startedAt.AddSeconds(30));
         segments.Add(segment);
+        MethodInfo selectScreenshotSegment = service.GetMethod("SelectScreenshotSegment",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        object selectedAtEndBoundary = selectScreenshotSegment.Invoke(null, new object[]
+        {
+            segments, startedAt.AddSeconds(31)
+        });
+        if (!Object.ReferenceEquals(selectedAtEndBoundary, segment))
+            throw new InvalidOperationException("Nearest video segment was not selected at the end boundary");
+        Console.WriteLine("END_BOUNDARY_SEGMENT=nearest");
         MethodInfo clip = service.GetMethod("TryWindowsMediaClip",
             BindingFlags.Static | BindingFlags.NonPublic);
         string clipDirectory = Path.GetDirectoryName(output);

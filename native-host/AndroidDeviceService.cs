@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace DeskFlow.Native
 {
@@ -19,9 +21,29 @@ namespace DeskFlow.Native
             internal bool TimedOut;
         }
 
+        private sealed class DeviceDetails
+        {
+            internal bool StaticLoaded;
+            internal string Manufacturer = "";
+            internal string Brand = "";
+            internal string Model = "";
+            internal string Product = "";
+            internal string AndroidVersion = "";
+            internal string Sdk = "";
+            internal string Resolution = "-";
+            internal string Battery = "-";
+            internal string Storage = "-";
+            internal DateTime TelemetryAt = DateTime.MinValue;
+        }
+
         private readonly object gate = new object();
         private readonly string outputDirectory;
+        private readonly Dictionary<string, string> applicationLabelCache =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DeviceDetails> deviceDetailsCache =
+            new Dictionary<string, DeviceDetails>(StringComparer.OrdinalIgnoreCase);
         private string adbPath;
+        private string aaptPath;
         private string scrcpyPath;
         private Process logProcess;
         private StreamWriter logWriter;
@@ -39,37 +61,37 @@ namespace DeskFlow.Native
         private bool recordingUsesScrcpy;
         private IntPtr recordingWindowHandle = IntPtr.Zero;
         private StringBuilder recordingDiagnostics = new StringBuilder();
-        private Process mirrorProcess;
-        private string mirrorSerial = "";
-        private string mirrorError = "";
-        private IntPtr mirrorWindowHandle = IntPtr.Zero;
-        private IntPtr mirrorParentHandle = IntPtr.Zero;
-        private int mirrorTargetWidth;
-        private int mirrorTargetHeight;
-        private int mirrorGeneration;
-        private StringBuilder mirrorDiagnostics = new StringBuilder();
+        private ScrcpyStreamSession mirrorSession;
         private readonly ChildProcessJob childProcesses;
         private readonly PhoneMonitorService phoneMonitor;
 
-        internal AndroidDeviceService()
+        internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
         {
             outputDirectory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "DeskFlow", "DeviceTools");
             Directory.CreateDirectory(outputDirectory);
             adbPath = FindAdb();
+            aaptPath = FindAapt();
             scrcpyPath = FindScrcpy();
             childProcesses = new ChildProcessJob();
             phoneMonitor = new PhoneMonitorService(
                 delegate { return EnsureAdb(); },
                 delegate { return EnsureScrcpy(); },
                 outputDirectory,
-                TrackChildProcess);
+                TrackChildProcess,
+                analysisEndpoint);
         }
 
         internal string OutputDirectory { get { return outputDirectory; } }
+        internal string AnalysisEndpoint { get { return phoneMonitor.SubmissionEndpoint; } }
 
-        internal object GetDevices()
+        internal void SetAnalysisEndpoint(string endpoint)
+        {
+            phoneMonitor.SetSubmissionEndpoint(endpoint);
+        }
+
+        internal object GetDevices(string selectedSerial = "", bool forceDetails = false)
         {
             string executable = EnsureAdb();
             if (String.IsNullOrWhiteSpace(executable))
@@ -80,9 +102,19 @@ namespace DeskFlow.Native
             if (result.ExitCode != 0) return Result(false, Message(result, "adb 无法读取设备"));
 
             List<Dictionary<string, object>> devices = ParseDevices(result.Output);
+            HashSet<string> onlineSerials = new HashSet<string>(devices
+                .Where(device => Value(device, "state") == "device")
+                .Select(device => Value(device, "serial")), StringComparer.OrdinalIgnoreCase);
+            string detailSerial = onlineSerials.Contains((selectedSerial ?? "").Trim())
+                ? selectedSerial.Trim()
+                : devices.Where(device => Value(device, "state") == "device")
+                    .Select(device => Value(device, "serial")).FirstOrDefault() ?? "";
             foreach (Dictionary<string, object> device in devices)
             {
-                if (Value(device, "state") == "device") EnrichDevice(executable, device);
+                if (Value(device, "state") != "device") continue;
+                ApplyCachedDeviceDetails(device);
+                if (String.Equals(Value(device, "serial"), detailSerial, StringComparison.OrdinalIgnoreCase))
+                    RefreshSelectedDeviceDetails(executable, device, forceDetails);
             }
             return new Dictionary<string, object>
             {
@@ -94,7 +126,8 @@ namespace DeskFlow.Native
             };
         }
 
-        internal Dictionary<string, object> GetLogApplications(string serial)
+        internal Dictionary<string, object> GetLogApplications(string serial,
+            IDictionary<string, string> configuredNames)
         {
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -105,25 +138,147 @@ namespace DeskFlow.Native
             if (result.TimedOut) return Result(false, "读取手机应用列表超时");
             if (result.ExitCode != 0) return Result(false, Message(result, "无法读取手机应用列表"));
 
-            Dictionary<string, object>[] applications = Regex.Matches(result.Output ?? "", @"(?m)^package:([^\s]+)\s*$")
+            string[] packages = Regex.Matches(result.Output ?? "", @"(?m)^package:([^\s]+)\s*$")
                 .Cast<Match>()
                 .Select(match => match.Groups[1].Value.Trim())
                 .Where(packageName => Regex.IsMatch(packageName, @"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$"))
                 .Where(packageName => packageName.IndexOf("neewer", StringComparison.OrdinalIgnoreCase) >= 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(packageName => packageName, StringComparer.OrdinalIgnoreCase)
-                .Select(packageName => new Dictionary<string, object>
-                {
-                    { "name", packageName },
-                    { "package", packageName }
-                })
                 .ToArray();
+            CommandResult launcherResult = Run(executable, DeviceArgs(serial,
+                "shell cmd package query-activities --brief --components -a android.intent.action.MAIN " +
+                "-c android.intent.category.LAUNCHER"), 10000);
+            if (!launcherResult.TimedOut && launcherResult.ExitCode == 0)
+            {
+                HashSet<string> launcherPackages = new HashSet<string>(Regex.Matches(
+                    launcherResult.Output ?? "", @"(?m)^([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)/")
+                    .Cast<Match>()
+                    .Select(match => match.Groups[1].Value), StringComparer.OrdinalIgnoreCase);
+                if (launcherPackages.Count > 0)
+                    packages = packages.Where(launcherPackages.Contains).ToArray();
+            }
+            Dictionary<string, object>[] applications = new Dictionary<string, object>[packages.Length];
+            Parallel.For(0, packages.Length, new ParallelOptions { MaxDegreeOfParallelism = 3 }, index =>
+            {
+                string packageName = packages[index];
+                string name = "";
+                bool configured = configuredNames != null &&
+                    configuredNames.TryGetValue(packageName, out name) &&
+                    !String.IsNullOrWhiteSpace(name);
+                if (!configured) name = ResolveApplicationLabel(executable, serial, packageName);
+                bool resolved = !String.IsNullOrWhiteSpace(name) &&
+                    !String.Equals(name, packageName, StringComparison.OrdinalIgnoreCase);
+                applications[index] = new Dictionary<string, object>
+                {
+                    { "name", resolved ? name : packageName },
+                    { "package", packageName },
+                    { "name_resolved", resolved }
+                };
+            });
 
             return new Dictionary<string, object>
             {
                 { "ok", true },
                 { "apps", applications }
             };
+        }
+
+        private string ResolveApplicationLabel(string executable, string serial, string packageName)
+        {
+            string cacheKey = serial + "|" + packageName;
+            lock (gate)
+            {
+                string cached;
+                if (applicationLabelCache.TryGetValue(cacheKey, out cached)) return cached;
+            }
+
+            string label = packageName;
+            try
+            {
+                if (String.IsNullOrWhiteSpace(aaptPath) || !File.Exists(aaptPath)) aaptPath = FindAapt();
+                if (!String.IsNullOrWhiteSpace(aaptPath))
+                {
+                    CommandResult paths = Run(executable,
+                        DeviceArgs(serial, "shell pm path " + Quote(packageName)), 5000);
+                    string remoteApk = Regex.Matches(paths.Output ?? "", @"(?m)^package:(/[^\r\n]+\.apk)\s*$")
+                        .Cast<Match>()
+                        .Select(match => match.Groups[1].Value.Trim())
+                        .FirstOrDefault(path => path.EndsWith("/base.apk", StringComparison.OrdinalIgnoreCase)) ?? "";
+                    if (remoteApk.Length > 0 && !Regex.IsMatch(remoteApk, @"\s"))
+                        label = ReadApplicationLabel(executable, serial, remoteApk, packageName);
+                }
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("application label lookup failed package=" + packageName + " error=" + exception.Message);
+            }
+            if (String.IsNullOrWhiteSpace(label)) label = packageName;
+            lock (gate) applicationLabelCache[cacheKey] = label;
+            return label;
+        }
+
+        private string ReadApplicationLabel(string executable, string serial, string remoteApk,
+            string fallback)
+        {
+            string temporaryDirectory = Path.Combine(Path.GetTempPath(), "DeskFlow", "AppLabels",
+                Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporaryDirectory);
+            try
+            {
+                string manifest = Path.Combine(temporaryDirectory, "AndroidManifest.xml");
+                string resources = Path.Combine(temporaryDirectory, "resources.arsc");
+                if (!ExtractRemoteApkEntry(executable, serial, remoteApk, "AndroidManifest.xml", manifest) ||
+                    !ExtractRemoteApkEntry(executable, serial, remoteApk, "resources.arsc", resources))
+                    return fallback;
+
+                string minimalApk = Path.Combine(temporaryDirectory, "package.apk");
+                using (ZipArchive archive = ZipFile.Open(minimalApk, ZipArchiveMode.Create))
+                {
+                    archive.CreateEntryFromFile(manifest, "AndroidManifest.xml", CompressionLevel.NoCompression);
+                    archive.CreateEntryFromFile(resources, "resources.arsc", CompressionLevel.NoCompression);
+                }
+                CommandResult badging = Run(aaptPath, "dump badging " + Quote(minimalApk), 10000);
+                if (badging.TimedOut || badging.ExitCode != 0) return fallback;
+                Match match = Regex.Match(badging.Output ?? "", @"(?m)^application-label:'(.*)'\s*$");
+                if (!match.Success) return fallback;
+                string label = match.Groups[1].Value.Replace("\\'", "'").Trim();
+                return label.Length > 0 && label.Length <= 120 && !Regex.IsMatch(label, @"[\r\n\t]")
+                    ? label
+                    : fallback;
+            }
+            finally
+            {
+                try { Directory.Delete(temporaryDirectory, true); } catch { }
+            }
+        }
+
+        private static bool ExtractRemoteApkEntry(string executable, string serial, string remoteApk,
+            string entryName, string destination)
+        {
+            ProcessStartInfo info = new ProcessStartInfo(executable,
+                DeviceArgs(serial, "exec-out unzip -p " + remoteApk + " " + entryName))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using (Process process = new Process { StartInfo = info })
+            {
+                process.Start();
+                using (FileStream output = File.Create(destination))
+                    process.StandardOutput.BaseStream.CopyTo(output);
+                string error = process.StandardError.ReadToEnd();
+                if (!process.WaitForExit(10000))
+                {
+                    try { process.Kill(); } catch { }
+                    return false;
+                }
+                if (process.ExitCode != 0 && error.Length > 0)
+                    NativeLog.Write("APK resource extraction failed: " + error.Trim());
+                return process.ExitCode == 0 && new FileInfo(destination).Length > 0;
+            }
         }
 
         internal object GetState()
@@ -180,19 +335,18 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> StopMonitor() { return phoneMonitor.Stop(); }
         internal Dictionary<string, object> DiscardMonitor(string sessionId) { return phoneMonitor.Discard(sessionId); }
         internal Dictionary<string, object> KeepMonitor(string sessionId) { return phoneMonitor.Keep(sessionId); }
-        internal Dictionary<string, object> SubmitMonitorAnalysis(string sessionId, double defectSecond,
-            string packageName, string applicationName, string productId, string productName,
-            string bugType, string assigneeAccount, string assigneeName, bool uploadVideo, int videoRadius,
-            string submissionSource, string zentaoToken)
+        internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
+            int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
+            string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
+            string zentaoToken)
         {
-            return phoneMonitor.SubmitAnalysis(sessionId, defectSecond, packageName, applicationName,
-                productId, productName, bugType, assigneeAccount, assigneeName, uploadVideo, videoRadius,
-                submissionSource, zentaoToken);
+            return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
+                systemPrompt, additionalContext, previousSubmissionId, supplementalImages, zentaoToken);
         }
 
-        internal Dictionary<string, object> GetMonitorAnalysis(string submissionId)
+        internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
         {
-            return phoneMonitor.GetAnalysisStatus(submissionId);
+            return phoneMonitor.GetAnalysisStatus(submissionId, analysisEndpoint);
         }
 
         internal Dictionary<string, object> GetLogRecords(string serial)
@@ -210,18 +364,25 @@ namespace DeskFlow.Native
             return phoneMonitor.PrepareLogRecordAnalysis(serial, recordId, ActiveLogPath());
         }
 
-        internal Dictionary<string, object> SubmitLogRecordAnalysis(string serial, string recordId,
-            double defectSecond, string packageName, string applicationName, string productId,
-            string productName, string bugType, string assigneeAccount, string assigneeName,
-            bool uploadVideo, int videoRadius, string submissionSource, string zentaoToken)
+        internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string serial, string recordId,
+            double defectSecond, int videoRadius, string promptTitle, string systemPrompt,
+            string additionalContext, string previousSubmissionId,
+            IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken)
         {
-            return phoneMonitor.SubmitLogRecordAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
-                packageName, applicationName, productId, productName, bugType, assigneeAccount,
-                assigneeName, uploadVideo, videoRadius, submissionSource, zentaoToken);
+            return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
+                videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
+                supplementalImages, zentaoToken);
         }
 
-        internal Dictionary<string, object> StartMirror(string serial, IntPtr parentHandle, Action<bool> availabilityChanged)
+        internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
+            Action<ScrcpyStreamState> stateChanged)
         {
+            lock (gate)
+            {
+                if (mirrorSession != null && mirrorSession.State.Active && mirrorSession.State.Serial == serial)
+                    return mirrorSession.State.ToDictionary(true);
+            }
+
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
             if (validation != null) return validation;
@@ -229,124 +390,131 @@ namespace DeskFlow.Native
             if (String.IsNullOrWhiteSpace(recorder))
                 return Result(false, "未找到 scrcpy，请安装 scrcpy 并加入 PATH");
 
+            ScrcpyStreamSession previous = null;
+            ScrcpyStreamSession current;
             lock (gate)
             {
-                RefreshMirrorState();
-                if (mirrorProcess != null && mirrorSerial == serial && !HasExited(mirrorProcess))
-                    return MirrorState();
-
-                int requestedWidth = mirrorTargetWidth;
-                int requestedHeight = mirrorTargetHeight;
-                StopMirrorLocked();
-                mirrorTargetWidth = requestedWidth;
-                mirrorTargetHeight = requestedHeight;
-                Process process = null;
-                StringBuilder diagnostics = new StringBuilder();
-                try
-                {
-                    process = CreateProcess(recorder,
-                        ScrcpyMirrorArgs(serial, mirrorTargetWidth, mirrorTargetHeight), true);
-                    process.EnableRaisingEvents = true;
-                    process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                    {
-                        if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
-                    };
-                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                    {
-                        if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
-                    };
-                    if (!process.Start()) throw new InvalidOperationException("scrcpy 实时画面启动失败");
-                    TrackChildProcess(process);
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-
-                    mirrorGeneration++;
-                    int generation = mirrorGeneration;
-                    mirrorProcess = process;
-                    mirrorSerial = serial;
-                    mirrorError = "";
-                    mirrorWindowHandle = IntPtr.Zero;
-                    mirrorParentHandle = parentHandle;
-                    mirrorDiagnostics = diagnostics;
-                    NativeLog.Write("mirror process started serial=" + serial + " pid=" + process.Id);
-
-                    Thread attachThread = new Thread(new ThreadStart(delegate
-                    {
-                        AttachMirrorWindow(process, serial, generation, parentHandle, diagnostics, availabilityChanged);
-                    }));
-                    attachThread.IsBackground = true;
-                    attachThread.Name = "DeskFlow scrcpy window host";
-                    attachThread.Start();
-                    return MirrorState();
-                }
-                catch (Exception exception)
-                {
-                    try { if (process != null && !HasExited(process)) process.Kill(); } catch { }
-                    try { if (process != null) process.Dispose(); } catch { }
-                    mirrorProcess = null;
-                    mirrorSerial = serial;
-                    mirrorError = exception.Message;
-                    mirrorWindowHandle = IntPtr.Zero;
-                    mirrorParentHandle = IntPtr.Zero;
-                    return MirrorState(false);
-                }
+                if (mirrorSession != null && mirrorSession.State.Active && mirrorSession.State.Serial == serial)
+                    return mirrorSession.State.ToDictionary(true);
+                previous = mirrorSession;
+                current = new ScrcpyStreamSession(executable, recorder, serial, TrackChildProcess,
+                    packetReceived, stateChanged);
+                mirrorSession = current;
             }
+            if (previous != null) previous.Dispose();
+            current.Start();
+            return current.State.ToDictionary(true);
         }
 
         internal Dictionary<string, object> GetMirrorState(string serial)
         {
             lock (gate)
             {
-                RefreshMirrorState();
-                ApplyMirrorBoundsLocked(false);
-                if (!String.IsNullOrWhiteSpace(serial) && mirrorSerial != serial)
-                    return MirrorState(false, serial, "等待切换设备");
-                return MirrorState();
+                if (mirrorSession == null)
+                    return new ScrcpyStreamState { Serial = serial }.ToDictionary(true);
+                ScrcpyStreamState state = mirrorSession.State;
+                if (!String.IsNullOrWhiteSpace(serial) && state.Serial != serial)
+                {
+                    ScrcpyStreamState waiting = new ScrcpyStreamState
+                    {
+                        Serial = serial,
+                        Error = "等待切换设备"
+                    };
+                    return waiting.ToDictionary(false);
+                }
+                return state.ToDictionary(true);
             }
         }
 
         internal Dictionary<string, object> StopMirror(string serial)
         {
+            ScrcpyStreamSession session = null;
             lock (gate)
             {
-                if (!String.IsNullOrWhiteSpace(serial) && mirrorSerial != serial)
+                if (mirrorSession == null) return Result(true, "实时画面已停止");
+                if (!String.IsNullOrWhiteSpace(serial) && mirrorSession.State.Serial != serial)
                     return Result(true, "实时画面已停止");
-                StopMirrorLocked();
-                return Result(true, "实时画面已停止");
+                session = mirrorSession;
+                mirrorSession = null;
             }
+            session.Dispose();
+            return Result(true, "实时画面已停止");
         }
 
-        internal void ResizeMirror(int width, int height)
+        internal bool SendMirrorTouch(int action, ulong pointerId, int x, int y, int width, int height,
+            double pressure, int buttons)
         {
             lock (gate)
             {
-                mirrorTargetWidth = Math.Max(0, width);
-                mirrorTargetHeight = Math.Max(0, height);
-                ApplyMirrorBoundsLocked(true);
+                return mirrorSession != null && mirrorSession.SendTouch(action, pointerId, x, y, width, height,
+                    pressure, buttons);
             }
         }
 
-        private void ApplyMirrorBoundsLocked(bool updateClip)
+        internal bool SendMirrorKey(int action, int keyCode, int repeat, int metaState)
         {
-            if (mirrorWindowHandle == IntPtr.Zero || mirrorTargetWidth <= 0 || mirrorTargetHeight <= 0) return;
-            NativeMethods.SetWindowPos(mirrorWindowHandle, IntPtr.Zero, 0, 0, mirrorTargetWidth, mirrorTargetHeight,
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_FRAMECHANGED);
-        }
-
-        internal bool OwnsMirrorWindow(IntPtr windowHandle)
-        {
-            if (windowHandle == IntPtr.Zero) return false;
             lock (gate)
             {
-                if (mirrorProcess == null || HasExited(mirrorProcess)) return false;
-                try
-                {
-                    uint processId;
-                    NativeMethods.GetWindowThreadProcessId(windowHandle, out processId);
-                    return processId != 0 && processId == (uint)mirrorProcess.Id;
-                }
-                catch { return false; }
+                return mirrorSession != null && mirrorSession.SendKey(action, keyCode, repeat, metaState);
             }
+        }
+
+        internal bool SendMirrorText(string text)
+        {
+            lock (gate) return mirrorSession != null && mirrorSession.SendText(text);
+        }
+
+        internal bool SendMirrorBack()
+        {
+            lock (gate) return mirrorSession != null && mirrorSession.SendBack();
+        }
+
+        internal Dictionary<string, object> ToggleMirrorPower(string serial)
+        {
+            string executable;
+            Dictionary<string, object> validation = ValidateDevice(serial, out executable);
+            if (validation != null) return validation;
+
+            CommandResult powerState = Run(executable, DeviceArgs(serial, "shell dumpsys power"), 5000);
+            bool? screenOn = ParseDisplayPowerState(powerState.Output);
+            if (!screenOn.HasValue)
+            {
+                CommandResult toggle = Run(executable, DeviceArgs(serial, "shell input keyevent 26"), 5000);
+                return !toggle.TimedOut && toggle.ExitCode == 0
+                    ? Result(true, "已切换屏幕电源")
+                    : Result(false, Message(toggle, "无法切换手机屏幕电源"));
+            }
+
+            bool turnOn = !screenOn.Value;
+            bool controlSent;
+            lock (gate)
+            {
+                controlSent = mirrorSession != null && mirrorSession.State.Serial == serial &&
+                    mirrorSession.SetDisplayPower(turnOn);
+            }
+            CommandResult keyEvent = Run(executable,
+                DeviceArgs(serial, "shell input keyevent " + (turnOn ? "224" : "223")), 5000);
+            if (controlSent || (!keyEvent.TimedOut && keyEvent.ExitCode == 0))
+            {
+                Dictionary<string, object> result = Result(true, turnOn ? "手机屏幕已点亮" : "手机屏幕已关闭");
+                result["screen_on"] = turnOn;
+                return result;
+            }
+            return Result(false, Message(keyEvent, turnOn ? "无法点亮手机屏幕" : "无法关闭手机屏幕"));
+        }
+
+        private static bool? ParseDisplayPowerState(string output)
+        {
+            Match wakefulness = Regex.Match(output ?? "", @"(?im)^\s*mWakefulness=(Awake|Dreaming|Dozing|Asleep)\s*$");
+            if (wakefulness.Success)
+            {
+                string value = wakefulness.Groups[1].Value;
+                return String.Equals(value, "Awake", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(value, "Dreaming", StringComparison.OrdinalIgnoreCase);
+            }
+            Match display = Regex.Match(output ?? "", @"(?im)Display Power:\s*state=(ON|OFF|DOZE|DOZE_SUSPEND)\b");
+            if (!display.Success) return null;
+            return String.Equals(display.Groups[1].Value, "ON", StringComparison.OrdinalIgnoreCase);
         }
 
         internal Dictionary<string, object> StartLog(string serial, string targetPackage)
@@ -633,36 +801,87 @@ namespace DeskFlow.Native
             return null;
         }
 
-        private void EnrichDevice(string executable, Dictionary<string, object> device)
+        private void RefreshSelectedDeviceDetails(string executable, Dictionary<string, object> device,
+            bool forceDetails)
         {
             string serial = Value(device, "serial");
-            CommandResult properties = Run(executable, DeviceArgs(serial, "shell getprop"), 6000);
-            Dictionary<string, string> props = ParseProperties(properties.Output);
-            device["manufacturer"] = Property(props, "ro.product.manufacturer");
-            device["brand"] = Property(props, "ro.product.brand");
-            device["model"] = First(Property(props, "ro.product.model"), Value(device, "model"), serial);
-            device["product"] = First(Property(props, "ro.product.name"), Value(device, "product"));
-            device["android_version"] = Property(props, "ro.build.version.release");
-            device["sdk"] = Property(props, "ro.build.version.sdk");
+            DeviceDetails details;
+            lock (gate)
+            {
+                if (!deviceDetailsCache.TryGetValue(serial, out details))
+                {
+                    details = new DeviceDetails();
+                    deviceDetailsCache[serial] = details;
+                }
+            }
+
+            if (forceDetails || !details.StaticLoaded)
+            {
+                CommandResult properties = Run(executable, DeviceArgs(serial, "shell getprop"), 6000);
+                Dictionary<string, string> props = ParseProperties(properties.Output);
+                CommandResult resolution = Run(executable, DeviceArgs(serial, "shell wm size"), 5000);
+                Match size = Regex.Match(resolution.Output ?? "", @"Physical size:\s*(\d+x\d+)",
+                    RegexOptions.IgnoreCase);
+                if (!size.Success) size = Regex.Match(resolution.Output ?? "", @"(\d+x\d+)");
+                lock (gate)
+                {
+                    details.Manufacturer = Property(props, "ro.product.manufacturer");
+                    details.Brand = Property(props, "ro.product.brand");
+                    details.Model = First(Property(props, "ro.product.model"), Value(device, "model"), serial);
+                    details.Product = First(Property(props, "ro.product.name"), Value(device, "product"));
+                    details.AndroidVersion = Property(props, "ro.build.version.release");
+                    details.Sdk = Property(props, "ro.build.version.sdk");
+                    details.Resolution = size.Success ? size.Groups[1].Value : "-";
+                    details.StaticLoaded = true;
+                }
+            }
+
+            bool refreshTelemetry;
+            lock (gate)
+                refreshTelemetry = forceDetails || details.TelemetryAt == DateTime.MinValue;
+            if (refreshTelemetry)
+            {
+                CommandResult battery = Run(executable, DeviceArgs(serial, "shell dumpsys battery"), 5000);
+                string level = MatchValue(battery.Output, @"(?m)^\s*level:\s*(\d+)");
+                string temperature = MatchValue(battery.Output, @"(?m)^\s*temperature:\s*(\d+)");
+                string batteryText = level.Length > 0 ? level + "%" : "-";
+                int rawTemperature;
+                if (Int32.TryParse(temperature, out rawTemperature))
+                    batteryText += " · " + (rawTemperature / 10.0).ToString("0.#") + "°C";
+
+                CommandResult storage = Run(executable, DeviceArgs(serial, "shell df -h /data"), 5000);
+                string[] lines = (storage.Output ?? "").Split(new[] { '\r', '\n' },
+                    StringSplitOptions.RemoveEmptyEntries);
+                string[] columns = lines.Length > 1
+                    ? Regex.Split(lines[lines.Length - 1].Trim(), @"\s+") : new string[0];
+                lock (gate)
+                {
+                    details.Battery = batteryText;
+                    details.Storage = columns.Length >= 4 ? columns[2] + " / " + columns[1] : "-";
+                    details.TelemetryAt = DateTime.UtcNow;
+                }
+            }
+            ApplyCachedDeviceDetails(device);
+        }
+
+        private void ApplyCachedDeviceDetails(Dictionary<string, object> device)
+        {
+            string serial = Value(device, "serial");
+            DeviceDetails details;
+            lock (gate)
+            {
+                if (!deviceDetailsCache.TryGetValue(serial, out details)) return;
+                device["manufacturer"] = details.Manufacturer;
+                device["brand"] = details.Brand;
+                device["model"] = First(details.Model, Value(device, "model"), serial);
+                device["product"] = First(details.Product, Value(device, "product"));
+                device["android_version"] = details.AndroidVersion;
+                device["sdk"] = details.Sdk;
+                device["resolution"] = details.Resolution;
+                device["battery"] = details.Battery;
+                device["storage"] = details.Storage;
+            }
             device["connection"] = serial.Contains(":") ? "Wi-Fi" : "USB";
-
-            CommandResult resolution = Run(executable, DeviceArgs(serial, "shell wm size"), 5000);
-            Match size = Regex.Match(resolution.Output ?? "", @"Physical size:\s*(\d+x\d+)", RegexOptions.IgnoreCase);
-            if (!size.Success) size = Regex.Match(resolution.Output ?? "", @"(\d+x\d+)");
-            device["resolution"] = size.Success ? size.Groups[1].Value : "-";
-
-            CommandResult battery = Run(executable, DeviceArgs(serial, "shell dumpsys battery"), 5000);
-            string level = MatchValue(battery.Output, @"(?m)^\s*level:\s*(\d+)");
-            string temperature = MatchValue(battery.Output, @"(?m)^\s*temperature:\s*(\d+)");
-            string batteryText = level.Length > 0 ? level + "%" : "-";
-            int rawTemperature;
-            if (Int32.TryParse(temperature, out rawTemperature)) batteryText += " · " + (rawTemperature / 10.0).ToString("0.#") + "°C";
-            device["battery"] = batteryText;
-
-            CommandResult storage = Run(executable, DeviceArgs(serial, "shell df -h /data"), 5000);
-            string[] lines = (storage.Output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            string[] columns = lines.Length > 1 ? Regex.Split(lines[lines.Length - 1].Trim(), @"\s+") : new string[0];
-            device["storage"] = columns.Length >= 4 ? columns[2] + " / " + columns[1] : "-";
         }
 
         private static List<Dictionary<string, object>> ParseDevices(string output)
@@ -732,171 +951,6 @@ namespace DeskFlow.Native
             logWriter = null;
         }
 
-        private void AttachMirrorWindow(Process process, string serial, int generation, IntPtr parentHandle,
-            StringBuilder diagnostics, Action<bool> availabilityChanged)
-        {
-            bool current = false;
-            bool attached = false;
-            try
-            {
-                IntPtr windowHandle = WaitForMainWindow(process, 10000);
-                string failure = "";
-                if (windowHandle == IntPtr.Zero)
-                {
-                    failure = Diagnostics(diagnostics);
-                    if (failure.Length == 0) failure = "scrcpy 未能创建实时画面窗口";
-                }
-                else
-                {
-                    int targetWidth;
-                    int targetHeight;
-                    lock (gate)
-                    {
-                        targetWidth = mirrorTargetWidth;
-                        targetHeight = mirrorTargetHeight;
-                    }
-                    attached = EmbedMirrorWindow(windowHandle, parentHandle, targetWidth, targetHeight);
-                    if (!attached) failure = "无法将 scrcpy 实时画面嵌入手机工具页";
-                }
-
-                lock (gate)
-                {
-                    current = generation == mirrorGeneration && mirrorProcess == process && mirrorSerial == serial;
-                    if (current)
-                    {
-                        if (attached && !HasExited(process))
-                        {
-                            mirrorWindowHandle = windowHandle;
-                            mirrorParentHandle = parentHandle;
-                            mirrorError = "";
-                        }
-                        else
-                        {
-                            mirrorWindowHandle = IntPtr.Zero;
-                            mirrorError = failure.Length > 0 ? failure : Diagnostics(diagnostics);
-                        }
-                    }
-                }
-
-                if (!current) return;
-                if (attached) NativeLog.Write("mirror window attached serial=" + serial + " hwnd=" + windowHandle);
-                else NativeLog.Write("mirror window attach failed serial=" + serial + " error=" + failure);
-                try { if (availabilityChanged != null) availabilityChanged(attached); } catch { }
-                if (!attached)
-                {
-                    try { if (!HasExited(process)) process.Kill(); } catch { }
-                    lock (gate)
-                    {
-                        if (generation == mirrorGeneration && mirrorProcess == process) mirrorProcess = null;
-                    }
-                    return;
-                }
-
-                try { process.WaitForExit(); } catch { }
-                lock (gate)
-                {
-                    current = generation == mirrorGeneration && mirrorProcess == process;
-                    if (current)
-                    {
-                        string detail = Diagnostics(diagnostics);
-                        mirrorError = detail.Length > 0 ? detail : "scrcpy 实时画面已结束";
-                        mirrorProcess = null;
-                        mirrorWindowHandle = IntPtr.Zero;
-                        mirrorParentHandle = IntPtr.Zero;
-                    }
-                }
-                if (current) try { if (availabilityChanged != null) availabilityChanged(false); } catch { }
-            }
-            catch (Exception exception)
-            {
-                NativeLog.Write("mirror host thread failed serial=" + serial + ": " + exception);
-                try { if (!HasExited(process)) process.Kill(); } catch { }
-                lock (gate)
-                {
-                    current = generation == mirrorGeneration && mirrorProcess == process;
-                    if (current)
-                    {
-                        mirrorError = "实时画面宿主异常：" + exception.Message;
-                        mirrorProcess = null;
-                        mirrorWindowHandle = IntPtr.Zero;
-                        mirrorParentHandle = IntPtr.Zero;
-                    }
-                }
-                if (current) try { if (availabilityChanged != null) availabilityChanged(false); } catch { }
-            }
-            finally
-            {
-                try { process.Dispose(); } catch { }
-            }
-        }
-
-        private static bool EmbedMirrorWindow(IntPtr windowHandle, IntPtr parentHandle, int targetWidth, int targetHeight)
-        {
-            if (windowHandle == IntPtr.Zero || parentHandle == IntPtr.Zero) return false;
-            long style = NativeMethods.GetWindowLongPtr(windowHandle, NativeMethods.GWL_STYLE).ToInt64();
-            style &= ~(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME |
-                NativeMethods.WS_MINIMIZEBOX | NativeMethods.WS_MAXIMIZEBOX | NativeMethods.WS_SYSMENU);
-            style |= NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE | NativeMethods.WS_CLIPSIBLINGS | NativeMethods.WS_CLIPCHILDREN;
-            NativeMethods.SetWindowLongPtr(windowHandle, NativeMethods.GWL_STYLE, new IntPtr(style));
-            NativeMethods.SetParent(windowHandle, parentHandle);
-            if (NativeMethods.GetParent(windowHandle) != parentHandle) return false;
-            NativeMethods.SetWindowPos(windowHandle, IntPtr.Zero, 0, 0,
-                Math.Max(1, targetWidth), Math.Max(1, targetHeight),
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_FRAMECHANGED);
-            NativeMethods.ShowWindow(windowHandle, NativeMethods.SW_SHOW);
-            return true;
-        }
-
-        private void RefreshMirrorState()
-        {
-            if (mirrorProcess == null || !HasExited(mirrorProcess)) return;
-            string detail = Diagnostics(mirrorDiagnostics);
-            mirrorError = detail.Length > 0 ? detail : "scrcpy 实时画面已结束";
-            mirrorWindowHandle = IntPtr.Zero;
-            mirrorParentHandle = IntPtr.Zero;
-        }
-
-        private Dictionary<string, object> MirrorState(bool ok = true, string serial = null, string error = null)
-        {
-            bool active = mirrorProcess != null && !HasExited(mirrorProcess);
-            bool ready = active && mirrorWindowHandle != IntPtr.Zero && NativeMethods.IsWindow(mirrorWindowHandle);
-            return new Dictionary<string, object>
-            {
-                { "ok", ok },
-                { "active", active },
-                { "ready", ready },
-                { "serial", serial ?? mirrorSerial },
-                { "backend", "scrcpy" },
-                { "error", error ?? mirrorError }
-            };
-        }
-
-        private void StopMirrorLocked()
-        {
-            mirrorGeneration++;
-            Process process = mirrorProcess;
-            IntPtr windowHandle = mirrorWindowHandle;
-            mirrorProcess = null;
-            mirrorSerial = "";
-            mirrorError = "";
-            mirrorWindowHandle = IntPtr.Zero;
-            mirrorParentHandle = IntPtr.Zero;
-            mirrorTargetWidth = 0;
-            mirrorTargetHeight = 0;
-            mirrorDiagnostics = new StringBuilder();
-            try
-            {
-                if (windowHandle != IntPtr.Zero) NativeMethods.PostMessage(windowHandle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                if (process != null && !HasExited(process) && !process.WaitForExit(750))
-                {
-                    process.Kill();
-                    process.WaitForExit(1500);
-                }
-            }
-            catch { try { if (process != null && !HasExited(process)) process.Kill(); } catch { } }
-            if (process != null) NativeLog.Write("mirror stop requested");
-        }
-
         private void ClearRecordingState(bool keepLastPath, string path)
         {
             Process process = recordingProcess;
@@ -934,17 +988,6 @@ namespace DeskFlow.Native
                 " --no-audio --no-control --window-title=" + Quote("DeskFlow Recording") +
                 " --window-x=-10000 --window-y=-10000 --window-width=64 --window-height=64 --window-borderless" +
                 " --max-size=1280 --video-bit-rate=4M --max-fps=30 --time-limit=180 --record=" + Quote(localPath);
-        }
-
-        private static string ScrcpyMirrorArgs(string serial, int targetWidth, int targetHeight)
-        {
-            int width = targetWidth > 1 ? targetWidth : 288;
-            int height = targetHeight > 1 ? targetHeight : 640;
-            return "--serial=" + Quote(serial) +
-                " --no-audio --window-title=" + Quote("DeskFlow Live " + serial) +
-                " --window-x=-32000 --window-y=-32000 --window-width=" + width +
-                " --window-height=" + height + " --window-borderless" +
-                " --video-bit-rate=8M --max-fps=60 --stay-awake";
         }
 
         private static string Diagnostics(StringBuilder diagnostics)
@@ -1049,6 +1092,50 @@ namespace DeskFlow.Native
                 catch { }
             }
             return candidates.FirstOrDefault(File.Exists) ?? "";
+        }
+
+        private static string FindAapt()
+        {
+            List<string> candidates = new List<string>();
+            string configured = Environment.GetEnvironmentVariable("AAPT_PATH");
+            if (!String.IsNullOrWhiteSpace(configured))
+                candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "aapt.exe") : configured);
+            candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "aapt.exe"));
+            foreach (string variable in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
+                AddBuildToolsCandidates(candidates, Environment.GetEnvironmentVariable(variable));
+            AddBuildToolsCandidates(candidates, Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk"));
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (!drive.IsReady) continue;
+                    AddBuildToolsCandidates(candidates, Path.Combine(drive.RootDirectory.FullName,
+                        "devicemesh-node-windows-amd64", "tools", "runtime", "android-sdk"));
+                }
+                catch { }
+            }
+            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "aapt.exe")); }
+                catch { }
+            }
+            return candidates.FirstOrDefault(File.Exists) ?? "";
+        }
+
+        private static void AddBuildToolsCandidates(List<string> candidates, string sdkRoot)
+        {
+            if (String.IsNullOrWhiteSpace(sdkRoot)) return;
+            string buildTools = Path.Combine(sdkRoot, "build-tools");
+            if (!Directory.Exists(buildTools)) return;
+            try
+            {
+                foreach (string directory in Directory.GetDirectories(buildTools)
+                    .OrderByDescending(value => Path.GetFileName(value), StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(Path.Combine(directory, "aapt.exe"));
+            }
+            catch { }
         }
 
         private static string FindScrcpy()

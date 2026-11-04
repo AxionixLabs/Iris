@@ -54,10 +54,11 @@ native-host\bin\DeskFlow.Native.exe
 .\native-host\bin\DeskFlow.Native.exe
 ```
 
-应用默认只在系统托盘运行，通过快捷键拉起。需要直接显示窗口进行调试时使用：
+应用默认显示主窗口；首次启动进入手机工具，后续启动恢复上次打开的主页面和设置分类。
+如需只在系统托盘后台启动，可使用：
 
 ```powershell
-.\native-host\bin\DeskFlow.Native.exe --show
+.\native-host\bin\DeskFlow.Native.exe --hidden
 ```
 
 Python 回退入口仍可使用：

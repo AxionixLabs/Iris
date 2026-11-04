@@ -10,12 +10,20 @@ namespace DeskFlow.Native
 {
     internal sealed class ApiRouter
     {
+        private const string DefaultAiPromptTemplateId = "default-mobile-bug";
+        private const string DefaultAiPromptTemplateName = "Neewer Home";
+        private const string LegacyDefaultAiPromptTemplateName = "通用移动端缺陷";
+        private const string LegacyDefaultAiPrompt = "你是一名移动端软件缺陷分析助手。请结合日志、缺陷发生节点截图和录屏，识别最可能的故障现象与根因，并生成可直接提交到禅道的 Bug 信息，包括标题、复现步骤、实际结果、预期结果、影响范围和关键分析依据。不要编造附件中不存在的事实。";
+        private const string DefaultAiPrompt = "项目上下文使用规则\r\n\r\n1. 当前测试项目为 Neewer Home AI 集成测试。\r\n2. 当前测试轮次为第一轮。\r\n3. Android 开发负责人为陈仕奇。\r\n4. iOS 开发负责人为陈仕奇。\r\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\r\n6. 根据开发人员信息进行初步判定缺陷归属人。";
+        private const string LegacySafflowerAccent = "#EC2D7A";
+        private const string SafflowerAccent = "#C65D7B";
+
         private static readonly HashSet<string> AllowedConfig = new HashSet<string>(new[]
         {
             "hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "screenshot_output_dir", "dev_mode",
-            "android_log_apps",
+            "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
+            "android_log_apps", "ai_prompt_templates", "analysis_endpoint_mode",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -55,13 +63,13 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
                 case "check_zentao_session": return zentao.CheckSession();
                 case "reconnect_zentao_session": return zentao.ReconnectSession();
-                case "get_zentao_catalog": return zentao.GetCatalog();
-                case "sync_zentao_catalog": return zentao.SyncCatalog();
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
                 case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
+                case "choose_submission_images": return form.ChooseSubmissionImages();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
-                case "get_android_devices": return devices.GetDevices();
+                case "get_android_devices": return devices.GetDevices(
+                    StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
@@ -69,11 +77,10 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringListArg(args, 1));
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
-                case "start_android_screen_mirror": return form.StartAndroidScreenMirror(
-                    StringArg(args, 0), DoubleArg(args, 1), DoubleArg(args, 2), DoubleArg(args, 3), DoubleArg(args, 4),
-                    DoubleArg(args, 5), DoubleArg(args, 6));
+                case "start_android_screen_mirror": return form.StartAndroidScreenMirror(StringArg(args, 0));
                 case "get_android_screen_mirror_state": return form.GetAndroidScreenMirrorState(StringArg(args, 0));
                 case "stop_android_screen_mirror": return form.StopAndroidScreenMirror(StringArg(args, 0));
+                case "toggle_android_screen_power": return devices.ToggleMirrorPower(StringArg(args, 0));
                 case "start_android_log": return devices.StartLog(StringArg(args, 0), StringArg(args, 1));
                 case "stop_android_log": return devices.StopLog();
                 case "start_android_recording": return form.StartAndroidRecording(StringArg(args, 0));
@@ -83,16 +90,16 @@ namespace DeskFlow.Native
                 case "stop_android_monitor": return devices.StopMonitor();
                 case "discard_android_monitor": return devices.DiscardMonitor(StringArg(args, 0));
                 case "keep_android_monitor": return devices.KeepMonitor(StringArg(args, 0));
-                case "submit_android_monitor_analysis": return devices.SubmitMonitorAnalysis(
-                    StringArg(args, 0), DoubleArg(args, 1), StringArg(args, 2), StringArg(args, 3),
-                    StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7), StringArg(args, 8),
-                    BoolArg(args, 9), IntArg(args, 10), StringArg(args, 11), zentao.GetAccessToken());
-                case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(StringArg(args, 0));
-                case "submit_android_log_record_analysis": return devices.SubmitLogRecordAnalysis(
-                    StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), StringArg(args, 3),
+                case "submit_android_monitor_ai_analysis": return devices.SubmitMonitorAiAnalysis(
+                    StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
+                    StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
+                    DictionaryListArg(args, 7), zentao.GetAccessToken());
+                case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
+                    StringArg(args, 0), StringArg(args, 1));
+                case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
+                    StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
-                    StringArg(args, 8), StringArg(args, 9), BoolArg(args, 10), IntArg(args, 11),
-                    StringArg(args, 12), zentao.GetAccessToken());
+                    DictionaryListArg(args, 8), zentao.GetAccessToken());
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
@@ -108,6 +115,7 @@ namespace DeskFlow.Native
                 case "set_startup": return SetStartup(BoolArg(args, 0));
                 case "open_url": return OpenUrl(StringArg(args, 0));
                 case "minimize_window": form.MinimizeDeskFlow(); return Ok();
+                case "toggle_fullscreen": return form.ToggleFullscreen();
                 case "close_window": form.HideDeskFlow(); return Ok();
                 case "quit_app": form.QuitApplication(); return Ok();
                 default: throw new MissingMethodException("Unknown API method: " + method);
@@ -117,9 +125,20 @@ namespace DeskFlow.Native
         private Dictionary<string, object> GetConfig()
         {
             Dictionary<string, object> value = config.Get();
-            value["startup_enabled"] = StartupEnabled();
-            value["screenshot_output_dir"] = screenshot.OutputDirectory;
-            return value;
+            object rawAccent;
+            if (value.TryGetValue("theme_accent", out rawAccent) &&
+                String.Equals(JsonUtil.StringValue(rawAccent, ""), LegacySafflowerAccent,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                value = config.Update(new Dictionary<string, object>
+                {
+                    { "theme_accent", SafflowerAccent }
+                });
+            }
+            object rawTemplates;
+            value["ai_prompt_templates"] = NormalizeAiPromptTemplates(
+                value.TryGetValue("ai_prompt_templates", out rawTemplates) ? rawTemplates : null).ToArray();
+            return DecorateConfig(value);
         }
 
         private Dictionary<string, object> SaveConfig(Dictionary<string, object> patch)
@@ -140,16 +159,46 @@ namespace DeskFlow.Native
                 string theme = JsonUtil.StringValue(safe["theme"], "dark").ToLowerInvariant();
                 if (theme != "dark" && theme != "light") safe.Remove("theme"); else safe["theme"] = theme;
             }
+            if (safe.ContainsKey("theme_accent"))
+            {
+                string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
+                if (accent == LegacySafflowerAccent) accent = SafflowerAccent;
+                string[] allowedAccents = { "#DE7622", SafflowerAccent, "#80766E", "#813C85", "#F596AA" };
+                if (!allowedAccents.Contains(accent)) safe.Remove("theme_accent"); else safe["theme_accent"] = accent;
+            }
             if (safe.ContainsKey("window_opacity"))
                 safe["window_opacity"] = form.SetWindowOpacity(safe["window_opacity"], false);
             if (safe.ContainsKey("screenshot_output_dir"))
                 safe["screenshot_output_dir"] = screenshot.SetOutputDirectory(JsonUtil.StringValue(safe["screenshot_output_dir"], ""));
+            if (safe.ContainsKey("ai_prompt_templates"))
+                safe["ai_prompt_templates"] = NormalizeAiPromptTemplates(safe["ai_prompt_templates"]).ToArray();
+            if (safe.ContainsKey("analysis_endpoint_mode"))
+            {
+                string mode = JsonUtil.StringValue(safe["analysis_endpoint_mode"], "auto")
+                    .Trim().ToLowerInvariant();
+                if (mode != "auto" && mode != "local" && mode != "online")
+                    safe.Remove("analysis_endpoint_mode");
+                else
+                    safe["analysis_endpoint_mode"] = mode;
+            }
 
             Dictionary<string, object> next = config.Update(safe);
             if (safe.ContainsKey("hotkey") || safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
             if (safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
-            return next;
+            if (safe.ContainsKey("analysis_endpoint_mode")) form.ReloadAnalysisEndpoint();
+            return DecorateConfig(next);
+        }
+
+        private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
+        {
+            value["startup_enabled"] = StartupEnabled();
+            value["screenshot_output_dir"] = screenshot.OutputDirectory;
+            value["analysis_endpoint_mode"] = form.AnalysisEndpointSelection;
+            value["analysis_endpoint_effective_mode"] = form.AnalysisEndpointEffectiveMode;
+            value["analysis_endpoint"] = form.AnalysisEndpoint;
+            value["packaged_application"] = form.PackagedApplication;
+            return value;
         }
 
         private Dictionary<string, object> SetOpacity(object raw)
@@ -165,7 +214,11 @@ namespace DeskFlow.Native
             List<Dictionary<string, object>> configured = current.TryGetValue("android_log_apps", out raw)
                 ? NormalizeLogApps(raw)
                 : new List<Dictionary<string, object>>();
-            Dictionary<string, object> detected = devices.GetLogApplications(serial);
+            Dictionary<string, string> configuredNames = configured.ToDictionary(
+                item => JsonUtil.StringValue(item["package"], ""),
+                item => JsonUtil.StringValue(item["name"], ""),
+                StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, object> detected = devices.GetLogApplications(serial, configuredNames);
             object succeeded;
             if (!detected.TryGetValue("ok", out succeeded) || !JsonUtil.BoolValue(succeeded, false))
                 return detected;
@@ -174,17 +227,31 @@ namespace DeskFlow.Native
             List<Dictionary<string, object>> applications = detected.TryGetValue("apps", out detectedApps)
                 ? NormalizeLogApps(detectedApps)
                 : new List<Dictionary<string, object>>();
-            Dictionary<string, string> configuredNames = configured.ToDictionary(
-                item => JsonUtil.StringValue(item["package"], ""),
-                item => JsonUtil.StringValue(item["name"], ""),
-                StringComparer.OrdinalIgnoreCase);
+            bool namesChanged = false;
             foreach (Dictionary<string, object> application in applications)
             {
                 string packageName = JsonUtil.StringValue(application["package"], "");
+                string detectedName = JsonUtil.StringValue(application["name"], packageName);
                 string configuredName;
                 if (configuredNames.TryGetValue(packageName, out configuredName) &&
                     !String.IsNullOrWhiteSpace(configuredName))
                     application["name"] = configuredName;
+                else if (!String.Equals(detectedName, packageName, StringComparison.OrdinalIgnoreCase))
+                {
+                    configuredNames[packageName] = detectedName;
+                    namesChanged = true;
+                }
+            }
+            if (namesChanged)
+            {
+                Dictionary<string, object>[] cached = configuredNames
+                    .OrderBy(item => item.Value, StringComparer.OrdinalIgnoreCase)
+                    .Select(item => new Dictionary<string, object>
+                    {
+                        { "name", item.Value }, { "package", item.Key }
+                    })
+                    .ToArray();
+                config.Update(new Dictionary<string, object> { { "android_log_apps", cached } });
             }
             detected["apps"] = applications.ToArray();
             detected["source"] = "device";
@@ -216,6 +283,56 @@ namespace DeskFlow.Native
                 });
             }
             return applications;
+        }
+
+        private static List<Dictionary<string, object>> NormalizeAiPromptTemplates(object raw)
+        {
+            List<Dictionary<string, object>> templates = new List<Dictionary<string, object>>();
+            HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            IEnumerable items = raw as IEnumerable;
+            if (items != null && !(raw is string))
+            {
+                foreach (object item in items)
+                {
+                    Dictionary<string, object> value = item as Dictionary<string, object>;
+                    if (value == null) continue;
+                    object idRaw;
+                    object nameRaw;
+                    object promptRaw;
+                    string id = value.TryGetValue("id", out idRaw)
+                        ? JsonUtil.StringValue(idRaw, "").Trim() : "";
+                    string name = value.TryGetValue("name", out nameRaw)
+                        ? JsonUtil.StringValue(nameRaw, "").Trim() : "";
+                    string prompt = value.TryGetValue("prompt", out promptRaw)
+                        ? JsonUtil.StringValue(promptRaw, "").Trim() : "";
+                    if (!Regex.IsMatch(id, @"^[A-Za-z0-9._-]{1,64}$") || !ids.Add(id) ||
+                        name.Length == 0 || prompt.Length == 0) continue;
+                    if (String.Equals(id, DefaultAiPromptTemplateId, StringComparison.OrdinalIgnoreCase) &&
+                        String.Equals(name, LegacyDefaultAiPromptTemplateName, StringComparison.Ordinal) &&
+                        String.Equals(prompt, LegacyDefaultAiPrompt, StringComparison.Ordinal))
+                    {
+                        name = DefaultAiPromptTemplateName;
+                        prompt = DefaultAiPrompt;
+                    }
+                    if (name.Length > 80) name = name.Substring(0, 80);
+                    if (prompt.Length > 12000) prompt = prompt.Substring(0, 12000);
+                    templates.Add(new Dictionary<string, object>
+                    {
+                        { "id", id }, { "name", name }, { "prompt", prompt }
+                    });
+                    if (templates.Count >= 20) break;
+                }
+            }
+            if (templates.Count == 0)
+            {
+                templates.Add(new Dictionary<string, object>
+                {
+                    { "id", DefaultAiPromptTemplateId },
+                    { "name", DefaultAiPromptTemplateName },
+                    { "prompt", DefaultAiPrompt }
+                });
+            }
+            return templates;
         }
 
         private Dictionary<string, object> CopyScreenshot(object[] args)
@@ -290,6 +407,16 @@ namespace DeskFlow.Native
             IEnumerable values = Arg(args, index) as IEnumerable;
             if (values == null || Arg(args, index) is string) return new string[0];
             return values.Cast<object>().Select(value => JsonUtil.StringValue(value, "")).Where(value => value.Length > 0).ToArray();
+        }
+        private static IEnumerable<Dictionary<string, object>> DictionaryListArg(object[] args, int index)
+        {
+            IEnumerable values = Arg(args, index) as IEnumerable;
+            if (values == null || Arg(args, index) is string)
+                return new Dictionary<string, object>[0];
+            return values.Cast<object>()
+                .Select(JsonUtil.AsDictionary)
+                .Where(value => value.Count > 0)
+                .ToArray();
         }
         private static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
         private static Dictionary<string, object> Ok() { return new Dictionary<string, object> { { "ok", true } }; }
