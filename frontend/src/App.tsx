@@ -74,6 +74,7 @@ export default function App() {
   const [screenPowerBusy, setScreenPowerBusy] = useState(false)
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
+  const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
   const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [aiTemplateEditorId, setAiTemplateEditorId] = useState(defaultAiPromptTemplate.id)
@@ -129,6 +130,9 @@ export default function App() {
   const screenSourceCanvasRef = useRef<HTMLCanvasElement|null>(null)
   const screenRenderFrameRef = useRef<ScreenRenderFrame|null>(null)
   const screenPointerIdsRef = useRef(new Set<number>())
+  const screenFirstFrameSerialRef = useRef('')
+  const screenRevealFrameRef = useRef(0)
+  const screenRevealTimerRef = useRef(0)
   const screenMirrorStopTimersRef = useRef(new Map<string,number>())
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorPreviewTargetRef = useRef(0)
@@ -643,8 +647,6 @@ export default function App() {
   const selectableLogRecords = deviceLogRecords.filter(item=>!item.active)
   const allLogRecordsSelected = selectableLogRecords.length > 0 &&
     selectableLogRecords.every(item=>selectedLogRecordIds.includes(item.id))
-  const activeSubmissionCount = Object.values(submissionTasks)
-    .filter(task=>pendingSubmissionStatuses.has(task.response.status)).length
   const submissionTaskByRecordId = useMemo(() => {
     const tasks = Object.values(submissionTasks).sort((left,right)=>right.updatedAt-left.updatedAt)
     return Object.fromEntries(deviceLogRecords.flatMap(record => {
@@ -932,6 +934,12 @@ export default function App() {
     screenNeedsKeyFrameRef.current = true
     screenSourceCanvasRef.current = null
     screenRenderFrameRef.current = null
+    screenFirstFrameSerialRef.current = ''
+    window.cancelAnimationFrame(screenRevealFrameRef.current)
+    screenRevealFrameRef.current = 0
+    window.clearTimeout(screenRevealTimerRef.current)
+    screenRevealTimerRef.current = 0
+    setScreenRevealState('waiting')
     setScreenViewportFrame(null)
     screenPointerIdsRef.current.clear()
     try { if (decoder && decoder.state !== 'closed') decoder.close() } catch {}
@@ -1011,6 +1019,24 @@ export default function App() {
       if (!sourceContext) return
       sourceContext.drawImage(frame,0,0,sourceWidth,sourceHeight)
       renderScreenSource(source,sourceWidth,sourceHeight)
+      if (screenFirstFrameSerialRef.current !== serial) {
+        screenFirstFrameSerialRef.current = serial
+        screenRevealFrameRef.current = window.requestAnimationFrame(() => {
+          screenRevealFrameRef.current = window.requestAnimationFrame(() => {
+            if (screenSerialRef.current !== serial || screenFirstFrameSerialRef.current !== serial) return
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              setScreenRevealState('revealed')
+              return
+            }
+            setScreenRevealState('revealing')
+            window.clearTimeout(screenRevealTimerRef.current)
+            screenRevealTimerRef.current = window.setTimeout(() => {
+              if (screenSerialRef.current === serial) setScreenRevealState('revealed')
+              screenRevealTimerRef.current = 0
+            },800)
+          })
+        })
+      }
     } finally {
       try { frame.close() } catch {}
     }
@@ -2166,8 +2192,8 @@ export default function App() {
   } as React.CSSProperties
   const panelVariables = {
     '--df-screenshot-history-height': `${clampPanelPercent(config.screenshot_history_height)}%`,
-    '--df-glass-shell-alpha': String(0.16 + (Math.max(0.6, Math.min(1, Number(config.window_opacity) || 1)) - 0.6) * 0.4),
-    '--df-glass-panel-alpha': String(0.24 + (Math.max(0.6, Math.min(1, Number(config.window_opacity) || 1)) - 0.6) * 0.4),
+    '--df-glass-shell-alpha': String(0.16 + (Math.max(0.4, Math.min(1, Number(config.window_opacity) || 1)) - 0.6) * 0.4),
+    '--df-glass-panel-alpha': String(0.24 + (Math.max(0.4, Math.min(1, Number(config.window_opacity) || 1)) - 0.6) * 0.4),
     '--df-accent': activeThemeAccent.color,
     '--df-accent-foreground': activeThemeAccent.foreground,
   } as React.CSSProperties
@@ -2276,26 +2302,26 @@ export default function App() {
             <div className="eyebrow">手机工具</div>
             <div className="device-page-actions">
               <button className="tool device-log-record-button" type="button" disabled={!selectedDeviceSerial} onClick={()=>void openDeviceLogRecords()}><FileText size={15}/>日志记录</button>
-              <button className="tool device-folder-button" type="button" onClick={()=>void openDeviceOutputDirectory()}><FolderOpen size={15}/>保存目录</button>
             </div>
           </div>
           <div className={`device-workspace${selectedDevice?'':' no-device'}`}>
             {selectedDevice&&<section className="device-screen-panel">
               <div className="device-screen-native">
                 <button className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()}>{screenPowerBusy?<LoaderCircle className="spinning" size={14}/>:<Power size={14}/>}</button>
-                <div className={`device-screen-status${screenMirror.ready?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
-                  <span>{screenMirror.ready?'在线':screenMirror.error?'离线':'连接中'}</span>
+                <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
+                  <span>{screenMirror.ready&&screenRevealState!=='waiting'?'在线':screenMirror.error?'离线':'连接中'}</span>
                 </div>
-                <div className="device-screen-viewport">
-                  <canvas ref={screenCanvasRef} className="device-screen-canvas" tabIndex={0} aria-label="手机实时屏幕，可点击、滑动和输入"
+                <div className={`device-screen-viewport screen-${screenRevealState}`}>
+                  <canvas ref={screenCanvasRef} className={`device-screen-canvas screen-${screenRevealState}`} tabIndex={0} aria-label="手机实时屏幕，可点击、滑动和输入"
                     onPointerDown={handleScreenPointerDown} onPointerMove={handleScreenPointerMove}
                     onPointerUp={event=>finishScreenPointer(event)} onPointerCancel={event=>finishScreenPointer(event,true)}
                     onFocus={()=>screenKeyboardRef.current?.focus({preventScroll:true})}
+                    onAnimationEnd={event=>{if(event.animationName==='device-screen-reveal'){window.clearTimeout(screenRevealTimerRef.current);screenRevealTimerRef.current=0;setScreenRevealState('revealed')}}}
                     onContextMenu={event=>event.preventDefault()}/>
                   <textarea ref={screenKeyboardRef} className="device-screen-keyboard" aria-label="手机键盘输入"
                     autoCapitalize="off" autoCorrect="off" spellCheck={false}
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
-                  {!screenMirror.ready&&<div className="device-screen-placeholder">
+                  {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className="device-screen-placeholder">
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
                     <b>{screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
                     <span title={screenMirrorMessage}>{screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
@@ -2339,13 +2365,30 @@ export default function App() {
                 </div>
               </section>
               <section className="device-operation-panel" aria-label="操作记录">
-                <div className="device-operation-heading"><span><HistoryIcon size={15}/><b>操作记录</b></span><small>{activeSubmissionCount?`分析中 ${activeSubmissionCount} · `:''}{deviceOperations.length ? `最近 ${deviceOperations.length} 条` : '等待操作'}</small></div>
+                <div className="device-operation-heading">
+                  <span><HistoryIcon size={15}/><b>操作记录</b></span>
+                  <div className="device-operation-heading-actions">
+                    <small>{deviceOperations.length} 条</small>
+                    <button type="button" title="清空操作记录" aria-label="清空操作记录" disabled={!deviceOperations.length} onClick={()=>{setDeviceOperations([]);showToast('操作记录已清空')}}><Trash2 size={14}/></button>
+                  </div>
+                </div>
                 <div className="device-operation-list" role="log" aria-live="polite">
-                  {deviceOperations.length ? deviceOperations.map(item=><div className={`device-operation-item ${item.status}`} key={item.id}>
-                    <i aria-hidden="true"/>
-                    <div><span><b>{item.feature}</b><em>{item.message}</em></span>{item.url?<button type="button" className="device-operation-link" title={item.url} onClick={()=>void call('open_url',item.url)}>{item.linkLabel||item.url}<ArrowUpRight size={11}/></button>:item.path&&<small title={item.path}>{item.path}</small>}</div>
-                    <time>{item.time}</time>
-                  </div>) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
+                  {deviceOperations.length ? deviceOperations.map((item,index)=>index===0
+                    ? <div className={`device-operation-item device-operation-latest ${item.status}`} key={item.id}>
+                        <i aria-hidden="true"/>
+                        <div className="device-operation-latest-copy">
+                          <span><b>{item.feature}</b><em>最近任务</em></span>
+                          <p>{item.message}</p>
+                          {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={()=>void call('open_url',item.url)}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>{item.path}</small>}
+                        </div>
+                        <time>{item.time}</time>
+                      </div>
+                    : <div className={`device-operation-item device-operation-history ${item.status}`} key={item.id} aria-label={`${item.feature}，${item.message}，${item.time}`} title={item.message}>
+                        <i aria-hidden="true"/>
+                        <div><b>{item.feature}</b></div>
+                        <span className="device-operation-history-tail">{item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={()=>void call('open_url',item.url)}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
+                      </div>
+                  ) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
                 </div>
               </section>
             </div>
@@ -2365,7 +2408,7 @@ export default function App() {
             <button type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Clipboard size={15}/><span>启动与记录</span></button>
           </nav>
           <div className={`settings-layout settings-section-${settingsSection}`}>
-            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'dark'})}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'light'})}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={Math.round((config.window_opacity ?? 1) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??1)*100),60,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 1) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
+            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'dark'})}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'light'})}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="40" max="100" step="1" value={Math.round((config.window_opacity ?? 1) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??1)*100),40,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 1) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>

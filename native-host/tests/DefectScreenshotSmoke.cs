@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
 
@@ -30,6 +31,19 @@ internal static class DefectScreenshotSmoke
 
         Console.WriteLine("SCREENSHOT=" + output);
         Console.WriteLine("BYTES=" + new FileInfo(output).Length);
+
+        MethodInfo createReference = service.GetMethod("CreateReferenceScreenshot",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        string referenceOutput = Convert.ToString(createReference.Invoke(null, new object[] { output }));
+        if (!File.Exists(referenceOutput))
+            throw new InvalidOperationException("Reference screenshot was not created");
+        using (Image reference = Image.FromFile(referenceOutput))
+        {
+            if (reference.Width != 240 || reference.Height != 533)
+                throw new InvalidOperationException("Reference screenshot dimensions are not 240 x 533");
+        }
+        Console.WriteLine("REFERENCE_SCREENSHOT=" + referenceOutput);
+        Console.WriteLine("REFERENCE_SIZE=240x533");
 
         MethodInfo extractWithFallback = service.GetMethod("TryWindowsMediaFrameWithFallback",
             BindingFlags.Static | BindingFlags.NonPublic);

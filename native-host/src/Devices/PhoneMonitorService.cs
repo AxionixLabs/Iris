@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -34,6 +36,8 @@ namespace DeskFlow.Native
         private const long MaxAttachmentBytes = 50L * 1024L * 1024L;
         private const long MaxTotalAttachmentBytes = 64L * 1024L * 1024L;
         private const int SubmissionTimeoutMilliseconds = 60000;
+        private const int ReferenceScreenshotWidth = 240;
+        private const int ReferenceScreenshotHeight = 533;
         internal const string LocalSubmissionEndpoint = "http://127.0.0.1:8011/submissions";
         internal const string OnlineSubmissionEndpoint = "http://192.168.2.82:8000/submissions";
         private const int HttpPreviewCharacters = 256;
@@ -524,6 +528,10 @@ namespace DeskFlow.Native
                 string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android", promptTitle,
                     systemPrompt, additionalContext);
                 string screenshotPath = SaveDefectScreenshot(sourceVideos, sessionPath, defectTime, submissionId);
+                string referenceScreenshotPath = screenshotPath.Length > 0
+                    ? CreateReferenceScreenshot(screenshotPath) : "";
+                if (screenshotPath.Length > 0 && referenceScreenshotPath.Length == 0)
+                    return Result(false, "未能生成 240 × 533 参考截图，请重试", sessionPath);
                 string videoPath = "";
                 if (sourceVideos != null && sourceVideos.Count > 0)
                 {
@@ -579,6 +587,7 @@ namespace DeskFlow.Native
                     }
                 };
                 if (screenshotPath.Length > 0)
+                {
                     attachments.Add(new SubmissionAttachment
                     {
                         Path = screenshotPath,
@@ -588,6 +597,15 @@ namespace DeskFlow.Native
                         ContentType = String.Equals(Path.GetExtension(screenshotPath), ".png",
                             StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg"
                     });
+                    attachments.Add(new SubmissionAttachment
+                    {
+                        Path = referenceScreenshotPath,
+                        FileName = Path.GetFileName(referenceScreenshotPath),
+                        Category = "screenshot",
+                        Role = "reference_image",
+                        ContentType = "image/jpeg"
+                    });
+                }
                 if (videoPath.Length > 0)
                     attachments.Add(new SubmissionAttachment
                     {
@@ -625,6 +643,7 @@ namespace DeskFlow.Native
                 result["submission_source"] = submissionSource;
                 result["screenshot_path"] = screenshotPath;
                 result["screenshot_available"] = screenshotPath.Length > 0;
+                result["reference_screenshot_path"] = referenceScreenshotPath;
                 result["video_path"] = videoPath;
                 result["video_available"] = videoPath.Length > 0;
                 result["attachment_count"] = attachments.Count;
@@ -1275,6 +1294,57 @@ namespace DeskFlow.Native
             return "";
         }
 
+        private static string CreateReferenceScreenshot(string sourcePath)
+        {
+            if (String.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return "";
+            string destination = Path.Combine(Path.GetDirectoryName(sourcePath),
+                Path.GetFileNameWithoutExtension(sourcePath) + "_reference_240x533.jpg");
+            try
+            {
+                TryDeleteFile(destination);
+                using (Image source = Image.FromFile(sourcePath))
+                using (Bitmap output = new Bitmap(ReferenceScreenshotWidth, ReferenceScreenshotHeight,
+                    PixelFormat.Format24bppRgb))
+                {
+                    output.SetResolution(96, 96);
+                    using (Graphics graphics = Graphics.FromImage(output))
+                    {
+                        graphics.Clear(Color.Black);
+                        graphics.CompositingMode = CompositingMode.SourceCopy;
+                        graphics.CompositingQuality = CompositingQuality.HighQuality;
+                        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        graphics.SmoothingMode = SmoothingMode.HighQuality;
+                        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        graphics.DrawImage(source,
+                            new Rectangle(0, 0, ReferenceScreenshotWidth, ReferenceScreenshotHeight),
+                            0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
+                    }
+
+                    ImageCodecInfo jpeg = ImageCodecInfo.GetImageEncoders()
+                        .FirstOrDefault(item => item.MimeType == "image/jpeg");
+                    if (jpeg == null) output.Save(destination, ImageFormat.Jpeg);
+                    else using (EncoderParameters parameters = new EncoderParameters(1))
+                    {
+                        parameters.Param[0] = new EncoderParameter(
+                            System.Drawing.Imaging.Encoder.Quality, 92L);
+                        output.Save(destination, jpeg, parameters);
+                    }
+                }
+                using (Image check = Image.FromFile(destination))
+                {
+                    if (check.Width != ReferenceScreenshotWidth || check.Height != ReferenceScreenshotHeight)
+                        throw new InvalidOperationException("参考截图尺寸不正确");
+                }
+                return destination;
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("reference screenshot failed: " + exception.Message);
+                TryDeleteFile(destination);
+                return "";
+            }
+        }
+
         private static bool TryWindowsMediaFrameWithFallback(string sourcePath, string destination,
             double offset)
         {
@@ -1856,7 +1926,6 @@ namespace DeskFlow.Native
             prompt.AppendLine().Append("平台：").Append(devicePlatform);
             prompt.AppendLine().Append("产品名称：").Append((productName ?? "").Trim());
             prompt.AppendLine().Append("影响版本：trunk");
-            prompt.AppendLine().Append("附件用途：缺陷节点自动截取的图片是实际结果；用户补充图片是预期结果。");
             prompt.AppendLine().Append((systemPrompt ?? "").Trim());
             if (!String.IsNullOrWhiteSpace(additionalContext))
                 prompt.AppendLine().Append("补充说明：").Append(additionalContext.Trim());

@@ -147,6 +147,8 @@ internal static class MultipartSubmissionSmoke
             attachments.Add(Attachment(attachmentType, screenshot, "screenshot.jpg", "screenshot", "image/jpeg"));
             attachments.Add(Attachment(attachmentType, screenshot, "expected.jpg", "screenshot", "image/jpeg",
                 "expected_screenshot"));
+            attachments.Add(Attachment(attachmentType, screenshot, "reference-240x533.jpg", "screenshot",
+                "image/jpeg", "reference_image"));
             MethodInfo post = serviceType.GetMethod("PostSubmission",
                 BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo buildAiPrompt = serviceType.GetMethod("BuildAiPrompt",
@@ -201,11 +203,13 @@ internal static class MultipartSubmissionSmoke
             {
                 "缺陷发生时间：2026-11-03 10:30:15", "设备名称：Google Pixel 9", "平台：Android",
                 "产品名称：Neewer Home", "影响版本：trunk",
-                "缺陷节点自动截取的图片是实际结果", "用户补充图片是预期结果",
                 "补充说明：用户补充的缺陷现象"
             })
                 if (!aiPrompt.Contains(expected))
                     throw new InvalidOperationException("AI prompt omitted context: " + expected);
+            foreach (string prompt in new[] { manualPrompt, aiPrompt })
+                if (prompt.Contains("附件用途") || prompt.Contains("用户补充图片是预期结果"))
+                    throw new InvalidOperationException("Prompt included attachment semantics");
 
             IDictionary aiResult = (IDictionary)post.Invoke(service, new object[]
             {
@@ -260,9 +264,9 @@ internal static class MultipartSubmissionSmoke
         if (serverError != null) throw new InvalidOperationException("Test server failed", serverError);
         string manualBody = requestBodies[0] ?? "";
         string aiBody = requestBodies[1] ?? "";
-        if (Count(manualBody, "name=\"files[]\"") != 4 ||
-            Count(manualBody, "name=\"categories[]\"") != 4 ||
-            Count(manualBody, "name=\"attachmentRoles[]\"") != 4 ||
+        if (Count(manualBody, "name=\"files[]\"") != 5 ||
+            Count(manualBody, "name=\"categories[]\"") != 5 ||
+            Count(manualBody, "name=\"attachmentRoles[]\"") != 5 ||
             Count(aiBody, "name=\"files[]\"") != 1 ||
             Count(aiBody, "name=\"categories[]\"") != 1 ||
             Count(aiBody, "name=\"attachmentRoles[]\"") != 1)
@@ -270,7 +274,7 @@ internal static class MultipartSubmissionSmoke
         foreach (string expected in new[]
         {
             "log", "screen_recording", "screenshot", "source_log", "defect_recording",
-            "defect_screenshot", "expected_screenshot", "manual_review", "plain-token",
+            "defect_screenshot", "expected_screenshot", "reference_image", "manual_review", "plain-token",
             "失败原因", "设备连接请求超时", "日志中的操作步骤", "打开设备列表", "点击连接",
             "Manual review context", "Google Pixel 9", "Android"
         })
@@ -315,7 +319,7 @@ internal static class MultipartSubmissionSmoke
                 StringComparison.OrdinalIgnoreCase) < 0)
                 throw new InvalidOperationException("Multipart boundary was not generated");
 
-        Console.WriteLine("MANUAL_FILES=4");
+        Console.WriteLine("MANUAL_FILES=5");
         Console.WriteLine("AI_FILES=1");
         Console.WriteLine("AI_REQUIRED_CATEGORY=log");
         Console.WriteLine("AI_PROMPT_CONTEXT=device+platform");
