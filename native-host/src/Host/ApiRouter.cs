@@ -17,10 +17,17 @@ namespace DeskFlow.Native
         private const string DefaultAiPrompt = "项目上下文使用规则\r\n\r\n1. 当前测试项目为 Neewer Home AI 集成测试。\r\n2. 当前测试轮次为第一轮。\r\n3. Android 开发负责人为陈仕奇。\r\n4. iOS 开发负责人为陈仕奇。\r\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\r\n6. 根据开发人员信息进行初步判定缺陷归属人。";
         private const string LegacySafflowerAccent = "#EC2D7A";
         private const string SafflowerAccent = "#C65D7B";
+        private static readonly HashSet<string> DingTalkContactUrls = new HashSet<string>(
+            new[]
+            {
+                "dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj",
+                "dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9"
+            },
+            StringComparer.OrdinalIgnoreCase);
 
         private static readonly HashSet<string> AllowedConfig = new HashSet<string>(new[]
         {
-            "hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
+            "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
             "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
             "android_log_apps", "ai_prompt_templates", "analysis_endpoint_mode",
@@ -94,6 +101,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), StringListArg(args, 2));
                 case "stop_android_monitor": return devices.StopMonitor();
                 case "discard_android_monitor": return devices.DiscardMonitor(StringArg(args, 0));
+                case "confirm_android_monitor_bug": return devices.ConfirmMonitorBug(StringArg(args, 0));
                 case "keep_android_monitor": return devices.KeepMonitor(StringArg(args, 0));
                 case "submit_android_monitor_ai_analysis": return devices.SubmitMonitorAiAnalysis(
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
@@ -119,6 +127,7 @@ namespace DeskFlow.Native
                 case "copy_screenshot": return CopyScreenshot(args);
                 case "set_startup": return SetStartup(BoolArg(args, 0));
                 case "open_url": return OpenUrl(StringArg(args, 0));
+                case "open_dingtalk_contact": return OpenDingTalkContact(StringArg(args, 0));
                 case "minimize_window": form.MinimizeDeskFlow(); return Ok();
                 case "toggle_fullscreen": return form.ToggleFullscreen();
                 case "close_window": form.HideDeskFlow(); return Ok();
@@ -188,7 +197,8 @@ namespace DeskFlow.Native
             }
 
             Dictionary<string, object> next = config.Update(safe);
-            if (safe.ContainsKey("hotkey") || safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
+            if (safe.ContainsKey("hotkey") || safe.ContainsKey("ai_submission_hotkey") ||
+                safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
             if (safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
             if (safe.ContainsKey("analysis_endpoint_mode")) form.ReloadAnalysisEndpoint();
@@ -396,6 +406,25 @@ namespace DeskFlow.Native
             try
             {
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                return Ok();
+            }
+            catch (Exception exception) { return Result(false, exception.Message); }
+        }
+
+        private static Dictionary<string, object> OpenDingTalkContact(string url)
+        {
+            if (!DingTalkContactUrls.Contains(url))
+                return Result(false, "不支持的钉钉联系人");
+            try
+            {
+                Process.Start(new ProcessStartInfo(
+                    "cmd.exe",
+                    "/d /s /c start \"\" \"" + url + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
                 return Ok();
             }
             catch (Exception exception) { return Result(false, exception.Message); }

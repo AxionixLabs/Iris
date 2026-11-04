@@ -10,6 +10,7 @@ declare global {
     } }
     openScreenshot?:(url?:string,path?:string)=>void
     openClipboard?:()=>void
+    openAiSubmission?:()=>void
     focusSearch?:(reconnectDevice?:boolean)=>void
     restoreMain?:()=>void
   }

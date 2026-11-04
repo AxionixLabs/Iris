@@ -75,7 +75,7 @@ export default function App() {
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [aiTemplateEditorId, setAiTemplateEditorId] = useState(defaultAiPromptTemplate.id)
   const [aiTemplateDraftName, setAiTemplateDraftName] = useState(defaultAiPromptTemplate.name)
   const [aiTemplateDraftPrompt, setAiTemplateDraftPrompt] = useState(defaultAiPromptTemplate.prompt)
@@ -1366,7 +1366,11 @@ export default function App() {
             showToast(stopped?.message||'无法切换常驻采集设备')
             return
           }
-          await call('keep_android_monitor',String(stopped.session_id||''))
+          const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
+          if (!discarded?.ok) {
+            showToast(discarded?.message||'无法清理上一段监听数据')
+            return
+          }
           await startPhoneMonitor(monitorState.device===selectedDevice.serial
             ? '设备恢复连接，已重新开始常驻采集'
             : '已切换到当前设备并继续常驻采集',false)
@@ -1385,7 +1389,10 @@ export default function App() {
     return () => window.clearTimeout(timer)
   },[tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
   const requestPhoneMonitorSubmission = () => {
-    if (!monitorState.active) return
+    if (!monitorState.active) {
+      showToast('当前设备尚未开始监听')
+      return
+    }
     const snapshot = {...monitorState}
     setMonitorSession(snapshot)
     setMonitorAnalysisRecordId('')
@@ -1397,6 +1404,15 @@ export default function App() {
     setMonitorSupplementalImages([])
     setMonitorDialog('confirm')
   }
+  useEffect(() => {
+    window.openAiSubmission = () => {
+      setClipboardPopup(false)
+      previousMainTabRef.current = 'device'
+      setTab('device')
+      window.requestAnimationFrame(requestPhoneMonitorSubmission)
+    }
+    return () => { window.openAiSubmission = undefined }
+  },[monitorState])
   const confirmPhoneMonitorBug = async () => {
     setMonitorBusy(true)
     try {
@@ -1407,6 +1423,8 @@ export default function App() {
         return
       }
       const snapshot = result as MonitorTask
+      const confirmed = await call('confirm_android_monitor_bug',String(snapshot.session_id||''))
+      if (!confirmed?.ok) showToast(confirmed?.message||'无法标记缺陷监听记录')
       addDeviceOperation('手机监听', '已冻结当前采集段，正在整理提单数据', 'success', snapshot.session_path || snapshot.path || '')
       const duration = Math.max(0, Number(snapshot.duration_seconds) || 0)
       setMonitorSession(snapshot)
@@ -1605,7 +1623,8 @@ export default function App() {
       }
       setMonitorDialog(null)
       setMonitorSession(null)
-      await startPhoneMonitor('无用数据已删除，已从当前时间重新采集',false)
+      addDeviceOperation('手机监听','未发现 Bug，本次数据已丢弃','info')
+      await startPhoneMonitor('未发现 Bug，已从当前时间重新采集',false)
     } finally {
       setMonitorBusy(false)
     }
@@ -2348,7 +2367,7 @@ export default function App() {
           <div className={`settings-layout settings-section-${settingsSection}`}>
             <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'dark'})}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'light'})}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={Math.round((config.window_opacity ?? 1) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??1)*100),60,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 1) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
-            <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','设置窗口','显示或隐藏设置窗口')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
+            <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
             <section className="settings-group zentao-settings-group"><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>连接地址、登录凭据与会话</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}</div><form className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form></section>
             <section className="settings-group ai-template-settings-group">
@@ -2413,9 +2432,9 @@ export default function App() {
       <section className={`monitor-dialog${monitorDialog==='ai-report'?' monitor-dialog-report':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
         {monitorDialog==='confirm'?<>
           <div className="monitor-dialog-icon"><Bug size={22}/></div>
-          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>常驻采集仍在后台运行，选择“是”后才会冻结当前数据并进入提单。</p></div>
+          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>选择“是”后保留当前数据并进入提单，选择“否”将继续当前采集。</p></div>
           <div className="monitor-session-summary"><span>监听时长 <b>{formatElapsed(monitorSession.duration_seconds)}</b></span><span>录屏分片 <b>{monitorSession.segment_count || 0}</b></span></div>
-          <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>同时删除无用日志</span></label>
+          <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>删除之前日志并重新录制</span></label>
           <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>void confirmPhoneMonitorBug()}>是</button></div>
         </>:<>
           <div className="monitor-dialog-icon"><Sparkles size={22}/></div>
@@ -2477,7 +2496,7 @@ export default function App() {
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><button type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></button>
     </div>}
     {toast&&<div className="toast"><Check size={16}/>{toast}</div>}
-    <footer><span><i className="status-dot"/> 后台服务可用</span><span>DeskFlow <b>0.1.0</b></span></footer>
+    <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-contributor-label">贡献人员：</span><button type="button" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button><span className="app-footer-version">DeskFlow <b>0.1.0</b></span></span></footer>
     </div>
   </>
 }

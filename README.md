@@ -70,6 +70,7 @@ native-host\bin\DeskFlow.Native.exe
 ## 默认快捷键
 
 - `Ctrl+Shift+Space`：显示主窗口
+- `Ctrl+Shift+B`：打开手机工具并进入 AI 一键提单流程
 - `Ctrl+Shift+V`：显示剪贴板历史
 - `Ctrl+\``：进入全屏截图
 - `Ctrl+Alt+Shift+1`：切换透明控件调试模式

@@ -1,5 +1,6 @@
 {
   "hotkey": "ctrl+shift+space",
+  "ai_submission_hotkey": "ctrl+shift+b",
   "screenshot_hotkey": "ctrl+`",
   "clipboard_hotkey": "ctrl+shift+v",
   "clipboard_history_limit": 100,

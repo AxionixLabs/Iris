@@ -39,6 +39,7 @@ namespace DeskFlow.Native
         private const int HttpPreviewCharacters = 256;
         private const int BluetoothHeadBytes = 16;
         private const int BluetoothTailBytes = 8;
+        private const string ConfirmedBugMarkerFileName = "confirmed-bug.txt";
         private static readonly Regex HttpLogPattern = new Regex(
             @"(?i)(okhttp|retrofit|https?://|\brequest\b|\bresponse\b|接口)", RegexOptions.Compiled);
         private static readonly Regex BluetoothLogPattern = new Regex(
@@ -237,6 +238,7 @@ namespace DeskFlow.Native
             try
             {
                 object[] records = DiscoverLogRecords(targetSerial, activeLogPath)
+                    .Where(item => item.Kind == "monitor")
                     .OrderByDescending(item => item.StartedAt)
                     .Select(LogRecordResult).Cast<object>().ToArray();
                 return new Dictionary<string, object>
@@ -386,6 +388,22 @@ namespace DeskFlow.Native
             catch (Exception exception) { return Result(false, "删除监听数据失败：" + exception.Message); }
         }
 
+        internal Dictionary<string, object> ConfirmBug(string requestedSessionId)
+        {
+            string path;
+            lock (gate)
+            {
+                if (!MatchesPending(requestedSessionId)) return Result(false, "未找到待确认的监听会话");
+                path = pendingSessionDirectory;
+            }
+            try
+            {
+                MarkBugConfirmed(path);
+                return Result(true, "缺陷监听记录已确认", path);
+            }
+            catch (Exception exception) { return Result(false, "确认监听记录失败：" + exception.Message); }
+        }
+
         internal Dictionary<string, object> Keep(string requestedSessionId)
         {
             string path;
@@ -393,9 +411,17 @@ namespace DeskFlow.Native
             {
                 if (!MatchesPending(requestedSessionId)) return Result(false, "未找到待处理的监听会话");
                 path = pendingSessionDirectory;
-                ClearPendingSession();
             }
-            return Result(true, "本次监听数据已保留", path);
+            try
+            {
+                MarkBugConfirmed(path);
+                lock (gate)
+                {
+                    if (MatchesPending(requestedSessionId)) ClearPendingSession();
+                }
+                return Result(true, "本次监听数据已保留", path);
+            }
+            catch (Exception exception) { return Result(false, "保留监听数据失败：" + exception.Message); }
         }
 
         internal Dictionary<string, object> SubmitAiAnalysis(string requestedSessionId, double defectSecond,
@@ -420,6 +446,8 @@ namespace DeskFlow.Native
                     EndedAt = item.EndedAt
                 }).ToList();
             }
+            try { MarkBugConfirmed(sessionPath); }
+            catch (Exception exception) { return Result(false, "确认监听记录失败：" + exception.Message); }
             string safeSessionId = Regex.Replace(requestedSessionId ?? "", @"[^A-Za-z0-9._-]", "-");
             string submissionSource = ResolveSubmissionSource(additionalContext);
             string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-" : "deskflow-ai-";
@@ -662,6 +690,7 @@ namespace DeskFlow.Native
                 string recordSerial = Metadata(metadata, "Serial");
                 if (!String.Equals(recordSerial, targetSerial, StringComparison.OrdinalIgnoreCase)) continue;
                 string sessionPath = Path.GetDirectoryName(infoPath) ?? "";
+                if (!IsConfirmedBugSession(sessionPath)) continue;
                 string logPath = Path.Combine(sessionPath, "logs", "all.log");
                 if (!File.Exists(logPath)) continue;
                 DateTime started = MetadataDate(metadata, "Started", new FileInfo(infoPath).CreationTime);
@@ -788,6 +817,29 @@ namespace DeskFlow.Native
             return target.StartsWith(root, StringComparison.OrdinalIgnoreCase);
         }
 
+        private bool IsConfirmedBugSession(string path)
+        {
+            if (!IsWithinMonitorRoot(path)) return false;
+            try
+            {
+                if (File.Exists(Path.Combine(path, ConfirmedBugMarkerFileName))) return true;
+                if (Directory.Exists(Path.Combine(path, "submissions"))) return true;
+                string logs = Path.Combine(path, "logs");
+                return Directory.Exists(logs) &&
+                    Directory.GetFiles(logs, "phone_log_*_all.log", SearchOption.TopDirectoryOnly).Length > 0;
+            }
+            catch { return true; }
+        }
+
+        private void MarkBugConfirmed(string path)
+        {
+            if (!IsWithinMonitorRoot(path) || !Directory.Exists(path))
+                throw new InvalidOperationException("监听目录范围无效");
+            File.WriteAllText(Path.Combine(path, ConfirmedBugMarkerFileName),
+                "Confirmed: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + Environment.NewLine,
+                new UTF8Encoding(false));
+        }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
@@ -815,6 +867,8 @@ namespace DeskFlow.Native
             IntPtr currentVideoWindow;
             Thread recorder;
             Thread mapper;
+            string abandonedSession;
+            lock (gate) abandonedSession = active ? sessionDirectory : "";
             RequestShutdown();
             lock (gate)
             {
@@ -842,6 +896,8 @@ namespace DeskFlow.Native
             CleanupLogProcess();
             try { ConsolidateMonitorLog(); } catch { }
             lock (gate) ClearCurrentSession();
+            if (abandonedSession.Length > 0 && !IsConfirmedBugSession(abandonedSession))
+                TryDeleteDirectory(abandonedSession);
             if (recorderStopped && mapperStopped)
             {
                 try { stopEvent.Dispose(); } catch { }

@@ -46,7 +46,7 @@ export type SubmissionDraft = {
 }
 export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }
-export type HotkeyFieldKey = 'hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
+export type HotkeyFieldKey = 'hotkey'|'ai_submission_hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
 export type MainTab = 'settings'|'device'|'devicemesh'
 export type AppTab = MainTab|'clipboard'|'screenshot'
 export type SettingsSection = 'appearance'|'font'|'hotkeys'|'screenshot'|'zentao'|'ai'|'system'

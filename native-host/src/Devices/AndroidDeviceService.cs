@@ -410,6 +410,7 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopMonitor() { return phoneMonitor.Stop(); }
         internal Dictionary<string, object> DiscardMonitor(string sessionId) { return phoneMonitor.Discard(sessionId); }
+        internal Dictionary<string, object> ConfirmMonitorBug(string sessionId) { return phoneMonitor.ConfirmBug(sessionId); }
         internal Dictionary<string, object> KeepMonitor(string sessionId) { return phoneMonitor.Keep(sessionId); }
         internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,

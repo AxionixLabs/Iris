@@ -20,6 +20,7 @@ namespace DeskFlow.Native
         private const int HotkeyMain = 100;
         private const int HotkeyScreenshot = 101;
         private const int HotkeyClipboard = 102;
+        private const int HotkeyAiSubmission = 103;
         private const int OriginalMainWindowWidth = 920;
         private const int OriginalMainWindowHeight = 680;
         private const int PreviousMainWindowWidth = 1104;
@@ -172,6 +173,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (id == HotkeyMain) ShowMainWindow();
                 else if (id == HotkeyScreenshot) CaptureScreenshot(true);
                 else if (id == HotkeyClipboard) ShowClipboardWindow();
+                else if (id == HotkeyAiSubmission) ShowAiSubmissionWindow();
             }
             else if (message.Msg == WmPowerBroadcast && message.WParam.ToInt32() == PowerResumeAutomatic)
             {
@@ -344,6 +346,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             PositionMainWindow();
             ShowView("window.focusSearch&&window.focusSearch(" +
                 (reconnectDevice ? "true" : "false") + ")", true, false);
+        }
+
+        private void ShowAiSubmissionWindow()
+        {
+            if (!ready || screenshotActive) return;
+            mainWindowShown = true;
+            NativeLog.Write("show AI submission window");
+            autoHideOnDeactivate = false;
+            WindowState = FormWindowState.Normal;
+            PositionMainWindow();
+            ShowView("window.openAiSubmission&&window.openAiSubmission()", true, false);
         }
 
         private async void ShowDeviceMeshAsync(Rectangle bounds)
@@ -833,11 +846,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void ReloadHotkeys()
         {
             if (!IsHandleCreated) return;
-            foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard })
+            foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 NativeMethods.UnregisterHotKey(Handle, id);
             RegisterHotkey(HotkeyMain, JsonUtil.StringValue(ConfigValue("hotkey"), "ctrl+shift+space"));
             RegisterHotkey(HotkeyScreenshot, JsonUtil.StringValue(ConfigValue("screenshot_hotkey"), "ctrl+`"));
             RegisterHotkey(HotkeyClipboard, JsonUtil.StringValue(ConfigValue("clipboard_hotkey"), "ctrl+shift+v"));
+            RegisterHotkey(HotkeyAiSubmission,
+                JsonUtil.StringValue(ConfigValue("ai_submission_hotkey"), "ctrl+shift+b"));
         }
 
         private void RegisterHotkey(int id, string expression)
@@ -1158,7 +1173,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer.Stop();
             ShowInTaskbar = false;
             Hide();
-            foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard })
+            foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 NativeMethods.UnregisterHotKey(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             if (trayIcon != null)
