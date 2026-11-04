@@ -168,7 +168,7 @@ namespace DeskFlow.Native
             {
                 string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
                 if (accent == LegacySafflowerAccent) accent = SafflowerAccent;
-                string[] allowedAccents = { "#DE7622", SafflowerAccent, "#80766E", "#813C85", "#F596AA" };
+                string[] allowedAccents = { "#DE7622", SafflowerAccent, "#80766E", "#813C85", "#F596AA", "#F2A900" };
                 if (!allowedAccents.Contains(accent)) safe.Remove("theme_accent"); else safe["theme_accent"] = accent;
             }
             if (safe.ContainsKey("window_opacity"))

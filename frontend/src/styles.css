@@ -596,6 +596,12 @@ html.native-host .app-shell.theme-light .device-log-record-panel{
   --df-ui-hover-shadow:rgba(47,61,88,.12);
 }
 
+/* Keep pumpkin-yellow accent labels readable on light surfaces. */
+.app-shell.theme-light[data-theme-accent="#F2A900"],
+.screenshot-overlay.theme-light[data-theme-accent="#F2A900"]{
+  --df-ui-accent-text:#805700;
+}
+
 .app-shell .device-page-actions .device-log-record-button,
 .app-shell.theme-light .device-page-actions .device-log-record-button,
 .app-shell .device-page-actions .device-folder-button,

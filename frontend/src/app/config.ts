@@ -9,6 +9,7 @@ export const themeAccents:ThemeAccent[] = [
   {name:'雁灰',color:'#80766E',foreground:'#FFFFFF'},
   {name:'桔梗紫',color:'#813C85',foreground:'#FFFFFF'},
   {name:'桃',color:'#F596AA',foreground:'#351D23'},
+  {name:'北瓜黄',color:'#F2A900',foreground:'#332400'},
 ]
 
 export const loadMainViewState = ():MainViewState => {
