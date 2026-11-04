@@ -1,0 +1,51 @@
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
+
+declare global {
+  interface Window {
+    deskflowNative?: { api:NativeApi }
+    chrome?: { webview?: {
+      postMessage:(message:unknown)=>void
+      addEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
+      removeEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
+    } }
+    openScreenshot?:(url?:string,path?:string)=>void
+    openClipboard?:()=>void
+    focusSearch?:(reconnectDevice?:boolean)=>void
+    restoreMain?:()=>void
+  }
+}
+
+export const api = ():NativeApi|undefined => window.deskflowNative?.api
+export const hasApiMethod = (candidate:NativeApi|null|undefined,name:string):candidate is NativeApi =>
+  !!candidate && typeof candidate[name] === 'function'
+
+export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promise(resolve => {
+  if (!window.deskflowNative) {
+    resolve(null)
+    return
+  }
+  const started = Date.now()
+  let timer = 0
+  let settled = false
+  const finish = () => {
+    if (settled) return
+    const candidate = api()
+    if (hasApiMethod(candidate,'get_config')) {
+      settled = true
+      window.clearTimeout(timer)
+      window.removeEventListener('deskflowready',finish)
+      resolve(candidate)
+      return
+    }
+    if (Date.now()-started>=timeoutMs) {
+      settled = true
+      window.clearTimeout(timer)
+      window.removeEventListener('deskflowready',finish)
+      resolve(null)
+      return
+    }
+    timer = window.setTimeout(finish,25)
+  }
+  window.addEventListener('deskflowready',finish,{once:false})
+  finish()
+})

@@ -2,6 +2,14 @@
 
 原生宿主使用 WinForms 承载 WebView2，通过受控的 `window.deskflowNative.api` RPC 桥连接 React 界面与 Windows、文件和 Android 设备能力。
 
+源代码按职责放在 `src` 下：
+
+- `Host`：程序入口、主窗口和 RPC 路由。
+- `Devices`：ADB、scrcpy、日志、录屏和设备控制。
+- `Services`：剪贴板、截图、快捷启动与禅道配置。
+- `Infrastructure`：JSON 存储、原生日志和子进程回收。
+- `Interop`：Windows API 声明。
+
 ## 构建与运行
 
 在仓库根目录执行：

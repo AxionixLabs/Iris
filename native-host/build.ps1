@@ -13,6 +13,7 @@ $webviewLoader = $webviewPackage.LoaderPath
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $output = Join-Path $hostRoot 'bin'
 $icon = Join-Path $hostRoot 'DeskFlow.ico'
+$sourceRoot = Join-Path $hostRoot 'src'
 
 if (-not (Test-Path -LiteralPath $compiler)) {
     throw "C# compiler not found: $compiler"
@@ -22,6 +23,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.
 }
 if (-not (Test-Path -LiteralPath $icon)) {
     throw "Application icon not found: $icon"
+}
+if (-not (Test-Path -LiteralPath $sourceRoot)) {
+    throw "Native source directory not found: $sourceRoot"
 }
 
 if (-not $SkipFrontend) {
@@ -34,7 +38,9 @@ if (-not $SkipFrontend) {
 }
 
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-$sources = Get-ChildItem -LiteralPath $hostRoot -Filter '*.cs' | ForEach-Object { $_.FullName }
+$sources = Get-ChildItem -LiteralPath $sourceRoot -Filter '*.cs' -Recurse |
+    Sort-Object FullName |
+    ForEach-Object { $_.FullName }
 
 & $compiler `
     /nologo `

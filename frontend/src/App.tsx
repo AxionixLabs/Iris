@@ -1,243 +1,25 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties } from 'react'
 import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network } from 'lucide-react'
-
-declare global {
-  interface Window {
-    deskflowNative?: { api: NativeApi }
-    chrome?: { webview?: {
-      postMessage: (message: unknown) => void
-      addEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void
-      removeEventListener: (type: 'message', listener: (event: MessageEvent) => void) => void
-    } }
-    openScreenshot?: (url?: string, path?: string) => void
-    openClipboard?: () => void
-    focusSearch?: (reconnectDevice?: boolean) => void
-    restoreMain?: () => void
-  }
-}
-type Clip = { id: string; type?: 'text'|'image'; text: string; time: string; image_data?: string; width?: number; height?: number }
-type Point = { x: number; y: number }
-type Selection = { x: number; y: number; w: number; h: number }
-type Annotation = { type: 'pen'|'arrow'|'rect'|'text'; x: number; y: number; w: number; h: number; color: string; width?: number; fontSize?: number; text?: string; points?: Point[] }
-type ScreenshotHistoryItem = { id: string; time: string; width: number; height: number; copied?: boolean; saved?: boolean; original_preview_data?: string; annotated_preview_data?: string }
-type AndroidDevice = { serial: string; state: string; manufacturer: string; brand: string; model: string; product: string; android_version: string; sdk: string; resolution: string; battery: string; storage: string; connection: string }
-type AndroidLogApp = { name: string; package: string }
-type DeviceTask = { active: boolean; device: string; path: string; started_at: string; running?: boolean; awaiting_save?: boolean; backend?: string; target_package?: string }
-type MonitorPreviewSegment = { url: string; start_second: number; duration_seconds: number }
-type MonitorTask = { active: boolean; pending: boolean; capture_healthy?:boolean; device: string; device_name: string; path: string; session_path: string; session_id: string; started_at: string; duration_seconds: number; segment_seconds: number; segment_count: number; max_recording_seconds?:number; max_log_bytes?:number; video_error?: string; preview_segments?: MonitorPreviewSegment[] }
-type DeviceToolState = { adb_available: boolean; output_dir: string; log: DeviceTask; recording: DeviceTask; monitor: MonitorTask }
-type DeviceOperation = { id: string; feature: string; message: string; time: string; path?: string; url?: string; linkLabel?: string; status: 'success'|'error'|'info' }
-type DeviceLogRecord = { id: string; kind: 'monitor'|'log'; device: string; device_name: string; application: string; path: string; session_path?:string; started_at: string; ended_at: string; duration_seconds: number; size_bytes: number; has_video: boolean; active: boolean }
-type ScreenMirrorState = { ok: boolean; active: boolean; ready: boolean; serial: string; backend: string; error: string; width?: number; height?: number; codec?: string }
-type ScreenRenderFrame = { x: number; y: number; width: number; height: number; sourceWidth: number; sourceHeight: number }
-type ZentaoConnection = { visible: boolean; status: 'online'|'expired'|'reconnecting'; username: string; message: string }
-type AiPromptTemplate = { id: string; name: string; prompt: string }
-type SupplementalImageRole = 'expected_screenshot'
-type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
-type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
-type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
-type SubmissionStatus = 'queued'|'analyzing'|'creating_bug'|'analyzed'|'failed'
-type SubmissionOutcome =
-  | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
-  | { action:'notify_dingtalk'; reason:string; steps?:string[] }
-type SubmissionAnalysis = {
-  analysisType:'deterministic'|'ai'; title:string; summary:string; steps:string[]; assignedTo?:string; confidence:number
-  actualResult?:string; expectedResult?:string; suspectedCause?:string
-  applicationAttribution?:{packageName?:string;probability:number;reason:string}
-  routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}
-}
-type SubmissionResponse = {
-  submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; status:SubmissionStatus
-  duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
-  attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';fileName:string;mediaType:string;size:number;sha256:string}>
-  receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
-  outcome?:SubmissionOutcome; error?:string; message?:string; http_status?:number
-  submission_id?:string; analysis_status?:SubmissionStatus; path?:string; screenshot_path?:string; video_path?:string
-  analysis_endpoint?:string
-}
-type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number }
-type SubmissionDraft = {
-  recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
-  templateId:string; systemPrompt:string; additionalContext:string
-  supplementalImages:SupplementalImage[]; updatedAt:number
-}
-type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
-type EditorInteraction = { kind: 'select'|'move'|'resize'|'draw'; origin: Point; selection: Selection|null; handle?: string }
-type HotkeyFieldKey = 'hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
-type NativeApi = Record<string, (...args: any[]) => Promise<any>>
-type MainTab = 'settings'|'device'|'devicemesh'
-type AppTab = MainTab|'clipboard'|'screenshot'
-type SettingsSection = 'appearance'|'font'|'hotkeys'|'screenshot'|'zentao'|'ai'|'system'
-type MainViewState = { tab:MainTab; settingsSection:SettingsSection }
-type ThemeAccent = { name:string; color:string; foreground:string }
-const mainViewStorageKey = 'deskflow.main-view.v1'
-const defaultMainView:MainViewState = {tab:'device',settingsSection:'appearance'}
-const themeAccents:ThemeAccent[] = [
-  {name:'麂棕',color:'#DE7622',foreground:'#FFFFFF'},
-  {name:'藏花红',color:'#C65D7B',foreground:'#241116'},
-  {name:'雁灰',color:'#80766E',foreground:'#FFFFFF'},
-  {name:'桔梗紫',color:'#813C85',foreground:'#FFFFFF'},
-  {name:'桃',color:'#F596AA',foreground:'#351D23'},
-]
-const loadMainViewState = ():MainViewState => {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(mainViewStorageKey) || '{}')
-    const tab = ['settings','device','devicemesh'].includes(parsed?.tab) ? parsed.tab as MainTab : defaultMainView.tab
-    const settingsSection = ['appearance','font','hotkeys','screenshot','zentao','ai','system'].includes(parsed?.settingsSection)
-      ? parsed.settingsSection as SettingsSection : defaultMainView.settingsSection
-    return {tab,settingsSection}
-  } catch { return {...defaultMainView} }
-}
-const legacyDefaultAiPrompt = '你是一名移动端软件缺陷分析助手。请结合日志、缺陷发生节点截图和录屏，识别最可能的故障现象与根因，并生成可直接提交到禅道的 Bug 信息，包括标题、复现步骤、实际结果、预期结果、影响范围和关键分析依据。不要编造附件中不存在的事实。'
-const defaultAiPromptTemplate: AiPromptTemplate = {
-  id:'default-mobile-bug',
-  name:'Neewer Home',
-  prompt:'项目上下文使用规则\n\n1. 当前测试项目为 Neewer Home AI 集成测试。\n2. 当前测试轮次为第一轮。\n3. Android 开发负责人为陈仕奇。\n4. iOS 开发负责人为陈仕奇。\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\n6. 根据开发人员信息进行初步判定缺陷归属人。',
-}
-const normalizeAiPromptTemplates = (raw:unknown):AiPromptTemplate[] => {
-  const seen = new Set<string>()
-  const templates = (Array.isArray(raw) ? raw : []).flatMap((item:any) => {
-    const id = String(item?.id || '').trim()
-    const name = String(item?.name || '').trim()
-    const prompt = String(item?.prompt || '').trim()
-    if (!/^[A-Za-z0-9._-]{1,64}$/.test(id) || seen.has(id) || !name || !prompt) return []
-    seen.add(id)
-    if (id===defaultAiPromptTemplate.id && name==='通用移动端缺陷' && prompt===legacyDefaultAiPrompt) {
-      return [{...defaultAiPromptTemplate}]
-    }
-    return [{id,name:name.slice(0,80),prompt:prompt.slice(0,12000)}]
-  }).slice(0,20)
-  return templates.length ? templates : [{...defaultAiPromptTemplate}]
-}
-const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','creating_bug'])
-const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
-  const status = String(raw?.analysis_status || raw?.status || 'queued') as SubmissionStatus
-  return {
-    ...raw,
-    submissionId:String(raw?.submissionId || raw?.submission_id || ''),
-    status:['queued','analyzing','creating_bug','analyzed','failed'].includes(status) ? status : 'queued',
-  }
-}
-const loadSubmissionTasks = ():Record<string,SubmissionTask> => {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem('deskflow.submission-tasks.v1') || '{}')
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch { return {} }
-}
-const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
-const loadSubmissionDrafts = ():Record<string,SubmissionDraft> => {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(submissionDraftStorageKey) || '{}')
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch { return {} }
-}
-const normalizedFilePath = (value:string) => String(value||'').replace(/\//g,'\\').replace(/\\+$/,'').toLocaleLowerCase('en-US')
-const submissionDraftKey = (recordId:string,sessionPath:string) => recordId
-  ? `record:${recordId}`
-  : `path:${normalizedFilePath(sessionPath)}`
-const normalizeSupplementalImage = (item:any):SupplementalImage|null => {
-  const path = String(item?.path || '').trim()
-  if (!path) return null
-  return {
-    path,
-    name:String(item?.name || '图片'),
-    size:Math.max(0,Number(item?.size)||0),
-    width:Math.max(0,Number(item?.width)||0),
-    height:Math.max(0,Number(item?.height)||0),
-    preview_data:String(item?.preview_data||''),
-    role:'expected_screenshot',
-  }
-}
+import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
+import type {
+  AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
+  DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
+  MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
+  Selection, SettingsSection, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask,
+  SupplementalImage, ZentaoConnection,
+} from './domain/types'
+import {
+  loadSubmissionDrafts, loadSubmissionTasks, normalizeSubmissionResponse, normalizeSupplementalImage,
+  normalizedFilePath, pendingSubmissionStatuses, persistSubmissionDrafts, persistSubmissionTasks,
+  submissionDraftKey, submissionStatusLabel,
+} from './domain/submissions'
+import { api, hasApiMethod, waitForApi, type NativeApi } from './platform/nativeApi'
+import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   const reader = new FileReader()
   reader.onload = () => typeof reader.result==='string' ? resolve(reader.result) : reject(new Error('无法读取粘贴图片'))
   reader.onerror = () => reject(reader.error || new Error('无法读取粘贴图片'))
   reader.readAsDataURL(file)
-})
-const submissionStatusLabel = (response:SubmissionResponse) => {
-  if (response.status==='queued') return '排队中'
-  if (response.status==='analyzing') return '分析中'
-  if (response.status==='creating_bug') return '提单中'
-  if (response.status==='failed') return '失败'
-  return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
-}
-const clampPanelPercent = (value: unknown) => {
-  const numeric = Number(value)
-  return Math.max(60, Math.min(100, Number.isFinite(numeric) ? numeric : 100))
-}
-const rangeProgressStyle = (value:number, minimum:number, maximum:number) => ({
-  '--df-range-progress': `${Math.max(0,Math.min(100,((value-minimum)/Math.max(.001,maximum-minimum))*100))}%`,
-} as CSSProperties)
-const formatElapsed = (value:number) => {
-  const seconds = Math.max(0, Math.floor(Number(value) || 0))
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const tail = seconds % 60
-  return hours > 0
-    ? `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}`
-    : `${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}`
-}
-const formatPreciseElapsed = (value:number) => {
-  const tenths = Math.max(0, Math.round((Number(value) || 0) * 10))
-  const seconds = Math.floor(tenths / 10)
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const tail = seconds % 60
-  const fraction = tenths % 10
-  return hours > 0
-    ? `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}.${fraction}`
-    : `${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}.${fraction}`
-}
-const formatFileSize = (value:number) => {
-  const bytes = Math.max(0,Number(value)||0)
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024*1024) return `${(bytes/1024).toFixed(bytes<10*1024?1:0)} KB`
-  return `${(bytes/1024/1024).toFixed(1)} MB`
-}
-const decodeBase64 = (value:string) => {
-  const decoded = window.atob(value)
-  const bytes = new Uint8Array(decoded.length)
-  for (let index=0;index<decoded.length;index+=1) bytes[index] = decoded.charCodeAt(index)
-  return bytes
-}
-const joinBytes = (prefix:Uint8Array, value:Uint8Array) => {
-  const result = new Uint8Array(prefix.length + value.length)
-  result.set(prefix)
-  result.set(value, prefix.length)
-  return result
-}
-const api = (): NativeApi | undefined => window.deskflowNative?.api
-const hasApiMethod = (candidate: NativeApi | null | undefined, name: string): candidate is NativeApi =>
-  !!candidate && typeof candidate[name] === 'function'
-const waitForApi = (timeoutMs = 3000): Promise<NativeApi | null> => new Promise(resolve => {
-  if (!window.deskflowNative) {
-    resolve(null)
-    return
-  }
-  const started = Date.now()
-  let timer = 0
-  let settled = false
-  const finish = () => {
-    if (settled) return
-    const candidate = api()
-    if (hasApiMethod(candidate, 'get_config')) {
-      settled = true
-      window.clearTimeout(timer)
-      window.removeEventListener('deskflowready', finish)
-      resolve(candidate)
-      return
-    }
-    if (Date.now() - started >= timeoutMs) {
-      settled = true
-      window.clearTimeout(timer)
-      window.removeEventListener('deskflowready', finish)
-      resolve(null)
-      return
-    }
-    timer = window.setTimeout(finish, 25)
-  }
-  window.addEventListener('deskflowready', finish, { once: false })
-  finish()
 })
 export default function App() {
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
@@ -467,10 +249,10 @@ export default function App() {
     return response
   }
   useEffect(() => {
-    try { window.localStorage.setItem('deskflow.submission-tasks.v1',JSON.stringify(submissionTasks)) } catch {}
+    try { persistSubmissionTasks(submissionTasks) } catch {}
   },[submissionTasks])
   useEffect(() => {
-    try { window.localStorage.setItem(submissionDraftStorageKey,JSON.stringify(submissionDrafts)) } catch {}
+    try { persistSubmissionDrafts(submissionDrafts) } catch {}
   },[submissionDrafts])
   const resetClipboardScroll = () => {
     const grid = clipGridRef.current
@@ -545,7 +327,7 @@ export default function App() {
   }, [tab,windowFullscreen,windowScale])
   useEffect(() => {
     if (tab !== 'settings' && tab !== 'device' && tab !== 'devicemesh') return
-    try { window.localStorage.setItem(mainViewStorageKey,JSON.stringify({tab,settingsSection})) } catch {}
+    try { saveMainViewState({tab,settingsSection}) } catch {}
   },[tab,settingsSection])
   useEffect(() => {
     window.focusSearch = (reconnectDevice=false) => {

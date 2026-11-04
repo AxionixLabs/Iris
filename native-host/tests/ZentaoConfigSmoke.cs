@@ -102,6 +102,7 @@ namespace DeskFlow.Native
                         int separator = line.IndexOf(':');
                         if (separator > 0) headers[line.Substring(0, separator).Trim()] = line.Substring(separator + 1).Trim();
                     }
+                    ReadRequestBody(reader, headers);
                     string body;
                     int statusCode = 200;
                     string statusText = "OK";
@@ -135,6 +136,23 @@ namespace DeskFlow.Native
                     stream.Write(payload, 0, payload.Length);
                     stream.Flush();
                 }
+            }
+        }
+
+        private static void ReadRequestBody(StreamReader reader, Dictionary<string, string> headers)
+        {
+            string value;
+            int remaining;
+            if (!headers.TryGetValue("Content-Length", out value) ||
+                !Int32.TryParse(value, out remaining) || remaining <= 0)
+                return;
+
+            char[] buffer = new char[Math.Min(remaining, 1024)];
+            while (remaining > 0)
+            {
+                int read = reader.Read(buffer, 0, Math.Min(buffer.Length, remaining));
+                if (read <= 0) throw new EndOfStreamException("Unexpected end of request body");
+                remaining -= read;
             }
         }
 

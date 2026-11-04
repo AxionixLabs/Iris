@@ -16,7 +16,7 @@ DeskFlow 是基于 **WinForms + WebView2 + React + TypeScript** 的 Windows 桌�
 ## 环境要求
 
 - Windows 10/11 x64
-- Node.js 18+
+- Node.js 20.19+
 - Microsoft Edge WebView2 Runtime
 - Windows 自带的 .NET Framework 4.x C# 编译器
 - 手机工具需要 Android Platform Tools；录屏和媒体处理建议安装 scrcpy 与 ffmpeg
@@ -87,15 +87,23 @@ native-host\bin\DeskFlow.Native.exe
 
 ```text
 DeskFlow/
-|- native-host/            # WinForms + WebView2 宿主、服务及构建脚本
-|  |- MainForm.cs          # 窗口、WebView2、快捷键和原生 RPC
-|  |- ApiRouter.cs         # 原生 API 路由
-|  |- *Service.cs          # 剪贴板、截图、设备、监听和禅道服务
+|- native-host/            # WinForms + WebView2 原生宿主
+|  |- src/
+|  |  |- Host/             # 窗口、启动入口和原生 RPC 路由
+|  |  |- Devices/          # Android、scrcpy、日志和录屏能力
+|  |  |- Services/         # 剪贴板、截图、启动器和禅道服务
+|  |  |- Infrastructure/   # 存储、日志和进程生命周期
+|  |  `- Interop/          # Windows 原生 API
 |  |- tests/               # 原生冒烟测试
 |  `- build.ps1            # 前端与宿主构建
-|- frontend/               # React + TypeScript 界面
+|- frontend/src/
+|  |- app/                 # 应用配置和启动状态
+|  |- domain/              # 业务类型、提交状态和领域规则
+|  |- platform/            # WebView2 原生桥接
+|  |- shared/              # 无业务依赖的通用函数
+|  `- App.tsx              # 页面编排和界面状态
 |- docs/                   # 设计和工程文档
 `- config.json             # 默认配置
 ```
 
-更多原生宿主细节见 [native-host/README.md](native-host/README.md)。
+工程分层和依赖规则见 [docs/architecture.md](docs/architecture.md)，原生宿主细节见 [native-host/README.md](native-host/README.md)。

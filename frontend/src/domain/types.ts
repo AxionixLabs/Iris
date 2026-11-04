@@ -1,0 +1,54 @@
+export type Clip = { id:string; type?:'text'|'image'; text:string; time:string; image_data?:string; width?:number; height?:number }
+export type Point = { x:number; y:number }
+export type Selection = { x:number; y:number; w:number; h:number }
+export type Annotation = { type:'pen'|'arrow'|'rect'|'text'; x:number; y:number; w:number; h:number; color:string; width?:number; fontSize?:number; text?:string; points?:Point[] }
+export type ScreenshotHistoryItem = { id:string; time:string; width:number; height:number; copied?:boolean; saved?:boolean; original_preview_data?:string; annotated_preview_data?:string }
+export type AndroidDevice = { serial:string; state:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
+export type AndroidLogApp = { name:string; package:string }
+export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
+export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
+export type MonitorTask = { active:boolean; pending:boolean; capture_healthy?:boolean; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
+export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
+export type DeviceOperation = { id:string; feature:string; message:string; time:string; path?:string; url?:string; linkLabel?:string; status:'success'|'error'|'info' }
+export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
+export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
+export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
+export type ZentaoConnection = { visible:boolean; status:'online'|'expired'|'reconnecting'; username:string; message:string }
+export type AiPromptTemplate = { id:string; name:string; prompt:string }
+export type SupplementalImageRole = 'expected_screenshot'
+export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
+export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
+export type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
+export type SubmissionStatus = 'queued'|'analyzing'|'creating_bug'|'analyzed'|'failed'
+export type SubmissionOutcome =
+  | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
+  | { action:'notify_dingtalk'; reason:string; steps?:string[] }
+export type SubmissionAnalysis = {
+  analysisType:'deterministic'|'ai'; title:string; summary:string; steps:string[]; assignedTo?:string; confidence:number
+  actualResult?:string; expectedResult?:string; suspectedCause?:string
+  applicationAttribution?:{packageName?:string;probability:number;reason:string}
+  routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}
+}
+export type SubmissionResponse = {
+  submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; status:SubmissionStatus
+  duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
+  attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';fileName:string;mediaType:string;size:number;sha256:string}>
+  receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
+  outcome?:SubmissionOutcome; error?:string; message?:string; http_status?:number
+  submission_id?:string; analysis_status?:SubmissionStatus; path?:string; screenshot_path?:string; video_path?:string
+  analysis_endpoint?:string
+}
+export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number }
+export type SubmissionDraft = {
+  recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
+  templateId:string; systemPrompt:string; additionalContext:string
+  supplementalImages:SupplementalImage[]; updatedAt:number
+}
+export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
+export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }
+export type HotkeyFieldKey = 'hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
+export type MainTab = 'settings'|'device'|'devicemesh'
+export type AppTab = MainTab|'clipboard'|'screenshot'
+export type SettingsSection = 'appearance'|'font'|'hotkeys'|'screenshot'|'zentao'|'ai'|'system'
+export type MainViewState = { tab:MainTab; settingsSection:SettingsSection }
+export type ThemeAccent = { name:string; color:string; foreground:string }

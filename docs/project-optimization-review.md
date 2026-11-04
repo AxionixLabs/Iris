@@ -25,10 +25,10 @@
 
 ### 当前情况
 
-- 原生桥通过 `AddScriptToExecuteOnDocumentCreatedAsync` 注入到每一个 WebView 文档：[MainForm.cs](../native-host/MainForm.cs#L183)。
-- RPC 消息处理没有校验 `CoreWebView2WebMessageReceivedEventArgs.Source`：[MainForm.cs](../native-host/MainForm.cs#L230)。
+- 原生桥通过 `AddScriptToExecuteOnDocumentCreatedAsync` 注入到每一个 WebView 文档：[MainForm.cs](../native-host/src/Host/MainForm.cs#L183)。
+- RPC 消息处理没有校验 `CoreWebView2WebMessageReceivedEventArgs.Source`：[MainForm.cs](../native-host/src/Host/MainForm.cs#L230)。
 - WebView 没有注册 `NavigationStarting`、`NewWindowRequested` 和权限拦截器。
-- 本地资源映射使用 `CoreWebView2HostResourceAccessKind.Allow`：[MainForm.cs](../native-host/MainForm.cs#L188)。
+- 本地资源映射使用 `CoreWebView2HostResourceAccessKind.Allow`：[MainForm.cs](../native-host/src/Host/MainForm.cs#L188)。
 
 ### 风险
 
@@ -53,7 +53,7 @@
 
 ### 当前情况
 
-目前只有禅道验证通过 `Task.Run` 在后台执行，其他 RPC 仍直接运行在 UI 线程：[MainForm.cs](../native-host/MainForm.cs#L288)。
+目前只有禅道验证通过 `Task.Run` 在后台执行，其他 RPC 仍直接运行在 UI 线程：[MainForm.cs](../native-host/src/Host/MainForm.cs#L288)。
 
 设备工具包含多项同步等待：
 
@@ -65,7 +65,7 @@
 | 分辨率、电池、存储查询 | 每项约 5 秒 |
 | ffmpeg 裁剪或拼接 | 180 秒 |
 
-相关实现位于 [AndroidDeviceService.cs](../native-host/AndroidDeviceService.cs#L67) 和 [PhoneMonitorService.cs](../native-host/PhoneMonitorService.cs#L787)。
+相关实现位于 [AndroidDeviceService.cs](../native-host/src/Devices/AndroidDeviceService.cs#L67) 和 [PhoneMonitorService.cs](../native-host/src/Devices/PhoneMonitorService.cs#L787)。
 
 ### 影响
 
@@ -85,9 +85,9 @@
 
 ### 当前情况
 
-单文件启动器按内嵌包哈希释放到版本目录：[DeskFlow.Launcher.cs.txt](../native-host/DeskFlow.Launcher.cs.txt#L30)。开机启动注册表记录的却是当前 `DeskFlow.Native.exe` 路径：[ApiRouter.cs](../native-host/ApiRouter.cs#L231)。
+单文件启动器按内嵌包哈希释放到版本目录：[DeskFlow.Launcher.cs.txt](../native-host/DeskFlow.Launcher.cs.txt#L30)。开机启动注册表记录的却是当前 `DeskFlow.Native.exe` 路径：[ApiRouter.cs](../native-host/src/Host/ApiRouter.cs#L231)。
 
-应用通过固定互斥锁阻止第二实例：[Program.cs](../native-host/Program.cs#L29)，第二实例只退出，不会通知旧实例显示窗口或执行新版本切换。
+应用通过固定互斥锁阻止第二实例：[Program.cs](../native-host/src/Host/Program.cs#L29)，第二实例只退出，不会通知旧实例显示窗口或执行新版本切换。
 
 ### 风险
 
@@ -109,9 +109,9 @@
 
 以下文件均存在直接覆盖写入：
 
-- 应用配置：[JsonStore.cs](../native-host/JsonStore.cs#L111)
-- 剪贴板历史：[ClipboardService.cs](../native-host/ClipboardService.cs#L217)
-- 截图历史：[ScreenshotService.cs](../native-host/ScreenshotService.cs#L215)
+- 应用配置：[JsonStore.cs](../native-host/src/Infrastructure/JsonStore.cs#L111)
+- 剪贴板历史：[ClipboardService.cs](../native-host/src/Services/ClipboardService.cs#L217)
+- 截图历史：[ScreenshotService.cs](../native-host/src/Services/ScreenshotService.cs#L215)
 
 部分写入和读取异常被静默忽略，损坏的 JSON 会被当作空数据或默认配置。
 
@@ -132,7 +132,7 @@
 
 - [config.json](../config.json)
 - [App.tsx](../frontend/src/App.tsx#L100)
-- [MainForm.cs](../native-host/MainForm.cs#L23)
+- [MainForm.cs](../native-host/src/Host/MainForm.cs#L23)
 
 例如快捷键、窗口大小、字体大小和历史栏比例在多个位置分别声明，修改时容易遗漏。
 
@@ -153,10 +153,10 @@
 
 证据位置：
 
-- 录屏限制：[AndroidDeviceService.cs](../native-host/AndroidDeviceService.cs#L422)
-- 监听切片与质量：[PhoneMonitorService.cs](../native-host/PhoneMonitorService.cs#L19)
-- 工具路径发现：[AndroidDeviceService.cs](../native-host/AndroidDeviceService.cs#L973)
-- 固定快捷入口：[LauncherService.cs](../native-host/LauncherService.cs#L93)
+- 录屏限制：[AndroidDeviceService.cs](../native-host/src/Devices/AndroidDeviceService.cs#L422)
+- 监听切片与质量：[PhoneMonitorService.cs](../native-host/src/Devices/PhoneMonitorService.cs#L19)
+- 工具路径发现：[AndroidDeviceService.cs](../native-host/src/Devices/AndroidDeviceService.cs#L973)
+- 固定快捷入口：[LauncherService.cs](../native-host/src/Services/LauncherService.cs#L93)
 
 ### 6.3 只需集中管理、不建议开放给用户的策略
 
@@ -184,7 +184,7 @@
 
 ### 剪贴板监听
 
-剪贴板当前每 650ms 在 UI 线程轮询：[MainForm.cs](../native-host/MainForm.cs#L136)。遇到图片后会执行 PNG 保存、再次 PNG 编码计算哈希、生成缩略图和更新历史：[ClipboardService.cs](../native-host/ClipboardService.cs#L145)。
+剪贴板当前每 650ms 在 UI 线程轮询：[MainForm.cs](../native-host/src/Host/MainForm.cs#L136)。遇到图片后会执行 PNG 保存、再次 PNG 编码计算哈希、生成缩略图和更新历史：[ClipboardService.cs](../native-host/src/Services/ClipboardService.cs#L145)。
 
 建议：
 
@@ -246,7 +246,7 @@ frontend/src/
 
 ## 10. P2：禅道凭据边界
 
-密码在磁盘中已经使用 Windows DPAPI 加密，这是正确方向。但读取配置时，后端会解密密码并返回前端：[ZentaoConfigService.cs](../native-host/ZentaoConfigService.cs#L48)，随后保存在 React 状态中：[App.tsx](../frontend/src/App.tsx#L476)。
+密码在磁盘中已经使用 Windows DPAPI 加密，这是正确方向。但读取配置时，后端会解密密码并返回前端：[ZentaoConfigService.cs](../native-host/src/Services/ZentaoConfigService.cs#L48)，随后保存在 React 状态中：[App.tsx](../frontend/src/App.tsx#L476)。
 
 建议：
 
