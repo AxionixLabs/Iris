@@ -249,7 +249,7 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             {
                 Show();
                 Opacity = 0;
-                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var devices=window.pywebview.api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config(),window.pywebview.api.get_zentao_catalog(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',zentaoCatalog:!!v[7]&&Array.isArray(v[7].products),logRecords:!!v[8]&&Array.isArray(v[8].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
+                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var devices=window.pywebview.api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
             else if (showOnReady) ShowMainWindow();
         }
@@ -309,7 +309,6 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
-                    String.Equals(method, "sync_zentao_catalog", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_records", StringComparison.Ordinal) ||
                     String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
@@ -659,6 +658,79 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             catch (Exception exception)
             {
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
+            }
+            finally
+            {
+                suspendAutoHide = false;
+                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
+                ActivateWindow(false);
+            }
+        }
+
+        internal Dictionary<string, object> ChooseSubmissionImages()
+        {
+            suspendAutoHide = true;
+            try
+            {
+                using (OpenFileDialog dialog = new OpenFileDialog())
+                {
+                    dialog.Title = "选择补充图片";
+                    dialog.Filter = "图片文件 (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg";
+                    dialog.Multiselect = true;
+                    dialog.CheckFileExists = true;
+                    dialog.RestoreDirectory = true;
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                        return new Dictionary<string, object> { { "ok", false }, { "cancelled", true } };
+                    if (dialog.FileNames.Length > 5)
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", false }, { "message", "补充图片最多选择 5 张" }
+                        };
+
+                    List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+                    foreach (string selectedPath in dialog.FileNames.Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        string path = Path.GetFullPath(selectedPath);
+                        FileInfo file = new FileInfo(path);
+                        if (!file.Exists) throw new FileNotFoundException("补充图片不存在", path);
+                        if (file.Length > 10L * 1024L * 1024L)
+                            throw new InvalidOperationException("补充图片不能超过 10 MiB：" + file.Name);
+                        using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        using (Image source = Image.FromStream(input, true, true))
+                        {
+                            int maximum = 220;
+                            double scale = Math.Min(1.0, Math.Min((double)maximum / source.Width,
+                                (double)maximum / source.Height));
+                            int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+                            int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+                            using (Bitmap preview = new Bitmap(width, height))
+                            using (Graphics graphics = Graphics.FromImage(preview))
+                            using (MemoryStream output = new MemoryStream())
+                            {
+                                graphics.Clear(Color.FromArgb(24, 28, 40));
+                                graphics.DrawImage(source, 0, 0, width, height);
+                                preview.Save(output, System.Drawing.Imaging.ImageFormat.Jpeg);
+                                items.Add(new Dictionary<string, object>
+                                {
+                                    { "path", path }, { "name", file.Name }, { "size", file.Length },
+                                    { "width", source.Width }, { "height", source.Height },
+                                    { "preview_data", "data:image/jpeg;base64," + Convert.ToBase64String(output.ToArray()) }
+                                });
+                            }
+                        }
+                    }
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true }, { "items", items.ToArray() }
+                    };
+                }
+            }
+            catch (Exception exception)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "message", "无法添加补充图片：" + exception.Message }
+                };
             }
             finally
             {

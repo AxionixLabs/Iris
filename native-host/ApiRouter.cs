@@ -63,13 +63,13 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
                 case "check_zentao_session": return zentao.CheckSession();
                 case "reconnect_zentao_session": return zentao.ReconnectSession();
-                case "get_zentao_catalog": return zentao.GetCatalog();
-                case "sync_zentao_catalog": return zentao.SyncCatalog();
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
                 case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
+                case "choose_submission_images": return form.ChooseSubmissionImages();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
-                case "get_android_devices": return devices.GetDevices();
+                case "get_android_devices": return devices.GetDevices(
+                    StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
@@ -92,13 +92,14 @@ namespace DeskFlow.Native
                 case "keep_android_monitor": return devices.KeepMonitor(StringArg(args, 0));
                 case "submit_android_monitor_ai_analysis": return devices.SubmitMonitorAiAnalysis(
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
-                    StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), zentao.GetAccessToken());
+                    StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
+                    DictionaryListArg(args, 7), zentao.GetAccessToken());
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
-                    zentao.GetAccessToken());
+                    DictionaryListArg(args, 8), zentao.GetAccessToken());
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
@@ -406,6 +407,16 @@ namespace DeskFlow.Native
             IEnumerable values = Arg(args, index) as IEnumerable;
             if (values == null || Arg(args, index) is string) return new string[0];
             return values.Cast<object>().Select(value => JsonUtil.StringValue(value, "")).Where(value => value.Length > 0).ToArray();
+        }
+        private static IEnumerable<Dictionary<string, object>> DictionaryListArg(object[] args, int index)
+        {
+            IEnumerable values = Arg(args, index) as IEnumerable;
+            if (values == null || Arg(args, index) is string)
+                return new Dictionary<string, object>[0];
+            return values.Cast<object>()
+                .Select(JsonUtil.AsDictionary)
+                .Where(value => value.Count > 0)
+                .ToArray();
         }
         private static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
         private static Dictionary<string, object> Ok() { return new Dictionary<string, object> { { "ok", true } }; }

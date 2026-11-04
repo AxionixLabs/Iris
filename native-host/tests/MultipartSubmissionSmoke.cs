@@ -137,7 +137,7 @@ internal static class MultipartSubmissionSmoke
                     new Func<string>(delegate { return ""; }),
                     work,
                     null,
-                    "http://127.0.0.1:" + port + "/api/v1/zentao-bugs-events/submissions"
+                    "http://127.0.0.1:" + port + "/submissions"
                 }, CultureInfo.InvariantCulture);
 
             IList attachments = (IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>)
@@ -145,6 +145,8 @@ internal static class MultipartSubmissionSmoke
             attachments.Add(Attachment(attachmentType, log, "phone.log", "log", "text/plain"));
             attachments.Add(Attachment(attachmentType, video, "recording.mp4", "screen_recording", "video/mp4"));
             attachments.Add(Attachment(attachmentType, screenshot, "screenshot.jpg", "screenshot", "image/jpeg"));
+            attachments.Add(Attachment(attachmentType, screenshot, "expected.jpg", "screenshot", "image/jpeg",
+                "expected_screenshot"));
             MethodInfo post = serviceType.GetMethod("PostSubmission",
                 BindingFlags.Instance | BindingFlags.NonPublic);
             MethodInfo buildAiPrompt = serviceType.GetMethod("BuildAiPrompt",
@@ -167,7 +169,7 @@ internal static class MultipartSubmissionSmoke
                 throw new InvalidOperationException("Accepted submission was not normalized to queued");
             if (!result.Contains("attachments"))
                 throw new InvalidOperationException("Attachment metadata was not preserved");
-            string expectedEndpoint = "http://127.0.0.1:" + port + "/api/v1/zentao-bugs-events/submissions";
+            string expectedEndpoint = "http://127.0.0.1:" + port + "/submissions";
             if (!String.Equals(Convert.ToString(result["analysis_endpoint"]), expectedEndpoint,
                 StringComparison.Ordinal))
                 throw new InvalidOperationException("Submission did not retain its analysis endpoint");
@@ -180,6 +182,14 @@ internal static class MultipartSubmissionSmoke
             string aiAttachmentError = Convert.ToString(validateAttachments.Invoke(null, new object[] { aiAttachments }));
             if (!String.IsNullOrEmpty(aiAttachmentError))
                 throw new InvalidOperationException("AI log-only attachments were rejected: " + aiAttachmentError);
+            IList roleAttachments = (IList)Activator.CreateInstance(typeof(System.Collections.Generic.List<>)
+                .MakeGenericType(attachmentType));
+            roleAttachments.Add(Attachment(attachmentType, log, "role-phone.log", "log", "text/plain", "source_log"));
+            roleAttachments.Add(Attachment(attachmentType, screenshot, "expected.jpg", "screenshot", "image/jpeg",
+                "expected_screenshot"));
+            string roleError = Convert.ToString(validateAttachments.Invoke(null, new object[] { roleAttachments }));
+            if (!String.IsNullOrEmpty(roleError))
+                throw new InvalidOperationException("Valid attachment role mapping was rejected: " + roleError);
             string aiPrompt = Convert.ToString(buildAiPrompt.Invoke(null, new object[]
             {
                 new DateTime(2026, 11, 3, 10, 30, 15), "Google Pixel 9", "Android",
@@ -190,7 +200,9 @@ internal static class MultipartSubmissionSmoke
             foreach (string expected in new[]
             {
                 "缺陷发生时间：2026-11-03 10:30:15", "设备名称：Google Pixel 9", "平台：Android",
-                "产品名称：Neewer Home", "影响版本：trunk", "补充说明：用户补充的缺陷现象"
+                "产品名称：Neewer Home", "影响版本：trunk",
+                "缺陷节点自动截取的图片是实际结果", "用户补充图片是预期结果",
+                "补充说明：用户补充的缺陷现象"
             })
                 if (!aiPrompt.Contains(expected))
                     throw new InvalidOperationException("AI prompt omitted context: " + expected);
@@ -248,14 +260,17 @@ internal static class MultipartSubmissionSmoke
         if (serverError != null) throw new InvalidOperationException("Test server failed", serverError);
         string manualBody = requestBodies[0] ?? "";
         string aiBody = requestBodies[1] ?? "";
-        if (Count(manualBody, "name=\"files[]\"") != 3 ||
-            Count(manualBody, "name=\"categories[]\"") != 3 ||
+        if (Count(manualBody, "name=\"files[]\"") != 4 ||
+            Count(manualBody, "name=\"categories[]\"") != 4 ||
+            Count(manualBody, "name=\"attachmentRoles[]\"") != 4 ||
             Count(aiBody, "name=\"files[]\"") != 1 ||
-            Count(aiBody, "name=\"categories[]\"") != 1)
+            Count(aiBody, "name=\"categories[]\"") != 1 ||
+            Count(aiBody, "name=\"attachmentRoles[]\"") != 1)
             throw new InvalidOperationException("Attachment fields were not paired");
         foreach (string expected in new[]
         {
-            "log", "screen_recording", "screenshot", "manual_review", "plain-token",
+            "log", "screen_recording", "screenshot", "source_log", "defect_recording",
+            "defect_screenshot", "expected_screenshot", "manual_review", "plain-token",
             "失败原因", "设备连接请求超时", "日志中的操作步骤", "打开设备列表", "点击连接",
             "Manual review context", "Google Pixel 9", "Android"
         })
@@ -300,7 +315,7 @@ internal static class MultipartSubmissionSmoke
                 StringComparison.OrdinalIgnoreCase) < 0)
                 throw new InvalidOperationException("Multipart boundary was not generated");
 
-        Console.WriteLine("MANUAL_FILES=3");
+        Console.WriteLine("MANUAL_FILES=4");
         Console.WriteLine("AI_FILES=1");
         Console.WriteLine("AI_REQUIRED_CATEGORY=log");
         Console.WriteLine("AI_PROMPT_CONTEXT=device+platform");
@@ -317,12 +332,14 @@ internal static class MultipartSubmissionSmoke
         return 0;
     }
 
-    private static object Attachment(Type type, string path, string name, string category, string contentType)
+    private static object Attachment(Type type, string path, string name, string category, string contentType,
+        string role = "")
     {
         object value = Activator.CreateInstance(type, true);
         Set(type, value, "Path", path);
         Set(type, value, "FileName", name);
         Set(type, value, "Category", category);
+        Set(type, value, "Role", role);
         Set(type, value, "ContentType", contentType);
         return value;
     }

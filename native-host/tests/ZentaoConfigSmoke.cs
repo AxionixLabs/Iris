@@ -24,13 +24,16 @@ namespace DeskFlow.Native
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 server = new Thread(new ThreadStart(delegate
                 {
-                    try { Serve(listener, 8); }
+                    try { Serve(listener, 6); }
                     catch (Exception exception) { serverError = exception; }
                 }));
                 server.IsBackground = true;
                 server.Start();
 
+                string obsoleteCatalogPath = Path.Combine(directory, "zentao_catalog.json");
+                File.WriteAllText(obsoleteCatalogPath, "{}", new UTF8Encoding(false));
                 ZentaoConfigService service = new ZentaoConfigService(directory);
+                Assert(!File.Exists(obsoleteCatalogPath), "obsolete catalog cache must be removed");
                 Dictionary<string, object> missing = service.Save("", "tester", "secret-value");
                 Assert(!JsonUtil.BoolValue(missing["ok"], true), "required fields must be rejected");
 
@@ -49,39 +52,6 @@ namespace DeskFlow.Native
                 Assert(JsonUtil.StringValue(tokenExpired["status"], "") == "expired", "HTTP 401 must expire the token");
                 Dictionary<string, object> refreshed = service.ReconnectSession();
                 Assert(JsonUtil.StringValue(refreshed["status"], "") == "online", "expired token must be refreshed");
-
-                Dictionary<string, object> missingCatalog = service.GetCatalog();
-                Assert(!JsonUtil.BoolValue(missingCatalog["ok"], true), "catalog must be missing before the first sync");
-                Dictionary<string, object> syncResult = service.SyncCatalog();
-                Assert(JsonUtil.BoolValue(syncResult["ok"], false), "catalog sync must succeed");
-                Assert(JsonUtil.StringValue(syncResult["message"], "").Contains("2 名用户"),
-                    "sync result must report all cached users");
-                Assert(File.Exists(Path.Combine(directory, "zentao_catalog.json")), "catalog must use a separate file");
-                Dictionary<string, object> catalog = service.GetCatalog();
-                Assert(JsonUtil.BoolValue(catalog["ok"], false), "fresh catalog must be readable");
-                Assert(!JsonUtil.BoolValue(catalog["stale"], true), "new catalog must remain valid for one month");
-                object[] products = catalog["products"] as object[];
-                Assert(products != null && products.Length == 1, "product list must be cached");
-                Dictionary<string, object> product = products[0] as Dictionary<string, object>;
-                Assert(JsonUtil.StringValue(product["name"], "") == "DeskFlow", "product name must be preserved");
-                Assert(!product.ContainsKey("developers"), "users must not be duplicated under every product");
-                object[] catalogUsers = catalog["users"] as object[];
-                Assert(catalogUsers != null && catalogUsers.Length == 2, "all internal users must be cached");
-                HashSet<string> catalogAccounts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (object item in catalogUsers)
-                {
-                    Dictionary<string, object> user = item as Dictionary<string, object>;
-                    catalogAccounts.Add(JsonUtil.StringValue(user["account"], ""));
-                }
-                Assert(catalogAccounts.Contains("dev1"), "development-role users must be preserved");
-                Assert(catalogAccounts.Contains("tester"), "non-development users must be preserved");
-                string catalogPath = Path.Combine(directory, "zentao_catalog.json");
-                Dictionary<string, object> oldCatalog = JsonUtil.CreateSerializer().Deserialize<Dictionary<string, object>>(
-                    File.ReadAllText(catalogPath, Encoding.UTF8));
-                Assert(JsonUtil.StringValue(oldCatalog["schema_version"], "") == "2", "catalog schema must include the user list");
-                oldCatalog["synced_at"] = DateTime.UtcNow.AddMonths(-1).AddMinutes(-1).ToString("o");
-                File.WriteAllText(catalogPath, JsonUtil.CreateSerializer().Serialize(oldCatalog), new UTF8Encoding(false));
-                Assert(JsonUtil.BoolValue(service.GetCatalog()["stale"], false), "catalog must expire after one month");
 
                 string raw = File.ReadAllText(Path.Combine(directory, "zentao_config.json"));
                 Assert(!raw.Contains("secret-value"), "password must not be stored as plaintext");
@@ -157,14 +127,6 @@ namespace DeskFlow.Native
                             }
                             else body = "{\"users\":[{\"id\":1,\"account\":\"tester\",\"realname\":\"测试用户\"},{\"id\":2,\"account\":\"dev1\",\"realname\":\"开发一号\",\"role\":\"dev\"}]}";
                         }
-                        else if (requestLine.StartsWith("GET /api.php/v2/products?", StringComparison.Ordinal))
-                        {
-                            Assert(requestLine.Contains("?recPerPage=1000&pageID=1 "),
-                                "product sync must use the compatible minimal query parameters");
-                            body = "{\"status\":\"success\",\"products\":[{\"id\":\"7\",\"name\":\"DeskFlow\",\"status\":\"normal\"}]}";
-                        }
-                        else if (requestLine.StartsWith("GET /api.php/v2/products/7 ", StringComparison.Ordinal))
-                            body = "{\"status\":\"success\",\"product\":{\"id\":\"7\",\"name\":\"DeskFlow\"}}";
                         else throw new InvalidOperationException("Unexpected request: " + requestLine);
                     }
                     byte[] payload = Encoding.UTF8.GetBytes(body);

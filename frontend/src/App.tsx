@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleStop, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network } from 'lucide-react'
+import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network } from 'lucide-react'
 
 declare global {
   interface Window {
@@ -24,7 +24,7 @@ type AndroidDevice = { serial: string; state: string; manufacturer: string; bran
 type AndroidLogApp = { name: string; package: string }
 type DeviceTask = { active: boolean; device: string; path: string; started_at: string; running?: boolean; awaiting_save?: boolean; backend?: string; target_package?: string }
 type MonitorPreviewSegment = { url: string; start_second: number; duration_seconds: number }
-type MonitorTask = { active: boolean; pending: boolean; device: string; device_name: string; path: string; session_path: string; session_id: string; started_at: string; duration_seconds: number; segment_seconds: number; segment_count: number; video_error?: string; preview_segments?: MonitorPreviewSegment[] }
+type MonitorTask = { active: boolean; pending: boolean; capture_healthy?:boolean; device: string; device_name: string; path: string; session_path: string; session_id: string; started_at: string; duration_seconds: number; segment_seconds: number; segment_count: number; max_recording_seconds?:number; max_log_bytes?:number; video_error?: string; preview_segments?: MonitorPreviewSegment[] }
 type DeviceToolState = { adb_available: boolean; output_dir: string; log: DeviceTask; recording: DeviceTask; monitor: MonitorTask }
 type DeviceOperation = { id: string; feature: string; message: string; time: string; path?: string; url?: string; linkLabel?: string; status: 'success'|'error'|'info' }
 type DeviceLogRecord = { id: string; kind: 'monitor'|'log'; device: string; device_name: string; application: string; path: string; session_path?:string; started_at: string; ended_at: string; duration_seconds: number; size_bytes: number; has_video: boolean; active: boolean }
@@ -32,6 +32,8 @@ type ScreenMirrorState = { ok: boolean; active: boolean; ready: boolean; serial:
 type ScreenRenderFrame = { x: number; y: number; width: number; height: number; sourceWidth: number; sourceHeight: number }
 type ZentaoConnection = { visible: boolean; status: 'online'|'expired'|'reconnecting'; username: string; message: string }
 type AiPromptTemplate = { id: string; name: string; prompt: string }
+type SupplementalImageRole = 'expected_screenshot'
+type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
 type SubmissionStatus = 'queued'|'analyzing'|'creating_bug'|'analyzed'|'failed'
 type SubmissionOutcome =
   | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
@@ -150,10 +152,6 @@ const formatPreciseElapsed = (value:number) => {
     ? `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}.${fraction}`
     : `${String(minutes).padStart(2,'0')}:${String(tail).padStart(2,'0')}.${fraction}`
 }
-const formatZentaoSyncTime = (value:string) => {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', {hour12:false})
-}
 const formatFileSize = (value:number) => {
   const bytes = Math.max(0,Number(value)||0)
   if (bytes < 1024) return `${bytes} B`
@@ -206,7 +204,7 @@ const waitForApi = (timeoutMs = 3000): Promise<PywebviewApi | null> => new Promi
   finish()
 })
 export default function App() {
-  const initialMainView = useMemo(loadMainViewState,[])
+  const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
   const [tab, setTab] = useState<AppTab>(initialMainView.tab)
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
   const [windowFullscreen, setWindowFullscreen] = useState(false)
@@ -239,6 +237,7 @@ export default function App() {
   const [monitorSession, setMonitorSession] = useState<MonitorTask|null>(null)
   const [monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs] = useState(false)
   const [monitorAiSupplement, setMonitorAiSupplement] = useState('')
+  const [monitorSupplementalImages, setMonitorSupplementalImages] = useState<SupplementalImage[]>([])
   const [monitorAiTemplateId, setMonitorAiTemplateId] = useState(defaultAiPromptTemplate.id)
   const [monitorDefectSecond, setMonitorDefectSecond] = useState(0)
   const [monitorRadius, setMonitorRadius] = useState<5|10|15|30>(15)
@@ -253,7 +252,7 @@ export default function App() {
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/api/v1/zentao-bugs-events/submissions', packaged_application: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [aiTemplateEditorId, setAiTemplateEditorId] = useState(defaultAiPromptTemplate.id)
   const [aiTemplateDraftName, setAiTemplateDraftName] = useState(defaultAiPromptTemplate.name)
   const [aiTemplateDraftPrompt, setAiTemplateDraftPrompt] = useState(defaultAiPromptTemplate.prompt)
@@ -262,9 +261,7 @@ export default function App() {
   const [zentaoPasswordVisible, setZentaoPasswordVisible] = useState(false)
   const [zentaoLoading, setZentaoLoading] = useState(false)
   const [zentaoBusy, setZentaoBusy] = useState<'validate'|'save'|null>(null)
-  const [zentaoSyncBusy, setZentaoSyncBusy] = useState(false)
   const [zentaoStatus, setZentaoStatus] = useState<{kind:'success'|'error'; message:string}|null>(null)
-  const [zentaoCatalogInfo, setZentaoCatalogInfo] = useState({syncedAt:'', stale:true})
   const [zentaoConnection, setZentaoConnection] = useState<ZentaoConnection>({visible:false,status:'expired',username:'',message:''})
   const [toast, setToast] = useState('')
   const [shot, setShot] = useState('')
@@ -310,11 +307,13 @@ export default function App() {
   const monitorPreviewTargetRef = useRef(0)
   const monitorPreviewSeekFrameRef = useRef(0)
   const deviceSelectRef = useRef<HTMLDivElement>(null)
+  const selectedDeviceSerialRef = useRef('')
   const logAppSelectRef = useRef<HTMLDivElement>(null)
   const logAppsRequestRef = useRef(0)
   const logAppsLoadedSerialRef = useRef('')
   const deviceRefreshPromiseRef = useRef<Promise<void>|null>(null)
   const deviceRefreshCompletedAtRef = useRef(0)
+  const monitorAutoStartAttemptRef = useRef('')
   const zentaoSessionRequestRef = useRef(0)
   const submissionPollsRef = useRef(new Set<string>())
   const resumedSubmissionTasksRef = useRef(false)
@@ -572,10 +571,6 @@ export default function App() {
       } catch {}
       if (active) {
         await refreshZentaoSession(a)
-        try {
-          const catalog = await a.get_zentao_catalog()
-          if (active && (!catalog?.ok || catalog?.stale)) await a.sync_zentao_catalog()
-        } catch {}
       }
     }
     loadInitialData()
@@ -924,8 +919,6 @@ export default function App() {
       password: String(result.password || ''),
     })
     if (result.ok === false && result.message) setZentaoStatus({kind:'error', message:String(result.message)})
-    const catalog = await call('get_zentao_catalog')
-    if (catalog) setZentaoCatalogInfo({syncedAt:String(catalog.synced_at || ''),stale:catalog.stale !== false})
   }
   const updateZentaoConfig = (key:'address'|'username'|'password', value:string) => {
     setZentaoConfig(current => ({...current, [key]:value}))
@@ -948,27 +941,6 @@ export default function App() {
     }
     setZentaoStatus({kind:result.ok?'success':'error', message:String(result.message || (result.ok?'连接验证成功':'连接验证失败'))})
   }
-  const syncZentaoCatalog = async (silent=false) => {
-    setZentaoSyncBusy(true)
-    if (!silent) setZentaoStatus(null)
-    const result = await call('sync_zentao_catalog')
-    setZentaoSyncBusy(false)
-    if (!result) {
-      if (!silent) setZentaoStatus({kind:'error',message:'禅道数据同步请求未完成'})
-      return null
-    }
-    if (result.ok) {
-      setZentaoCatalogInfo({syncedAt:String(result.synced_at || ''),stale:false})
-      if (!silent) setZentaoStatus({kind:'success',message:String(result.message || '禅道数据同步完成')})
-    } else if (!silent) {
-      setZentaoStatus({kind:'error',message:String(result.message || '禅道数据同步失败')})
-    }
-    return result
-  }
-  const manualSyncZentaoCatalog = async () => {
-    await refreshZentaoSession()
-    await syncZentaoCatalog(false)
-  }
   const saveZentaoConfig = async () => {
     if (!zentaoFieldsReady()) return
     setZentaoBusy('save')
@@ -983,11 +955,6 @@ export default function App() {
     if (result.ok) {
       showToast('禅道配置已加密保存')
       await refreshZentaoSession()
-      const synced = await syncZentaoCatalog(true)
-      setZentaoStatus({
-        kind:synced?.ok?'success':'error',
-        message:String(synced?.message || (synced?.ok?'禅道配置已保存并完成数据同步':'禅道配置已保存，但数据同步失败')),
-      })
     }
   }
   useEffect(() => {
@@ -1032,9 +999,10 @@ export default function App() {
     if (deviceRefreshPromiseRef.current) return deviceRefreshPromiseRef.current
     if (silent && Date.now()-deviceRefreshCompletedAtRef.current < 1200) return
     const request = (async () => {
-      setDeviceLoading(true)
-      const result = await call('get_android_devices')
-      setDeviceLoading(false)
+      if (!silent) setDeviceLoading(true)
+      const requestedSerial = selectedDeviceSerialRef.current
+      const result = await call('get_android_devices',requestedSerial,!silent)
+      if (!silent) setDeviceLoading(false)
       deviceRefreshCompletedAtRef.current = Date.now()
       if (!result?.ok) {
         setAndroidDevices([])
@@ -1046,10 +1014,11 @@ export default function App() {
       setAndroidDevices(nextDevices)
       setDeviceError('')
       setDeviceToolState(current => ({...current,adb_available:true,output_dir:result.output_dir || current.output_dir}))
-      setSelectedDeviceSerial(current => {
-        if (nextDevices.some(device => device.serial === current)) return current
-        return nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
-      })
+      const nextSerial = nextDevices.some(device => device.serial === requestedSerial)
+        ? requestedSerial
+        : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
+      selectedDeviceSerialRef.current = nextSerial
+      setSelectedDeviceSerial(nextSerial)
     })()
     deviceRefreshPromiseRef.current = request
     try { await request }
@@ -1077,14 +1046,17 @@ export default function App() {
   useEffect(() => {
     if (tab !== 'device') return
     let pollTimer = 0
+    let devicePollTimer = 0
     const activationTimer = window.setTimeout(() => {
       void refreshAndroidDevices(true)
       void refreshDeviceToolState()
       pollTimer = window.setInterval(() => void refreshDeviceToolState(), 1200)
+      devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 3000)
     }, 140)
     return () => {
       window.clearTimeout(activationTimer)
       window.clearInterval(pollTimer)
+      window.clearInterval(devicePollTimer)
     }
   }, [tab])
   useEffect(() => {
@@ -1510,9 +1482,9 @@ export default function App() {
       await refreshDeviceToolState()
     } finally { setDeviceTaskBusy(null) }
   }
-  const startPhoneMonitor = async () => {
-    if (!selectedDevice) return
-    setMonitorBusy(true)
+  const startPhoneMonitor = async (message='设备已连接，常驻采集已启动', manageBusy=true) => {
+    if (!selectedDevice) return null
+    if (manageBusy) setMonitorBusy(true)
     try {
       const result = await call(
         'start_android_monitor',
@@ -1520,13 +1492,66 @@ export default function App() {
         [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial,
         androidLogApps.map(item => item.package),
       )
-      showToast(result?.message || '手机监听启动失败')
-      addDeviceOperation('手机监听', result?.ok ? '已开始监听' : (result?.message || '启动失败'), result?.ok ? 'info' : 'error')
+      if (!result?.ok) showToast(result?.message || '常驻采集启动失败')
+      addDeviceOperation('手机监听', result?.ok ? message : (result?.message || '常驻采集启动失败'), result?.ok ? 'info' : 'error')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
-    } finally { setMonitorBusy(false) }
+      return result
+    } finally { if (manageBusy) setMonitorBusy(false) }
   }
-  const stopPhoneMonitor = async () => {
+  useEffect(() => {
+    if (tab !== 'device' || !selectedDevice || !deviceReady) {
+      monitorAutoStartAttemptRef.current = ''
+      return
+    }
+    if (monitorState.active && monitorState.device===selectedDevice.serial && monitorState.capture_healthy!==false) {
+      monitorAutoStartAttemptRef.current = ''
+      return
+    }
+    if (monitorState.active) {
+      if (monitorBusy || monitorState.pending || monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
+      const switchTimer = window.setTimeout(()=>void (async()=>{
+        if (monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
+        monitorAutoStartAttemptRef.current = `switch:${selectedDevice.serial}`
+        setMonitorBusy(true)
+        try {
+          const stopped = await call('stop_android_monitor')
+          if (!stopped?.ok) {
+            showToast(stopped?.message||'无法切换常驻采集设备')
+            return
+          }
+          await call('keep_android_monitor',String(stopped.session_id||''))
+          await startPhoneMonitor(monitorState.device===selectedDevice.serial
+            ? '设备恢复连接，已重新开始常驻采集'
+            : '已切换到当前设备并继续常驻采集',false)
+        } finally { setMonitorBusy(false) }
+      })(),250)
+      return () => window.clearTimeout(switchTimer)
+    }
+    if (monitorState.pending || monitorBusy || deviceTaskBusy!==null ||
+      deviceToolState.log.active || deviceToolState.recording.active) return
+    if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
+    const timer = window.setTimeout(()=>{
+      if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
+      monitorAutoStartAttemptRef.current = selectedDevice.serial
+      void startPhoneMonitor()
+    },250)
+    return () => window.clearTimeout(timer)
+  },[tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  const requestPhoneMonitorSubmission = () => {
+    if (!monitorState.active) return
+    const snapshot = {...monitorState}
+    setMonitorSession(snapshot)
+    setMonitorAnalysisRecordId('')
+    setMonitorPreviousSubmissionId('')
+    setMonitorDefectSecond(Math.max(0,Number(snapshot.duration_seconds)||0))
+    setMonitorRadius(15)
+    setMonitorDeleteUnusedLogs(false)
+    setMonitorAiSupplement('')
+    setMonitorSupplementalImages([])
+    setMonitorDialog('confirm')
+  }
+  const confirmPhoneMonitorBug = async () => {
     setMonitorBusy(true)
     try {
       const result = await call('stop_android_monitor')
@@ -1536,7 +1561,7 @@ export default function App() {
         return
       }
       const snapshot = result as MonitorTask
-      addDeviceOperation('手机监听', '监听已停止，等待确认结果', 'success', snapshot.session_path || snapshot.path || '')
+      addDeviceOperation('手机监听', '已冻结当前采集段，正在整理提单数据', 'success', snapshot.session_path || snapshot.path || '')
       const duration = Math.max(0, Number(snapshot.duration_seconds) || 0)
       setMonitorSession(snapshot)
       setMonitorAnalysisRecordId('')
@@ -1545,15 +1570,12 @@ export default function App() {
       setMonitorRadius(15)
       setMonitorDeleteUnusedLogs(false)
       setMonitorAiSupplement('')
-      setMonitorDialog('confirm')
+      setMonitorSupplementalImages([])
+      setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:aiPromptTemplates[0].id)
+      setMonitorDialog('ai-report')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
     } finally { setMonitorBusy(false) }
-  }
-  const openAiMonitorReport = () => {
-    setMonitorDialog('ai-report')
-    setMonitorAiSupplement('')
-    setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:aiPromptTemplates[0].id)
   }
   const toggleLogRecord = (recordId:string, checked:boolean) => {
     setSelectedLogRecordIds(current=>checked
@@ -1597,36 +1619,85 @@ export default function App() {
     setMonitorRadius(15)
     setMonitorDeleteUnusedLogs(false)
     setMonitorAiSupplement('')
+    setMonitorSupplementalImages([])
     setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:aiPromptTemplates[0].id)
     setLogRecordsDialog(false)
     setMonitorDialog('ai-report')
   }
+  const chooseMonitorSupplementalImages = async () => {
+    const result = await call('choose_submission_images')
+    if (result?.cancelled) return
+    if (!result?.ok) {
+      showToast(result?.message || '无法添加补充图片')
+      return
+    }
+    const incoming:SupplementalImage[] = (Array.isArray(result.items) ? result.items : []).flatMap((item:any) => {
+      const path = String(item?.path || '').trim()
+      if (!path) return []
+      return [{
+        path,
+        name:String(item?.name || '图片'),
+        size:Math.max(0,Number(item?.size)||0),
+        width:Math.max(0,Number(item?.width)||0),
+        height:Math.max(0,Number(item?.height)||0),
+        preview_data:String(item?.preview_data||''),
+        role:'expected_screenshot' as SupplementalImageRole,
+      }]
+    })
+    const merged = [...monitorSupplementalImages]
+    incoming.forEach(item=>{
+      if (merged.length>=5) return
+      if (!merged.some(current=>normalizedFilePath(current.path)===normalizedFilePath(item.path))) merged.push(item)
+    })
+    setMonitorSupplementalImages(merged)
+    if (merged.length<monitorSupplementalImages.length+incoming.length) showToast('补充图片最多保留 5 张，重复图片已忽略')
+  }
   const finishPhoneMonitorWithoutBug = async () => {
     if (!monitorSession) return
+    if (!monitorDeleteUnusedLogs) {
+      setMonitorDialog(null)
+      setMonitorSession(null)
+      addDeviceOperation('手机监听','未发现 Bug，常驻采集继续运行','info')
+      return
+    }
     setMonitorBusy(true)
     try {
-      const result = await call(
-        monitorDeleteUnusedLogs ? 'discard_android_monitor' : 'keep_android_monitor',
-        monitorSession.session_id,
-      )
-      if (!result?.ok) {
-        showToast(result?.message || '监听结果处理失败')
-        addDeviceOperation('手机监听', result?.message || '监听结果处理失败', 'error')
+      const stopped = await call('stop_android_monitor')
+      if (!stopped?.ok) {
+        showToast(stopped?.message || '无法重置常驻采集')
+        addDeviceOperation('手机监听', stopped?.message || '无法重置常驻采集', 'error')
+        return
+      }
+      const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
+      if (!discarded?.ok) {
+        showToast(discarded?.message || '无法删除当前采集段')
+        addDeviceOperation('手机监听', discarded?.message || '无法删除当前采集段', 'error')
         return
       }
       setMonitorDialog(null)
       setMonitorSession(null)
-      showToast(result.message || (monitorDeleteUnusedLogs ? '本次监听数据已删除' : '本次监听数据已保留'))
-      addDeviceOperation(
-        '手机监听',
-        monitorDeleteUnusedLogs ? '本次监听数据已删除' : '未发现 Bug，本次监听数据已保留',
-        'success',
-        monitorDeleteUnusedLogs ? '' : String(result.path || ''),
-      )
-      await refreshDeviceToolState()
+      await startPhoneMonitor('无用数据已删除，已从当前时间重新采集',false)
     } finally {
       setMonitorBusy(false)
     }
+  }
+  const cancelPhoneMonitorAiReport = async () => {
+    if (!monitorSession) return
+    if (monitorAnalysisRecordId) {
+      setMonitorDialog(null)
+      setMonitorSession(null)
+      setMonitorAnalysisRecordId('')
+      setMonitorPreviousSubmissionId('')
+      return
+    }
+    setMonitorBusy(true)
+    try {
+      await call('keep_android_monitor',monitorSession.session_id)
+      setMonitorDialog(null)
+      setMonitorSession(null)
+      setMonitorSupplementalImages([])
+      await startPhoneMonitor('已取消提单，并从当前时间继续常驻采集',false)
+    } finally { setMonitorBusy(false) }
   }
   const submitPhoneMonitorAiAnalysis = async () => {
     if (!monitorSession) return
@@ -1639,6 +1710,7 @@ export default function App() {
     const session = monitorSession
     const analysisRecordId = monitorAnalysisRecordId
     const previousSubmissionId = monitorPreviousSubmissionId
+    const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
     const pendingOperationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
     const sessionPath = session.session_path || session.path || ''
     setSubmissionNotice('')
@@ -1648,17 +1720,23 @@ export default function App() {
       id:pendingOperationId,feature:analysisFeature,message:'正在提交日志与附件',status:'info',
       path:sessionPath,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
     })
+    if (!analysisRecordId) {
+      await startPhoneMonitor('提单数据已冻结，已从当前时间继续常驻采集',false)
+    }
     const result = analysisRecordId
       ? await callSubmission(
           'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
           monitorDefectSecond, monitorRadius, monitorAiTemplate.name, monitorAiTemplate.prompt,
-          supplementalPrompt, previousSubmissionId,
+          supplementalPrompt, previousSubmissionId, supplementalImages,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
           monitorDefectSecond, monitorRadius, monitorAiTemplate.name, monitorAiTemplate.prompt,
-          supplementalPrompt, previousSubmissionId,
+          supplementalPrompt, previousSubmissionId, supplementalImages,
         )
+    if (!result?.ok && !analysisRecordId) {
+      await call('keep_android_monitor',session.session_id)
+    }
     setMonitorBusy(false)
     await handlePhoneMonitorSubmission(result, analysisFeature, pendingOperationId)
   }
@@ -1670,6 +1748,12 @@ export default function App() {
         id:pendingOperationId,feature:analysisFeature,message,status:'error',
         time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
       })
+      setMonitorSession(null)
+      setMonitorAnalysisRecordId('')
+      setMonitorPreviousSubmissionId('')
+      setMonitorSupplementalImages([])
+      await refreshDeviceToolState()
+      await refreshDeviceLogRecords()
       return
     }
     const submissionId = String(result.submissionId || result.submission_id || '')
@@ -1681,6 +1765,7 @@ export default function App() {
     setMonitorSession(null)
     setMonitorAnalysisRecordId('')
     setMonitorPreviousSubmissionId('')
+    setMonitorSupplementalImages([])
     if (screenshotPath) {
       addDeviceOperation(analysisFeature, '缺陷截图已保存并上传', 'success', screenshotPath)
     }
@@ -2216,8 +2301,8 @@ export default function App() {
               <div className="device-selector-bar">
                 <div className="device-selector-copy"><Smartphone size={18}/><div><b>当前设备</b><span>{androidDevices.length ? `${androidDevices.length} 台设备` : '未检测到设备'}</span></div></div>
                 <div ref={deviceSelectRef} className={`device-select${deviceMenuOpen?' open':''}`}>
-                  <button type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorState.active} aria-label="选择 Android 设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${selectedDevice.state==='device'?'已连接':selectedDevice.state}` : '暂无设备'}</span><ChevronDown size={15}/></button>
-                  {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="Android 设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);setSelectedDeviceSerial(device.serial)}}><span><b>{device.model||device.serial}</b><small>{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
+                  <button type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择 Android 设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${selectedDevice.state==='device'?'已连接':selectedDevice.state}` : '暂无设备'}</span><ChevronDown size={15}/></button>
+                  {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="Android 设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
                 </div>
                 <button className="icon-btn device-refresh" type="button" title="刷新设备" aria-label="刷新设备" disabled={deviceLoading} onClick={()=>void refreshAndroidDevices()}><RefreshCw size={16} className={deviceLoading?'spinning':''}/></button>
               </div>
@@ -2243,8 +2328,8 @@ export default function App() {
               </section>
               <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
                 <div className="device-action-compact">
-                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>支持缺陷一键同步禅道</small></div></div>
-                  <button className={monitorState.active?'tool danger-action':'primary'} type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||(!monitorState.active&&(!deviceReady||deviceToolState.log.active||deviceToolState.recording.active))} onClick={()=>void (monitorState.active?stopPhoneMonitor():startPhoneMonitor())}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:monitorState.active?<><CircleStop size={15}/>停止监听</>:<><Radio size={15}/>开始监听</>}</button>
+                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>{monitorState.active?`常驻抓取 ${formatElapsed(monitorState.duration_seconds)}`:'设备连接后自动开始常驻抓取'}</small></div></div>
+                  <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
               </section>
               <section className="device-operation-panel" aria-label="操作记录">
@@ -2278,7 +2363,7 @@ export default function App() {
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','设置窗口','显示或隐藏设置窗口')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
-            <section className="settings-group zentao-settings-group"><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>连接地址、登录凭据与本地数据</span></div>{(zentaoLoading||zentaoSyncBusy)&&<LoaderCircle className="spinning zentao-loading" size={16}/>}</div><form className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoCatalogInfo.syncedAt?`上次同步：${formatZentaoSyncTime(zentaoCatalogInfo.syncedAt)}${zentaoCatalogInfo.stale?' · 已超过一个月':''}`:'尚未同步禅道数据')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy||!zentaoConfig.address||!zentaoConfig.username||!zentaoConfig.password} onClick={()=>void manualSyncZentaoCatalog()}>{zentaoSyncBusy?<LoaderCircle className="spinning" size={15}/>:<RefreshCw size={15}/>}禅道数据同步</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy||zentaoSyncBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form></section>
+            <section className="settings-group zentao-settings-group"><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>连接地址、登录凭据与会话</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}</div><form className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form></section>
             <section className="settings-group ai-template-settings-group">
               <div className="settings-category"><Sparkles size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>
               <div className="ai-template-manager">
@@ -2341,13 +2426,13 @@ export default function App() {
       <section className={`monitor-dialog${monitorDialog==='ai-report'?' monitor-dialog-report':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
         {monitorDialog==='confirm'?<>
           <div className="monitor-dialog-icon"><Bug size={22}/></div>
-          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>监听数据已停止写入，请确认本次监听结果。</p></div>
+          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>常驻采集仍在后台运行，选择“是”后才会冻结当前数据并进入提单。</p></div>
           <div className="monitor-session-summary"><span>监听时长 <b>{formatElapsed(monitorSession.duration_seconds)}</b></span><span>录屏分片 <b>{monitorSession.segment_count || 0}</b></span></div>
           <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>同时删除无用日志</span></label>
-          <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={openAiMonitorReport}>是</button></div>
+          <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>void confirmPhoneMonitorBug()}>是</button></div>
         </>:<>
           <div className="monitor-dialog-icon"><Sparkles size={22}/></div>
-          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">{monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</h2><p>选择缺陷发生节点并确认提交信息，日志、截图和录屏将用于缺陷分析。</p></div>
+          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">{monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</h2><p>缺陷节点截图作为实际结果，补充图片作为预期结果，与日志和录屏一并提交。</p></div>
           <div className="monitor-report-layout" style={{'--monitor-preview-width':`${monitorPreviewWidth}px`} as CSSProperties}>
             <div className="monitor-preview-panel">
               <div className="monitor-preview-heading"><span><Video size={15}/>录屏预览</span><time>+{formatPreciseElapsed(monitorDefectSecond)}</time></div>
@@ -2361,13 +2446,19 @@ export default function App() {
             </div>
             <div className="monitor-report-fields monitor-submission-fields monitor-ai-fields">
               <label className="monitor-form-field"><span>提示词模板</span><select value={monitorAiTemplate?.id||''} onChange={event=>setMonitorAiTemplateId(event.target.value)}>{aiPromptTemplates.map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select></label>
-              <label className="monitor-form-field"><span>系统提示词</span><textarea className="monitor-ai-prompt" value={monitorAiTemplate?.prompt||''} readOnly rows={8}/></label>
-              <label className="monitor-form-field"><span>补充说明</span><textarea className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
+              <label className="monitor-form-field"><span>系统提示词</span><textarea className="monitor-ai-prompt" value={monitorAiTemplate?.prompt||''} readOnly rows={5}/></label>
+              <div className="monitor-composer">
+                <label className="monitor-composer-input"><span>补充说明</span><textarea className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
+                <div className="monitor-composer-attachments" aria-label={`补充图片，已添加 ${monitorSupplementalImages.length} 张，最多 5 张`}>
+                  {monitorSupplementalImages.map(item=><div key={item.path} className="monitor-composer-image" title={`${item.name} · ${item.width} × ${item.height}`}>{item.preview_data?<img src={item.preview_data} alt={item.name}/>:<ImageIcon size={20}/>}<button type="button" className="monitor-supplemental-remove" title="移除图片" aria-label={`移除 ${item.name}`} disabled={monitorBusy} onClick={()=>setMonitorSupplementalImages(current=>current.filter(image=>image.path!==item.path))}><X size={13}/></button></div>)}
+                  {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加补充图片" aria-label="添加补充图片" disabled={monitorBusy} onClick={()=>void chooseMonitorSupplementalImages()}><Plus size={20}/></button>}
+                </div>
+              </div>
               <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={Math.max(.1,monitorSession.duration_seconds)} step="0.1" value={Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds))} style={rangeProgressStyle(Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds)),0,Math.max(.1,monitorSession.duration_seconds))} onChange={event=>setMonitorDefectSecond(Math.round(Number(event.target.value)*10)/10)}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorSession.duration_seconds)}</span></div></div>
               <div className="monitor-radius-field"><span>录屏保留范围</span><div role="group" aria-label="录屏保留范围">{([5,10,15,30] as const).map(seconds=><button key={seconds} type="button" className={monitorRadius===seconds?'active':''} onClick={()=>setMonitorRadius(seconds)}>±{seconds} 秒</button>)}</div></div>
             </div>
           </div>
-          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>{if(monitorAnalysisRecordId){setMonitorDialog(null);setMonitorSession(null);setMonitorAnalysisRecordId('');setMonitorPreviousSubmissionId('')}else setMonitorDialog('confirm')}}>{monitorAnalysisRecordId?'关闭':'返回'}</button><button type="button" className="primary" disabled={monitorBusy||!monitorAiTemplate} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorBusy?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</button></div>
+          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</button><button type="button" className="primary" disabled={monitorBusy||!monitorAiTemplate} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorBusy?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</button></div>
         </>}
       </section>
     </div>}

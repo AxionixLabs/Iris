@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
@@ -13,19 +12,22 @@ namespace DeskFlow.Native
     internal sealed class ZentaoConfigService
     {
         private const int RequestTimeoutMilliseconds = 10000;
-        private const int CatalogCacheMonths = 1;
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("DeskFlow.ZentaoConfig.v1");
         private static readonly byte[] TokenEntropy = Encoding.UTF8.GetBytes("DeskFlow.ZentaoToken.v1");
         private readonly object gate = new object();
         private readonly JavaScriptSerializer storageSerializer = JsonUtil.CreateSerializer();
         private readonly string path;
-        private readonly string catalogPath;
 
         internal ZentaoConfigService(string userDirectory)
         {
             Directory.CreateDirectory(userDirectory);
             path = Path.Combine(userDirectory, "zentao_config.json");
-            catalogPath = Path.Combine(userDirectory, "zentao_catalog.json");
+            try
+            {
+                string obsoleteCatalogPath = Path.Combine(userDirectory, "zentao_catalog.json");
+                if (File.Exists(obsoleteCatalogPath)) File.Delete(obsoleteCatalogPath);
+            }
+            catch { }
         }
 
         internal Dictionary<string, object> Get()
@@ -136,135 +138,6 @@ namespace DeskFlow.Native
                 attempt = RequestLogin(normalized + "/api.php/v1/tokens", username.Trim(), password, "v1");
 
             return Result(attempt.Success, attempt.Message, attempt.ApiVersion);
-        }
-
-        internal Dictionary<string, object> GetCatalog()
-        {
-            StoredSession stored = LoadStoredSession();
-            Dictionary<string, object> catalog;
-            lock (gate) catalog = ReadCatalog();
-            if (catalog.Count == 0 ||
-                !String.Equals(Value(catalog, "address"), stored.Address, StringComparison.OrdinalIgnoreCase) ||
-                !String.Equals(Value(catalog, "username"), stored.Username, StringComparison.OrdinalIgnoreCase))
-                return CatalogResult(false, "missing", "尚未同步禅道数据", "", new object[0], true);
-
-            object rawProducts;
-            object[] products = catalog.TryGetValue("products", out rawProducts)
-                ? ToObjectArray(rawProducts)
-                : new object[0];
-            object rawUsers;
-            object[] users = catalog.TryGetValue("users", out rawUsers)
-                ? ToObjectArray(rawUsers)
-                : new object[0];
-            DateTime syncedAt;
-            bool parsed = DateTime.TryParse(Value(catalog, "synced_at"), CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out syncedAt);
-            bool needsUpgrade = Value(catalog, "schema_version") != "2" || users.Length == 0;
-            bool stale = needsUpgrade || !parsed || DateTime.UtcNow >= syncedAt.AddMonths(CatalogCacheMonths);
-            string synced = parsed ? syncedAt.ToString("o", CultureInfo.InvariantCulture) : "";
-            Dictionary<string, object> result = CatalogResult(true, stale ? "stale" : "fresh",
-                needsUpgrade ? "禅道用户缓存需要更新，正在等待同步" :
-                stale ? "禅道缓存已超过一个月，正在等待同步" : "禅道缓存可用", synced, products, stale);
-            result["users"] = users;
-            result["expires_at"] = parsed
-                ? syncedAt.AddMonths(CatalogCacheMonths).ToString("o", CultureInfo.InvariantCulture)
-                : "";
-            result["cache_months"] = CatalogCacheMonths;
-            return result;
-        }
-
-        internal Dictionary<string, object> SyncCatalog()
-        {
-            StoredSession stored = LoadStoredSession();
-            Dictionary<string, object> unavailable = RequireSession(stored, "products");
-            if (unavailable != null)
-                return CatalogResult(false, Value(unavailable, "status"), Value(unavailable, "message"),
-                    "", new object[0], true);
-
-            string error;
-            bool expired;
-            object productResponse = RequestApi(stored,
-                "/api.php/v2/products?recPerPage=1000&pageID=1",
-                out error, out expired);
-            if (productResponse == null)
-                return CatalogResult(false, expired ? "expired" : "error", error, "", new object[0], true);
-
-            List<Dictionary<string, object>> products = NormalizeProducts(productResponse);
-            object usersResponse = RequestApi(stored,
-                "/api.php/v2/users?browseType=inside&orderBy=realname_asc&recPerPage=1000&pageID=1",
-                out error, out expired);
-            if (usersResponse == null)
-                return CatalogResult(false, expired ? "expired" : "error", error, "", new object[0], true);
-            Dictionary<string, Dictionary<string, object>> users = NormalizeUsers(usersResponse);
-
-            List<object> catalogUsers = new List<object>();
-            foreach (KeyValuePair<string, Dictionary<string, object>> pair in users)
-                catalogUsers.Add(NormalizeCatalogUser(pair.Value, users));
-            catalogUsers.Sort(delegate(object left, object right)
-            {
-                return StringComparer.CurrentCultureIgnoreCase.Compare(
-                    Value(left as Dictionary<string, object>, "name"),
-                    Value(right as Dictionary<string, object>, "name"));
-            });
-
-            List<object> catalogProducts = new List<object>();
-            foreach (Dictionary<string, object> product in products)
-            {
-                catalogProducts.Add(new Dictionary<string, object>
-                {
-                    { "id", Value(product, "id") }, { "name", Value(product, "name") },
-                    { "status", Value(product, "status") }
-                });
-            }
-
-            DateTime syncedAt = DateTime.UtcNow;
-            Dictionary<string, object> catalog = new Dictionary<string, object>
-            {
-                { "schema_version", 2 }, { "address", stored.Address }, { "username", stored.Username },
-                { "synced_at", syncedAt.ToString("o", CultureInfo.InvariantCulture) },
-                { "products", catalogProducts.ToArray() }, { "users", catalogUsers.ToArray() }
-            };
-            lock (gate) WriteCatalog(catalog);
-
-            string message = "禅道数据同步完成：" + catalogProducts.Count + " 个产品，" +
-                catalogUsers.Count + " 名用户";
-            Dictionary<string, object> result = CatalogResult(true, "fresh", message,
-                syncedAt.ToString("o", CultureInfo.InvariantCulture), catalogProducts.ToArray(), false);
-            result["users"] = catalogUsers.ToArray();
-            result["expires_at"] = syncedAt.AddMonths(CatalogCacheMonths).ToString("o", CultureInfo.InvariantCulture);
-            result["cache_months"] = CatalogCacheMonths;
-            result["product_count"] = catalogProducts.Count;
-            result["user_count"] = catalogUsers.Count;
-            return result;
-        }
-
-        internal Dictionary<string, object> GetProducts()
-        {
-            StoredSession stored = LoadStoredSession();
-            Dictionary<string, object> unavailable = RequireSession(stored, "products");
-            if (unavailable != null) return unavailable;
-
-            string error;
-            bool expired;
-            object response = RequestApi(stored, "/api.php/v2/products?recPerPage=1000&pageID=1",
-                out error, out expired);
-            if (response == null) return ApiListResult(false, expired ? "expired" : "error", error, "products", new object[0]);
-
-            List<object> products = new List<object>();
-            Dictionary<string, object> root = response as Dictionary<string, object>;
-            foreach (object item in Items(root, "products"))
-            {
-                Dictionary<string, object> product = item as Dictionary<string, object>;
-                string id = Value(product, "id");
-                string name = Value(product, "name");
-                if (String.IsNullOrWhiteSpace(id) || String.IsNullOrWhiteSpace(name)) continue;
-                products.Add(new Dictionary<string, object>
-                {
-                    { "id", id }, { "name", name }, { "status", Value(product, "status") }
-                });
-            }
-            return ApiListResult(true, "online", products.Count > 0 ? "产品列表已更新" : "禅道没有返回可用产品",
-                "products", products.ToArray());
         }
 
         private LoginAttempt RequestLogin(string endpoint, string username, string password, string apiVersion)
@@ -417,30 +290,11 @@ namespace DeskFlow.Native
             catch { return new Dictionary<string, object>(); }
         }
 
-        private Dictionary<string, object> ReadCatalog()
-        {
-            try
-            {
-                if (!File.Exists(catalogPath)) return new Dictionary<string, object>();
-                return storageSerializer.Deserialize<Dictionary<string, object>>(
-                    File.ReadAllText(catalogPath, Encoding.UTF8));
-            }
-            catch { return new Dictionary<string, object>(); }
-        }
-
         private void Write(Dictionary<string, object> value)
         {
             string temporaryPath = path + ".tmp";
             File.WriteAllText(temporaryPath, storageSerializer.Serialize(value), new UTF8Encoding(false));
             File.Copy(temporaryPath, path, true);
-            File.Delete(temporaryPath);
-        }
-
-        private void WriteCatalog(Dictionary<string, object> value)
-        {
-            string temporaryPath = catalogPath + ".tmp";
-            File.WriteAllText(temporaryPath, storageSerializer.Serialize(value), new UTF8Encoding(false));
-            File.Copy(temporaryPath, catalogPath, true);
             File.Delete(temporaryPath);
         }
 
@@ -487,180 +341,6 @@ namespace DeskFlow.Native
         {
             try { return JsonUtil.CreateSerializer().DeserializeObject(body ?? ""); }
             catch { return null; }
-        }
-
-        private object RequestApi(StoredSession stored, string relativeUrl, out string error, out bool expired)
-        {
-            error = "";
-            expired = false;
-            try
-            {
-                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(stored.Address + relativeUrl);
-                request.Method = "GET";
-                request.Accept = "application/json";
-                request.UserAgent = "DeskFlow/1.0";
-                request.Headers["Token"] = stored.Token;
-                request.Timeout = RequestTimeoutMilliseconds;
-                request.ReadWriteTimeout = RequestTimeoutMilliseconds;
-                request.AllowAutoRedirect = true;
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                {
-                    string body = ReadBody(response);
-                    object parsed = ParseObject(body);
-                    Dictionary<string, object> root = parsed as Dictionary<string, object>;
-                    if (parsed == null)
-                    {
-                        string detail = String.IsNullOrWhiteSpace(body)
-                            ? "响应为空"
-                            : LooksLikeHtml(body, response.ContentType) ? "返回了网页内容" : "响应格式不正确";
-                        error = ApiDisplayName(relativeUrl) + "接口未返回有效 JSON（" + detail + "）";
-                        NativeLog.Write("Zentao API invalid JSON endpoint=" + ApiDisplayName(relativeUrl) +
-                            " status=" + (int)response.StatusCode + " contentType=" + (response.ContentType ?? "") +
-                            " bytes=" + Encoding.UTF8.GetByteCount(body ?? ""));
-                        return null;
-                    }
-                    if (root != null && String.Equals(Value(root, "status"), "fail", StringComparison.OrdinalIgnoreCase))
-                    {
-                        error = FirstValue(root, "message", "error", "reason", "msg");
-                        if (String.IsNullOrWhiteSpace(error)) error = "禅道接口返回失败";
-                        return null;
-                    }
-                    return parsed;
-                }
-            }
-            catch (WebException exception)
-            {
-                HttpWebResponse response = exception.Response as HttpWebResponse;
-                if (response != null)
-                {
-                    int code = (int)response.StatusCode;
-                    using (response) { ReadBody(response); }
-                    expired = code == 401 || code == 403;
-                    error = expired ? "禅道 Token 已过期" : ApiDisplayName(relativeUrl) + "接口返回 HTTP " + code;
-                }
-                else error = exception.Status == WebExceptionStatus.Timeout
-                    ? "请求" + ApiDisplayName(relativeUrl) + "接口超时" : "无法连接禅道：" + exception.Message;
-                return null;
-            }
-            catch (Exception exception)
-            {
-                error = "请求禅道接口失败：" + exception.Message;
-                return null;
-            }
-        }
-
-        private static bool LooksLikeHtml(string body, string contentType)
-        {
-            if (!String.IsNullOrWhiteSpace(contentType) &&
-                contentType.IndexOf("text/html", StringComparison.OrdinalIgnoreCase) >= 0)
-                return true;
-            return (body ?? "").TrimStart().StartsWith("<", StringComparison.Ordinal);
-        }
-
-        private static string ApiDisplayName(string relativeUrl)
-        {
-            string value = relativeUrl ?? "";
-            if (value.IndexOf("/members", StringComparison.OrdinalIgnoreCase) >= 0) return "执行成员";
-            if (value.IndexOf("/executions", StringComparison.OrdinalIgnoreCase) >= 0) return "执行列表";
-            if (value.IndexOf("/products", StringComparison.OrdinalIgnoreCase) >= 0) return "产品列表";
-            if (value.IndexOf("/users", StringComparison.OrdinalIgnoreCase) >= 0) return "用户列表";
-            return "禅道";
-        }
-
-        private static Dictionary<string, object> RequireSession(StoredSession stored, string listKey)
-        {
-            if (!stored.Configured)
-                return ApiListResult(false, "unconfigured", "请先在设置中完成禅道配置", listKey, new object[0]);
-            if (String.IsNullOrWhiteSpace(stored.Token))
-                return ApiListResult(false, "expired", "本地没有可用的禅道 Token", listKey, new object[0]);
-            return null;
-        }
-
-        private static Dictionary<string, object> ApiListResult(bool ok, string status, string message,
-            string listKey, object[] values)
-        {
-            return new Dictionary<string, object>
-            {
-                { "ok", ok }, { "status", status }, { "message", message ?? "" },
-                { listKey, values ?? new object[0] }
-            };
-        }
-
-        private static List<Dictionary<string, object>> NormalizeProducts(object response)
-        {
-            List<Dictionary<string, object>> products = new List<Dictionary<string, object>>();
-            Dictionary<string, object> root = response as Dictionary<string, object>;
-            foreach (object item in Items(root, "products"))
-            {
-                Dictionary<string, object> product = item as Dictionary<string, object>;
-                string id = Value(product, "id");
-                string name = Value(product, "name");
-                if (id.Length == 0 || name.Length == 0) continue;
-                products.Add(new Dictionary<string, object>
-                {
-                    { "id", id }, { "name", name }, { "status", Value(product, "status") }
-                });
-            }
-            return products;
-        }
-
-        private static Dictionary<string, Dictionary<string, object>> NormalizeUsers(object response)
-        {
-            Dictionary<string, Dictionary<string, object>> users =
-                new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, object> root = response as Dictionary<string, object>;
-            foreach (object item in Items(root, "users"))
-            {
-                Dictionary<string, object> user = item as Dictionary<string, object>;
-                string account = Value(user, "account");
-                if (account.Length > 0 && !users.ContainsKey(account)) users.Add(account, user);
-            }
-            return users;
-        }
-
-        private static object[] ToObjectArray(object value)
-        {
-            IEnumerable sequence = value as IEnumerable;
-            if (sequence == null || value is string) return new object[0];
-            List<object> values = new List<object>();
-            foreach (object item in sequence) values.Add(item);
-            return values.ToArray();
-        }
-
-        private static IEnumerable<object> Items(Dictionary<string, object> value, string key)
-        {
-            object raw = null;
-            IEnumerable sequence = value != null && value.TryGetValue(key, out raw) ? raw as IEnumerable : null;
-            if (sequence == null || raw is string) yield break;
-            foreach (object item in sequence) yield return item;
-        }
-
-        private static Dictionary<string, object> NormalizeCatalogUser(Dictionary<string, object> value,
-            Dictionary<string, Dictionary<string, object>> users)
-        {
-            string account = Value(value, "account");
-            Dictionary<string, object> user;
-            users.TryGetValue(account, out user);
-            string name = FirstValue(value, "realname", "name");
-            if (String.IsNullOrWhiteSpace(name)) name = FirstValue(user, "realname", "name", "account");
-            if (String.IsNullOrWhiteSpace(name)) name = account;
-            string role = FirstValue(value, "role", "position");
-            if (String.IsNullOrWhiteSpace(role)) role = Value(user, "role");
-            return new Dictionary<string, object>
-            {
-                { "account", account }, { "name", name }, { "role", role }
-            };
-        }
-
-        private static Dictionary<string, object> CatalogResult(bool ok, string status, string message,
-            string syncedAt, object[] products, bool stale)
-        {
-            return new Dictionary<string, object>
-            {
-                { "ok", ok }, { "status", status ?? "" }, { "message", message ?? "" },
-                { "synced_at", syncedAt ?? "" }, { "stale", stale },
-                { "products", products ?? new object[0] }, { "users", new object[0] }
-            };
         }
 
         private StoredSession LoadStoredSession()

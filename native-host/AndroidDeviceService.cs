@@ -21,10 +21,27 @@ namespace DeskFlow.Native
             internal bool TimedOut;
         }
 
+        private sealed class DeviceDetails
+        {
+            internal bool StaticLoaded;
+            internal string Manufacturer = "";
+            internal string Brand = "";
+            internal string Model = "";
+            internal string Product = "";
+            internal string AndroidVersion = "";
+            internal string Sdk = "";
+            internal string Resolution = "-";
+            internal string Battery = "-";
+            internal string Storage = "-";
+            internal DateTime TelemetryAt = DateTime.MinValue;
+        }
+
         private readonly object gate = new object();
         private readonly string outputDirectory;
         private readonly Dictionary<string, string> applicationLabelCache =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DeviceDetails> deviceDetailsCache =
+            new Dictionary<string, DeviceDetails>(StringComparer.OrdinalIgnoreCase);
         private string adbPath;
         private string aaptPath;
         private string scrcpyPath;
@@ -74,7 +91,7 @@ namespace DeskFlow.Native
             phoneMonitor.SetSubmissionEndpoint(endpoint);
         }
 
-        internal object GetDevices()
+        internal object GetDevices(string selectedSerial = "", bool forceDetails = false)
         {
             string executable = EnsureAdb();
             if (String.IsNullOrWhiteSpace(executable))
@@ -85,9 +102,19 @@ namespace DeskFlow.Native
             if (result.ExitCode != 0) return Result(false, Message(result, "adb 无法读取设备"));
 
             List<Dictionary<string, object>> devices = ParseDevices(result.Output);
+            HashSet<string> onlineSerials = new HashSet<string>(devices
+                .Where(device => Value(device, "state") == "device")
+                .Select(device => Value(device, "serial")), StringComparer.OrdinalIgnoreCase);
+            string detailSerial = onlineSerials.Contains((selectedSerial ?? "").Trim())
+                ? selectedSerial.Trim()
+                : devices.Where(device => Value(device, "state") == "device")
+                    .Select(device => Value(device, "serial")).FirstOrDefault() ?? "";
             foreach (Dictionary<string, object> device in devices)
             {
-                if (Value(device, "state") == "device") EnrichDevice(executable, device);
+                if (Value(device, "state") != "device") continue;
+                ApplyCachedDeviceDetails(device);
+                if (String.Equals(Value(device, "serial"), detailSerial, StringComparison.OrdinalIgnoreCase))
+                    RefreshSelectedDeviceDetails(executable, device, forceDetails);
             }
             return new Dictionary<string, object>
             {
@@ -310,10 +337,11 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> KeepMonitor(string sessionId) { return phoneMonitor.Keep(sessionId); }
         internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
-            string previousSubmissionId, string zentaoToken)
+            string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
+            string zentaoToken)
         {
             return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
-                systemPrompt, additionalContext, previousSubmissionId, zentaoToken);
+                systemPrompt, additionalContext, previousSubmissionId, supplementalImages, zentaoToken);
         }
 
         internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
@@ -338,11 +366,12 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string serial, string recordId,
             double defectSecond, int videoRadius, string promptTitle, string systemPrompt,
-            string additionalContext, string previousSubmissionId, string zentaoToken)
+            string additionalContext, string previousSubmissionId,
+            IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken)
         {
             return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
                 videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
-                zentaoToken);
+                supplementalImages, zentaoToken);
         }
 
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
@@ -772,36 +801,87 @@ namespace DeskFlow.Native
             return null;
         }
 
-        private void EnrichDevice(string executable, Dictionary<string, object> device)
+        private void RefreshSelectedDeviceDetails(string executable, Dictionary<string, object> device,
+            bool forceDetails)
         {
             string serial = Value(device, "serial");
-            CommandResult properties = Run(executable, DeviceArgs(serial, "shell getprop"), 6000);
-            Dictionary<string, string> props = ParseProperties(properties.Output);
-            device["manufacturer"] = Property(props, "ro.product.manufacturer");
-            device["brand"] = Property(props, "ro.product.brand");
-            device["model"] = First(Property(props, "ro.product.model"), Value(device, "model"), serial);
-            device["product"] = First(Property(props, "ro.product.name"), Value(device, "product"));
-            device["android_version"] = Property(props, "ro.build.version.release");
-            device["sdk"] = Property(props, "ro.build.version.sdk");
+            DeviceDetails details;
+            lock (gate)
+            {
+                if (!deviceDetailsCache.TryGetValue(serial, out details))
+                {
+                    details = new DeviceDetails();
+                    deviceDetailsCache[serial] = details;
+                }
+            }
+
+            if (forceDetails || !details.StaticLoaded)
+            {
+                CommandResult properties = Run(executable, DeviceArgs(serial, "shell getprop"), 6000);
+                Dictionary<string, string> props = ParseProperties(properties.Output);
+                CommandResult resolution = Run(executable, DeviceArgs(serial, "shell wm size"), 5000);
+                Match size = Regex.Match(resolution.Output ?? "", @"Physical size:\s*(\d+x\d+)",
+                    RegexOptions.IgnoreCase);
+                if (!size.Success) size = Regex.Match(resolution.Output ?? "", @"(\d+x\d+)");
+                lock (gate)
+                {
+                    details.Manufacturer = Property(props, "ro.product.manufacturer");
+                    details.Brand = Property(props, "ro.product.brand");
+                    details.Model = First(Property(props, "ro.product.model"), Value(device, "model"), serial);
+                    details.Product = First(Property(props, "ro.product.name"), Value(device, "product"));
+                    details.AndroidVersion = Property(props, "ro.build.version.release");
+                    details.Sdk = Property(props, "ro.build.version.sdk");
+                    details.Resolution = size.Success ? size.Groups[1].Value : "-";
+                    details.StaticLoaded = true;
+                }
+            }
+
+            bool refreshTelemetry;
+            lock (gate)
+                refreshTelemetry = forceDetails || details.TelemetryAt == DateTime.MinValue;
+            if (refreshTelemetry)
+            {
+                CommandResult battery = Run(executable, DeviceArgs(serial, "shell dumpsys battery"), 5000);
+                string level = MatchValue(battery.Output, @"(?m)^\s*level:\s*(\d+)");
+                string temperature = MatchValue(battery.Output, @"(?m)^\s*temperature:\s*(\d+)");
+                string batteryText = level.Length > 0 ? level + "%" : "-";
+                int rawTemperature;
+                if (Int32.TryParse(temperature, out rawTemperature))
+                    batteryText += " · " + (rawTemperature / 10.0).ToString("0.#") + "°C";
+
+                CommandResult storage = Run(executable, DeviceArgs(serial, "shell df -h /data"), 5000);
+                string[] lines = (storage.Output ?? "").Split(new[] { '\r', '\n' },
+                    StringSplitOptions.RemoveEmptyEntries);
+                string[] columns = lines.Length > 1
+                    ? Regex.Split(lines[lines.Length - 1].Trim(), @"\s+") : new string[0];
+                lock (gate)
+                {
+                    details.Battery = batteryText;
+                    details.Storage = columns.Length >= 4 ? columns[2] + " / " + columns[1] : "-";
+                    details.TelemetryAt = DateTime.UtcNow;
+                }
+            }
+            ApplyCachedDeviceDetails(device);
+        }
+
+        private void ApplyCachedDeviceDetails(Dictionary<string, object> device)
+        {
+            string serial = Value(device, "serial");
+            DeviceDetails details;
+            lock (gate)
+            {
+                if (!deviceDetailsCache.TryGetValue(serial, out details)) return;
+                device["manufacturer"] = details.Manufacturer;
+                device["brand"] = details.Brand;
+                device["model"] = First(details.Model, Value(device, "model"), serial);
+                device["product"] = First(details.Product, Value(device, "product"));
+                device["android_version"] = details.AndroidVersion;
+                device["sdk"] = details.Sdk;
+                device["resolution"] = details.Resolution;
+                device["battery"] = details.Battery;
+                device["storage"] = details.Storage;
+            }
             device["connection"] = serial.Contains(":") ? "Wi-Fi" : "USB";
-
-            CommandResult resolution = Run(executable, DeviceArgs(serial, "shell wm size"), 5000);
-            Match size = Regex.Match(resolution.Output ?? "", @"Physical size:\s*(\d+x\d+)", RegexOptions.IgnoreCase);
-            if (!size.Success) size = Regex.Match(resolution.Output ?? "", @"(\d+x\d+)");
-            device["resolution"] = size.Success ? size.Groups[1].Value : "-";
-
-            CommandResult battery = Run(executable, DeviceArgs(serial, "shell dumpsys battery"), 5000);
-            string level = MatchValue(battery.Output, @"(?m)^\s*level:\s*(\d+)");
-            string temperature = MatchValue(battery.Output, @"(?m)^\s*temperature:\s*(\d+)");
-            string batteryText = level.Length > 0 ? level + "%" : "-";
-            int rawTemperature;
-            if (Int32.TryParse(temperature, out rawTemperature)) batteryText += " · " + (rawTemperature / 10.0).ToString("0.#") + "°C";
-            device["battery"] = batteryText;
-
-            CommandResult storage = Run(executable, DeviceArgs(serial, "shell df -h /data"), 5000);
-            string[] lines = (storage.Output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            string[] columns = lines.Length > 1 ? Regex.Split(lines[lines.Length - 1].Trim(), @"\s+") : new string[0];
-            device["storage"] = columns.Length >= 4 ? columns[2] + " / " + columns[1] : "-";
         }
 
         private static List<Dictionary<string, object>> ParseDevices(string output)

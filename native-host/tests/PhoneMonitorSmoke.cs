@@ -31,6 +31,11 @@ namespace DeskFlow.Native
                     "com.neewer.neewerapp", "com.neewer.neewervideo", "com.neewer.teleprompter_x17"
                 });
                 if (!Convert.ToBoolean(started["ok"])) throw new InvalidOperationException(Convert.ToString(started["message"]));
+                Dictionary<string, object> activeState = service.GetState();
+                if (Convert.ToInt64(activeState["max_log_bytes"]) != 32L * 1024L * 1024L)
+                    throw new InvalidOperationException("Monitor log retention is not 32 MiB");
+                if (Convert.ToInt32(activeState["max_recording_seconds"]) != 30 * 60)
+                    throw new InvalidOperationException("Monitor video retention is not 30 minutes");
                 Thread.Sleep(7000);
 
                 Dictionary<string, object> stopped = service.Stop();
@@ -71,7 +76,8 @@ namespace DeskFlow.Native
                 if (!Convert.ToBoolean(stopped["ok"])) throw new InvalidOperationException(Convert.ToString(stopped["message"]));
                 Dictionary<string, object> submission = service.SubmitAiAnalysis(
                     Convert.ToString(stopped["session_id"]), 3.1, 15,
-                    "Neewer Home", "AI one-click system prompt", "", "", "test-zentao-token");
+                    "Neewer Home", "AI one-click system prompt", "", "",
+                    new Dictionary<string, object>[0], "test-zentao-token");
                 if (!Convert.ToBoolean(submission["ok"]))
                     throw new InvalidOperationException(Convert.ToString(submission["message"]));
                 string submittedLog = Convert.ToString(submission["log_path"]);
