@@ -1,52 +1,49 @@
-# DeskFlow MVP
+# DeskFlow
 
-基于 **原生 WinForms + WebView2 + React + TypeScript + Vite** 的 Windows 桌面效率工具。原 Python/pywebview 入口仍保留为迁移期回退方案。
+DeskFlow 是基于 **WinForms + WebView2 + React + TypeScript** 的 Windows 桌面效率工具，原生宿主负责窗口、系统快捷键、本地数据、剪贴板、截图和 Android 设备能力。
 
-## 功能
+## 主要功能
 
-- 全局快捷键拉起设置页、剪贴板历史和全屏截图
-- 应用、文件、常用目录和网页快捷启动
-- 文本与图片剪贴板历史、搜索及一键复制
-- 全屏区域截图、实时标注、复制、保存和可再次编辑的截图历史
-- 暗色/亮色主题、字体分级、窗口透明度和 Windows Acrylic
-- 系统托盘、失焦隐藏、开机启动与睡眠恢复后的热键重注册
-- 配置和历史数据完全保存在本机
+- 多 Android 设备识别、实时投屏、触摸、键盘与电源控制
+- 设备连接后自动常驻抓取日志和录屏，并支持 AI 一键提单
+- 日志记录、缺陷节点预览、录屏裁剪、截图和补充附件
+- 文本与图片剪贴板历史、搜索及快捷复制
+- 全屏区域截图、实时标注、保存、复制和截图历史
+- DeviceMesh 页面、禅道连接和提示词模板管理
+- 亮色/暗色主题、主题色、字体、窗口透明度和 Acrylic
+- 系统托盘、全局快捷键、开机启动及睡眠恢复后的热键重注册
 
 ## 环境要求
 
-- Windows 10/11
+- Windows 10/11 x64
 - Node.js 18+
 - Microsoft Edge WebView2 Runtime
-- 当前构建脚本使用 Windows 自带的 .NET Framework C# 编译器
-- 仓库 `.venv` 中需存在 pywebview 附带的 WebView2 SDK 程序集；原生程序运行时不需要 Python
+- Windows 自带的 .NET Framework 4.x C# 编译器
+- 手机工具需要 Android Platform Tools；录屏和媒体处理建议安装 scrcpy 与 ffmpeg
+
+构建脚本会从 NuGet 恢复固定版本的 `Microsoft.Web.WebView2` SDK 到仓库忽略的 `.packages` 缓存目录。
 
 ## 构建
 
-在项目根目录运行：
+首次构建先安装前端依赖：
 
 ```powershell
 cd frontend
-npm install
+npm ci
 cd ..
+```
+
+构建前端和原生宿主：
+
+```powershell
 .\native-host\build.ps1
 ```
 
-输出位于：
+输出文件：
 
 ```text
 native-host\bin\DeskFlow.Native.exe
 ```
-
-生成单文件分发包：
-
-```powershell
-.\native-host\package.ps1
-```
-
-输出文件为 `dist\DeskFlow.exe`。首次运行时会将当前版本释放到
-`%LOCALAPPDATA%\DeskFlow\App`，无需安装 Python 或 Node.js。
-
-原生程序和前端资源当前合计约 1.2 MB，系统 WebView2 Runtime 不重复打包。
 
 ## 启动
 
@@ -54,54 +51,51 @@ native-host\bin\DeskFlow.Native.exe
 .\native-host\bin\DeskFlow.Native.exe
 ```
 
-应用默认显示主窗口；首次启动进入手机工具，后续启动恢复上次打开的主页面和设置分类。
-如需只在系统托盘后台启动，可使用：
+应用首次启动进入手机工具，后续启动恢复退出前的主页面。后台启动可使用：
 
 ```powershell
 .\native-host\bin\DeskFlow.Native.exe --hidden
 ```
 
-Python 回退入口仍可使用：
+## 打包
+
+仅在需要发布时运行：
 
 ```powershell
-.\.venv\Scripts\python.exe main.py
+.\native-host\package.ps1
 ```
+
+输出为 `dist\DeskFlow.exe`。单文件启动器首次运行会将应用释放到 `%LOCALAPPDATA%\DeskFlow\App`，目标机器不需要 Node.js 或开发工具。
 
 ## 默认快捷键
 
-- `Ctrl+Shift+Space`：显示主面板
+- `Ctrl+Shift+Space`：显示主窗口
 - `Ctrl+Shift+V`：显示剪贴板历史
 - `Ctrl+\``：进入全屏截图
+- `Ctrl+Alt+Shift+1`：切换透明控件调试模式
 
-快捷键可在设置页直接录入并立即生效。系统从睡眠恢复后，原生宿主会自动重新注册快捷键。
+快捷键可以在设置页录入并立即生效。
 
 ## 本地数据
 
-- WebView2 固定数据目录：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
-- 配置和历史数据目录：`%APPDATA%\DeskFlow`
+- WebView2 数据目录：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
+- 配置和历史数据：`%APPDATA%\DeskFlow`
+- 手机工具数据：`%USERPROFILE%\Documents\DeskFlow\DeviceTools`
 - 默认截图目录：`%USERPROFILE%\Pictures\DeskFlow`
-
-原生宿主沿用既有 JSON 数据格式，可直接读取 Python 版本产生的配置、剪贴板历史和截图历史。
 
 ## 项目结构
 
 ```text
-DeskFlowMVP/
-|- native-host/            # 原生 WinForms + WebView2 宿主
-|  |- MainForm.cs          # 窗口、热键、托盘、截图和 RPC 桥
-|  |- ApiRouter.cs         # 前端 API 兼容层
-|  |- *Service.cs          # 剪贴板、截图历史和快捷启动
-|  `- build.ps1            # 前端及原生应用构建
-|- frontend/               # React 界面
-|- backend/                # Python 回退实现
-|- main.py                 # Python/pywebview 回退入口
+DeskFlow/
+|- native-host/            # WinForms + WebView2 宿主、服务及构建脚本
+|  |- MainForm.cs          # 窗口、WebView2、快捷键和原生 RPC
+|  |- ApiRouter.cs         # 原生 API 路由
+|  |- *Service.cs          # 剪贴板、截图、设备、监听和禅道服务
+|  |- tests/               # 原生冒烟测试
+|  `- build.ps1            # 前端与宿主构建
+|- frontend/               # React + TypeScript 界面
+|- docs/                   # 设计和工程文档
 `- config.json             # 默认配置
 ```
 
-## 迁移状态
-
-原生宿主已覆盖设置、快捷启动、剪贴板历史、全屏截图、截图历史、托盘、全局快捷键、开机启动、失焦隐藏和 Acrylic。Python 文件暂不删除，便于迁移期对照与回退。
-
-## 项目文档
-
-- [项目优化审查与实施路线](docs/project-optimization-review.md)
+更多原生宿主细节见 [native-host/README.md](native-host/README.md)。

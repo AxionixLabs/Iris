@@ -184,6 +184,22 @@ namespace DeskFlow.Native
             Stop();
         }
 
+        internal void Shutdown()
+        {
+            stopping = true;
+            CloseClient(videoClient);
+            CloseClient(controlClient);
+            Process process;
+            lock (gate)
+            {
+                process = serverProcess;
+                serverProcess = null;
+                state.Active = false;
+                state.Ready = false;
+            }
+            try { if (process != null && !process.HasExited) process.Kill(); } catch { }
+        }
+
         internal void Stop()
         {
             stopping = true;

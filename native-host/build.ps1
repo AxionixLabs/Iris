@@ -7,7 +7,9 @@ $ErrorActionPreference = 'Stop'
 $hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $hostRoot
 $frontendRoot = Join-Path $repoRoot 'frontend'
-$webviewLib = Join-Path $repoRoot '.venv\Lib\site-packages\webview\lib'
+$webviewPackage = & (Join-Path $hostRoot 'resolve-webview2.ps1')
+$webviewLib = $webviewPackage.ManagedPath
+$webviewLoader = $webviewPackage.LoaderPath
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $output = Join-Path $hostRoot 'bin'
 $icon = Join-Path $hostRoot 'DeskFlow.ico'
@@ -16,7 +18,7 @@ if (-not (Test-Path -LiteralPath $compiler)) {
     throw "C# compiler not found: $compiler"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll'))) {
-    throw 'WebView2 assemblies were not found. Install the project virtual environment first.'
+    throw 'Microsoft.Web.WebView2 assemblies were not restored correctly.'
 }
 if (-not (Test-Path -LiteralPath $icon)) {
     throw "Application icon not found: $icon"
@@ -66,7 +68,7 @@ if ($LASTEXITCODE -ne 0) {
 Copy-Item -LiteralPath (Join-Path $repoRoot 'config.json') -Destination (Join-Path $output 'config.json') -Force
 Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.Core.dll') -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll') -Destination $output -Force
-Copy-Item -LiteralPath (Join-Path $webviewLib 'runtimes\win-x64\native\WebView2Loader.dll') -Destination $output -Force
+Copy-Item -LiteralPath $webviewLoader -Destination $output -Force
 
 $frontendOutput = Join-Path $output 'frontend\dist'
 $resolvedFrontendOutput = [IO.Path]::GetFullPath($frontendOutput)

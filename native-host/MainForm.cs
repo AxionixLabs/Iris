@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -37,16 +38,16 @@ namespace DeskFlow.Native
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
 
         private const string BridgeScript = @"(function(){
-if(window.pywebview&&window.pywebview.__deskflowNative)return;
+if(window.deskflowNative&&window.deskflowNative.api)return;
 var pending={},sequence=0;
 function invoke(method,args){return new Promise(function(resolve,reject){var id=String(++sequence);pending[id]={resolve:resolve,reject:reject};window.chrome.webview.postMessage({kind:'rpc',id:id,method:method,args:args});});}
 var api=new Proxy({}, {get:function(target,method){if(method==='then')return undefined;return function(){return invoke(String(method),Array.prototype.slice.call(arguments));};}});
-window.pywebview={api:api,__deskflowNative:true};
+window.deskflowNative={api:api};
 window.chrome.webview.addEventListener('message',function(event){var message=event.data||{};if(message.kind!=='rpc-result')return;var task=pending[String(message.id)];if(!task)return;delete pending[String(message.id)];if(message.ok)task.resolve(message.result);else task.reject(new Error(message.error||'Native API error'));});
 function markNative(){if(document.documentElement)document.documentElement.classList.add('native-host');}
 markNative();document.addEventListener('DOMContentLoaded',markNative,{once:true});
-document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.pywebview-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;window.chrome.webview.postMessage('window:drag');});
-setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
+document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.native-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;window.chrome.webview.postMessage('window:drag');});
+setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 })();";
 
         private readonly JavaScriptSerializer serializer = JsonUtil.CreateSerializer();
@@ -249,7 +250,7 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
             {
                 Show();
                 Opacity = 0;
-                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var devices=window.pywebview.api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?window.pywebview.api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([window.pywebview.api.get_config(),window.pywebview.api.get_clipboard_history(''),window.pywebview.api.get_screenshot_history(),window.pywebview.api.search_items(''),window.pywebview.api.get_device_tool_state(),logApps,window.pywebview.api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
+                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.deskflowNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
             else if (showOnReady) ShowMainWindow();
         }
@@ -1048,13 +1049,11 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
         {
             if (quitting) return;
             quitting = true;
+            Stopwatch shutdown = Stopwatch.StartNew();
+            NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();
-            if (deviceMeshBrowser != null)
-            {
-                try { deviceMeshBrowser.Dispose(); } catch { }
-                deviceMeshBrowser = null;
-            }
-            devices.Dispose();
+            ShowInTaskbar = false;
+            Hide();
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard })
                 NativeMethods.UnregisterHotKey(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -1064,6 +1063,13 @@ setTimeout(function(){window.dispatchEvent(new Event('pywebviewready'));},0);
                 trayIcon.Dispose();
                 trayIcon = null;
             }
+            if (deviceMeshBrowser != null)
+            {
+                try { deviceMeshBrowser.Dispose(); } catch { }
+                deviceMeshBrowser = null;
+            }
+            devices.Dispose();
+            NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);
             Close();
             Application.Exit();
         }
