@@ -3,16 +3,25 @@
   "screenshot_hotkey": "ctrl+`",
   "clipboard_hotkey": "ctrl+shift+v",
   "clipboard_history_limit": 100,
+  "analysis_endpoint_mode": "auto",
   "clipboard_history_width": 100,
   "screenshot_history_height": 100,
   "startup_enabled": false,
-  "dev_mode": false,
+  "dev_mode": true,
   "window_width": 1325,
   "window_height": 979,
   "window_opacity": 1.0,
   "theme": "dark",
+  "theme_accent": "#DE7622",
   "screenshot_output_dir": "%USERPROFILE%\\Pictures\\DeskFlow",
   "android_log_apps": [],
+  "ai_prompt_templates": [
+    {
+      "id": "default-mobile-bug",
+      "name": "Neewer Home",
+      "prompt": "项目上下文使用规则\n\n1. 当前测试项目为 Neewer Home AI 集成测试。\n2. 当前测试轮次为第一轮。\n3. Android 开发负责人为陈仕奇。\n4. iOS 开发负责人为陈仕奇。\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\n6. 根据开发人员信息进行初步判定缺陷归属人。"
+    }
+  ],
   "font_app_title_size": 14,
   "font_app_title_bold": true,
   "font_feature_title_size": 25,

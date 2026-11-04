@@ -34,12 +34,16 @@ namespace DeskFlow.Package
                 string versionRoot = Path.Combine(appRoot, version);
                 string application = Path.Combine(versionRoot, "DeskFlow.Native.exe");
                 if (!File.Exists(application)) Extract(payload, appRoot, versionRoot);
+                string[] launchArguments = args
+                    .Where(value => !String.Equals(value, "--packaged", StringComparison.OrdinalIgnoreCase))
+                    .Concat(new[] { "--packaged" })
+                    .ToArray();
 
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = application,
                     WorkingDirectory = versionRoot,
-                    Arguments = String.Join(" ", args.Select(Quote)),
+                    Arguments = String.Join(" ", launchArguments.Select(Quote)),
                     UseShellExecute = true
                 });
             }

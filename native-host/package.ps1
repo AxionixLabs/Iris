@@ -31,7 +31,15 @@ foreach ($required in @('DeskFlow.Native.exe', 'config.json', 'Microsoft.Web.Web
 
 New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
 try {
-    Compress-Archive -Path (Join-Path $binRoot '*') -DestinationPath $payload -CompressionLevel Optimal
+    $packageInputs = @(
+        (Join-Path $binRoot 'DeskFlow.Native.exe'),
+        (Join-Path $binRoot 'config.json'),
+        (Join-Path $binRoot 'Microsoft.Web.WebView2.Core.dll'),
+        (Join-Path $binRoot 'Microsoft.Web.WebView2.WinForms.dll'),
+        (Join-Path $binRoot 'WebView2Loader.dll'),
+        (Join-Path $binRoot 'frontend')
+    )
+    Compress-Archive -Path $packageInputs -DestinationPath $payload -CompressionLevel Optimal
     $outputArgument = '/out:' + $output
     $resourceArgument = '/resource:' + $payload + ',DeskFlow.Payload.zip'
     & $compiler `

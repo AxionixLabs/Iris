@@ -24,7 +24,10 @@ namespace DeskFlow.Native
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool selfTest = args.Any(value => String.Equals(value, "--self-test", StringComparison.OrdinalIgnoreCase));
-            bool show = selfTest || args.Any(value => String.Equals(value, "--show", StringComparison.OrdinalIgnoreCase));
+            bool hidden = args.Any(value => String.Equals(value, "--hidden", StringComparison.OrdinalIgnoreCase));
+            bool packaged = args.Any(value => String.Equals(value, "--packaged", StringComparison.OrdinalIgnoreCase)) ||
+                IsPackagedInstall();
+            bool show = selfTest || !hidden;
             bool created;
             using (Mutex instance = new Mutex(true, "Local\\DeskFlow.Native.SingleInstance", out created))
             {
@@ -33,8 +36,17 @@ namespace DeskFlow.Native
                     NativeLog.Write("second instance ignored");
                     return;
                 }
-                Application.Run(new MainForm(show, selfTest));
+                Application.Run(new MainForm(show, selfTest, packaged));
             }
+        }
+
+        private static bool IsPackagedInstall()
+        {
+            string appRoot = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DeskFlow", "App") + System.IO.Path.DirectorySeparatorChar;
+            string baseDirectory = System.IO.Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+            return baseDirectory.StartsWith(appRoot, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

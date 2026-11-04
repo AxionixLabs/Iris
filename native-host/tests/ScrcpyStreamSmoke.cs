@@ -63,6 +63,11 @@ namespace DeskFlow.Native
                     Console.Error.WriteLine("Back control message was not sent");
                     return 7;
                 }
+                if (!session.SetDisplayPower(true))
+                {
+                    Console.Error.WriteLine("Display power control message was not sent");
+                    return 9;
+                }
                 if (!received.WaitOne(12000))
                 {
                     Console.Error.WriteLine("Insufficient packets: packets=" + packets + " config=" + configPackets + " key=" + keyFrames);

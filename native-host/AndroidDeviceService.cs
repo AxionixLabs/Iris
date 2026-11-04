@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace DeskFlow.Native
 {
@@ -21,7 +23,10 @@ namespace DeskFlow.Native
 
         private readonly object gate = new object();
         private readonly string outputDirectory;
+        private readonly Dictionary<string, string> applicationLabelCache =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private string adbPath;
+        private string aaptPath;
         private string scrcpyPath;
         private Process logProcess;
         private StreamWriter logWriter;
@@ -43,23 +48,31 @@ namespace DeskFlow.Native
         private readonly ChildProcessJob childProcesses;
         private readonly PhoneMonitorService phoneMonitor;
 
-        internal AndroidDeviceService()
+        internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
         {
             outputDirectory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "DeskFlow", "DeviceTools");
             Directory.CreateDirectory(outputDirectory);
             adbPath = FindAdb();
+            aaptPath = FindAapt();
             scrcpyPath = FindScrcpy();
             childProcesses = new ChildProcessJob();
             phoneMonitor = new PhoneMonitorService(
                 delegate { return EnsureAdb(); },
                 delegate { return EnsureScrcpy(); },
                 outputDirectory,
-                TrackChildProcess);
+                TrackChildProcess,
+                analysisEndpoint);
         }
 
         internal string OutputDirectory { get { return outputDirectory; } }
+        internal string AnalysisEndpoint { get { return phoneMonitor.SubmissionEndpoint; } }
+
+        internal void SetAnalysisEndpoint(string endpoint)
+        {
+            phoneMonitor.SetSubmissionEndpoint(endpoint);
+        }
 
         internal object GetDevices()
         {
@@ -86,7 +99,8 @@ namespace DeskFlow.Native
             };
         }
 
-        internal Dictionary<string, object> GetLogApplications(string serial)
+        internal Dictionary<string, object> GetLogApplications(string serial,
+            IDictionary<string, string> configuredNames)
         {
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -97,25 +111,147 @@ namespace DeskFlow.Native
             if (result.TimedOut) return Result(false, "读取手机应用列表超时");
             if (result.ExitCode != 0) return Result(false, Message(result, "无法读取手机应用列表"));
 
-            Dictionary<string, object>[] applications = Regex.Matches(result.Output ?? "", @"(?m)^package:([^\s]+)\s*$")
+            string[] packages = Regex.Matches(result.Output ?? "", @"(?m)^package:([^\s]+)\s*$")
                 .Cast<Match>()
                 .Select(match => match.Groups[1].Value.Trim())
                 .Where(packageName => Regex.IsMatch(packageName, @"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$"))
                 .Where(packageName => packageName.IndexOf("neewer", StringComparison.OrdinalIgnoreCase) >= 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(packageName => packageName, StringComparer.OrdinalIgnoreCase)
-                .Select(packageName => new Dictionary<string, object>
-                {
-                    { "name", packageName },
-                    { "package", packageName }
-                })
                 .ToArray();
+            CommandResult launcherResult = Run(executable, DeviceArgs(serial,
+                "shell cmd package query-activities --brief --components -a android.intent.action.MAIN " +
+                "-c android.intent.category.LAUNCHER"), 10000);
+            if (!launcherResult.TimedOut && launcherResult.ExitCode == 0)
+            {
+                HashSet<string> launcherPackages = new HashSet<string>(Regex.Matches(
+                    launcherResult.Output ?? "", @"(?m)^([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)/")
+                    .Cast<Match>()
+                    .Select(match => match.Groups[1].Value), StringComparer.OrdinalIgnoreCase);
+                if (launcherPackages.Count > 0)
+                    packages = packages.Where(launcherPackages.Contains).ToArray();
+            }
+            Dictionary<string, object>[] applications = new Dictionary<string, object>[packages.Length];
+            Parallel.For(0, packages.Length, new ParallelOptions { MaxDegreeOfParallelism = 3 }, index =>
+            {
+                string packageName = packages[index];
+                string name = "";
+                bool configured = configuredNames != null &&
+                    configuredNames.TryGetValue(packageName, out name) &&
+                    !String.IsNullOrWhiteSpace(name);
+                if (!configured) name = ResolveApplicationLabel(executable, serial, packageName);
+                bool resolved = !String.IsNullOrWhiteSpace(name) &&
+                    !String.Equals(name, packageName, StringComparison.OrdinalIgnoreCase);
+                applications[index] = new Dictionary<string, object>
+                {
+                    { "name", resolved ? name : packageName },
+                    { "package", packageName },
+                    { "name_resolved", resolved }
+                };
+            });
 
             return new Dictionary<string, object>
             {
                 { "ok", true },
                 { "apps", applications }
             };
+        }
+
+        private string ResolveApplicationLabel(string executable, string serial, string packageName)
+        {
+            string cacheKey = serial + "|" + packageName;
+            lock (gate)
+            {
+                string cached;
+                if (applicationLabelCache.TryGetValue(cacheKey, out cached)) return cached;
+            }
+
+            string label = packageName;
+            try
+            {
+                if (String.IsNullOrWhiteSpace(aaptPath) || !File.Exists(aaptPath)) aaptPath = FindAapt();
+                if (!String.IsNullOrWhiteSpace(aaptPath))
+                {
+                    CommandResult paths = Run(executable,
+                        DeviceArgs(serial, "shell pm path " + Quote(packageName)), 5000);
+                    string remoteApk = Regex.Matches(paths.Output ?? "", @"(?m)^package:(/[^\r\n]+\.apk)\s*$")
+                        .Cast<Match>()
+                        .Select(match => match.Groups[1].Value.Trim())
+                        .FirstOrDefault(path => path.EndsWith("/base.apk", StringComparison.OrdinalIgnoreCase)) ?? "";
+                    if (remoteApk.Length > 0 && !Regex.IsMatch(remoteApk, @"\s"))
+                        label = ReadApplicationLabel(executable, serial, remoteApk, packageName);
+                }
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("application label lookup failed package=" + packageName + " error=" + exception.Message);
+            }
+            if (String.IsNullOrWhiteSpace(label)) label = packageName;
+            lock (gate) applicationLabelCache[cacheKey] = label;
+            return label;
+        }
+
+        private string ReadApplicationLabel(string executable, string serial, string remoteApk,
+            string fallback)
+        {
+            string temporaryDirectory = Path.Combine(Path.GetTempPath(), "DeskFlow", "AppLabels",
+                Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporaryDirectory);
+            try
+            {
+                string manifest = Path.Combine(temporaryDirectory, "AndroidManifest.xml");
+                string resources = Path.Combine(temporaryDirectory, "resources.arsc");
+                if (!ExtractRemoteApkEntry(executable, serial, remoteApk, "AndroidManifest.xml", manifest) ||
+                    !ExtractRemoteApkEntry(executable, serial, remoteApk, "resources.arsc", resources))
+                    return fallback;
+
+                string minimalApk = Path.Combine(temporaryDirectory, "package.apk");
+                using (ZipArchive archive = ZipFile.Open(minimalApk, ZipArchiveMode.Create))
+                {
+                    archive.CreateEntryFromFile(manifest, "AndroidManifest.xml", CompressionLevel.NoCompression);
+                    archive.CreateEntryFromFile(resources, "resources.arsc", CompressionLevel.NoCompression);
+                }
+                CommandResult badging = Run(aaptPath, "dump badging " + Quote(minimalApk), 10000);
+                if (badging.TimedOut || badging.ExitCode != 0) return fallback;
+                Match match = Regex.Match(badging.Output ?? "", @"(?m)^application-label:'(.*)'\s*$");
+                if (!match.Success) return fallback;
+                string label = match.Groups[1].Value.Replace("\\'", "'").Trim();
+                return label.Length > 0 && label.Length <= 120 && !Regex.IsMatch(label, @"[\r\n\t]")
+                    ? label
+                    : fallback;
+            }
+            finally
+            {
+                try { Directory.Delete(temporaryDirectory, true); } catch { }
+            }
+        }
+
+        private static bool ExtractRemoteApkEntry(string executable, string serial, string remoteApk,
+            string entryName, string destination)
+        {
+            ProcessStartInfo info = new ProcessStartInfo(executable,
+                DeviceArgs(serial, "exec-out unzip -p " + remoteApk + " " + entryName))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using (Process process = new Process { StartInfo = info })
+            {
+                process.Start();
+                using (FileStream output = File.Create(destination))
+                    process.StandardOutput.BaseStream.CopyTo(output);
+                string error = process.StandardError.ReadToEnd();
+                if (!process.WaitForExit(10000))
+                {
+                    try { process.Kill(); } catch { }
+                    return false;
+                }
+                if (process.ExitCode != 0 && error.Length > 0)
+                    NativeLog.Write("APK resource extraction failed: " + error.Trim());
+                return process.ExitCode == 0 && new FileInfo(destination).Length > 0;
+            }
         }
 
         internal object GetState()
@@ -172,19 +308,17 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> StopMonitor() { return phoneMonitor.Stop(); }
         internal Dictionary<string, object> DiscardMonitor(string sessionId) { return phoneMonitor.Discard(sessionId); }
         internal Dictionary<string, object> KeepMonitor(string sessionId) { return phoneMonitor.Keep(sessionId); }
-        internal Dictionary<string, object> SubmitMonitorAnalysis(string sessionId, double defectSecond,
-            string packageName, string applicationName, string productId, string productName,
-            string bugType, string assigneeAccount, string assigneeName, bool uploadVideo, int videoRadius,
-            string submissionSource, string zentaoToken)
+        internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
+            int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
+            string previousSubmissionId, string zentaoToken)
         {
-            return phoneMonitor.SubmitAnalysis(sessionId, defectSecond, packageName, applicationName,
-                productId, productName, bugType, assigneeAccount, assigneeName, uploadVideo, videoRadius,
-                submissionSource, zentaoToken);
+            return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
+                systemPrompt, additionalContext, previousSubmissionId, zentaoToken);
         }
 
-        internal Dictionary<string, object> GetMonitorAnalysis(string submissionId)
+        internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
         {
-            return phoneMonitor.GetAnalysisStatus(submissionId);
+            return phoneMonitor.GetAnalysisStatus(submissionId, analysisEndpoint);
         }
 
         internal Dictionary<string, object> GetLogRecords(string serial)
@@ -202,19 +336,24 @@ namespace DeskFlow.Native
             return phoneMonitor.PrepareLogRecordAnalysis(serial, recordId, ActiveLogPath());
         }
 
-        internal Dictionary<string, object> SubmitLogRecordAnalysis(string serial, string recordId,
-            double defectSecond, string packageName, string applicationName, string productId,
-            string productName, string bugType, string assigneeAccount, string assigneeName,
-            bool uploadVideo, int videoRadius, string submissionSource, string zentaoToken)
+        internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string serial, string recordId,
+            double defectSecond, int videoRadius, string promptTitle, string systemPrompt,
+            string additionalContext, string previousSubmissionId, string zentaoToken)
         {
-            return phoneMonitor.SubmitLogRecordAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
-                packageName, applicationName, productId, productName, bugType, assigneeAccount,
-                assigneeName, uploadVideo, videoRadius, submissionSource, zentaoToken);
+            return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
+                videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
+                zentaoToken);
         }
 
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
             Action<ScrcpyStreamState> stateChanged)
         {
+            lock (gate)
+            {
+                if (mirrorSession != null && mirrorSession.State.Active && mirrorSession.State.Serial == serial)
+                    return mirrorSession.State.ToDictionary(true);
+            }
+
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
             if (validation != null) return validation;
@@ -299,6 +438,54 @@ namespace DeskFlow.Native
         internal bool SendMirrorBack()
         {
             lock (gate) return mirrorSession != null && mirrorSession.SendBack();
+        }
+
+        internal Dictionary<string, object> ToggleMirrorPower(string serial)
+        {
+            string executable;
+            Dictionary<string, object> validation = ValidateDevice(serial, out executable);
+            if (validation != null) return validation;
+
+            CommandResult powerState = Run(executable, DeviceArgs(serial, "shell dumpsys power"), 5000);
+            bool? screenOn = ParseDisplayPowerState(powerState.Output);
+            if (!screenOn.HasValue)
+            {
+                CommandResult toggle = Run(executable, DeviceArgs(serial, "shell input keyevent 26"), 5000);
+                return !toggle.TimedOut && toggle.ExitCode == 0
+                    ? Result(true, "已切换屏幕电源")
+                    : Result(false, Message(toggle, "无法切换手机屏幕电源"));
+            }
+
+            bool turnOn = !screenOn.Value;
+            bool controlSent;
+            lock (gate)
+            {
+                controlSent = mirrorSession != null && mirrorSession.State.Serial == serial &&
+                    mirrorSession.SetDisplayPower(turnOn);
+            }
+            CommandResult keyEvent = Run(executable,
+                DeviceArgs(serial, "shell input keyevent " + (turnOn ? "224" : "223")), 5000);
+            if (controlSent || (!keyEvent.TimedOut && keyEvent.ExitCode == 0))
+            {
+                Dictionary<string, object> result = Result(true, turnOn ? "手机屏幕已点亮" : "手机屏幕已关闭");
+                result["screen_on"] = turnOn;
+                return result;
+            }
+            return Result(false, Message(keyEvent, turnOn ? "无法点亮手机屏幕" : "无法关闭手机屏幕"));
+        }
+
+        private static bool? ParseDisplayPowerState(string output)
+        {
+            Match wakefulness = Regex.Match(output ?? "", @"(?im)^\s*mWakefulness=(Awake|Dreaming|Dozing|Asleep)\s*$");
+            if (wakefulness.Success)
+            {
+                string value = wakefulness.Groups[1].Value;
+                return String.Equals(value, "Awake", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(value, "Dreaming", StringComparison.OrdinalIgnoreCase);
+            }
+            Match display = Regex.Match(output ?? "", @"(?im)Display Power:\s*state=(ON|OFF|DOZE|DOZE_SUSPEND)\b");
+            if (!display.Success) return null;
+            return String.Equals(display.Groups[1].Value, "ON", StringComparison.OrdinalIgnoreCase);
         }
 
         internal Dictionary<string, object> StartLog(string serial, string targetPackage)
@@ -825,6 +1012,50 @@ namespace DeskFlow.Native
                 catch { }
             }
             return candidates.FirstOrDefault(File.Exists) ?? "";
+        }
+
+        private static string FindAapt()
+        {
+            List<string> candidates = new List<string>();
+            string configured = Environment.GetEnvironmentVariable("AAPT_PATH");
+            if (!String.IsNullOrWhiteSpace(configured))
+                candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "aapt.exe") : configured);
+            candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "aapt.exe"));
+            foreach (string variable in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
+                AddBuildToolsCandidates(candidates, Environment.GetEnvironmentVariable(variable));
+            AddBuildToolsCandidates(candidates, Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk"));
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (!drive.IsReady) continue;
+                    AddBuildToolsCandidates(candidates, Path.Combine(drive.RootDirectory.FullName,
+                        "devicemesh-node-windows-amd64", "tools", "runtime", "android-sdk"));
+                }
+                catch { }
+            }
+            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "aapt.exe")); }
+                catch { }
+            }
+            return candidates.FirstOrDefault(File.Exists) ?? "";
+        }
+
+        private static void AddBuildToolsCandidates(List<string> candidates, string sdkRoot)
+        {
+            if (String.IsNullOrWhiteSpace(sdkRoot)) return;
+            string buildTools = Path.Combine(sdkRoot, "build-tools");
+            if (!Directory.Exists(buildTools)) return;
+            try
+            {
+                foreach (string directory in Directory.GetDirectories(buildTools)
+                    .OrderByDescending(value => Path.GetFileName(value), StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(Path.Combine(directory, "aapt.exe"));
+            }
+            catch { }
         }
 
         private static string FindScrcpy()

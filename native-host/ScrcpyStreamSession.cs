@@ -76,6 +76,7 @@ namespace DeskFlow.Native
         private const byte ControlInjectText = 1;
         private const byte ControlInjectTouch = 2;
         private const byte ControlBackOrScreenOn = 4;
+        private const byte ControlSetDisplayPower = 10;
 
         private readonly object gate = new object();
         private readonly object controlGate = new object();
@@ -171,6 +172,11 @@ namespace DeskFlow.Native
         {
             return SendControl(new byte[] { ControlBackOrScreenOn, 0 }) &&
                 SendControl(new byte[] { ControlBackOrScreenOn, 1 });
+        }
+
+        internal bool SetDisplayPower(bool on)
+        {
+            return SendControl(new byte[] { ControlSetDisplayPower, on ? (byte)1 : (byte)0 });
         }
 
         public void Dispose()

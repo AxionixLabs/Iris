@@ -26,8 +26,10 @@ assemblies and frontend assets. On first run it extracts the matching build to
 `%LOCALAPPDATA%\DeskFlow\App` and starts it from there. The system WebView2
 Runtime, adb and scrcpy remain external prerequisites.
 
-The app starts in the tray without showing the main window. Existing config,
-clipboard history and screenshot history remain under `%APPDATA%\DeskFlow`.
+The app shows the main window by default. Its first run opens the Android device
+tools; later runs restore the last main page and settings section. Pass
+`--hidden` to start in the tray only. Existing config, clipboard history and
+screenshot history remain under `%APPDATA%\DeskFlow`.
 The fixed WebView2 profile is `%LOCALAPPDATA%\DeskFlow\WebView2Native`.
 
 The Python entry point is intentionally unchanged and remains available during
@@ -63,8 +65,8 @@ name/package pairs:
 Application-specific capture requires the selected application process to be
 running on the device when capture starts.
 
-The live screen supports pointer/touch gestures, the Android back action and
-keyboard/text injection through scrcpy's control socket. Screen recordings are
+The live screen supports pointer/touch gestures, display power toggling, the Android
+back action and keyboard/text injection through scrcpy's control socket. Screen recordings are
 limited to three minutes; Android's native `screenrecord` remains the fallback
 when scrcpy is unavailable.
 
