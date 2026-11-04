@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties } from 'react'
 import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network } from 'lucide-react'
 
 declare global {
@@ -34,6 +34,8 @@ type ZentaoConnection = { visible: boolean; status: 'online'|'expired'|'reconnec
 type AiPromptTemplate = { id: string; name: string; prompt: string }
 type SupplementalImageRole = 'expected_screenshot'
 type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
+type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
+type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
 type SubmissionStatus = 'queued'|'analyzing'|'creating_bug'|'analyzed'|'failed'
 type SubmissionOutcome =
   | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
@@ -54,6 +56,11 @@ type SubmissionResponse = {
   analysis_endpoint?:string
 }
 type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number }
+type SubmissionDraft = {
+  recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
+  templateId:string; systemPrompt:string; additionalContext:string
+  supplementalImages:SupplementalImage[]; updatedAt:number
+}
 type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 type EditorInteraction = { kind: 'select'|'move'|'resize'|'draw'; origin: Point; selection: Selection|null; handle?: string }
 type HotkeyFieldKey = 'hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
@@ -117,7 +124,36 @@ const loadSubmissionTasks = ():Record<string,SubmissionTask> => {
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
   } catch { return {} }
 }
+const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
+const loadSubmissionDrafts = ():Record<string,SubmissionDraft> => {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(submissionDraftStorageKey) || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch { return {} }
+}
 const normalizedFilePath = (value:string) => String(value||'').replace(/\//g,'\\').replace(/\\+$/,'').toLocaleLowerCase('en-US')
+const submissionDraftKey = (recordId:string,sessionPath:string) => recordId
+  ? `record:${recordId}`
+  : `path:${normalizedFilePath(sessionPath)}`
+const normalizeSupplementalImage = (item:any):SupplementalImage|null => {
+  const path = String(item?.path || '').trim()
+  if (!path) return null
+  return {
+    path,
+    name:String(item?.name || '图片'),
+    size:Math.max(0,Number(item?.size)||0),
+    width:Math.max(0,Number(item?.width)||0),
+    height:Math.max(0,Number(item?.height)||0),
+    preview_data:String(item?.preview_data||''),
+    role:'expected_screenshot',
+  }
+}
+const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
+  const reader = new FileReader()
+  reader.onload = () => typeof reader.result==='string' ? resolve(reader.result) : reject(new Error('无法读取粘贴图片'))
+  reader.onerror = () => reject(reader.error || new Error('无法读取粘贴图片'))
+  reader.readAsDataURL(file)
+})
 const submissionStatusLabel = (response:SubmissionResponse) => {
   if (response.status==='queued') return '排队中'
   if (response.status==='analyzing') return '分析中'
@@ -227,6 +263,7 @@ export default function App() {
   const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
   const [deviceOperations, setDeviceOperations] = useState<DeviceOperation[]>([])
   const [submissionTasks, setSubmissionTasks] = useState<Record<string,SubmissionTask>>(loadSubmissionTasks)
+  const [submissionDrafts, setSubmissionDrafts] = useState<Record<string,SubmissionDraft>>(loadSubmissionDrafts)
   const [deviceLogRecords, setDeviceLogRecords] = useState<DeviceLogRecord[]>([])
   const [selectedLogRecordIds, setSelectedLogRecordIds] = useState<string[]>([])
   const [logRecordsLoading, setLogRecordsLoading] = useState(false)
@@ -239,6 +276,10 @@ export default function App() {
   const [monitorAiSupplement, setMonitorAiSupplement] = useState('')
   const [monitorSupplementalImages, setMonitorSupplementalImages] = useState<SupplementalImage[]>([])
   const [monitorAiTemplateId, setMonitorAiTemplateId] = useState(defaultAiPromptTemplate.id)
+  const [monitorTemplateMenuOpen, setMonitorTemplateMenuOpen] = useState(false)
+  const [monitorSystemPromptDraft, setMonitorSystemPromptDraft] = useState('')
+  const [monitorImagePasting, setMonitorImagePasting] = useState(false)
+  const [supplementalImagePreview, setSupplementalImagePreview] = useState<{item:SupplementalImage;data:string;loading:boolean;error:string}|null>(null)
   const [monitorDefectSecond, setMonitorDefectSecond] = useState(0)
   const [monitorRadius, setMonitorRadius] = useState<5|10|15|30>(15)
   const [monitorBusy, setMonitorBusy] = useState(false)
@@ -263,6 +304,10 @@ export default function App() {
   const [zentaoBusy, setZentaoBusy] = useState<'validate'|'save'|null>(null)
   const [zentaoStatus, setZentaoStatus] = useState<{kind:'success'|'error'; message:string}|null>(null)
   const [zentaoConnection, setZentaoConnection] = useState<ZentaoConnection>({visible:false,status:'expired',username:'',message:''})
+  const [environmentDialog, setEnvironmentDialog] = useState(false)
+  const [environmentLoading, setEnvironmentLoading] = useState(false)
+  const [environmentInstallBusy, setEnvironmentInstallBusy] = useState('')
+  const [environmentStatus, setEnvironmentStatus] = useState<EnvironmentStatus>({ok:true,winget_available:false,tools:[]})
   const [toast, setToast] = useState('')
   const [shot, setShot] = useState('')
   const [screenshotActive, setScreenshotActive] = useState(false)
@@ -306,9 +351,12 @@ export default function App() {
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorPreviewTargetRef = useRef(0)
   const monitorPreviewSeekFrameRef = useRef(0)
+  const monitorRestoredSystemPromptRef = useRef<string|null>(null)
+  const supplementalPreviewRequestRef = useRef(0)
   const deviceSelectRef = useRef<HTMLDivElement>(null)
   const selectedDeviceSerialRef = useRef('')
   const logAppSelectRef = useRef<HTMLDivElement>(null)
+  const monitorTemplateSelectRef = useRef<HTMLDivElement>(null)
   const logAppsRequestRef = useRef(0)
   const logAppsLoadedSerialRef = useRef('')
   const deviceRefreshPromiseRef = useRef<Promise<void>|null>(null)
@@ -421,6 +469,9 @@ export default function App() {
   useEffect(() => {
     try { window.localStorage.setItem('deskflow.submission-tasks.v1',JSON.stringify(submissionTasks)) } catch {}
   },[submissionTasks])
+  useEffect(() => {
+    try { window.localStorage.setItem(submissionDraftStorageKey,JSON.stringify(submissionDrafts)) } catch {}
+  },[submissionDrafts])
   const resetClipboardScroll = () => {
     const grid = clipGridRef.current
     if (!grid) return
@@ -438,20 +489,24 @@ export default function App() {
     return () => document.body.classList.remove('clipboard-popup-active')
   }, [clipboardPopup])
   useEffect(() => {
-    if (!deviceMenuOpen && !logAppMenuOpen) return
+    if (!deviceMenuOpen && !logAppMenuOpen && !monitorTemplateMenuOpen) return
     const closeMenu = (event:PointerEvent) => {
       if (!deviceSelectRef.current?.contains(event.target as Node)) setDeviceMenuOpen(false)
       if (!logAppSelectRef.current?.contains(event.target as Node)) setLogAppMenuOpen(false)
+      if (!monitorTemplateSelectRef.current?.contains(event.target as Node)) setMonitorTemplateMenuOpen(false)
     }
     document.addEventListener('pointerdown', closeMenu)
     return () => document.removeEventListener('pointerdown', closeMenu)
-  }, [deviceMenuOpen, logAppMenuOpen])
+  }, [deviceMenuOpen, logAppMenuOpen, monitorTemplateMenuOpen])
   useEffect(() => {
     if (deviceToolState.log.active || logAppsLoading) setLogAppMenuOpen(false)
   }, [deviceToolState.log.active, logAppsLoading])
   useEffect(() => {
     if (!logRecordsDialog) setNoTicketDetail(null)
   },[logRecordsDialog])
+  useEffect(() => {
+    if (monitorDialog!=='ai-report') setMonitorTemplateMenuOpen(false)
+  },[monitorDialog])
   useEffect(() => {
     if (!clipboardPopup) return
     resetClipboardScroll()
@@ -784,6 +839,15 @@ export default function App() {
     [config.ai_prompt_templates],
   )
   const monitorAiTemplate = aiPromptTemplates.find(item=>item.id===monitorAiTemplateId) || aiPromptTemplates[0]
+  useEffect(() => {
+    if (monitorDialog!=='ai-report') return
+    if (monitorRestoredSystemPromptRef.current!==null) {
+      setMonitorSystemPromptDraft(monitorRestoredSystemPromptRef.current)
+      monitorRestoredSystemPromptRef.current=null
+      return
+    }
+    setMonitorSystemPromptDraft(monitorAiTemplate?.prompt||'')
+  },[monitorDialog,monitorAiTemplateId])
   useEffect(() => {
     const first = aiPromptTemplates[0]
     setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:first.id)
@@ -1572,6 +1636,7 @@ export default function App() {
       setMonitorAiSupplement('')
       setMonitorSupplementalImages([])
       setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:aiPromptTemplates[0].id)
+      monitorRestoredSystemPromptRef.current=null
       setMonitorDialog('ai-report')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
@@ -1595,6 +1660,32 @@ export default function App() {
     if (result?.ok) setSelectedLogRecordIds([])
     await refreshDeviceLogRecords()
   }
+  const findSubmissionDraft = (record:DeviceLogRecord) => {
+    const direct = submissionDrafts[submissionDraftKey(record.id,'')]
+    if (direct) return direct
+    const recordPaths = [record.session_path,record.path].filter(Boolean).map(value=>normalizedFilePath(value!))
+    return Object.values(submissionDrafts)
+      .sort((left,right)=>right.updatedAt-left.updatedAt)
+      .find(draft=>{
+        const draftPath = normalizedFilePath(draft.sessionPath)
+        return draftPath && recordPaths.some(recordPath=>recordPath===draftPath||
+          recordPath.startsWith(`${draftPath}\\`)||draftPath.startsWith(`${recordPath}\\`))
+      })
+  }
+  const rememberSubmissionDraft = (recordId:string,sessionPath:string,systemPrompt:string,
+    additionalContext:string,supplementalImages:SupplementalImage[]) => {
+    const key = submissionDraftKey(recordId,sessionPath)
+    if (!recordId&&!normalizedFilePath(sessionPath)) return
+    const draft:SubmissionDraft = {
+      recordId,sessionPath,defectSecond:monitorDefectSecond,radius:monitorRadius,
+      templateId:monitorAiTemplate.id,systemPrompt,additionalContext,
+      supplementalImages:supplementalImages.map(item=>({...item})),updatedAt:Date.now(),
+    }
+    setSubmissionDrafts(current=>Object.fromEntries(
+      Object.entries({...current,[key]:draft})
+        .sort((left,right)=>right[1].updatedAt-left[1].updatedAt).slice(0,20),
+    ))
+  }
   const analyzeDeviceLogRecord = async (record:DeviceLogRecord) => {
     if (!selectedDeviceSerial||record.active) return
     setLogRecordsBusy('prepare')
@@ -1607,6 +1698,14 @@ export default function App() {
     }
     const snapshot = result as MonitorTask
     const reusableSubmission = reusableAiSubmissionByRecordId[record.id]?.response
+    const savedDraft = findSubmissionDraft(record)
+    const duration = Math.max(0,Number(snapshot.duration_seconds)||0)
+    const savedRadius = Number(savedDraft?.radius)
+    const restoredImages = (savedDraft?.supplementalImages||[])
+      .map(item=>normalizeSupplementalImage(item))
+      .filter((item):item is SupplementalImage=>item!==null)
+      .slice(0,5)
+    monitorRestoredSystemPromptRef.current=savedDraft?.systemPrompt||null
     setMonitorSession(snapshot)
     setMonitorAnalysisRecordId(record.id)
     setMonitorPreviousSubmissionId(
@@ -1615,14 +1714,19 @@ export default function App() {
       reusableSubmission.outcome?.action==='notify_dingtalk'
         ? reusableSubmission.submissionId : '',
     )
-    setMonitorDefectSecond(Math.max(0,Number(snapshot.duration_seconds)||0))
-    setMonitorRadius(15)
+    setMonitorDefectSecond(savedDraft
+      ? Math.max(0,Math.min(duration,Number(savedDraft.defectSecond)||0))
+      : duration)
+    setMonitorRadius(([5,10,15,30].includes(savedRadius)?savedRadius:15) as 5|10|15|30)
     setMonitorDeleteUnusedLogs(false)
-    setMonitorAiSupplement('')
-    setMonitorSupplementalImages([])
-    setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:aiPromptTemplates[0].id)
+    setMonitorAiSupplement(savedDraft?.additionalContext||'')
+    setMonitorSupplementalImages(restoredImages)
+    setMonitorAiTemplateId(savedDraft&&aiPromptTemplates.some(item=>item.id===savedDraft.templateId)
+      ? savedDraft.templateId
+      : aiPromptTemplates[0].id)
     setLogRecordsDialog(false)
     setMonitorDialog('ai-report')
+    if (savedDraft) showToast('已恢复上次提交内容')
   }
   const chooseMonitorSupplementalImages = async () => {
     const result = await call('choose_submission_images')
@@ -1631,19 +1735,9 @@ export default function App() {
       showToast(result?.message || '无法添加补充图片')
       return
     }
-    const incoming:SupplementalImage[] = (Array.isArray(result.items) ? result.items : []).flatMap((item:any) => {
-      const path = String(item?.path || '').trim()
-      if (!path) return []
-      return [{
-        path,
-        name:String(item?.name || '图片'),
-        size:Math.max(0,Number(item?.size)||0),
-        width:Math.max(0,Number(item?.width)||0),
-        height:Math.max(0,Number(item?.height)||0),
-        preview_data:String(item?.preview_data||''),
-        role:'expected_screenshot' as SupplementalImageRole,
-      }]
-    })
+    const rawItems:any[] = Array.isArray(result.items) ? result.items : []
+    const incoming:SupplementalImage[] = rawItems.map((item:any)=>normalizeSupplementalImage(item))
+      .filter((item:SupplementalImage|null):item is SupplementalImage=>item!==null)
     const merged = [...monitorSupplementalImages]
     incoming.forEach(item=>{
       if (merged.length>=5) return
@@ -1651,6 +1745,59 @@ export default function App() {
     })
     setMonitorSupplementalImages(merged)
     if (merged.length<monitorSupplementalImages.length+incoming.length) showToast('补充图片最多保留 5 张，重复图片已忽略')
+  }
+  const pasteMonitorSupplementalImages = async (event:ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.items).flatMap(item=>{
+      if (item.kind!=='file'||!item.type.toLowerCase().startsWith('image/')) return []
+      const file = item.getAsFile()
+      return file ? [file] : []
+    })
+    if (!files.length) return
+    event.preventDefault()
+    if (monitorBusy||monitorImagePasting) return
+    const available = Math.max(0,5-monitorSupplementalImages.length)
+    if (!available) {
+      showToast('补充图片最多保留 5 张')
+      return
+    }
+    const selected = files.slice(0,available)
+    const incoming:SupplementalImage[] = []
+    let failure = ''
+    setMonitorImagePasting(true)
+    try {
+      for (const file of selected) {
+        if (file.size>10*1024*1024) {
+          failure = '粘贴图片不能超过 10 MiB'
+          continue
+        }
+        try {
+          const result = await call('stage_submission_image',await readFileDataUrl(file),file.name)
+          const image = result?.ok ? normalizeSupplementalImage(result.item) : null
+          if (image) incoming.push(image)
+          else failure = result?.message||'无法粘贴补充图片'
+        } catch (error:any) { failure = error?.message||'无法粘贴补充图片' }
+      }
+      if (incoming.length) setMonitorSupplementalImages(current=>[...current,...incoming].slice(0,5))
+      if (files.length>available) failure = '补充图片最多保留 5 张'
+      showToast(failure || `已粘贴 ${incoming.length} 张补充图片`)
+    } finally { setMonitorImagePasting(false) }
+  }
+  const openSupplementalImagePreview = async (item:SupplementalImage) => {
+    const request = ++supplementalPreviewRequestRef.current
+    setSupplementalImagePreview({item,data:item.preview_data,loading:true,error:''})
+    try {
+      const result = await call('get_submission_image_data',item.path)
+      if (request!==supplementalPreviewRequestRef.current) return
+      if (result?.ok&&result.data) setSupplementalImagePreview({item,data:String(result.data),loading:false,error:''})
+      else setSupplementalImagePreview({item,data:item.preview_data,loading:false,error:result?.message||'图片预览失败'})
+    } catch (error:any) {
+      if (request===supplementalPreviewRequestRef.current)
+        setSupplementalImagePreview({item,data:item.preview_data,loading:false,error:error?.message||'图片预览失败'})
+    }
+  }
+  const closeSupplementalImagePreview = () => {
+    supplementalPreviewRequestRef.current++
+    setSupplementalImagePreview(null)
   }
   const finishPhoneMonitorWithoutBug = async () => {
     if (!monitorSession) return
@@ -1705,6 +1852,11 @@ export default function App() {
       setSubmissionNotice('请选择提示词模板')
       return
     }
+    const systemPrompt = monitorSystemPromptDraft.trim()
+    if (!systemPrompt) {
+      setSubmissionNotice('系统提示词不能为空')
+      return
+    }
     const supplementalPrompt = monitorAiSupplement.trim()
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
@@ -1713,6 +1865,8 @@ export default function App() {
     const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
     const pendingOperationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
     const sessionPath = session.session_path || session.path || ''
+    rememberSubmissionDraft(analysisRecordId,sessionPath,systemPrompt,supplementalPrompt,
+      monitorSupplementalImages)
     setSubmissionNotice('')
     setMonitorBusy(true)
     setMonitorDialog(null)
@@ -1726,12 +1880,12 @@ export default function App() {
     const result = analysisRecordId
       ? await callSubmission(
           'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
-          monitorDefectSecond, monitorRadius, monitorAiTemplate.name, monitorAiTemplate.prompt,
+          monitorDefectSecond, monitorRadius, monitorAiTemplate.name, systemPrompt,
           supplementalPrompt, previousSubmissionId, supplementalImages,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
-          monitorDefectSecond, monitorRadius, monitorAiTemplate.name, monitorAiTemplate.prompt,
+          monitorDefectSecond, monitorRadius, monitorAiTemplate.name, systemPrompt,
           supplementalPrompt, previousSubmissionId, supplementalImages,
         )
     if (!result?.ok && !analysisRecordId) {
@@ -2006,6 +2160,44 @@ export default function App() {
   const saveShot = async () => { const currentAnnotations=editorAnnotations(); const data=renderOutput(currentAnnotations);if(!data){showToast('请先框选截图区域');return}commitTextAnnotation();const result=await call('save_screenshot',data,screenshotHistoryId,currentAnnotations,selection);showToast(result?.message||'截图保存失败');if(result?.ok){void finishScreenshot(true)} }
   const copyShot = async () => { const currentAnnotations=editorAnnotations(); const data=renderOutput(currentAnnotations);if(!data){showToast('请先框选截图区域');return}commitTextAnnotation();const result=await call('copy_screenshot',data,screenshotHistoryId,currentAnnotations,selection);showToast(result?.message||'复制失败');if(result?.ok){if(result.history_id)setScreenshotHistoryId(result.history_id);void refreshScreenshotHistory();void finishScreenshot(true)} }
   const saveConfig = async (patch:Record<string,any>) => {setConfig(current=>({...current,...patch}));const r=await call('save_config',patch);if(r){setConfig(current=>({...current,...r}));showToast('配置已保存')}}
+  const refreshEnvironmentStatus = async (showLoading=true) => {
+    if (showLoading) setEnvironmentLoading(true)
+    try {
+      const result = await call('get_environment_status')
+      if (result?.ok) setEnvironmentStatus({
+        ok:true,
+        winget_available:!!result.winget_available,
+        tools:(Array.isArray(result.tools)?result.tools:[]).map((item:any)=>({
+          key:String(item?.key||'') as EnvironmentTool['key'],name:String(item?.name||''),
+          available:!!item?.available,path:String(item?.path||''),installing:!!item?.installing,error:String(item?.error||''),
+        })).filter((item:EnvironmentTool)=>['adb','scrcpy','ffmpeg'].includes(item.key)),
+      })
+      else showToast(result?.message||'环境检测失败')
+    } catch (error:any) { showToast(error?.message||'环境检测失败') }
+    finally { if (showLoading) setEnvironmentLoading(false) }
+  }
+  const openEnvironmentDialog = () => {
+    setEnvironmentDialog(true)
+    void refreshEnvironmentStatus()
+  }
+  const installEnvironmentTool = async (tool:EnvironmentTool) => {
+    if (tool.available||environmentInstallBusy) return
+    setEnvironmentInstallBusy(tool.key)
+    try {
+      const result = await call('install_environment_tool',tool.key)
+      showToast(result?.message||'无法启动安装')
+    } finally { setEnvironmentInstallBusy('') }
+  }
+  useEffect(() => {
+    if (!environmentDialog&&!supplementalImagePreview) return
+    const closeDialog = (event:KeyboardEvent) => {
+      if (event.key!=='Escape') return
+      if (supplementalImagePreview) closeSupplementalImagePreview()
+      else setEnvironmentDialog(false)
+    }
+    window.addEventListener('keydown',closeDialog)
+    return () => window.removeEventListener('keydown',closeDialog)
+  },[environmentDialog,supplementalImagePreview])
   const selectAiTemplateEditor = (template:AiPromptTemplate) => {
     setAiTemplateEditorId(template.id)
     setAiTemplateDraftName(template.name)
@@ -2050,6 +2242,19 @@ export default function App() {
     const saved = await persistAiPromptTemplates(next,'提示词模板已保存')
     const selected = saved?.find(item=>item.id===aiTemplateEditorId)
     if (selected) selectAiTemplateEditor(selected)
+  }
+  const saveMonitorSystemPrompt = async () => {
+    if (!monitorAiTemplate||aiTemplateBusy) return
+    const prompt = monitorSystemPromptDraft.trim()
+    if (!prompt) {
+      showToast('系统提示词不能为空')
+      return
+    }
+    const next = aiPromptTemplates.map(item=>item.id===monitorAiTemplate.id
+      ? {...item,prompt:prompt.slice(0,12000)} : item)
+    const saved = await persistAiPromptTemplates(next,'系统提示词已保存')
+    const selected = saved?.find(item=>item.id===monitorAiTemplate.id)
+    if (selected) setMonitorSystemPromptDraft(selected.prompt)
   }
   const deleteAiPromptTemplate = async () => {
     if (aiPromptTemplates.length<=1) {
@@ -2378,7 +2583,7 @@ export default function App() {
                 </div>
               </div>
             </section>
-            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>后台运行、分析服务与历史容量</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label><div className="setting-row analysis-endpoint-row"><div><b>缺陷分析服务</b><span>{config.packaged_application?'应用版默认使用线上服务':'本地源码默认使用调试服务'}</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="缺陷分析服务地址"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={config.analysis_endpoint}>{config.analysis_endpoint}</code></div></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
+            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.packaged_application?'后台运行与历史容量':'后台运行、分析服务与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{!config.packaged_application&&<div className="setting-row analysis-endpoint-row"><div><b>缺陷分析服务</b><span>本地源码默认使用调试服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="缺陷分析服务地址"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={config.analysis_endpoint}>{config.analysis_endpoint}</code></div></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><button type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</button></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
           </div>
           <div className="about-card"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>DeskFlow</b><span>WinForms + WebView2 + React · 0.1.0</span></div><span className="version-pill">0.1.0</span></div>
         </section>}
@@ -2445,21 +2650,45 @@ export default function App() {
               </div>
             </div>
             <div className="monitor-report-fields monitor-submission-fields monitor-ai-fields">
-              <label className="monitor-form-field"><span>提示词模板</span><select value={monitorAiTemplate?.id||''} onChange={event=>setMonitorAiTemplateId(event.target.value)}>{aiPromptTemplates.map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select></label>
-              <label className="monitor-form-field"><span>系统提示词</span><textarea className="monitor-ai-prompt" value={monitorAiTemplate?.prompt||''} readOnly rows={5}/></label>
+              <div className="monitor-form-field"><span>提示词模板</span><div ref={monitorTemplateSelectRef} className={`monitor-template-select${monitorTemplateMenuOpen?' open':''}`}>
+                <button type="button" className="monitor-template-trigger" aria-haspopup="listbox" aria-expanded={monitorTemplateMenuOpen} aria-controls="monitor-template-menu" onClick={()=>setMonitorTemplateMenuOpen(open=>!open)} onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();setMonitorTemplateMenuOpen(true)}else if(event.key==='Escape'){event.preventDefault();setMonitorTemplateMenuOpen(false)}}}><span>{monitorAiTemplate?.name||'请选择提示词模板'}</span><ChevronDown size={15}/></button>
+                {monitorTemplateMenuOpen&&<div id="monitor-template-menu" className="monitor-template-menu" role="listbox" aria-label="提示词模板">{aiPromptTemplates.map(template=><button type="button" role="option" aria-selected={template.id===monitorAiTemplate?.id} className={template.id===monitorAiTemplate?.id?'selected':''} key={template.id} onClick={()=>{setMonitorAiTemplateId(template.id);setMonitorTemplateMenuOpen(false)}}><span>{template.name}</span>{template.id===monitorAiTemplate?.id&&<Check size={14}/>}</button>)}</div>}
+              </div></div>
+              <div className="monitor-form-field monitor-system-prompt-field"><div className="monitor-form-field-heading"><span>系统提示词</span><button type="button" className="monitor-prompt-save" disabled={monitorBusy||aiTemplateBusy||!monitorSystemPromptDraft.trim()||monitorSystemPromptDraft.trim()===(monitorAiTemplate?.prompt||'').trim()} onClick={()=>void saveMonitorSystemPrompt()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={13}/>:<Save size={13}/>}<span>保存</span></button></div><textarea className="monitor-ai-prompt" value={monitorSystemPromptDraft} onChange={event=>setMonitorSystemPromptDraft(event.target.value)} maxLength={12000} rows={5}/></div>
               <div className="monitor-composer">
-                <label className="monitor-composer-input"><span>补充说明</span><textarea className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
+                <label className="monitor-composer-input"><span>补充说明</span><textarea className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} onPaste={event=>void pasteMonitorSupplementalImages(event)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
                 <div className="monitor-composer-attachments" aria-label={`补充图片，已添加 ${monitorSupplementalImages.length} 张，最多 5 张`}>
-                  {monitorSupplementalImages.map(item=><div key={item.path} className="monitor-composer-image" title={`${item.name} · ${item.width} × ${item.height}`}>{item.preview_data?<img src={item.preview_data} alt={item.name}/>:<ImageIcon size={20}/>}<button type="button" className="monitor-supplemental-remove" title="移除图片" aria-label={`移除 ${item.name}`} disabled={monitorBusy} onClick={()=>setMonitorSupplementalImages(current=>current.filter(image=>image.path!==item.path))}><X size={13}/></button></div>)}
-                  {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加补充图片" aria-label="添加补充图片" disabled={monitorBusy} onClick={()=>void chooseMonitorSupplementalImages()}><Plus size={20}/></button>}
+                  {monitorSupplementalImages.map(item=><div key={item.path} className="monitor-composer-image" title={`${item.name} · ${item.width} × ${item.height}`}><button type="button" className="monitor-composer-image-preview" aria-label={`预览 ${item.name}`} onClick={()=>void openSupplementalImagePreview(item)}>{item.preview_data?<img src={item.preview_data} alt={item.name}/>:<ImageIcon size={20}/>}</button><button type="button" className="monitor-supplemental-remove" title="移除图片" aria-label={`移除 ${item.name}`} disabled={monitorBusy} onClick={()=>setMonitorSupplementalImages(current=>current.filter(image=>image.path!==item.path))}><X size={13}/></button></div>)}
+                  {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加补充图片" aria-label="添加补充图片" disabled={monitorBusy||monitorImagePasting} onClick={()=>void chooseMonitorSupplementalImages()}>{monitorImagePasting?<LoaderCircle className="spinning" size={18}/>:<Plus size={20}/>}</button>}
                 </div>
               </div>
               <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={Math.max(.1,monitorSession.duration_seconds)} step="0.1" value={Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds))} style={rangeProgressStyle(Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds)),0,Math.max(.1,monitorSession.duration_seconds))} onChange={event=>setMonitorDefectSecond(Math.round(Number(event.target.value)*10)/10)}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorSession.duration_seconds)}</span></div></div>
               <div className="monitor-radius-field"><span>录屏保留范围</span><div role="group" aria-label="录屏保留范围">{([5,10,15,30] as const).map(seconds=><button key={seconds} type="button" className={monitorRadius===seconds?'active':''} onClick={()=>setMonitorRadius(seconds)}>±{seconds} 秒</button>)}</div></div>
             </div>
           </div>
-          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</button><button type="button" className="primary" disabled={monitorBusy||!monitorAiTemplate} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorBusy?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</button></div>
+          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</button><button type="button" className="primary" disabled={monitorBusy||!monitorAiTemplate||!monitorSystemPromptDraft.trim()} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorBusy?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</button></div>
         </>}
+      </section>
+    </div>}
+    {supplementalImagePreview&&<div className="submission-image-preview-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)closeSupplementalImagePreview()}}>
+      <section className="submission-image-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-image-preview-title">
+        <header><div><b id="submission-image-preview-title">{supplementalImagePreview.item.name}</b><span>{supplementalImagePreview.item.width} × {supplementalImagePreview.item.height}</span></div><button type="button" title="关闭预览" aria-label="关闭图片预览" onClick={closeSupplementalImagePreview}><X size={17}/></button></header>
+        <div className="submission-image-preview-stage"><img src={supplementalImagePreview.data} alt={supplementalImagePreview.item.name}/>{supplementalImagePreview.loading&&<span><LoaderCircle className="spinning" size={18}/>正在加载原图</span>}</div>
+        {supplementalImagePreview.error&&<p>{supplementalImagePreview.error}</p>}
+      </section>
+    </div>}
+    {environmentDialog&&<div className="environment-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
+      <section className="environment-dialog" role="dialog" aria-modal="true" aria-labelledby="environment-dialog-title">
+        <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><button type="button" title="关闭" aria-label="关闭环境检测" onClick={()=>setEnvironmentDialog(false)}><X size={17}/></button></header>
+        <div className="environment-tool-list">
+          {!environmentStatus.tools.length?<div className="environment-loading">{environmentLoading?<><LoaderCircle className="spinning" size={20}/>正在检测环境</>:<><CircleAlert size={20}/>环境检测不可用</>}</div>:environmentStatus.tools.map(tool=><div className="environment-tool-item" key={tool.key}>
+            <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'?<Smartphone size={18}/>:<Video size={18}/>}</span>
+            <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
+            <em className={tool.available?'available':'missing'}>{tool.available?'已安装':'缺失'}</em>
+            {!tool.available&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
+          </div>)}
+        </div>
+        <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><button type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()}>{environmentLoading?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}重新检测</button><button type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</button></div></footer>
       </section>
     </div>}
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">

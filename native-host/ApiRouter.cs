@@ -66,6 +66,11 @@ namespace DeskFlow.Native
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
                 case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
                 case "choose_submission_images": return form.ChooseSubmissionImages();
+                case "stage_submission_image": return form.StageSubmissionImage(
+                    StringArg(args, 0), StringArg(args, 1));
+                case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
+                case "get_environment_status": return devices.GetEnvironmentStatus();
+                case "install_environment_tool": return devices.InstallEnvironmentTool(StringArg(args, 0));
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
                 case "get_android_devices": return devices.GetDevices(

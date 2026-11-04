@@ -25,12 +25,19 @@ namespace DeskFlow.Native
 
         internal static bool IsAtOrAfter(string line, DateTime startedAt)
         {
+            DateTime timestamp;
+            return TryParse(line, startedAt, out timestamp) && timestamp >= Normalize(startedAt);
+        }
+
+        internal static bool TryParse(string line, DateTime reference, out DateTime timestamp)
+        {
+            timestamp = DateTime.MinValue;
             Match match = TimestampPattern.Match(line ?? "");
             if (!match.Success) return false;
             try
             {
-                DateTime boundary = Normalize(startedAt);
-                DateTime timestamp = new DateTime(boundary.Year,
+                DateTime boundary = Normalize(reference);
+                timestamp = new DateTime(boundary.Year,
                     Int32.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture),
                     Int32.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture),
                     Int32.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture),
@@ -39,9 +46,13 @@ namespace DeskFlow.Native
                     Int32.Parse(match.Groups[6].Value, CultureInfo.InvariantCulture), boundary.Kind);
                 if (timestamp < boundary.AddMonths(-6)) timestamp = timestamp.AddYears(1);
                 else if (timestamp > boundary.AddMonths(6)) timestamp = timestamp.AddYears(-1);
-                return timestamp >= boundary;
+                return true;
             }
-            catch { return false; }
+            catch
+            {
+                timestamp = DateTime.MinValue;
+                return false;
+            }
         }
     }
 }

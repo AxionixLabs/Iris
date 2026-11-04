@@ -28,6 +28,9 @@ namespace DeskFlow.Native
         private const long MaxMonitorLogBytes = 32L * 1024L * 1024L;
         private const long MonitorLogChunkBytes = MaxMonitorLogBytes / 2;
         private const long MaxSubmissionBytes = 10L * 1024L * 1024L;
+        private const int SubmissionLogWindowSeconds = 30;
+        private const int SubmissionLogAfterSeconds = 10;
+        private const int SubmissionLogMaximumLines = 500;
         private const long MaxAttachmentBytes = 50L * 1024L * 1024L;
         private const long MaxTotalAttachmentBytes = 64L * 1024L * 1024L;
         private const int SubmissionTimeoutMilliseconds = 60000;
@@ -523,8 +526,15 @@ namespace DeskFlow.Native
                         "s (" + defectTime.ToString("yyyy-MM-dd HH:mm:ss.f") + ")"
                 };
                 metadata.Add("Analysis compaction: HTTP headers and Fragment visibility events are grouped; HTTP bodies are summarized; Bluetooth payloads keep the first 16 and last 8 bytes");
+                metadata.Add("Log excerpt: " + SubmissionLogWindowSeconds +
+                    " seconds before and " + SubmissionLogAfterSeconds +
+                    " seconds after the defect position; at most " + SubmissionLogMaximumLines +
+                    " source lines");
                 metadata.Add("Sensitive request values are redacted; the original local log is unchanged");
-                FilterApplicationLog(sourceLog, processMap, filteredLog, "", "全部应用", metadata, true);
+                FilterApplicationLog(sourceLog, processMap, filteredLog, "", "全部应用", metadata, true,
+                    defectTime.AddSeconds(-SubmissionLogWindowSeconds),
+                    defectTime.AddSeconds(SubmissionLogAfterSeconds),
+                    SubmissionLogMaximumLines);
                 FileInfo logInfo = new FileInfo(filteredLog);
                 if (logInfo.Length > MaxSubmissionBytes)
                     return Result(false, "筛选后的日志超过 10 MiB，请缩短监听时间后重试", filteredLog);
@@ -1382,7 +1392,8 @@ namespace DeskFlow.Native
         }
 
         private static void FilterApplicationLog(string source, string processMap, string destination,
-            string packageName, string applicationName, IEnumerable<string> metadata, bool includeAll = false)
+            string packageName, string applicationName, IEnumerable<string> metadata, bool includeAll = false,
+            DateTime? windowStart = null, DateTime? windowEnd = null, int maximumSourceLines = 0)
         {
             HashSet<string> pids = new HashSet<string>();
             if (File.Exists(processMap))
@@ -1411,7 +1422,11 @@ namespace DeskFlow.Native
                 List<string> fragmentChanges = new List<string>();
                 string httpPrefix = "";
                 string fragmentPrefix = "";
-                foreach (string line in File.ReadLines(source))
+                IEnumerable<string> sourceLines = File.ReadLines(source);
+                if (windowStart.HasValue && windowEnd.HasValue && maximumSourceLines > 0)
+                    sourceLines = SelectSubmissionLogWindow(sourceLines, windowStart.Value, windowEnd.Value,
+                        maximumSourceLines);
+                foreach (string line in sourceLines)
                 {
                     Match match = Regex.Match(line, @"^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+(\d+)\s+\d+");
                     if (includeAll || (match.Success && pids.Contains(match.Groups[1].Value)) ||
@@ -1447,6 +1462,40 @@ namespace DeskFlow.Native
                 FlushFragmentChanges(writer, fragmentChanges, ref fragmentPrefix);
                 if (count == 0) writer.WriteLine("# 未在监听日志中匹配到该应用的进程记录。");
             }
+        }
+
+        private static List<string> SelectSubmissionLogWindow(IEnumerable<string> source,
+            DateTime windowStart, DateTime windowEnd, int maximumLines)
+        {
+            DateTime start = LogcatTimeFilter.Normalize(windowStart);
+            DateTime end = LogcatTimeFilter.Normalize(windowEnd);
+            if (end < start)
+            {
+                DateTime swap = start;
+                start = end;
+                end = swap;
+            }
+            maximumLines = Math.Max(1, maximumLines);
+            Queue<string> selected = new Queue<string>(maximumLines);
+            DateTime currentTimestamp = DateTime.MinValue;
+            bool currentInWindow = false;
+            foreach (string line in source ?? Enumerable.Empty<string>())
+            {
+                DateTime timestamp;
+                if (LogcatTimeFilter.TryParse(line, end, out timestamp))
+                {
+                    currentTimestamp = timestamp;
+                    currentInWindow = timestamp >= start && timestamp <= end;
+                }
+                else if (currentTimestamp == DateTime.MinValue)
+                {
+                    currentInWindow = false;
+                }
+                if (!currentInWindow) continue;
+                selected.Enqueue(line);
+                if (selected.Count > maximumLines) selected.Dequeue();
+            }
+            return selected.ToList();
         }
 
         private static string CompactAnalysisLine(string line)
@@ -2033,13 +2082,16 @@ namespace DeskFlow.Native
             catch { try { if (!HasExited(process)) process.Kill(); } catch { } }
         }
 
-        private string FindFfmpeg()
+        internal string FindFfmpeg()
         {
             List<string> candidates = new List<string>();
             string configured = Environment.GetEnvironmentVariable("FFMPEG_PATH");
             if (!String.IsNullOrWhiteSpace(configured))
                 candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "ffmpeg.exe") : configured);
             candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg.exe"));
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            candidates.Add(Path.Combine(local, "Microsoft", "WinGet", "Links", "ffmpeg.exe"));
+            AddWinGetToolCandidates(candidates, "Gyan.FFmpeg", "ffmpeg.exe");
             string scrcpy = scrcpyProvider();
             if (!String.IsNullOrWhiteSpace(scrcpy)) candidates.Add(Path.Combine(Path.GetDirectoryName(scrcpy), "ffmpeg.exe"));
             string path = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -2048,6 +2100,19 @@ namespace DeskFlow.Native
                 try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "ffmpeg.exe")); } catch { }
             }
             return candidates.FirstOrDefault(File.Exists) ?? "";
+        }
+
+        private static void AddWinGetToolCandidates(List<string> candidates, string packageId, string executable)
+        {
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WinGet", "Packages");
+            if (!Directory.Exists(root)) return;
+            try
+            {
+                foreach (string directory in Directory.GetDirectories(root, packageId + "_*"))
+                    candidates.AddRange(Directory.GetFiles(directory, executable, SearchOption.AllDirectories));
+            }
+            catch { }
         }
 
         private bool IsWithinMonitorRoot(string path)

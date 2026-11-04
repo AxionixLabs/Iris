@@ -52,6 +52,9 @@ namespace DeskFlow.Native
         [DllImport("dwmapi.dll")]
         internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
+
 
         [DllImport("user32.dll")]
         internal static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
@@ -82,6 +85,15 @@ namespace DeskFlow.Native
             internal WindowCompositionAttribute Attribute;
             internal IntPtr Data;
             internal int SizeOfData;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Margins
+        {
+            internal int Left;
+            internal int Right;
+            internal int Top;
+            internal int Bottom;
         }
     }
 }

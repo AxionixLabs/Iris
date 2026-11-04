@@ -692,33 +692,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     foreach (string selectedPath in dialog.FileNames.Distinct(StringComparer.OrdinalIgnoreCase))
                     {
                         string path = Path.GetFullPath(selectedPath);
-                        FileInfo file = new FileInfo(path);
-                        if (!file.Exists) throw new FileNotFoundException("补充图片不存在", path);
-                        if (file.Length > 10L * 1024L * 1024L)
-                            throw new InvalidOperationException("补充图片不能超过 10 MiB：" + file.Name);
-                        using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        using (Image source = Image.FromStream(input, true, true))
-                        {
-                            int maximum = 220;
-                            double scale = Math.Min(1.0, Math.Min((double)maximum / source.Width,
-                                (double)maximum / source.Height));
-                            int width = Math.Max(1, (int)Math.Round(source.Width * scale));
-                            int height = Math.Max(1, (int)Math.Round(source.Height * scale));
-                            using (Bitmap preview = new Bitmap(width, height))
-                            using (Graphics graphics = Graphics.FromImage(preview))
-                            using (MemoryStream output = new MemoryStream())
-                            {
-                                graphics.Clear(Color.FromArgb(24, 28, 40));
-                                graphics.DrawImage(source, 0, 0, width, height);
-                                preview.Save(output, System.Drawing.Imaging.ImageFormat.Jpeg);
-                                items.Add(new Dictionary<string, object>
-                                {
-                                    { "path", path }, { "name", file.Name }, { "size", file.Length },
-                                    { "width", source.Width }, { "height", source.Height },
-                                    { "preview_data", "data:image/jpeg;base64," + Convert.ToBase64String(output.ToArray()) }
-                                });
-                            }
-                        }
+                        items.Add(SubmissionImageItem(path, Path.GetFileName(path)));
                     }
                     return new Dictionary<string, object>
                     {
@@ -739,6 +713,121 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
                 ActivateWindow(false);
             }
+        }
+
+        internal Dictionary<string, object> StageSubmissionImage(string dataUrl, string suggestedName)
+        {
+            string stagedPath = "";
+            try
+            {
+                dataUrl = (dataUrl ?? "").Trim();
+                int separator = dataUrl.IndexOf(',');
+                if (separator <= 0 || separator > 128 ||
+                    !dataUrl.Substring(0, separator).StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ||
+                    dataUrl.Substring(0, separator).IndexOf(";base64", StringComparison.OrdinalIgnoreCase) < 0)
+                    throw new InvalidOperationException("剪贴板中没有可用的图片数据");
+                if (dataUrl.Length > 15 * 1024 * 1024)
+                    throw new InvalidOperationException("粘贴图片不能超过 10 MiB");
+                byte[] encoded = Convert.FromBase64String(dataUrl.Substring(separator + 1));
+                if (encoded.Length == 0 || encoded.Length > 10L * 1024L * 1024L)
+                    throw new InvalidOperationException("粘贴图片不能超过 10 MiB");
+
+                string directory = Path.Combine(config.UserDirectory, "submission_images");
+                Directory.CreateDirectory(directory);
+                CleanupStagedSubmissionImages(directory);
+                stagedPath = Path.Combine(directory, "pasted_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") +
+                    "_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".png");
+                using (MemoryStream input = new MemoryStream(encoded, false))
+                using (Image source = Image.FromStream(input, true, true))
+                using (Bitmap normalized = new Bitmap(source))
+                    normalized.Save(stagedPath, System.Drawing.Imaging.ImageFormat.Png);
+                FileInfo staged = new FileInfo(stagedPath);
+                if (staged.Length > 10L * 1024L * 1024L)
+                    throw new InvalidOperationException("转换后的粘贴图片超过 10 MiB");
+                Dictionary<string, object> item = SubmissionImageItem(stagedPath,
+                    String.IsNullOrWhiteSpace(suggestedName) ? "粘贴图片.png" : Path.GetFileName(suggestedName));
+                return new Dictionary<string, object> { { "ok", true }, { "item", item } };
+            }
+            catch (Exception exception)
+            {
+                if (stagedPath.Length > 0) try { File.Delete(stagedPath); } catch { }
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "message", "无法粘贴补充图片：" + exception.Message }
+                };
+            }
+        }
+
+        internal Dictionary<string, object> GetSubmissionImageData(string requestedPath)
+        {
+            try
+            {
+                string path = Path.GetFullPath((requestedPath ?? "").Trim());
+                FileInfo file = new FileInfo(path);
+                if (!file.Exists) throw new FileNotFoundException("补充图片不存在", path);
+                if (file.Length > 10L * 1024L * 1024L)
+                    throw new InvalidOperationException("补充图片不能超过 10 MiB");
+                string extension = Path.GetExtension(path).ToLowerInvariant();
+                string mediaType = extension == ".png" ? "image/png" :
+                    extension == ".jpg" || extension == ".jpeg" ? "image/jpeg" : "";
+                if (mediaType.Length == 0) throw new InvalidOperationException("补充图片格式不受支持");
+                using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (Image ignored = Image.FromStream(input, true, true)) { }
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "data", "data:" + mediaType + ";base64," + Convert.ToBase64String(File.ReadAllBytes(path)) }
+                };
+            }
+            catch (Exception exception)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "message", "无法预览补充图片：" + exception.Message }
+                };
+            }
+        }
+
+        private static Dictionary<string, object> SubmissionImageItem(string path, string displayName)
+        {
+            FileInfo file = new FileInfo(path);
+            if (!file.Exists) throw new FileNotFoundException("补充图片不存在", path);
+            if (file.Length > 10L * 1024L * 1024L)
+                throw new InvalidOperationException("补充图片不能超过 10 MiB：" + file.Name);
+            using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (Image source = Image.FromStream(input, true, true))
+            {
+                int maximum = 220;
+                double scale = Math.Min(1.0, Math.Min((double)maximum / source.Width,
+                    (double)maximum / source.Height));
+                int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+                int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+                using (Bitmap preview = new Bitmap(width, height))
+                using (Graphics graphics = Graphics.FromImage(preview))
+                using (MemoryStream output = new MemoryStream())
+                {
+                    graphics.Clear(Color.FromArgb(24, 28, 40));
+                    graphics.DrawImage(source, 0, 0, width, height);
+                    preview.Save(output, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    return new Dictionary<string, object>
+                    {
+                        { "path", path }, { "name", displayName }, { "size", file.Length },
+                        { "width", source.Width }, { "height", source.Height },
+                        { "preview_data", "data:image/jpeg;base64," + Convert.ToBase64String(output.ToArray()) }
+                    };
+                }
+            }
+        }
+
+        private static void CleanupStagedSubmissionImages(string directory)
+        {
+            try
+            {
+                DateTime threshold = DateTime.UtcNow.AddDays(-7);
+                foreach (string path in Directory.GetFiles(directory, "pasted_*.png"))
+                    try { if (File.GetLastWriteTimeUtc(path) < threshold) File.Delete(path); } catch { }
+            }
+            catch { }
         }
 
         internal void ReloadHotkeys()
@@ -792,24 +881,39 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!IsHandleCreated || screenshotActive) return;
             bool light = JsonUtil.StringValue(ConfigValue("theme"), "dark") == "light";
             BackColor = light ? Color.FromArgb(242, 245, 249) : Color.FromArgb(20, 23, 34);
+            NativeMethods.Margins margins = new NativeMethods.Margins
+            {
+                Left = -1,
+                Right = -1,
+                Top = -1,
+                Bottom = -1
+            };
             int dark = light ? 0 : 1;
             int corner = fullScreen ? DwmDoNotRound : DwmRound;
             int backdrop = DwmBackdropTransient;
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref dark, sizeof(int));
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref corner, sizeof(int));
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
-            SetAccent(NativeMethods.AccentState.Acrylic, light ? 0x99F4F2EFu : 0x99241F1Bu);
+            int frameResult = NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
+            int darkResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref dark, sizeof(int));
+            int cornerResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref corner, sizeof(int));
+            int backdropResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
+            // A dense light tint turns Acrylic into an almost solid white surface.
+            // Keep the light tint translucent enough for the desktop blur to remain visible.
+            int accentResult = SetAccent(NativeMethods.AccentState.Acrylic, light ? 0x55F4F2EFu : 0x99241F1Bu);
+            if (frameResult != 0 || darkResult != 0 || cornerResult != 0 || backdropResult != 0 || accentResult == 0)
+                NativeLog.Write("backdrop result frame=" + frameResult + " dark=" + darkResult +
+                    " corner=" + cornerResult + " backdrop=" + backdropResult + " accent=" + accentResult);
         }
 
         private void ApplyScreenshotBackdrop()
         {
             BackColor = Color.Black;
+            NativeMethods.Margins margins = new NativeMethods.Margins();
+            NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
             int backdrop = DwmBackdropNone;
             NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
             SetAccent(NativeMethods.AccentState.Disabled, 0);
         }
 
-        private void SetAccent(NativeMethods.AccentState state, uint tint)
+        private int SetAccent(NativeMethods.AccentState state, uint tint)
         {
             NativeMethods.AccentPolicy policy = new NativeMethods.AccentPolicy();
             policy.State = state;
@@ -824,7 +928,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 data.Attribute = NativeMethods.WindowCompositionAttribute.AccentPolicy;
                 data.Data = pointer;
                 data.SizeOfData = size;
-                NativeMethods.SetWindowCompositionAttribute(Handle, ref data);
+                return NativeMethods.SetWindowCompositionAttribute(Handle, ref data);
             }
             finally { Marshal.FreeHGlobal(pointer); }
         }
