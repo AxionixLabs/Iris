@@ -9,6 +9,11 @@
 - `Services`：剪贴板、截图、快捷启动与禅道配置。
 - `Infrastructure`：JSON 存储、原生日志和子进程回收。
 - `Interop`：Windows API 声明。
+- `Platform/Abstractions`：平台无关的桌面能力契约。
+- `Platform/Windows`：路径、启动项、全局快捷键、环境工具和进程托管的 Windows 实现。
+
+宿主只在启动阶段创建 `WindowsPlatformServices`。业务服务通过 `IPlatformServices`
+获取系统能力，以便后续增加 macOS 宿主时复用设备、日志和提单逻辑。
 
 ## 构建与运行
 
@@ -31,10 +36,37 @@
 ## 分发包
 
 ```powershell
-.\native-host\package.ps1
+.\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出为 `dist\DeskFlow.exe`。启动器内嵌宿主、前端资源和 WebView2 加载组件，并按内容哈希释放到 `%LOCALAPPDATA%\DeskFlow\App`。
+输出到 `dist\<version>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
+首次运行时允许用户选择安装目录和桌面快捷方式，并按版本与内容哈希释放到所选目录的
+`App` 子目录。安装后会写入当前用户的 Windows 卸载注册项；卸载默认保留应用数据。
+`ReleaseNotes` 为必填项；多条更新内容可通过字符串数组传入，并会同步写入更新接口元数据。
+本地执行 `start-debug.ps1` 时，会生成允许在“设置 → 启动与记录”编辑运行时版本的
+调试构建。`package.ps1` 只生成线上包，并会拒绝通过 `-SkipBuild` 打包调试构建。
+线上包默认隐藏版本编辑入口，可通过设置页版本图标连续点击 5 次显式解锁。
+
+当前发布脚本同时生成：
+
+```text
+dist\<version>\DeskFlow.exe
+dist\<version>\DeskFlow-<version>-win-x64.zip
+dist\<version>\Version.json
+```
+
+`DeskFlow.exe` 是首次分发入口。首次运行后会在
+用户选择的安装目录建立固定启动器、`current.json` 和版本目录。
+后续应用更新下载完整 ZIP，校验接口返回的 SHA-256 后释放到新版本目录，再由
+`DeskFlow.Updater.exe` 等待主程序退出、切换 `current.json` 并重启。用户配置、
+WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
+
+发布更新时必须先修改仓库根目录的 `version.json`，执行 `package.ps1`，再上传
+更新 ZIP。应用根据当前缺陷分析环境的协议、主机和端口，通过
+`GET /deskflow/Version?currentVersion=<当前版本>` 检查更新；
+`dist\<version>\Version.json` 是接口响应示例，可用于部署和联调。接口在需要更新时返回
+`updateAvailable`、`latestVersion`、`downloadUrl`、`sha256` 和 `size`。正式部署应
+使用 HTTPS；内网 HTTP 部署需要在后续接入响应签名后再开放无人值守更新。
 
 ## Android 工具
 

@@ -32,10 +32,12 @@ namespace DeskFlow.Native
         private const int DwmDarkMode = 20;
         private const int DwmCornerPreference = 33;
         private const int DwmSystemBackdrop = 38;
+        private const int DwmRedirectionBitmapAlpha = 39;
         private const int DwmDoNotRound = 1;
         private const int DwmRound = 2;
         private const int DwmBackdropNone = 1;
         private const int DwmBackdropTransient = 3;
+        private const int DeviceMeshPreferredViewportWidth = 1280;
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
 
         private const string BridgeScript = @"(function(){
@@ -60,8 +62,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly ScreenshotService screenshot;
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
+        private readonly UpdateService updates;
         private readonly ApiRouter router;
+        private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
+        private readonly System.Windows.Forms.Timer backdropRefreshTimer;
         private readonly bool showOnReady;
         private readonly bool selfTest;
         private readonly bool packagedApplication;
@@ -76,23 +81,36 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private string activeView = "settings";
         private bool mainWindowShown;
         private bool fullScreen;
+        private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
+        private bool externalActivationRequested;
         private double fullScreenScale = 1.0;
+        private int backdropRefreshPasses;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
 
         internal MainForm(bool showAfterLoad, bool runSelfTest, bool isPackagedApplication)
+            : this(showAfterLoad, runSelfTest, isPackagedApplication, new WindowsPlatformServices())
         {
+        }
+
+        internal MainForm(bool showAfterLoad, bool runSelfTest, bool isPackagedApplication,
+            IPlatformServices platformServices)
+        {
+            if (platformServices == null) throw new ArgumentNullException("platformServices");
+            platform = platformServices;
             showOnReady = showAfterLoad;
             selfTest = runSelfTest;
             packagedApplication = isPackagedApplication;
             string root = AppDomain.CurrentDomain.BaseDirectory;
-            config = new ConfigStore(Path.Combine(root, "config.json"));
+            config = new ConfigStore(Path.Combine(root, "config.json"), platform.Paths.UserDataDirectory);
+            config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
             MigrateMainWindowSize();
             clipboard = new ClipboardService(config);
-            screenshot = new ScreenshotService(config);
-            launcher = new LauncherService();
-            devices = new AndroidDeviceService(ResolveAnalysisEndpoint());
-            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices);
+            screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
+            launcher = new LauncherService(platform);
+            devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
+            updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
+            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
 
             Text = "DeskFlow";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
@@ -115,10 +133,44 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer.Interval = 650;
             clipboardTimer.Tick += delegate { if (!screenshotActive) clipboard.Poll(); };
 
+            // React applies the new theme after the save RPC returns. Reapply the
+            // native backdrop on the following composed frame so WebView2 cannot
+            // keep the pre-theme acrylic surface cached until the window is hidden.
+            backdropRefreshTimer = new System.Windows.Forms.Timer();
+            backdropRefreshTimer.Interval = 120;
+            backdropRefreshTimer.Tick += delegate
+            {
+                if (!IsHandleCreated || screenshotActive || quitting || !Visible)
+                {
+                    backdropRefreshTimer.Stop();
+                    backdropRefreshPasses = 0;
+                    return;
+                }
+                ApplyCurrentBackdropCore();
+                RefreshBackdropSurface();
+                backdropRefreshPasses--;
+                if (backdropRefreshPasses <= 0) backdropRefreshTimer.Stop();
+            };
+
             Shown += async delegate { await InitializeWebViewAsync(); };
+            VisibleChanged += delegate
+            {
+                if (!Visible || !ready || screenshotActive || quitting) return;
+                BeginInvoke(new Action(ApplyCurrentBackdrop));
+            };
             Deactivate += OnWindowDeactivated;
             FormClosing += OnFormClosing;
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs args)
+        {
+            if (nativeBackdropActive && !screenshotActive)
+            {
+                args.Graphics.Clear(Color.Transparent);
+                return;
+            }
+            base.OnPaintBackground(args);
         }
 
         internal bool PackagedApplication { get { return packagedApplication; } }
@@ -159,6 +211,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 : PhoneMonitorService.LocalSubmissionEndpoint;
         }
 
+        private string ResolveUpdateEndpoint()
+        {
+            return UpdateService.ResolveEndpoint(AnalysisEndpoint);
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
@@ -187,7 +244,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             try
             {
                 NativeLog.Write("initializing WebView2");
-                string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow", "WebView2Native");
+                string userData = platform.Paths.WebViewDataDirectory;
                 Directory.CreateDirectory(userData);
                 CoreWebView2EnvironmentOptions environmentOptions = null;
                 int debugPort;
@@ -254,7 +311,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Opacity = 0;
                 Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.deskflowNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
-            else if (showOnReady) ShowMainWindow();
+            else if (showOnReady || externalActivationRequested) ShowMainWindow();
         }
 
         private async void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -310,6 +367,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
@@ -348,6 +406,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 (reconnectDevice ? "true" : "false") + ")", true, false);
         }
 
+        internal void RequestMainWindowActivation()
+        {
+            if (quitting) return;
+            externalActivationRequested = true;
+            if (ready) ShowMainWindow();
+        }
+
         private void ShowAiSubmissionWindow()
         {
             if (!ready || screenshotActive) return;
@@ -384,11 +449,18 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     deviceMeshBrowser.Source = new Uri(DeviceMeshUrl);
                 }
 
-                deviceMeshBrowser.Bounds = NormalizeDeviceMeshBounds(bounds);
+                Rectangle normalizedBounds = NormalizeDeviceMeshBounds(bounds);
+                double zoom = Math.Max(0.8, Math.Min(
+                    1.0,
+                    normalizedBounds.Width / (double)DeviceMeshPreferredViewportWidth));
+                deviceMeshBrowser.Bounds = normalizedBounds;
+                deviceMeshBrowser.ZoomFactor = zoom;
                 if (!string.Equals(activeView, "devicemesh", StringComparison.Ordinal)) return;
                 deviceMeshBrowser.Visible = true;
                 deviceMeshBrowser.BringToFront();
                 deviceMeshBrowser.Focus();
+                NativeLog.Write("DeviceMesh viewport bounds=" + normalizedBounds.Width + "x" +
+                    normalizedBounds.Height + " zoom=" + zoom.ToString("0.###"));
             }
             catch (Exception exception)
             {
@@ -526,6 +598,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void HideDeskFlow()
         {
             if (screenshotActive) return;
+            if (updates.IsScheduled)
+            {
+                BeginInvoke(new Action(QuitApplication));
+                return;
+            }
             StopAndroidScreenMirror("");
             Hide();
         }
@@ -536,6 +613,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             autoHideOnDeactivate = false;
             TopMost = false;
             WindowState = FormWindowState.Minimized;
+        }
+
+        internal Dictionary<string, object> ApplyUpdate()
+        {
+            Dictionary<string, object> result = updates.BeginApply(Process.GetCurrentProcess().Id);
+            object raw;
+            if (result.TryGetValue("ok", out raw) && JsonUtil.BoolValue(raw, false))
+                BeginInvoke(new Action(QuitApplication));
+            return result;
+        }
+
+        internal Dictionary<string, object> ScheduleUpdate()
+        {
+            return updates.ScheduleApply();
         }
 
         internal Dictionary<string, object> ToggleFullscreen()
@@ -847,7 +938,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!IsHandleCreated) return;
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
-                NativeMethods.UnregisterHotKey(Handle, id);
+                platform.Hotkeys.Unregister(Handle, id);
             RegisterHotkey(HotkeyMain, JsonUtil.StringValue(ConfigValue("hotkey"), "ctrl+shift+space"));
             RegisterHotkey(HotkeyScreenshot, JsonUtil.StringValue(ConfigValue("screenshot_hotkey"), "ctrl+`"));
             RegisterHotkey(HotkeyClipboard, JsonUtil.StringValue(ConfigValue("clipboard_hotkey"), "ctrl+shift+v"));
@@ -857,41 +948,34 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         private void RegisterHotkey(int id, string expression)
         {
-            uint modifiers;
-            uint key;
-            if (!TryParseHotkey(expression, out modifiers, out key))
-            {
-                NativeLog.Write("hotkey parse failed: " + expression);
-                return;
-            }
-            bool registered = NativeMethods.RegisterHotKey(Handle, id, modifiers | NativeMethods.MOD_NOREPEAT, key);
+            bool registered = platform.Hotkeys.Register(Handle, id, expression);
             NativeLog.Write("hotkey " + id + " " + expression + " registered=" + registered);
         }
 
-        private static bool TryParseHotkey(string expression, out uint modifiers, out uint key)
+        internal void ApplyCurrentBackdrop()
         {
-            modifiers = 0;
-            key = 0;
-            foreach (string raw in (expression ?? "").ToLowerInvariant().Split('+'))
+            if (!IsHandleCreated || screenshotActive) return;
+            backdropRefreshTimer.Stop();
+            backdropRefreshPasses = 0;
+            ApplyCurrentBackdropCore();
+            RefreshBackdropSurface();
+            if (ready && Visible)
             {
-                string part = raw.Trim();
-                if (part == "ctrl" || part == "control") modifiers |= NativeMethods.MOD_CONTROL;
-                else if (part == "shift") modifiers |= NativeMethods.MOD_SHIFT;
-                else if (part == "alt") modifiers |= NativeMethods.MOD_ALT;
-                else if (part == "win" || part == "meta") modifiers |= NativeMethods.MOD_WIN;
-                else if (part == "`" || part == "grave" || part == "backquote") key = (uint)Keys.Oem3;
-                else if (part == "space") key = (uint)Keys.Space;
-                else if (part.Length == 1 && Char.IsLetterOrDigit(part[0])) key = (uint)Char.ToUpperInvariant(part[0]);
-                else
-                {
-                    Keys parsed;
-                    if (Enum.TryParse<Keys>(part, true, out parsed)) key = (uint)parsed;
-                }
+                // WebView2 and DWM commit on different compositor frames. Reapply across
+                // two frames so light-theme surfaces cannot retain the previous opaque bitmap.
+                backdropRefreshPasses = 2;
+                backdropRefreshTimer.Start();
             }
-            return key != 0;
         }
 
-        internal void ApplyCurrentBackdrop()
+        private void RefreshBackdropSurface()
+        {
+            browser.DefaultBackgroundColor = Color.Transparent;
+            browser.Invalidate(true);
+            Invalidate(true);
+        }
+
+        private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
             bool light = JsonUtil.StringValue(ConfigValue("theme"), "dark") == "light";
@@ -905,21 +989,39 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             };
             int dark = light ? 0 : 1;
             int corner = fullScreen ? DwmDoNotRound : DwmRound;
-            int backdrop = DwmBackdropTransient;
+            int resetBackdrop = DwmBackdropNone;
+            int disableRedirectionAlpha = 0;
             int frameResult = NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
             int darkResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref dark, sizeof(int));
             int cornerResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref corner, sizeof(int));
-            int backdropResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
-            // A dense light tint turns Acrylic into an almost solid white surface.
-            // Keep the light tint translucent enough for the desktop blur to remain visible.
-            int accentResult = SetAccent(NativeMethods.AccentState.Acrylic, light ? 0x55F4F2EFu : 0x99241F1Bu);
-            if (frameResult != 0 || darkResult != 0 || cornerResult != 0 || backdropResult != 0 || accentResult == 0)
-                NativeLog.Write("backdrop result frame=" + frameResult + " dark=" + darkResult +
-                    " corner=" + cornerResult + " backdrop=" + backdropResult + " accent=" + accentResult);
+            int alphaResult = NativeMethods.DwmSetWindowAttribute(
+                Handle, DwmRedirectionBitmapAlpha, ref disableRedirectionAlpha, sizeof(int));
+            // Keep one compositor path active. Combining AccentPolicy Acrylic with
+            // DWMWA_SYSTEMBACKDROP_TYPE leaves a solid light fallback after theme changes
+            // on some Windows 11/LTSC builds.
+            SetAccent(NativeMethods.AccentState.Disabled, 0);
+            NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
+            int accentResult = SetAccent(
+                NativeMethods.AccentState.Acrylic,
+                light ? 0x44F4F2EFu : 0x99241F1Bu);
+            int backdropResult = 0;
+            if (accentResult == 0)
+            {
+                int backdrop = DwmBackdropTransient;
+                backdropResult = NativeMethods.DwmSetWindowAttribute(
+                    Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
+            }
+            nativeBackdropActive = accentResult != 0 || backdropResult == 0;
+            int flushResult = NativeMethods.DwmFlush();
+            NativeLog.Write("backdrop theme=" + (light ? "light" : "dark") +
+                " frame=" + frameResult + " dark=" + darkResult + " corner=" + cornerResult +
+                " alpha=" + alphaResult + " accent=" + accentResult + " fallback=" + backdropResult +
+                " flush=" + flushResult);
         }
 
         private void ApplyScreenshotBackdrop()
         {
+            nativeBackdropActive = false;
             BackColor = Color.Black;
             NativeMethods.Margins margins = new NativeMethods.Margins();
             NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
@@ -1174,7 +1276,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ShowInTaskbar = false;
             Hide();
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
-                NativeMethods.UnregisterHotKey(Handle, id);
+                platform.Hotkeys.Unregister(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             if (trayIcon != null)
             {

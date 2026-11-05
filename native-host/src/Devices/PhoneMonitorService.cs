@@ -100,6 +100,7 @@ namespace DeskFlow.Native
         private readonly object gate = new object();
         private readonly Func<string> adbProvider;
         private readonly Func<string> scrcpyProvider;
+        private readonly Func<string> ffmpegProvider;
         private readonly Action<Process> trackChildProcess;
         private readonly string outputRoot;
         private readonly string monitorRoot;
@@ -136,9 +137,19 @@ namespace DeskFlow.Native
 
         internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, string outputDirectory,
             Action<Process> registerChildProcess, string analysisEndpoint = LocalSubmissionEndpoint)
+            : this(getAdb, getScrcpy,
+                delegate { return new WindowsDeviceToolProvider(new WindowsPlatformPaths()).FindFfmpeg(); },
+                outputDirectory, registerChildProcess, analysisEndpoint)
+        {
+        }
+
+        internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, Func<string> getFfmpeg,
+            string outputDirectory, Action<Process> registerChildProcess,
+            string analysisEndpoint = LocalSubmissionEndpoint)
         {
             adbProvider = getAdb;
             scrcpyProvider = getScrcpy;
+            ffmpegProvider = getFfmpeg;
             trackChildProcess = registerChildProcess;
             outputRoot = Path.GetFullPath(outputDirectory);
             monitorRoot = Path.Combine(outputDirectory, "PhoneMonitor");
@@ -2209,35 +2220,7 @@ namespace DeskFlow.Native
 
         internal string FindFfmpeg()
         {
-            List<string> candidates = new List<string>();
-            string configured = Environment.GetEnvironmentVariable("FFMPEG_PATH");
-            if (!String.IsNullOrWhiteSpace(configured))
-                candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "ffmpeg.exe") : configured);
-            candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg.exe"));
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            candidates.Add(Path.Combine(local, "Microsoft", "WinGet", "Links", "ffmpeg.exe"));
-            AddWinGetToolCandidates(candidates, "Gyan.FFmpeg", "ffmpeg.exe");
-            string scrcpy = scrcpyProvider();
-            if (!String.IsNullOrWhiteSpace(scrcpy)) candidates.Add(Path.Combine(Path.GetDirectoryName(scrcpy), "ffmpeg.exe"));
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "ffmpeg.exe")); } catch { }
-            }
-            return candidates.FirstOrDefault(File.Exists) ?? "";
-        }
-
-        private static void AddWinGetToolCandidates(List<string> candidates, string packageId, string executable)
-        {
-            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft", "WinGet", "Packages");
-            if (!Directory.Exists(root)) return;
-            try
-            {
-                foreach (string directory in Directory.GetDirectories(root, packageId + "_*"))
-                    candidates.AddRange(Directory.GetFiles(directory, executable, SearchOption.AllDirectories));
-            }
-            catch { }
+            return ffmpegProvider == null ? "" : ffmpegProvider();
         }
 
         private bool IsWithinMonitorRoot(string path)

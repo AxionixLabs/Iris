@@ -1,3 +1,5 @@
+import { createBrowserMockApi } from './browserMock'
+
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
 
 declare global {
@@ -16,12 +18,14 @@ declare global {
   }
 }
 
-export const api = ():NativeApi|undefined => window.deskflowNative?.api
+const browserMockApi = import.meta.env.DEV ? createBrowserMockApi() : undefined
+
+export const api = ():NativeApi|undefined => window.deskflowNative?.api ?? browserMockApi
 export const hasApiMethod = (candidate:NativeApi|null|undefined,name:string):candidate is NativeApi =>
   !!candidate && typeof candidate[name] === 'function'
 
 export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promise(resolve => {
-  if (!window.deskflowNative) {
+  if (!window.deskflowNative && !browserMockApi) {
     resolve(null)
     return
   }

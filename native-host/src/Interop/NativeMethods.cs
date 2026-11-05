@@ -55,6 +55,9 @@ namespace DeskFlow.Native
         [DllImport("dwmapi.dll")]
         internal static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
 
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmFlush();
+
 
         [DllImport("user32.dll")]
         internal static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);

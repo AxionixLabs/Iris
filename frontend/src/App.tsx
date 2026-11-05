@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties } from 'react'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network } from 'lucide-react'
+import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket } from 'lucide-react'
 import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
   MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
   Selection, SettingsSection, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask,
-  SupplementalImage, ZentaoConnection,
+  SupplementalImage, UpdateState, ZentaoConnection,
 } from './domain/types'
 import {
   loadSubmissionDrafts, loadSubmissionTasks, normalizeSubmissionResponse, normalizeSupplementalImage,
@@ -21,6 +21,10 @@ const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   reader.onerror = () => reject(reader.error || new Error('无法读取粘贴图片'))
   reader.readAsDataURL(file)
 })
+const formatEndpointHost = (value:string) => {
+  try { return new URL(value).host }
+  catch { return String(value||'').replace(/^https?:\/\//i,'').split('/')[0] }
+}
 export default function App() {
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
   const [tab, setTab] = useState<AppTab>(initialMainView.tab)
@@ -32,6 +36,7 @@ export default function App() {
   const [hotkeyEditing, setHotkeyEditing] = useState<HotkeyFieldKey|null>(null)
   const [hotkeyDraft, setHotkeyDraft] = useState('')
   const hotkeyOriginalRef = useRef('')
+  const debugUnlockClicksRef = useRef<number[]>([])
   const [clips, setClips] = useState<Clip[]>([])
   const [clipQuery, setClipQuery] = useState('')
   const [androidDevices, setAndroidDevices] = useState<AndroidDevice[]>([])
@@ -76,7 +81,11 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 1, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
+  const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
+  const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
+  const [updateDialogBusy, setUpdateDialogBusy] = useState(false)
   const [aiTemplateEditorId, setAiTemplateEditorId] = useState(defaultAiPromptTemplate.id)
   const [aiTemplateDraftName, setAiTemplateDraftName] = useState(defaultAiPromptTemplate.name)
   const [aiTemplateDraftPrompt, setAiTemplateDraftPrompt] = useState(defaultAiPromptTemplate.prompt)
@@ -92,6 +101,7 @@ export default function App() {
   const [environmentInstallBusy, setEnvironmentInstallBusy] = useState('')
   const [environmentStatus, setEnvironmentStatus] = useState<EnvironmentStatus>({ok:true,winget_available:false,tools:[]})
   const [toast, setToast] = useState('')
+  const [toastKind, setToastKind] = useState<'default'|'error'>('default')
   const [shot, setShot] = useState('')
   const [screenshotActive, setScreenshotActive] = useState(false)
   const [imageSize, setImageSize] = useState({width:0,height:0})
@@ -152,8 +162,122 @@ export default function App() {
   const submissionPollsRef = useRef(new Set<string>())
   const resumedSubmissionTasksRef = useRef(false)
   const textInputRef = useRef('')
+  const toastTimerRef = useRef<number|null>(null)
+  const previousUpdateStatusRef = useRef<UpdateState['status']>('idle')
   const annotationColors = ['#ef4444','#f97316','#eab308','#22c55e','#06b6d4','#3b82f6','#8b5cf6']
-  const showToast = (s:string) => { setToast(s); window.setTimeout(()=>setToast(''), 2200) }
+  const showToast = (s:string,kind:'default'|'error'='default') => {
+    if (toastTimerRef.current!==null) window.clearTimeout(toastTimerRef.current)
+    setToastKind(kind)
+    setToast(s)
+    toastTimerRef.current=window.setTimeout(()=>{setToast('');toastTimerRef.current=null},3200)
+  }
+  const refreshUpdateState = async (providedApi?:NativeApi) => {
+    const nativeApi = providedApi || await waitForApi(3000)
+    if (!hasApiMethod(nativeApi,'get_update_state')) return
+    try {
+      const next = await nativeApi.get_update_state()
+      if (next?.status) setUpdateState(next as UpdateState)
+    } catch {}
+  }
+  const checkForUpdate = async (silent=false) => {
+    const nativeApi = await waitForApi(3000)
+    if (!hasApiMethod(nativeApi,'check_for_update')) {
+      if (!silent) showToast('更新服务不可用','error')
+      return
+    }
+    setUpdateState(value=>({...value,status:'checking',message:'正在检查更新'}))
+    try {
+      const next = await nativeApi.check_for_update()
+      if (next?.status) {
+        setUpdateState(next as UpdateState)
+        if (!silent && next.status==='up_to_date') showToast('当前已是最新版本')
+        else if (next.status==='available') setUpdateDialog('available')
+        else if (!silent && next.status==='failed') showToast(next.message||'检查更新失败','error')
+      }
+    } catch (error) {
+      if (!silent) showToast(error instanceof Error?error.message:'检查更新失败','error')
+      await refreshUpdateState(nativeApi)
+    }
+  }
+  const runUpdateAction = async () => {
+    const nativeApi = await waitForApi(3000)
+    if (!nativeApi) return
+    if (updateState.status==='available') {
+      setUpdateDialog('available')
+      return
+    }
+    if (updateState.status==='ready') {
+      setUpdateDialog('ready')
+      return
+    }
+    if (updateState.status==='scheduled') {
+      showToast('更新将在下次启动时生效')
+      return
+    }
+    await checkForUpdate(false)
+  }
+  const confirmUpdateDownload = async () => {
+    if (updateDialogBusy) return
+    const nativeApi = await waitForApi(3000)
+    if (!hasApiMethod(nativeApi,'download_update')) {
+      showToast('更新下载服务不可用','error')
+      return
+    }
+    setUpdateDialogBusy(true)
+    try {
+      const next = await nativeApi.download_update()
+      if (!next?.status) throw new Error('更新服务未返回下载状态')
+      setUpdateState(next as UpdateState)
+      if (next.status==='failed') showToast(next.message||'下载更新失败','error')
+      else {
+        setUpdateDialog(null)
+        showToast('更新包正在后台下载')
+      }
+    } catch (error) {
+      showToast(error instanceof Error?error.message:'下载更新失败','error')
+    } finally {
+      setUpdateDialogBusy(false)
+    }
+  }
+  const deferPreparedUpdate = async () => {
+    if (updateDialogBusy) return
+    const nativeApi = await waitForApi(3000)
+    if (!hasApiMethod(nativeApi,'schedule_update')) {
+      showToast('无法安排下次启动更新','error')
+      return
+    }
+    setUpdateDialogBusy(true)
+    try {
+      const next = await nativeApi.schedule_update()
+      if (!next?.ok || next.status!=='scheduled') throw new Error(next?.message||'无法安排下次启动更新')
+      setUpdateState(next as UpdateState)
+      setUpdateDialog(null)
+      showToast('已准备更新，关闭并重新打开应用后生效')
+    } catch (error) {
+      showToast(error instanceof Error?error.message:'无法安排下次启动更新','error')
+    } finally {
+      setUpdateDialogBusy(false)
+    }
+  }
+  const applyPreparedUpdate = async () => {
+    if (updateDialogBusy) return
+    const nativeApi = await waitForApi(3000)
+    if (!hasApiMethod(nativeApi,'apply_update')) {
+      showToast('更新助手不可用','error')
+      return
+    }
+    setUpdateDialogBusy(true)
+    setUpdateDialog(null)
+    setUpdateState(value=>({...value,status:'applying',message:'正在重启并应用更新'}))
+    try {
+      const result = await nativeApi.apply_update()
+      if (!result?.ok) throw new Error(result?.message||'无法立即更新')
+    } catch (error) {
+      setUpdateDialogBusy(false)
+      showToast(error instanceof Error?error.message:'无法立即更新','error')
+      await refreshUpdateState(nativeApi)
+    }
+  }
   const refreshZentaoSession = async (providedApi?: NativeApi) => {
     const requestId = ++zentaoSessionRequestRef.current
     const nativeApi = providedApi || await waitForApi(3000)
@@ -404,8 +528,12 @@ export default function App() {
       if (!active || !a) return
       try {
         const nextConfig = await a.get_config()
-        if (active && nextConfig) setConfig(nextConfig)
+        if (active && nextConfig) {
+          setConfig(nextConfig)
+          setDebugVersionDraft(String(nextConfig.current_version||'0.0.0'))
+        }
       } catch {}
+      if (active) await refreshUpdateState(a)
       try {
         const history = await a.get_clipboard_history('')
         if (active && history) setClips(history)
@@ -419,6 +547,18 @@ export default function App() {
       active = false
     }
   }, [])
+  useEffect(() => {
+    if (updateState.status!=='downloading') return
+    const timer = window.setInterval(()=>void refreshUpdateState(),500)
+    return () => window.clearInterval(timer)
+  },[updateState.status])
+  useEffect(() => {
+    const previous = previousUpdateStatusRef.current
+    previousUpdateStatusRef.current = updateState.status
+    if (updateState.status==='ready' && previous!=='ready') setUpdateDialog('ready')
+    if (updateState.status==='failed' && previous==='downloading')
+      showToast(updateState.message||'下载或校验更新包失败','error')
+  },[updateState.status,updateState.message])
   useEffect(() => {
     screenshotActiveRef.current = screenshotActive
     document.body.classList.toggle('screenshot-active', screenshotActive)
@@ -636,14 +776,17 @@ export default function App() {
   },[monitorDialog,monitorAiTemplateId])
   useEffect(() => {
     const first = aiPromptTemplates[0]
-    setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===current)?current:first.id)
+    const configuredId = String(config.ai_last_prompt_template_id||'')
+    setMonitorAiTemplateId(current=>aiPromptTemplates.some(item=>item.id===configuredId)
+      ? configuredId
+      : aiPromptTemplates.some(item=>item.id===current)?current:first.id)
     setAiTemplateEditorId(current=>{
       const selected = aiPromptTemplates.find(item=>item.id===current) || first
       setAiTemplateDraftName(selected.name)
       setAiTemplateDraftPrompt(selected.prompt)
       return selected.id
     })
-  },[aiPromptTemplates])
+  },[aiPromptTemplates,config.ai_last_prompt_template_id])
   const selectableLogRecords = deviceLogRecords.filter(item=>!item.active)
   const allLogRecordsSelected = selectableLogRecords.length > 0 &&
     selectableLogRecords.every(item=>selectedLogRecordIds.includes(item.id))
@@ -754,6 +897,13 @@ export default function App() {
     if (!hasApiMethod(a,name)) return {ok:false,message:'请在 Windows 桌面应用中运行此功能'}
     try { return await a[name](...args) }
     catch (error) { return {ok:false,message:String(error)} }
+  }
+  const rememberLastAiTemplate = (templateId:string) => {
+    if (!templateId || templateId===config.ai_last_prompt_template_id) return
+    setConfig(current=>({...current,ai_last_prompt_template_id:templateId}))
+    void call('save_config',{ai_last_prompt_template_id:templateId}).then(result=>{
+      if (result) setConfig(current=>({...current,...result}))
+    })
   }
   const loadZentaoConfig = async () => {
     setZentaoLoading(true)
@@ -1099,12 +1249,11 @@ export default function App() {
         const height = Math.max(1,Number(message.height || screenMirror.height || 1))
         const decoderKey = `${codec}:${width}x${height}`
         let decoder = screenDecoderRef.current
-        if (!decoder || decoder.state === 'closed' || screenDecoderCodecRef.current !== decoderKey) {
+        if (!decoder || decoder.state !== 'configured' || screenDecoderCodecRef.current !== decoderKey) {
           decoder = createScreenDecoder(codec,width,height,screenSerialRef.current)
         }
         if (decoder.decodeQueueSize > 10) {
-          decoder.reset()
-          screenNeedsKeyFrameRef.current = true
+          decoder = createScreenDecoder(codec,width,height,screenSerialRef.current)
         }
         const keyFrame = !!message.key_frame
         if (screenNeedsKeyFrameRef.current && !keyFrame) return
@@ -1119,6 +1268,11 @@ export default function App() {
         }))
         if (keyFrame) screenNeedsKeyFrameRef.current = false
       } catch (error) {
+        const failedDecoder = screenDecoderRef.current
+        screenDecoderRef.current = null
+        screenDecoderCodecRef.current = ''
+        screenNeedsKeyFrameRef.current = true
+        try { if (failedDecoder && failedDecoder.state !== 'closed') failedDecoder.close() } catch {}
         setScreenMirror(current=>current.serial===selectedDeviceSerial
           ? {...current,ok:false,ready:false,error:String(error)}
           : current)
@@ -1685,6 +1839,7 @@ export default function App() {
       return
     }
     const supplementalPrompt = monitorAiSupplement.trim()
+    rememberLastAiTemplate(monitorAiTemplate.id)
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
     const analysisRecordId = monitorAnalysisRecordId
@@ -1987,6 +2142,17 @@ export default function App() {
   const saveShot = async () => { const currentAnnotations=editorAnnotations(); const data=renderOutput(currentAnnotations);if(!data){showToast('请先框选截图区域');return}commitTextAnnotation();const result=await call('save_screenshot',data,screenshotHistoryId,currentAnnotations,selection);showToast(result?.message||'截图保存失败');if(result?.ok){void finishScreenshot(true)} }
   const copyShot = async () => { const currentAnnotations=editorAnnotations(); const data=renderOutput(currentAnnotations);if(!data){showToast('请先框选截图区域');return}commitTextAnnotation();const result=await call('copy_screenshot',data,screenshotHistoryId,currentAnnotations,selection);showToast(result?.message||'复制失败');if(result?.ok){if(result.history_id)setScreenshotHistoryId(result.history_id);void refreshScreenshotHistory();void finishScreenshot(true)} }
   const saveConfig = async (patch:Record<string,any>) => {setConfig(current=>({...current,...patch}));const r=await call('save_config',patch);if(r){setConfig(current=>({...current,...r}));showToast('配置已保存')}}
+  const saveDebugVersion = async () => {
+    const version = debugVersionDraft.trim()
+    if (!version) { showToast('请输入版本号','error'); return }
+    const result = await call('set_debug_version',version)
+    if (!result?.ok) return
+    const currentVersion = String(result.current_version||version)
+    setDebugVersionDraft(currentVersion)
+    setConfig(current=>({...current,current_version:currentVersion}))
+    setUpdateState(current=>({...current,current_version:currentVersion,status:'idle',message:'尚未检查更新',available_version:'',release_notes:[]}))
+    showToast(`调试版本已切换为 ${currentVersion}`)
+  }
   const refreshEnvironmentStatus = async (showLoading=true) => {
     if (showLoading) setEnvironmentLoading(true)
     try {
@@ -2175,10 +2341,10 @@ export default function App() {
   const normalizedThemeAccent = requestedThemeAccent==='#EC2D7A' ? '#C65D7B' : requestedThemeAccent
   const activeThemeAccent = themeAccents.find(item=>item.color===normalizedThemeAccent) || themeAccents[0]
   const screenMirrorMessage = (screenMirror.error || '').split(/\r?\n/).filter(Boolean).pop() || ''
-  const openSettingsSection = (section: typeof settingsSection) => {
+  const openSettings = () => {
     setClipboardPopup(false)
+    setSettingsSection('appearance')
     setTab('settings')
-    setSettingsSection(section)
   }
   const fontVariables = {
     '--df-app-title-size': `${config.font_app_title_size || 14}px`,
@@ -2257,7 +2423,7 @@ export default function App() {
         </div>}
       </div>}
       {textEditorView&&<textarea ref={textEditorRef} rows={1} wrap="soft" className="screenshot-inline-text" value={textInput} onChange={e=>{textInputRef.current=e.target.value;setTextInput(e.target.value)}} onCompositionEnd={e=>{textInputRef.current=e.currentTarget.value;setTextInput(e.currentTarget.value)}} onKeyDown={e=>{if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();commitTextAnnotation()}else if(e.key==='Escape'){e.preventDefault();textInputRef.current='';setTextEditorPoint(null);setTextInput('')}}} onPointerDown={e=>e.stopPropagation()} style={{left:textEditorView.left,top:textEditorView.top,width:textEditorWidth,fontSize:textEditorFontSize,color:ink}} />}
-      {toast&&<div className="screenshot-toast"><Check size={16}/>{toast}</div>}
+      {toast&&<div className={`screenshot-toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
     </div>}
     <div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     <header className="topbar native-drag-region"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void call('toggle_fullscreen').then(result=>{if(typeof result?.fullscreen!=='boolean')return;setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1);setWindowFullscreen(result.fullscreen)})}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
@@ -2266,7 +2432,7 @@ export default function App() {
         <nav className="settings-nav-list sidebar-primary-nav" aria-label="主功能">
           <button className={`nav settings-nav-item${tab==='device'?' active':''}`} onClick={()=>{setClipboardPopup(false);setTab('device')}}><Smartphone size={16}/><span>手机工具</span></button>
           <button className={`nav settings-nav-item${tab==='devicemesh'?' active':''}`} onClick={()=>{setClipboardPopup(false);setTab('devicemesh')}}><Network size={16}/><span>DeviceMesh</span></button>
-          <button className={`nav settings-nav-item${tab==='settings'?' active':''}`} onClick={()=>openSettingsSection(settingsSection)}><Settings2 size={16}/><span>设置</span></button>
+          <button className={`nav settings-nav-item${tab==='settings'?' active':''}`} onClick={openSettings}><Settings2 size={16}/><span>设置</span></button>
         </nav>
       </aside>
       <main className="main">
@@ -2299,7 +2465,6 @@ export default function App() {
         {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"/>}
         {tab==='device'&&<section className="view device-tools-page">
           <div className="device-page-heading">
-            <div className="eyebrow">手机工具</div>
             <div className="device-page-actions">
               <button className="tool device-log-record-button" type="button" disabled={!selectedDeviceSerial} onClick={()=>void openDeviceLogRecords()}><FileText size={15}/>日志记录</button>
             </div>
@@ -2321,7 +2486,7 @@ export default function App() {
                   <textarea ref={screenKeyboardRef} className="device-screen-keyboard" aria-label="手机键盘输入"
                     autoCapitalize="off" autoCorrect="off" spellCheck={false}
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
-                  {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className="device-screen-placeholder">
+                  {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
                     <b>{screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
                     <span title={screenMirrorMessage}>{screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
@@ -2375,13 +2540,12 @@ export default function App() {
                 <div className="device-operation-list" role="log" aria-live="polite">
                   {deviceOperations.length ? deviceOperations.map((item,index)=>index===0
                     ? <div className={`device-operation-item device-operation-latest ${item.status}`} key={item.id}>
-                        <i aria-hidden="true"/>
+                        <i className="device-operation-latest-status" aria-hidden="true"/>
                         <div className="device-operation-latest-copy">
-                          <span><b>{item.feature}</b><em>最近任务</em></span>
+                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近</em></span><time>{item.time}</time></span>
                           <p>{item.message}</p>
                           {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={()=>void call('open_url',item.url)}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>{item.path}</small>}
                         </div>
-                        <time>{item.time}</time>
                       </div>
                     : <div className={`device-operation-item device-operation-history ${item.status}`} key={item.id} aria-label={`${item.feature}，${item.message}，${item.time}`} title={item.message}>
                         <i aria-hidden="true"/>
@@ -2427,9 +2591,9 @@ export default function App() {
                 </div>
               </div>
             </section>
-            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.packaged_application?'后台运行与历史容量':'后台运行、分析服务与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{!config.packaged_application&&<div className="setting-row analysis-endpoint-row"><div><b>缺陷分析服务</b><span>本地源码默认使用调试服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="缺陷分析服务地址"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={config.analysis_endpoint}>{config.analysis_endpoint}</code></div></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><button type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</button></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
+            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.debug_version_editable?'后台运行、环境切换与历史容量':'后台运行与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{config.debug_version_editable&&<div className="setting-row analysis-endpoint-row"><div><b>环境切换</b><span>切换本地调试与线上服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="运行环境"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={formatEndpointHost(config.analysis_endpoint)}>{formatEndpointHost(config.analysis_endpoint)}</code></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试版本号</b><span>修改后用于验证应用更新的版本比较逻辑</span></div><div className="debug-version-control"><input className="text-field" type="text" maxLength={32} value={debugVersionDraft} onChange={event=>setDebugVersionDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void saveDebugVersion()}}/><button type="button" className="primary" disabled={!debugVersionDraft.trim()||debugVersionDraft.trim()===config.current_version} onClick={()=>void saveDebugVersion()}><Check size={15}/>应用</button></div></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><button type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</button></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
           </div>
-          <div className="about-card"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>DeskFlow</b><span>WinForms + WebView2 + React · 0.1.0</span></div><span className="version-pill">0.1.0</span></div>
+          <div className="about-card"><button type="button" className="brand-mark about-debug-unlock" aria-label="DeskFlow" onClick={()=>{if(config.debug_version_editable)return;const now=Date.now();const clicks=[...debugUnlockClicksRef.current.filter(value=>now-value<3000),now];debugUnlockClicksRef.current=clicks;if(clicks.length<5)return;debugUnlockClicksRef.current=[];void call('enable_debug_mode').then(result=>{if(!result?.ok){showToast(result?.message||'无法开启调试模式');return}setConfig(previous=>({...previous,...result,debug_version_editable:true}));showToast('调试模式已开启')})}}><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></button><div><b>DeskFlow</b><span className="about-version">版本：{config.current_version}</span></div><button type="button" className="about-update-button tool" title={updateState.status==='downloading'?`${updateState.progress}% · ${formatFileSize(updateState.bytes_received)} / ${formatFileSize(updateState.total_bytes)}`:updateState.message} disabled={updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'} onClick={()=>void runUpdateAction()}>{updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}<span>{updateState.status==='checking'?'检查中':'检查更新'}</span></button></div>
         </section>}
       </main>
     </div>
@@ -2496,7 +2660,7 @@ export default function App() {
             <div className="monitor-report-fields monitor-submission-fields monitor-ai-fields">
               <div className="monitor-form-field"><span>提示词模板</span><div ref={monitorTemplateSelectRef} className={`monitor-template-select${monitorTemplateMenuOpen?' open':''}`}>
                 <button type="button" className="monitor-template-trigger" aria-haspopup="listbox" aria-expanded={monitorTemplateMenuOpen} aria-controls="monitor-template-menu" onClick={()=>setMonitorTemplateMenuOpen(open=>!open)} onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();setMonitorTemplateMenuOpen(true)}else if(event.key==='Escape'){event.preventDefault();setMonitorTemplateMenuOpen(false)}}}><span>{monitorAiTemplate?.name||'请选择提示词模板'}</span><ChevronDown size={15}/></button>
-                {monitorTemplateMenuOpen&&<div id="monitor-template-menu" className="monitor-template-menu" role="listbox" aria-label="提示词模板">{aiPromptTemplates.map(template=><button type="button" role="option" aria-selected={template.id===monitorAiTemplate?.id} className={template.id===monitorAiTemplate?.id?'selected':''} key={template.id} onClick={()=>{setMonitorAiTemplateId(template.id);setMonitorTemplateMenuOpen(false)}}><span>{template.name}</span>{template.id===monitorAiTemplate?.id&&<Check size={14}/>}</button>)}</div>}
+                {monitorTemplateMenuOpen&&<div id="monitor-template-menu" className="monitor-template-menu" role="listbox" aria-label="提示词模板">{aiPromptTemplates.map(template=><button type="button" role="option" aria-selected={template.id===monitorAiTemplate?.id} className={template.id===monitorAiTemplate?.id?'selected':''} key={template.id} onClick={()=>{setMonitorAiTemplateId(template.id);rememberLastAiTemplate(template.id);setMonitorTemplateMenuOpen(false)}}><span>{template.name}</span>{template.id===monitorAiTemplate?.id&&<Check size={14}/>}</button>)}</div>}
               </div></div>
               <div className="monitor-form-field monitor-system-prompt-field"><div className="monitor-form-field-heading"><span>系统提示词</span><button type="button" className="monitor-prompt-save" disabled={monitorBusy||aiTemplateBusy||!monitorSystemPromptDraft.trim()||monitorSystemPromptDraft.trim()===(monitorAiTemplate?.prompt||'').trim()} onClick={()=>void saveMonitorSystemPrompt()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={13}/>:<Save size={13}/>}<span>保存</span></button></div><textarea className="monitor-ai-prompt" value={monitorSystemPromptDraft} onChange={event=>setMonitorSystemPromptDraft(event.target.value)} maxLength={12000} rows={5}/></div>
               <div className="monitor-composer">
@@ -2535,11 +2699,25 @@ export default function App() {
         <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><button type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()}>{environmentLoading?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}重新检测</button><button type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</button></div></footer>
       </section>
     </div>}
+    {updateDialog&&<div className="update-dialog-backdrop" role="presentation">
+      <section className="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
+        <header>
+          <span className="update-dialog-icon">{updateDialog==='available'?<Download size={21}/>:<ShieldCheck size={21}/>}</span>
+          <div><h2 id="update-dialog-title">{updateDialog==='available'?'发现新版本':'更新包已下载'}</h2><p>{updateDialog==='available'?'确认后将在后台下载，不影响当前操作':'完整性校验和包结构验证均已通过'}</p></div>
+        </header>
+        <div className="update-dialog-body">
+          <div className="update-version-flow"><span><small>当前版本</small><b>{updateState.current_version}</b></span><i><ArrowUpRight size={15}/></i><span><small>可用版本</small><strong>{updateState.available_version}</strong></span><em><HardDrive size={13}/>{updateState.total_bytes>0?formatFileSize(updateState.total_bytes):'大小未知'}</em></div>
+          {updateDialog==='available'?<div className="update-release-notes"><b>更新内容</b>{updateState.release_notes.length?<ul>{updateState.release_notes.map((note,index)=><li key={`${index}-${note}`}>{note}</li>)}</ul>:<p>服务端未提供更新说明</p>}</div>:<div className="update-verification"><ShieldCheck size={17}/><div><b>更新包完整</b><span>版本、SHA-256 和必要文件均验证成功</span></div></div>}
+        </div>
+        {updateDialog==='ready'&&<div className="update-restart-warning"><CircleAlert size={16}/><span>立即更新会重启当前应用，可能导致正在抓取的日志丢失。建议先结束当前采集任务。</span></div>}
+        <footer>{updateDialog==='available'?<><button type="button" className="tool" disabled={updateDialogBusy} onClick={()=>setUpdateDialog(null)}>否</button><button type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void confirmUpdateDownload()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Download size={15}/>}是</button></>:<><button type="button" className="tool" disabled={updateDialogBusy} onClick={()=>void deferPreparedUpdate()}>等一会</button><button type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void applyPreparedUpdate()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Rocket size={15}/>}立即更新</button></>}</footer>
+      </section>
+    </div>}
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><button type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></button>
     </div>}
-    {toast&&<div className="toast"><Check size={16}/>{toast}</div>}
-    <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-contributor-label">贡献人员：</span><button type="button" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button><span className="app-footer-version">DeskFlow <b>0.1.0</b></span></span></footer>
+    {toast&&<div className={`toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
+    <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
     </div>
   </>
 }

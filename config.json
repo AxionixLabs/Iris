@@ -20,7 +20,7 @@
     {
       "id": "default-mobile-bug",
       "name": "Neewer Home",
-      "prompt": "项目上下文使用规则\n\n1. 当前测试项目为 Neewer Home AI 集成测试。\n2. 当前测试轮次为第一轮。\n3. Android 开发负责人为陈仕奇。\n4. iOS 开发负责人为陈仕奇。\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\n6. 根据开发人员信息进行初步判定缺陷归属人。"
+      "prompt": "项目上下文使用规则\n\n1、缺陷标题前缀：【Test】\n2、安卓开发：陈仕奇；iOS开发：陈仕奇"
     }
   ],
   "font_app_title_size": 14,

@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+
+[assembly: System.Reflection.AssemblyTitle("DeskFlow Updater")]
+[assembly: System.Reflection.AssemblyProduct("DeskFlow")]
+[assembly: System.Reflection.AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+
+namespace DeskFlow.Update
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            try
+            {
+                Dictionary<string, string> options = Parse(args);
+                int processId = Int32.Parse(Required(options, "pid"));
+                string target = Path.GetFullPath(Required(options, "target"));
+                string version = Required(options, "version");
+                string currentFile = Path.GetFullPath(Required(options, "current"));
+                string launcher = Path.GetFullPath(Required(options, "launcher"));
+                string previousVersion = Required(options, "previous-version");
+                string previousPath = Path.GetFullPath(Required(options, "previous-path"));
+                string application = Path.Combine(target, "DeskFlow.Native.exe");
+                if (!File.Exists(application)) throw new FileNotFoundException("新版本主程序不存在", application);
+
+                WaitForExit(processId);
+                Directory.CreateDirectory(Path.GetDirectoryName(currentFile));
+                Dictionary<string, object> pointer = new Dictionary<string, object>
+                {
+                    { "version", version },
+                    { "path", target },
+                    { "previousVersion", previousVersion },
+                    { "previousPath", previousPath },
+                    { "updatedAt", DateTime.UtcNow.ToString("o") }
+                };
+                WriteAtomic(currentFile, new JavaScriptSerializer().Serialize(pointer));
+
+                string executable = File.Exists(launcher) ? launcher : application;
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = executable,
+                    WorkingDirectory = Path.GetDirectoryName(executable),
+                    Arguments = File.Exists(launcher) ? "" : "--packaged",
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception exception)
+            {
+                Log(exception.ToString());
+                MessageBox.Show(
+                    "DeskFlow 更新失败。\r\n\r\n" + exception.Message,
+                    "DeskFlow 更新",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private static void WaitForExit(int processId)
+        {
+            try
+            {
+                Process process = Process.GetProcessById(processId);
+                if (!process.WaitForExit(120000))
+                    throw new TimeoutException("等待 DeskFlow 退出超时");
+            }
+            catch (ArgumentException) { }
+        }
+
+        private static void WriteAtomic(string path, string content)
+        {
+            string temporary = path + ".new-" + Guid.NewGuid().ToString("N");
+            File.WriteAllText(temporary, content);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string backup = path + ".bak";
+                    File.Replace(temporary, path, backup, true);
+                    try { File.Delete(backup); } catch { }
+                }
+                else File.Move(temporary, path);
+            }
+            finally
+            {
+                if (File.Exists(temporary)) try { File.Delete(temporary); } catch { }
+            }
+        }
+
+        private static Dictionary<string, string> Parse(string[] args)
+        {
+            Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < args.Length; index++)
+            {
+                string item = args[index];
+                if (!item.StartsWith("--", StringComparison.Ordinal) || index + 1 >= args.Length) continue;
+                result[item.Substring(2)] = args[++index];
+            }
+            return result;
+        }
+
+        private static string Required(Dictionary<string, string> value, string key)
+        {
+            string result;
+            if (!value.TryGetValue(key, out result) || String.IsNullOrWhiteSpace(result))
+                throw new ArgumentException("缺少更新参数 " + key);
+            return result;
+        }
+
+        private static void Log(string value)
+        {
+            try
+            {
+                string root = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow");
+                Directory.CreateDirectory(root);
+                File.AppendAllText(Path.Combine(root, "update.log"), DateTime.Now.ToString("o") + " " + value + Environment.NewLine);
+            }
+            catch { }
+        }
+    }
+}

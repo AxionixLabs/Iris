@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 
@@ -9,18 +8,19 @@ namespace DeskFlow.Native
     internal sealed class LauncherService
     {
         private readonly string[] roots;
+        private readonly IPlatformPaths paths;
+        private readonly IDesktopIntegration desktop;
 
         internal LauncherService()
+            : this(new WindowsPlatformServices())
         {
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            roots = new[]
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu),
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                Path.Combine(home, "Downloads")
-            };
+        }
+
+        internal LauncherService(IPlatformServices platform)
+        {
+            paths = platform.Paths;
+            desktop = platform.Desktop;
+            roots = paths.LauncherRoots.ToArray();
         }
 
         internal object Search(string query)
@@ -55,7 +55,7 @@ namespace DeskFlow.Native
                     !target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
                     !target.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
                     return Result(false, "文件不存在");
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                desktop.OpenTarget(target);
                 return Result(true, "已启动");
             }
             catch (Exception exception) { return Result(false, exception.Message); }
@@ -71,8 +71,7 @@ namespace DeskFlow.Native
                     if (result.Count >= 40) return;
                     string name = Path.GetFileName(file);
                     if (!name.ToLowerInvariant().Contains(query)) continue;
-                    string extension = Path.GetExtension(file).ToLowerInvariant();
-                    bool executable = new[] { ".lnk", ".url", ".exe", ".bat", ".cmd", ".ps1" }.Contains(extension);
+                    bool executable = desktop.IsLaunchableFile(file);
                     bool userFile = root.EndsWith("Desktop", StringComparison.OrdinalIgnoreCase) ||
                                     root.EndsWith("Documents", StringComparison.OrdinalIgnoreCase) ||
                                     root.EndsWith("Downloads", StringComparison.OrdinalIgnoreCase);
@@ -92,11 +91,10 @@ namespace DeskFlow.Native
 
         private object Popular()
         {
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             return new[]
             {
-                Item("打开下载文件夹", Path.Combine(home, "Downloads"), "folder", "常用位置"),
-                Item("打开桌面", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "folder", "常用位置"),
+                Item("打开下载文件夹", paths.DownloadsDirectory, "folder", "常用位置"),
+                Item("打开桌面", paths.DesktopDirectory, "folder", "常用位置"),
                 Item("打开 ChatGPT", "https://chatgpt.com", "web", "网页"),
                 Item("打开 GitHub", "https://github.com", "web", "网页")
             };

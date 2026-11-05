@@ -241,11 +241,9 @@ namespace DeskFlow.Native
                 RunChecked(adbPath, DeviceArgs("push " + Quote(serverPath) + " /data/local/tmp/deskflow-scrcpy-server.jar"), 15000,
                     "无法上传 scrcpy-server");
                 ThrowIfStopping();
-                localPort = FindAvailablePort();
                 string scid = CreateSessionId();
                 string socketName = "scrcpy_" + scid;
-                RunChecked(adbPath, DeviceArgs("forward tcp:" + localPort + " localabstract:" + socketName), 8000,
-                    "无法建立 scrcpy 转发通道");
+                localPort = CreateForward(socketName);
                 ThrowIfStopping();
 
                 string serverArguments = DeviceArgs("shell CLASSPATH=/data/local/tmp/deskflow-scrcpy-server.jar app_process / " +
@@ -467,12 +465,23 @@ namespace DeskFlow.Native
             throw new IOException("scrcpy 视频通道握手超时", last);
         }
 
-        private static int FindAvailablePort()
+        private int CreateForward(string socketName)
         {
-            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            try { return ((IPEndPoint)listener.LocalEndpoint).Port; }
-            finally { listener.Stop(); }
+            CommandOutput result = RunCommand(adbPath,
+                DeviceArgs("forward tcp:0 localabstract:" + socketName), 8000);
+            if (result.TimedOut) throw new TimeoutException("无法建立 scrcpy 转发通道（超时）");
+            if (result.ExitCode != 0)
+            {
+                string detail = String.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error;
+                throw new InvalidOperationException("无法建立 scrcpy 转发通道" +
+                    (String.IsNullOrWhiteSpace(detail) ? "" : "：" + detail.Trim()));
+            }
+            Match match = Regex.Match((result.Output ?? "").Trim(), @"^(?:tcp:)?(?<port>\d{1,5})$");
+            int port;
+            if (!match.Success || !Int32.TryParse(match.Groups["port"].Value,
+                NumberStyles.None, CultureInfo.InvariantCulture, out port) || port <= 0 || port > UInt16.MaxValue)
+                throw new InvalidDataException("ADB 未返回有效的 scrcpy 转发端口");
+            return port;
         }
 
         private static string CreateSessionId()

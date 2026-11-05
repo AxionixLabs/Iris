@@ -11,7 +11,8 @@ React UI
   -> WebView2 RPC
   -> Host/ApiRouter
   -> Devices / Services
-  -> Infrastructure / Interop
+  -> Platform abstractions
+  -> Platform/Windows + Infrastructure / Interop
 ```
 
 前端不能直接访问 Windows、文件系统或 Android 工具；所有平台能力统一经过 `platform/nativeApi.ts` 和原生 RPC。原生服务不依赖 React 页面结构，只返回可序列化的数据。
@@ -37,8 +38,13 @@ React UI
 - `Services`：剪贴板、截图、快捷启动和禅道配置。
 - `Infrastructure`：本地 JSON、日志、子进程生命周期等技术设施。
 - `Interop`：Windows P/Invoke 声明。
+- `Platform/Abstractions`：桌面集成、系统路径、全局快捷键、设备工具和子进程托管契约。
+- `Platform/Windows`：注册表、WinGet、Windows Job Object、Win32 热键等 Windows 实现。
 
-`Host` 负责组合服务；业务服务可以依赖 `Infrastructure` 和 `Interop`，但基础设施不反向依赖窗口或页面。
+`Host` 负责创建 `IPlatformServices` 并组合服务。`ApiRouter`、`LauncherService` 和
+`AndroidDeviceService` 只通过平台契约访问桌面能力，不得新增注册表、`cmd.exe`、
+WinGet 或 Windows Job Object 的直接调用。窗口渲染、剪贴板、截图和媒体处理仍是
+Windows 宿主能力，后续迁移时应继续下沉到对应的平台实现。
 
 ## 构建约束
 
@@ -52,4 +58,24 @@ cd ..
 
 `build.ps1` 会递归编译 `native-host/src`，不会将 `tests` 编入正式宿主。只有发布时才运行 `native-host/package.ps1`。
 
+## 应用更新
+
+仓库根目录 `version.json` 是运行时和发布版本的来源。`package.ps1` 除首次
+分发使用的单文件入口外，还生成完整更新 ZIP 和 `Version.json` 接口响应示例。
+应用复用当前缺陷分析环境的 origin，通过
+`GET /deskflow/Version?currentVersion=<当前版本>` 检查更新，随后由
+`UpdateService` 执行下载、大小限制、SHA-256 校验和安全解压；运行中
+不覆盖当前版本。`DeskFlow.Updater.exe` 负责在宿主退出后原子更新
+用户选择的安装目录中的 `current.json` 并重启固定启动器。
+
+版本目录保留在用户选择的安装目录下的 `App` 子目录，用户数据继续使用
+`%APPDATA%\DeskFlow` 和 `%LOCALAPPDATA%\DeskFlow`，因此升级与回滚不会迁移配置。
+安装器还会释放 `DeskFlow.Uninstall.exe`，并在当前用户的 Windows 卸载注册表中登记；
+卸载时仅清理安装目录、DeskFlow 桌面快捷方式和开机启动项，用户数据默认保留。
+
 依赖使用精确版本并由 `package-lock.json` 锁定。升级 React、Vite、TypeScript 或 WebView2 时，应单独提交并完成前端构建、原生构建和冒烟测试。
+
+## macOS 迁移
+
+macOS 平台拆分、测试门禁和实时进度统一维护在
+[macos-migration-progress.md](./macos-migration-progress.md)。每完成一个平台能力，必须先执行该文档定义的自动化与人工测试，再同步能力表和进度日志。

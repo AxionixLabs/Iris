@@ -1,0 +1,20 @@
+{
+  "source": "local",
+  "target": "release",
+  "artifactType": "all",
+  "gitlabUrl": "http://192.168.2.100:8000",
+  "project": "toolbox/deskflow",
+  "ref": "main",
+  "artifactDirectory": "dist",
+  "versionFile": "version.json",
+  "packageName": "deskflow",
+  "tagPrefix": "v",
+  "releaseName": "DeskFlow {tag}",
+  "releaseDescription": "DeskFlow {tag} Windows 发布包。",
+  "directAssetPathPrefix": "/artifacts",
+  "envFile": ".env",
+  "tokenEnvironmentVariable": "GITLAB_TOKEN",
+  "tokenHeader": "PRIVATE-TOKEN",
+  "buildBeforeUpload": false,
+  "generateChecksums": true
+}

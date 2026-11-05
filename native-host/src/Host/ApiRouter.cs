@@ -1,10 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace DeskFlow.Native
 {
@@ -30,7 +28,7 @@ namespace DeskFlow.Native
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
             "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
-            "android_log_apps", "ai_prompt_templates", "analysis_endpoint_mode",
+            "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -42,10 +40,14 @@ namespace DeskFlow.Native
         private readonly ScreenshotService screenshot;
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
+        private readonly UpdateService updates;
         private readonly ZentaoConfigService zentao;
+        private readonly IDesktopIntegration desktop;
+        private bool sessionDebugMode;
 
         internal ApiRouter(MainForm owner, ConfigStore configStore, ClipboardService clipboardService,
-            ScreenshotService screenshotService, LauncherService launcherService, AndroidDeviceService deviceService)
+            ScreenshotService screenshotService, LauncherService launcherService, AndroidDeviceService deviceService,
+            UpdateService updateService, IDesktopIntegration desktopIntegration)
         {
             form = owner;
             config = configStore;
@@ -53,7 +55,11 @@ namespace DeskFlow.Native
             screenshot = screenshotService;
             launcher = launcherService;
             devices = deviceService;
+            updates = updateService;
+            desktop = desktopIntegration;
             zentao = new ZentaoConfigService(configStore.UserDirectory);
+            sessionDebugMode = ApplicationVersion.DebugVersionEditable;
+            config.RemoveKeys("debug_mode_unlocked");
         }
 
         internal object Invoke(string method, object[] args)
@@ -78,6 +84,13 @@ namespace DeskFlow.Native
                 case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
                 case "get_environment_status": return devices.GetEnvironmentStatus();
                 case "install_environment_tool": return devices.InstallEnvironmentTool(StringArg(args, 0));
+                case "get_update_state": return updates.GetState();
+                case "check_for_update": return updates.CheckForUpdate();
+                case "download_update": return updates.StartDownload();
+                case "schedule_update": return form.ScheduleUpdate();
+                case "apply_update": return form.ApplyUpdate();
+                case "set_debug_version": return SetDebugVersion(StringArg(args, 0));
+                case "enable_debug_mode": return EnableDebugMode();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
                 case "get_android_devices": return devices.GetDevices(
@@ -149,9 +162,6 @@ namespace DeskFlow.Native
                     { "theme_accent", SafflowerAccent }
                 });
             }
-            object rawTemplates;
-            value["ai_prompt_templates"] = NormalizeAiPromptTemplates(
-                value.TryGetValue("ai_prompt_templates", out rawTemplates) ? rawTemplates : null).ToArray();
             return DecorateConfig(value);
         }
 
@@ -186,6 +196,14 @@ namespace DeskFlow.Native
                 safe["screenshot_output_dir"] = screenshot.SetOutputDirectory(JsonUtil.StringValue(safe["screenshot_output_dir"], ""));
             if (safe.ContainsKey("ai_prompt_templates"))
                 safe["ai_prompt_templates"] = NormalizeAiPromptTemplates(safe["ai_prompt_templates"]).ToArray();
+            if (safe.ContainsKey("ai_last_prompt_template_id"))
+            {
+                string templateId = JsonUtil.StringValue(safe["ai_last_prompt_template_id"], "").Trim();
+                if (!Regex.IsMatch(templateId, "^[A-Za-z0-9._-]{1,64}$"))
+                    safe.Remove("ai_last_prompt_template_id");
+                else
+                    safe["ai_last_prompt_template_id"] = templateId;
+            }
             if (safe.ContainsKey("analysis_endpoint_mode"))
             {
                 string mode = JsonUtil.StringValue(safe["analysis_endpoint_mode"], "auto")
@@ -207,13 +225,48 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
-            value["startup_enabled"] = StartupEnabled();
+            object rawTemplates;
+            List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(
+                value.TryGetValue("ai_prompt_templates", out rawTemplates) ? rawTemplates : null).ToList();
+            value["ai_prompt_templates"] = templates.ToArray();
+            object rawLastTemplate;
+            string lastTemplateId = value.TryGetValue("ai_last_prompt_template_id", out rawLastTemplate)
+                ? JsonUtil.StringValue(rawLastTemplate, "").Trim() : "";
+            if (!templates.Any(template => String.Equals(
+                JsonUtil.StringValue(template["id"], ""), lastTemplateId, StringComparison.Ordinal)))
+                lastTemplateId = JsonUtil.StringValue(templates[0]["id"], DefaultAiPromptTemplateId);
+            value["ai_last_prompt_template_id"] = lastTemplateId;
+            value.Remove("update_endpoint");
+            value.Remove("update_manifest_url");
+            value.Remove("auto_check_updates");
+            value["startup_enabled"] = desktop.IsStartupEnabled();
             value["screenshot_output_dir"] = screenshot.OutputDirectory;
             value["analysis_endpoint_mode"] = form.AnalysisEndpointSelection;
             value["analysis_endpoint_effective_mode"] = form.AnalysisEndpointEffectiveMode;
             value["analysis_endpoint"] = form.AnalysisEndpoint;
             value["packaged_application"] = form.PackagedApplication;
+            value["current_version"] = ApplicationVersion.Current;
+            value.Remove("debug_mode_unlocked");
+            value["debug_version_editable"] = sessionDebugMode;
             return value;
+        }
+
+        private Dictionary<string, object> SetDebugVersion(string version)
+        {
+            string next = ApplicationVersion.SetDebugVersion(version, sessionDebugMode);
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "current_version", next }
+            };
+        }
+
+        private Dictionary<string, object> EnableDebugMode()
+        {
+            sessionDebugMode = true;
+            Dictionary<string, object> result = DecorateConfig(config.Get());
+            result["ok"] = true;
+            result["message"] = "调试模式已开启";
+            return result;
         }
 
         private Dictionary<string, object> SetOpacity(object raw)
@@ -377,54 +430,32 @@ namespace DeskFlow.Native
         {
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", true))
-                {
-                    if (key == null) throw new InvalidOperationException("无法打开开机启动注册表项");
-                    if (enabled) key.SetValue("DeskFlow", "\"" + System.Windows.Forms.Application.ExecutablePath + "\"");
-                    else key.DeleteValue("DeskFlow", false);
-                }
+                desktop.SetStartupEnabled(enabled);
                 config.Update(new Dictionary<string, object> { { "startup_enabled", enabled } });
                 return new Dictionary<string, object> { { "ok", true }, { "enabled", enabled } };
             }
             catch (Exception exception) { return Result(false, exception.Message); }
         }
 
-        private static bool StartupEnabled()
-        {
-            try
-            {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
-                    return key != null && key.GetValue("DeskFlow") != null;
-            }
-            catch { return false; }
-        }
-
-        private static Dictionary<string, object> OpenUrl(string url)
+        private Dictionary<string, object> OpenUrl(string url)
         {
             if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 return Result(false, "只允许打开 http/https 链接");
             try
             {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                desktop.OpenTarget(url);
                 return Ok();
             }
             catch (Exception exception) { return Result(false, exception.Message); }
         }
 
-        private static Dictionary<string, object> OpenDingTalkContact(string url)
+        private Dictionary<string, object> OpenDingTalkContact(string url)
         {
             if (!DingTalkContactUrls.Contains(url))
                 return Result(false, "不支持的钉钉联系人");
             try
             {
-                Process.Start(new ProcessStartInfo(
-                    "cmd.exe",
-                    "/d /s /c start \"\" \"" + url + "\"")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                });
+                desktop.OpenCustomUri(url);
                 return Ok();
             }
             catch (Exception exception) { return Result(false, exception.Message); }

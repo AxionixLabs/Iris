@@ -5,17 +5,16 @@ using System.Runtime.InteropServices;
 
 namespace DeskFlow.Native
 {
-    internal sealed class ChildProcessJob : IDisposable
+    internal sealed class WindowsProcessSupervisor : IProcessSupervisor
     {
         private const uint JobObjectLimitKillOnJobClose = 0x00002000;
         private const int JobObjectExtendedLimitInformationClass = 9;
         private IntPtr handle;
 
-        internal ChildProcessJob()
+        internal WindowsProcessSupervisor()
         {
             handle = CreateJobObject(IntPtr.Zero, null);
             if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
-
             JobObjectExtendedLimitInformation limits = new JobObjectExtendedLimitInformation();
             limits.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
             int size = Marshal.SizeOf(limits);
@@ -35,7 +34,7 @@ namespace DeskFlow.Native
             finally { Marshal.FreeHGlobal(pointer); }
         }
 
-        internal bool Add(Process process)
+        public bool Track(Process process)
         {
             if (handle == IntPtr.Zero || process == null) return false;
             try { return AssignProcessToJobObject(handle, process.Handle); }
@@ -52,26 +51,19 @@ namespace DeskFlow.Native
         [StructLayout(LayoutKind.Sequential)]
         private struct IoCounters
         {
-            internal ulong ReadOperationCount;
-            internal ulong WriteOperationCount;
-            internal ulong OtherOperationCount;
-            internal ulong ReadTransferCount;
-            internal ulong WriteTransferCount;
-            internal ulong OtherTransferCount;
+            internal ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+            internal ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
         }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct JobObjectBasicLimitInformation
         {
-            internal long PerProcessUserTimeLimit;
-            internal long PerJobUserTimeLimit;
+            internal long PerProcessUserTimeLimit, PerJobUserTimeLimit;
             internal uint LimitFlags;
-            internal UIntPtr MinimumWorkingSetSize;
-            internal UIntPtr MaximumWorkingSetSize;
+            internal UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
             internal uint ActiveProcessLimit;
             internal UIntPtr Affinity;
-            internal uint PriorityClass;
-            internal uint SchedulingClass;
+            internal uint PriorityClass, SchedulingClass;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -79,22 +71,16 @@ namespace DeskFlow.Native
         {
             internal JobObjectBasicLimitInformation BasicLimitInformation;
             internal IoCounters IoInfo;
-            internal UIntPtr ProcessMemoryLimit;
-            internal UIntPtr JobMemoryLimit;
-            internal UIntPtr PeakProcessMemoryUsed;
-            internal UIntPtr PeakJobMemoryUsed;
+            internal UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateJobObject(IntPtr securityAttributes, string name);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetInformationJobObject(IntPtr job, int informationClass,
             IntPtr information, uint informationLength);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr value);
     }

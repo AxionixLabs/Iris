@@ -17,12 +17,19 @@ namespace DeskFlow.Native
         private readonly ConfigStore config;
         private readonly JavaScriptSerializer serializer = JsonUtil.CreateSerializer();
         private readonly string historyPath;
+        private readonly string defaultOutputDirectory;
         private List<Dictionary<string, object>> history;
         private string outputDirectory;
 
         internal ScreenshotService(ConfigStore configStore)
+            : this(configStore, new WindowsPlatformPaths().DefaultScreenshotDirectory)
+        {
+        }
+
+        internal ScreenshotService(ConfigStore configStore, string defaultDirectory)
         {
             config = configStore;
+            defaultOutputDirectory = defaultDirectory;
             historyPath = Path.Combine(config.UserDirectory, "screenshot_history.json");
             Dictionary<string, object> settings = config.Get();
             object configured;
@@ -186,7 +193,7 @@ namespace DeskFlow.Native
         private string NormalizeOutputDirectory(string value)
         {
             string path = String.IsNullOrWhiteSpace(value)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "DeskFlow")
+                ? defaultOutputDirectory
                 : Environment.ExpandEnvironmentVariables(value.Trim());
             return Path.GetFullPath(path);
         }

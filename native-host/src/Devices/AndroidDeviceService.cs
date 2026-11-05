@@ -62,23 +62,32 @@ namespace DeskFlow.Native
         private IntPtr recordingWindowHandle = IntPtr.Zero;
         private StringBuilder recordingDiagnostics = new StringBuilder();
         private ScrcpyStreamSession mirrorSession;
-        private readonly ChildProcessJob childProcesses;
+        private readonly IProcessSupervisor childProcesses;
+        private readonly IDeviceToolProvider toolProvider;
+        private readonly IDesktopIntegration desktop;
         private readonly PhoneMonitorService phoneMonitor;
         private int disposed;
 
         internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
+            : this(analysisEndpoint, new WindowsPlatformServices())
         {
-            outputDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                "DeskFlow", "DeviceTools");
+        }
+
+        internal AndroidDeviceService(string analysisEndpoint, IPlatformServices platform)
+        {
+            if (platform == null) throw new ArgumentNullException("platform");
+            outputDirectory = platform.Paths.DeviceToolsDirectory;
             Directory.CreateDirectory(outputDirectory);
-            adbPath = FindAdb();
-            aaptPath = FindAapt();
-            scrcpyPath = FindScrcpy();
-            childProcesses = new ChildProcessJob();
+            toolProvider = platform.DeviceTools;
+            desktop = platform.Desktop;
+            adbPath = toolProvider.FindAdb();
+            aaptPath = toolProvider.FindAapt();
+            scrcpyPath = toolProvider.FindScrcpy();
+            childProcesses = platform.CreateProcessSupervisor();
             phoneMonitor = new PhoneMonitorService(
                 delegate { return EnsureAdb(); },
                 delegate { return EnsureScrcpy(); },
+                delegate { return toolProvider.FindFfmpeg(); },
                 outputDirectory,
                 TrackChildProcess,
                 analysisEndpoint);
@@ -197,7 +206,7 @@ namespace DeskFlow.Native
             string label = packageName;
             try
             {
-                if (String.IsNullOrWhiteSpace(aaptPath) || !File.Exists(aaptPath)) aaptPath = FindAapt();
+                if (String.IsNullOrWhiteSpace(aaptPath) || !File.Exists(aaptPath)) aaptPath = toolProvider.FindAapt();
                 if (!String.IsNullOrWhiteSpace(aaptPath))
                 {
                     CommandResult paths = Run(executable,
@@ -323,14 +332,14 @@ namespace DeskFlow.Native
         {
             lock (gate)
             {
-                adbPath = FindAdb();
-                scrcpyPath = FindScrcpy();
+                adbPath = toolProvider.FindAdb();
+                scrcpyPath = toolProvider.FindScrcpy();
                 string ffmpeg = phoneMonitor.FindFfmpeg();
-                string winget = FindWinget();
                 return new Dictionary<string, object>
                 {
                     { "ok", true },
-                    { "winget_available", winget.Length > 0 },
+                    { "winget_available", toolProvider.InstallerAvailable },
+                    { "installer_available", toolProvider.InstallerAvailable },
                     { "tools", new object[]
                         {
                             EnvironmentToolState("adb", "ADB", adbPath),
@@ -345,27 +354,18 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> InstallEnvironmentTool(string tool)
         {
             tool = (tool ?? "").Trim().ToLowerInvariant();
-            string packageId = tool == "adb" ? "Google.PlatformTools" :
-                tool == "scrcpy" ? "Genymobile.scrcpy" :
-                tool == "ffmpeg" ? "Gyan.FFmpeg" : "";
+            string packageId = toolProvider.PackageName(tool);
             if (packageId.Length == 0) return Result(false, "不支持的环境工具");
             lock (gate)
             {
-                string existing = tool == "adb" ? FindAdb() :
-                    tool == "scrcpy" ? FindScrcpy() : phoneMonitor.FindFfmpeg();
+                string existing = tool == "adb" ? toolProvider.FindAdb() :
+                    tool == "scrcpy" ? toolProvider.FindScrcpy() : toolProvider.FindFfmpeg();
                 if (existing.Length > 0) return Result(true, "工具已经安装", existing);
-                string winget = FindWinget();
-                if (winget.Length == 0)
-                    return Result(false, "未找到 WinGet，请先从 Microsoft Store 安装“应用安装程序”");
+                if (!toolProvider.InstallerAvailable)
+                    return Result(false, toolProvider.InstallerUnavailableMessage);
                 try
                 {
-                    string command = BuildEnvironmentInstallCommand(winget, packageId);
-                    Process process = Process.Start(new ProcessStartInfo("cmd.exe", command)
-                    {
-                        UseShellExecute = true,
-                        WindowStyle = ProcessWindowStyle.Normal,
-                        WorkingDirectory = outputDirectory
-                    });
+                    Process process = toolProvider.LaunchInstaller(tool, outputDirectory);
                     if (process == null) return Result(false, "无法打开安装命令行");
                     NativeLog.Write("environment install started tool=" + tool + " pid=" + process.Id);
                     return Result(true, "已打开 " + packageId + " 安装命令行");
@@ -388,10 +388,7 @@ namespace DeskFlow.Native
 
         internal static string BuildEnvironmentInstallCommand(string winget, string packageId)
         {
-            return "/d /s /c \"\"" + (winget ?? "").Replace("\"", "") + "\" install --id " +
-                (packageId ?? "").Replace("\"", "") +
-                " --exact --source winget --accept-package-agreements --accept-source-agreements" +
-                " --disable-interactivity & echo. & pause\"";
+            return WindowsDeviceToolProvider.BuildInstallCommand(winget, packageId);
         }
 
         internal Dictionary<string, object> StartMonitor(string serial, string deviceName, IEnumerable<string> packages)
@@ -846,7 +843,7 @@ namespace DeskFlow.Native
             try
             {
                 Directory.CreateDirectory(outputDirectory);
-                Process.Start(new ProcessStartInfo(outputDirectory) { UseShellExecute = true });
+                desktop.OpenTarget(outputDirectory);
                 return Result(true, "已打开保存目录", outputDirectory);
             }
             catch (Exception exception) { return Result(false, exception.Message); }
@@ -874,7 +871,7 @@ namespace DeskFlow.Native
 
         private void TrackChildProcess(Process process)
         {
-            if (!childProcesses.Add(process))
+            if (!childProcesses.Track(process))
                 NativeLog.Write("child process job assignment failed pid=" + (process == null ? 0 : process.Id));
         }
 
@@ -1151,129 +1148,15 @@ namespace DeskFlow.Native
         private string EnsureAdb()
         {
             if (!String.IsNullOrWhiteSpace(adbPath) && File.Exists(adbPath)) return adbPath;
-            adbPath = FindAdb();
+            adbPath = toolProvider.FindAdb();
             return adbPath;
         }
 
         private string EnsureScrcpy()
         {
             if (!String.IsNullOrWhiteSpace(scrcpyPath) && File.Exists(scrcpyPath)) return scrcpyPath;
-            scrcpyPath = FindScrcpy();
+            scrcpyPath = toolProvider.FindScrcpy();
             return scrcpyPath;
-        }
-
-        private static string FindAdb()
-        {
-            List<string> candidates = new List<string>();
-            string executableDirectory = AppDomain.CurrentDomain.BaseDirectory;
-            candidates.Add(Path.Combine(executableDirectory, "adb.exe"));
-            foreach (string variable in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
-            {
-                string root = Environment.GetEnvironmentVariable(variable);
-                if (!String.IsNullOrWhiteSpace(root)) candidates.Add(Path.Combine(root, "platform-tools", "adb.exe"));
-            }
-            candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk", "platform-tools", "adb.exe"));
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            candidates.Add(Path.Combine(local, "Microsoft", "WinGet", "Links", "adb.exe"));
-            AddWinGetToolCandidates(candidates, "Google.PlatformTools", "adb.exe");
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "adb.exe")); }
-                catch { }
-            }
-            return candidates.FirstOrDefault(File.Exists) ?? "";
-        }
-
-        private static string FindAapt()
-        {
-            List<string> candidates = new List<string>();
-            string configured = Environment.GetEnvironmentVariable("AAPT_PATH");
-            if (!String.IsNullOrWhiteSpace(configured))
-                candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "aapt.exe") : configured);
-            candidates.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "aapt.exe"));
-            foreach (string variable in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
-                AddBuildToolsCandidates(candidates, Environment.GetEnvironmentVariable(variable));
-            AddBuildToolsCandidates(candidates, Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android", "Sdk"));
-            foreach (DriveInfo drive in DriveInfo.GetDrives())
-            {
-                try
-                {
-                    if (!drive.IsReady) continue;
-                    AddBuildToolsCandidates(candidates, Path.Combine(drive.RootDirectory.FullName,
-                        "devicemesh-node-windows-amd64", "tools", "runtime", "android-sdk"));
-                }
-                catch { }
-            }
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "aapt.exe")); }
-                catch { }
-            }
-            return candidates.FirstOrDefault(File.Exists) ?? "";
-        }
-
-        private static void AddBuildToolsCandidates(List<string> candidates, string sdkRoot)
-        {
-            if (String.IsNullOrWhiteSpace(sdkRoot)) return;
-            string buildTools = Path.Combine(sdkRoot, "build-tools");
-            if (!Directory.Exists(buildTools)) return;
-            try
-            {
-                foreach (string directory in Directory.GetDirectories(buildTools)
-                    .OrderByDescending(value => Path.GetFileName(value), StringComparer.OrdinalIgnoreCase))
-                    candidates.Add(Path.Combine(directory, "aapt.exe"));
-            }
-            catch { }
-        }
-
-        private static string FindScrcpy()
-        {
-            List<string> candidates = new List<string>();
-            string executableDirectory = AppDomain.CurrentDomain.BaseDirectory;
-            candidates.Add(Path.Combine(executableDirectory, "scrcpy.exe"));
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            candidates.Add(Path.Combine(local, "Microsoft", "WinGet", "Links", "scrcpy.exe"));
-            AddWinGetToolCandidates(candidates, "Genymobile.scrcpy", "scrcpy.exe");
-            string configured = Environment.GetEnvironmentVariable("SCRCPY_PATH");
-            if (!String.IsNullOrWhiteSpace(configured))
-                candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "scrcpy.exe") : configured);
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "scrcpy.exe")); }
-                catch { }
-            }
-            return candidates.FirstOrDefault(candidate => File.Exists(candidate) &&
-                File.Exists(Path.Combine(Path.GetDirectoryName(candidate), "scrcpy-server"))) ?? "";
-        }
-
-        private static void AddWinGetToolCandidates(List<string> candidates, string packageId, string executable)
-        {
-            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft", "WinGet", "Packages");
-            if (!Directory.Exists(root)) return;
-            try
-            {
-                foreach (string directory in Directory.GetDirectories(root, packageId + "_*"))
-                    candidates.AddRange(Directory.GetFiles(directory, executable, SearchOption.AllDirectories));
-            }
-            catch { }
-        }
-
-        private static string FindWinget()
-        {
-            List<string> candidates = new List<string>
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Microsoft", "WindowsApps", "winget.exe")
-            };
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), "winget.exe")); } catch { }
-            return candidates.FirstOrDefault(File.Exists) ?? "";
         }
 
         private static Process CreateProcess(string executable, string arguments, bool redirect)

@@ -6,13 +6,20 @@ namespace DeskFlow.Native
     internal static class NativeLog
     {
         private static readonly object Gate = new object();
-        private static readonly string DirectoryPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DeskFlow"
-        );
-        private static readonly string LogPath = Path.Combine(DirectoryPath, "native.log");
+        private static string directoryPath = new WindowsPlatformPaths().LocalDataDirectory;
+        private static string logPath = Path.Combine(directoryPath, "native.log");
 
-        internal static string PathName { get { return LogPath; } }
+        internal static string PathName { get { return logPath; } }
+
+        internal static void Configure(string localDataDirectory)
+        {
+            if (String.IsNullOrWhiteSpace(localDataDirectory)) return;
+            lock (Gate)
+            {
+                directoryPath = Path.GetFullPath(localDataDirectory);
+                logPath = Path.Combine(directoryPath, "native.log");
+            }
+        }
 
         internal static void Write(string message)
         {
@@ -20,10 +27,10 @@ namespace DeskFlow.Native
             {
                 lock (Gate)
                 {
-                    Directory.CreateDirectory(DirectoryPath);
-                    if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 1024 * 1024)
-                        File.WriteAllText(LogPath, "");
-                    File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine);
+                    Directory.CreateDirectory(directoryPath);
+                    if (File.Exists(logPath) && new FileInfo(logPath).Length > 1024 * 1024)
+                        File.WriteAllText(logPath, "");
+                    File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine);
                 }
             }
             catch { }

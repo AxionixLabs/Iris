@@ -19,12 +19,17 @@ export type SupplementalImageRole = 'expected_screenshot'
 export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
 export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
 export type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
+export type UpdateStatus = 'idle'|'checking'|'up_to_date'|'available'|'downloading'|'ready'|'scheduled'|'applying'|'failed'
+export type UpdateState = {
+  ok:boolean; status:UpdateStatus; message:string; current_version:string; available_version:string
+  release_notes:string[]; mandatory:boolean; bytes_received:number; total_bytes:number; progress:number; update_endpoint:string
+}
 export type SubmissionStatus = 'queued'|'analyzing'|'creating_bug'|'analyzed'|'failed'
 export type SubmissionOutcome =
   | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
   | { action:'notify_dingtalk'; reason:string; steps?:string[] }
 export type SubmissionAnalysis = {
-  analysisType:'deterministic'|'ai'; title:string; summary:string; steps:string[]; assignedTo?:string; confidence:number
+  analysisType:'deterministic'|'ai'; title:string; summary:string; steps:string[]; confidence:number
   actualResult?:string; expectedResult?:string; suspectedCause?:string
   applicationAttribution?:{packageName?:string;probability:number;reason:string}
   routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}

@@ -1,5 +1,8 @@
 param(
-    [switch]$SkipFrontend
+    [switch]$SkipFrontend,
+    [Alias('Version')]
+    [string]$VersionOverride = '',
+    [switch]$DebugBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +17,8 @@ $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $output = Join-Path $hostRoot 'bin'
 $icon = Join-Path $hostRoot 'DeskFlow.ico'
 $sourceRoot = Join-Path $hostRoot 'src'
+$versionFile = Join-Path $repoRoot 'version.json'
+$updaterSource = Join-Path $hostRoot 'DeskFlow.Updater.cs.txt'
 
 if (-not (Test-Path -LiteralPath $compiler)) {
     throw "C# compiler not found: $compiler"
@@ -26,6 +31,22 @@ if (-not (Test-Path -LiteralPath $icon)) {
 }
 if (-not (Test-Path -LiteralPath $sourceRoot)) {
     throw "Native source directory not found: $sourceRoot"
+}
+if (-not (Test-Path -LiteralPath $versionFile)) {
+    throw "Version file not found: $versionFile"
+}
+if (-not (Test-Path -LiteralPath $updaterSource)) {
+    throw "Updater source not found: $updaterSource"
+}
+$versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
+$sourceVersion = [string]$versionInfo.version
+$buildVersion = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { $sourceVersion } else { $VersionOverride.Trim() }
+$versionCore = ($buildVersion -split '-', 2)[0]
+$assemblyVersion = ([version]$versionCore).ToString()
+$debugVersionFlag = ([bool]$DebugBuild).ToString().ToLowerInvariant()
+$frontendPackage = Get-Content -LiteralPath (Join-Path $frontendRoot 'package.json') -Raw | ConvertFrom-Json
+if ([string]$frontendPackage.version -ne $sourceVersion) {
+    throw "Frontend version $($frontendPackage.version) does not match version.json $sourceVersion"
 }
 
 if (-not $SkipFrontend) {
@@ -42,36 +63,78 @@ $sources = Get-ChildItem -LiteralPath $sourceRoot -Filter '*.cs' -Recurse |
     Sort-Object FullName |
     ForEach-Object { $_.FullName }
 
-& $compiler `
-    /nologo `
-    /target:winexe `
-    /platform:x64 `
-    /codepage:65001 `
-    /win32icon:"$icon" `
-    /out:"$output\DeskFlow.Native.exe" `
-    /reference:System.dll `
-    /reference:System.Core.dll `
-    /reference:System.Drawing.dll `
-    /reference:System.Windows.Forms.dll `
-    /reference:System.Web.Extensions.dll `
-    /reference:System.Security.dll `
-    /reference:System.Net.Http.dll `
-    /reference:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll" `
-    /reference:System.IO.Compression.dll `
-    /reference:System.IO.Compression.FileSystem.dll `
-    /reference:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
-    /reference:"C:\Windows\System32\WinMetadata\Windows.Graphics.winmd" `
-    /reference:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
-    /reference:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `
-    /reference:"$webviewLib\Microsoft.Web.WebView2.Core.dll" `
-    /reference:"$webviewLib\Microsoft.Web.WebView2.WinForms.dll" `
-    $sources
+$hostAssemblyInfo = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.AssemblyInfo.' + [Guid]::NewGuid().ToString('N') + '.cs')
+try {
+    $assemblyInfoContent = @"
+using System.Reflection;
+[assembly: AssemblyTitle("DeskFlow")]
+[assembly: AssemblyProduct("DeskFlow")]
+[assembly: AssemblyVersion("$assemblyVersion")]
+[assembly: AssemblyFileVersion("$assemblyVersion")]
+[assembly: AssemblyMetadata("DeskFlowDebugVersionEditable", "$debugVersionFlag")]
+"@
+    [IO.File]::WriteAllText($hostAssemblyInfo, $assemblyInfoContent, [Text.UTF8Encoding]::new($false))
+    & $compiler `
+        /nologo `
+        /target:winexe `
+        /platform:x64 `
+        /codepage:65001 `
+        /win32icon:"$icon" `
+        /out:"$output\DeskFlow.Native.exe" `
+        /reference:System.dll `
+        /reference:System.Core.dll `
+        /reference:System.Drawing.dll `
+        /reference:System.Windows.Forms.dll `
+        /reference:System.Web.Extensions.dll `
+        /reference:System.Security.dll `
+        /reference:System.Net.Http.dll `
+        /reference:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll" `
+        /reference:System.IO.Compression.dll `
+        /reference:System.IO.Compression.FileSystem.dll `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.Graphics.winmd" `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `
+        /reference:"$webviewLib\Microsoft.Web.WebView2.Core.dll" `
+        /reference:"$webviewLib\Microsoft.Web.WebView2.WinForms.dll" `
+        $sources `
+        "$hostAssemblyInfo"
+    if ($LASTEXITCODE -ne 0) { throw "C# compilation failed with exit code $LASTEXITCODE" }
+}
+finally {
+    if (Test-Path -LiteralPath $hostAssemblyInfo) { Remove-Item -LiteralPath $hostAssemblyInfo -Force }
+}
 
-if ($LASTEXITCODE -ne 0) {
-    throw "C# compilation failed with exit code $LASTEXITCODE"
+$updaterBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Updater.' + [Guid]::NewGuid().ToString('N') + '.cs')
+try {
+    $updaterContent = [IO.File]::ReadAllText($updaterSource, [Text.Encoding]::UTF8).Replace('__DESKFLOW_ASSEMBLY_VERSION__', $assemblyVersion)
+    [IO.File]::WriteAllText($updaterBuildSource, $updaterContent, [Text.UTF8Encoding]::new($false))
+    & $compiler `
+        /nologo `
+        /target:winexe `
+        /platform:x64 `
+        /codepage:65001 `
+        /win32icon:"$icon" `
+        /out:"$output\DeskFlow.Updater.exe" `
+        /reference:System.dll `
+        /reference:System.Core.dll `
+        /reference:System.Windows.Forms.dll `
+        /reference:System.Web.Extensions.dll `
+        "$updaterBuildSource"
+    if ($LASTEXITCODE -ne 0) { throw "Updater compilation failed with exit code $LASTEXITCODE" }
+}
+finally {
+    if (Test-Path -LiteralPath $updaterBuildSource) { Remove-Item -LiteralPath $updaterBuildSource -Force }
 }
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'config.json') -Destination (Join-Path $output 'config.json') -Force
+$runtimeVersionInfo = [ordered]@{
+    version = $buildVersion
+    channel = if ($versionInfo.channel) { [string]$versionInfo.channel } else { 'stable' }
+    debugVersionEditable = [bool]$DebugBuild
+}
+$runtimeVersionJson = $runtimeVersionInfo | ConvertTo-Json -Depth 3
+[IO.File]::WriteAllText((Join-Path $output 'version.json'), $runtimeVersionJson, [Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.Core.dll') -Destination $output -Force
 Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll') -Destination $output -Force
 Copy-Item -LiteralPath $webviewLoader -Destination $output -Force
@@ -88,4 +151,4 @@ if (Test-Path -LiteralPath $resolvedFrontendOutput) {
 New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
 Copy-Item -Path (Join-Path $frontendRoot 'dist\*') -Destination $frontendOutput -Recurse -Force
 
-Write-Host "Built: $output\DeskFlow.Native.exe"
+Write-Host "Built: $output\DeskFlow.Native.exe (version $buildVersion)"

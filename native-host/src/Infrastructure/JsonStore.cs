@@ -54,11 +54,12 @@ namespace DeskFlow.Native
         private readonly Dictionary<string, object> defaults;
 
         internal ConfigStore(string defaultPath)
+            : this(defaultPath, new WindowsPlatformPaths().UserDataDirectory)
         {
-            string userDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "DeskFlow"
-            );
+        }
+
+        internal ConfigStore(string defaultPath, string userDirectory)
+        {
             Directory.CreateDirectory(userDirectory);
             userPath = Path.Combine(userDirectory, "config.json");
             defaults = ReadDictionary(defaultPath);
@@ -90,6 +91,19 @@ namespace DeskFlow.Native
                     next[pair.Key] = pair.Value;
                 Write(next);
                 return next;
+            }
+        }
+
+        internal void RemoveKeys(params string[] keys)
+        {
+            if (keys == null || keys.Length == 0) return;
+            lock (gate)
+            {
+                Dictionary<string, object> next = Get();
+                bool changed = false;
+                foreach (string key in keys)
+                    if (!String.IsNullOrWhiteSpace(key)) changed |= next.Remove(key);
+                if (changed) Write(next);
             }
         }
 

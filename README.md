@@ -62,10 +62,25 @@ native-host\bin\DeskFlow.Native.exe
 仅在需要发布时运行：
 
 ```powershell
-.\native-host\package.ps1
+.\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出为 `dist\DeskFlow.exe`。单文件启动器首次运行会将应用释放到 `%LOCALAPPDATA%\DeskFlow\App`，目标机器不需要 Node.js 或开发工具。
+输出到 `dist\<version>\`。例如 `0.2.0` 的单文件安装器为
+`dist\0.2.0\DeskFlow.exe`。首次运行会显示安装向导，用户可以选择安装目录；
+安装时可选择是否创建桌面快捷方式。安装完成后由该目录中的固定启动器启动应用，
+并注册到 Windows“已安装的应用”；卸载程序会移除程序文件、快捷方式和启动项，
+默认保留用户配置、日志与缓存。目标机器不需要 Node.js 或开发工具。
+更新日志为必填项，至少需要提供一条非空内容。
+
+需要验证更新逻辑时，直接启动本地调试构建：
+
+```powershell
+.\native-host\start-debug.ps1
+```
+
+本地调试构建可在“设置 → 启动与记录”修改运行时版本号。`package.ps1` 始终重新构建
+线上版本并默认隐藏该入口；需要在正式安装中验证更新时，可在设置页连续点击版本号旁的
+DeskFlow 图标 5 次开启调试模式。
 
 ## 默认快捷键
 
