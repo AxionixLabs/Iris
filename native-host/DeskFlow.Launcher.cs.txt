@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+
+[assembly: AssemblyTitle("DeskFlow")]
+[assembly: AssemblyDescription("DeskFlow portable launcher")]
+[assembly: AssemblyCompany("DeskFlow")]
+[assembly: AssemblyProduct("DeskFlow")]
+[assembly: AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+[assembly: AssemblyFileVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+
+namespace DeskFlow.Package
+{
+    internal static class Program
+    {
+        private const string PayloadResource = "DeskFlow.Payload.zip";
+        private const string LauncherMutexName = "Local\\DeskFlow.Portable.Launcher";
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            try
+            {
+                using (Mutex mutex = new Mutex(false, LauncherMutexName))
+                {
+                    bool acquired = false;
+                    try
+                    {
+                        try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(30), false); }
+                        catch (AbandonedMutexException) { acquired = true; }
+                        if (!acquired) throw new TimeoutException("DeskFlow 启动准备超时，请稍后重试");
+                        Launch(args);
+                    }
+                    finally
+                    {
+                        if (acquired) mutex.ReleaseMutex();
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    "DeskFlow 无法启动。\r\n\r\n" + exception.Message,
+                    "DeskFlow",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private static void Launch(string[] args)
+        {
+            byte[] payload = ReadPayload();
+            string payloadHash = Hash(payload).ToLowerInvariant();
+            string embeddedVersion = ReadPayloadVersion(payload);
+            string runtimeRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DeskFlow", "Runtime");
+            string appRoot = Path.Combine(runtimeRoot, "App");
+            string versionRoot = Path.Combine(
+                appRoot,
+                SafeVersion(embeddedVersion) + "-" + payloadHash.Substring(0, 8));
+            string embeddedApplication = Path.Combine(versionRoot, "DeskFlow.Native.exe");
+            if (!File.Exists(embeddedApplication)) Extract(payload, appRoot, versionRoot);
+
+            Directory.CreateDirectory(runtimeRoot);
+            string sourceLauncher = Path.GetFullPath(Application.ExecutablePath);
+            string stableLauncher = Path.Combine(runtimeRoot, "DeskFlow.exe");
+            bool runningStableLauncher = String.Equals(
+                sourceLauncher,
+                Path.GetFullPath(stableLauncher),
+                StringComparison.OrdinalIgnoreCase);
+            if (!runningStableLauncher && ShouldRefreshStableLauncher(stableLauncher, embeddedVersion))
+                CopyAtomic(sourceLauncher, stableLauncher);
+
+            string currentFile = Path.Combine(runtimeRoot, "current.json");
+            Dictionary<string, object> current = ReadCurrent(currentFile);
+            string currentVersion = Value(current, "version");
+            string currentRoot = Value(current, "path");
+            string currentApplication = String.IsNullOrWhiteSpace(currentRoot)
+                ? ""
+                : Path.Combine(currentRoot, "DeskFlow.Native.exe");
+            bool currentValid = File.Exists(currentApplication);
+            int versionComparison = CompareVersions(embeddedVersion, currentVersion);
+            bool externalSameVersion = !runningStableLauncher &&
+                versionComparison == 0 &&
+                !SamePath(currentRoot, versionRoot);
+            if (!currentValid || versionComparison > 0 || externalSameVersion)
+            {
+                WriteCurrent(currentFile, embeddedVersion, versionRoot, currentVersion, currentRoot);
+                currentRoot = versionRoot;
+                currentApplication = embeddedApplication;
+            }
+
+            string[] launchArguments = args
+                .Where(value => !String.Equals(value, "--packaged", StringComparison.OrdinalIgnoreCase))
+                .Concat(new[] { "--packaged" })
+                .ToArray();
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = currentApplication,
+                WorkingDirectory = currentRoot,
+                Arguments = String.Join(" ", launchArguments.Select(Quote)),
+                UseShellExecute = true
+            });
+        }
+
+        private static byte[] ReadPayload()
+        {
+            using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource))
+            {
+                if (resource == null)
+                    throw new InvalidOperationException("应用资源不完整，请重新下载 DeskFlow.exe");
+                using (MemoryStream memory = new MemoryStream())
+                {
+                    resource.CopyTo(memory);
+                    return memory.ToArray();
+                }
+            }
+        }
+
+        private static string ReadPayloadVersion(byte[] payload)
+        {
+            using (MemoryStream memory = new MemoryStream(payload, false))
+            using (ZipArchive archive = new ZipArchive(memory, ZipArchiveMode.Read, false))
+            {
+                ZipArchiveEntry entry = archive.GetEntry("version.json");
+                if (entry == null) throw new InvalidDataException("应用资源缺少版本信息");
+                using (StreamReader reader = new StreamReader(entry.Open(), Encoding.UTF8))
+                {
+                    Dictionary<string, object> value = new JavaScriptSerializer()
+                        .Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                    string version = Value(value, "version");
+                    if (String.IsNullOrWhiteSpace(version))
+                        throw new InvalidDataException("应用版本信息无效");
+                    return version;
+                }
+            }
+        }
+
+        private static void Extract(byte[] payload, string appRoot, string versionRoot)
+        {
+            Directory.CreateDirectory(appRoot);
+            string temporaryRoot = Path.Combine(appRoot, ".extract-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporaryRoot);
+            try
+            {
+                string prefix = Path.GetFullPath(temporaryRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                using (MemoryStream memory = new MemoryStream(payload, false))
+                using (ZipArchive archive = new ZipArchive(memory, ZipArchiveMode.Read, false))
+                {
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        string relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        string destination = Path.GetFullPath(Path.Combine(temporaryRoot, relative));
+                        if (!destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("应用资源包含无效路径");
+                        if (String.IsNullOrEmpty(entry.Name))
+                        {
+                            Directory.CreateDirectory(destination);
+                            continue;
+                        }
+                        Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                        using (Stream input = entry.Open())
+                        using (FileStream output = new FileStream(
+                            destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            input.CopyTo(output);
+                    }
+                }
+                if (!File.Exists(Path.Combine(temporaryRoot, "DeskFlow.Native.exe")) ||
+                    !File.Exists(Path.Combine(temporaryRoot, "version.json")))
+                    throw new InvalidDataException("应用资源缺少必要文件");
+                try { Directory.Move(temporaryRoot, versionRoot); }
+                catch (IOException)
+                {
+                    if (!File.Exists(Path.Combine(versionRoot, "DeskFlow.Native.exe"))) throw;
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(temporaryRoot))
+                {
+                    try { Directory.Delete(temporaryRoot, true); }
+                    catch { }
+                }
+            }
+        }
+
+        private static Dictionary<string, object> ReadCurrent(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new Dictionary<string, object>();
+                return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    File.ReadAllText(path, Encoding.UTF8)) ?? new Dictionary<string, object>();
+            }
+            catch
+            {
+                return new Dictionary<string, object>();
+            }
+        }
+
+        private static void WriteCurrent(
+            string path,
+            string version,
+            string root,
+            string previousVersion,
+            string previousRoot)
+        {
+            Dictionary<string, object> value = new Dictionary<string, object>
+            {
+                { "version", version },
+                { "path", root },
+                { "previousVersion", previousVersion },
+                { "previousPath", previousRoot },
+                { "updatedAt", DateTime.UtcNow.ToString("o") }
+            };
+            WriteAtomic(path, new JavaScriptSerializer().Serialize(value));
+        }
+
+        private static void WriteAtomic(string path, string content)
+        {
+            string temporary = path + ".new-" + Guid.NewGuid().ToString("N");
+            File.WriteAllText(temporary, content, new UTF8Encoding(false));
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string backup = path + ".bak";
+                    File.Replace(temporary, path, backup, true);
+                    try { File.Delete(backup); }
+                    catch { }
+                }
+                else
+                {
+                    File.Move(temporary, path);
+                }
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                {
+                    try { File.Delete(temporary); }
+                    catch { }
+                }
+            }
+        }
+
+        private static bool ShouldRefreshStableLauncher(string path, string embeddedVersion)
+        {
+            if (!File.Exists(path)) return true;
+            try
+            {
+                string existingVersion = FileVersionInfo.GetVersionInfo(path).FileVersion;
+                return CompareVersions(embeddedVersion, existingVersion) >= 0;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private static void CopyAtomic(string source, string destination)
+        {
+            string temporary = destination + ".new-" + Guid.NewGuid().ToString("N");
+            File.Copy(source, temporary, true);
+            try
+            {
+                if (File.Exists(destination))
+                {
+                    string backup = destination + ".bak";
+                    File.Replace(temporary, destination, backup, true);
+                    try { File.Delete(backup); }
+                    catch { }
+                }
+                else
+                {
+                    File.Move(temporary, destination);
+                }
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                {
+                    try { File.Delete(temporary); }
+                    catch { }
+                }
+            }
+        }
+
+        private static string Hash(byte[] value)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(value)).Replace("-", "");
+        }
+
+        private static int CompareVersions(string left, string right)
+        {
+            Version leftVersion;
+            Version rightVersion;
+            if (!Version.TryParse(NormalizeVersion((left ?? "").Split('-')[0]), out leftVersion)) return -1;
+            if (!Version.TryParse(NormalizeVersion((right ?? "").Split('-')[0]), out rightVersion)) return 1;
+            return leftVersion.CompareTo(rightVersion);
+        }
+
+        private static string NormalizeVersion(string value)
+        {
+            int dots = value.Count(character => character == '.');
+            if (dots == 0) return value + ".0.0";
+            if (dots == 1) return value + ".0";
+            return value;
+        }
+
+        private static string SafeVersion(string value)
+        {
+            return new string((value ?? "").Select(character =>
+                Char.IsLetterOrDigit(character) || character == '.' || character == '-' || character == '_'
+                    ? character
+                    : '-').ToArray());
+        }
+
+        private static string Value(Dictionary<string, object> value, string key)
+        {
+            object raw;
+            return value != null && value.TryGetValue(key, out raw) && raw != null
+                ? Convert.ToString(raw).Trim()
+                : "";
+        }
+
+        private static bool SamePath(string left, string right)
+        {
+            if (String.IsNullOrWhiteSpace(left) || String.IsNullOrWhiteSpace(right)) return false;
+            try
+            {
+                return String.Equals(
+                    Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar),
+                    Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string Quote(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return "\"\"";
+            if (value.IndexOfAny(new[] { ' ', '\t', '\"' }) < 0) return value;
+            return "\"" + value.Replace("\"", "\\\"") + "\"";
+        }
+    }
+}

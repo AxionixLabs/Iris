@@ -170,7 +170,7 @@ body.screenshot-active{background:#0b0e16}
 /* Native WebView2 hosts the page on a real Windows acrylic surface. The
    screenshot editor stays opaque so captured pixels are never faded. */
 html.native-host,html.native-host body,html.native-host #root{background:transparent!important}
-html.native-host .app-shell{background:rgba(16,19,30,.56);border-color:rgba(91,105,143,.42)}
+html.native-host .app-shell{background:rgba(16,19,30,.56);border:0}
 html.native-host .app-shell .topbar{background:rgba(19,23,36,.58);border-color:rgba(77,88,119,.42)}
 html.native-host .app-shell .sidebar{background:rgba(18,22,34,.46);border-color:rgba(77,88,119,.38)}
 html.native-host .app-shell footer{background:rgba(20,24,38,.5);border-color:rgba(77,88,119,.36)}

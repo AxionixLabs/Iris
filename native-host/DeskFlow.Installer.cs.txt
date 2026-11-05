@@ -1,0 +1,1590 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+
+[assembly: AssemblyTitle("DeskFlow")]
+[assembly: AssemblyDescription("DeskFlow desktop launcher")]
+[assembly: AssemblyCompany("DeskFlow")]
+[assembly: AssemblyProduct("DeskFlow")]
+[assembly: AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+[assembly: AssemblyFileVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+
+namespace DeskFlow.Package
+{
+    internal static class Program
+    {
+        private const string PayloadResource = "DeskFlow.Payload.zip";
+        private const string UninstallerResource = "DeskFlow.Uninstaller.exe";
+        private const string UninstallRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskFlow";
+        private const int DwmDarkMode = 20;
+        private const int DwmCornerPreference = 33;
+        private const int DwmSystemBackdrop = 38;
+        private const int DwmRedirectionBitmapAlpha = 39;
+        private const int DwmRound = 2;
+        private const int DwmBackdropNone = 1;
+        private const int DwmBackdropTransient = 3;
+        private const int ContentCornerRadius = 16;
+        private const int WmNcLButtonDown = 0x00A1;
+        private const int HtCaption = 2;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmFlush();
+        [DllImport("user32.dll")]
+        private static extern int SetWindowCompositionAttribute(
+            IntPtr window, ref WindowCompositionAttributeData data);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr window, string subAppName, string subIdList);
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr parameter, IntPtr data);
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                byte[] payload = ReadPayload();
+                string payloadHash = Hash(payload).ToLowerInvariant();
+                string embeddedVersion = ReadPayloadVersion(payload);
+                string executablePath = Path.GetFullPath(Application.ExecutablePath);
+                string executableDirectory = Path.GetDirectoryName(executablePath);
+                bool installedLauncher = IsInstalledLauncher(executableDirectory, executablePath);
+                bool interactiveInstall = !installedLauncher &&
+                    String.IsNullOrWhiteSpace(OptionValue(args, "--install-dir"));
+                bool createDesktopShortcut = false;
+                bool manageDesktopShortcut = false;
+                InstallerPalette installerPalette = ReadInstallerPalette();
+                string installRoot = installedLauncher
+                    ? executableDirectory
+                    : ResolveInstallRoot(args, embeddedVersion, installerPalette,
+                        out createDesktopShortcut, out manageDesktopShortcut);
+                if (installedLauncher) { createDesktopShortcut = false; manageDesktopShortcut = false; }
+                if (String.IsNullOrWhiteSpace(installRoot)) return;
+                installRoot = NormalizeInstallRoot(installRoot);
+                InstallResult installation;
+                if (interactiveInstall)
+                {
+                    using (InstallProgressDialog progress = new InstallProgressDialog(installerPalette))
+                    {
+                        installation = progress.Run(delegate(Action<int, string> report)
+                        {
+                            return InstallApplication(payload, payloadHash, embeddedVersion, executablePath,
+                                installRoot, manageDesktopShortcut, createDesktopShortcut, report);
+                        });
+                    }
+                    using (InstallCompleteDialog complete = new InstallCompleteDialog(installRoot, installerPalette))
+                        complete.ShowDialog();
+                    return;
+                }
+
+                installation = InstallApplication(payload, payloadHash, embeddedVersion, executablePath,
+                    installRoot, manageDesktopShortcut, createDesktopShortcut, null);
+                if (HasArgument(args, "--no-launch")) return;
+                string[] launchArguments = ForwardArguments(args)
+                    .Concat(new[] { "--packaged" })
+                    .ToArray();
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = installation.CurrentApplication,
+                    WorkingDirectory = installation.CurrentRoot,
+                    Arguments = String.Join(" ", launchArguments.Select(Quote)),
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(
+                    "DeskFlow 无法启动。\r\n\r\n" + exception.Message,
+                    "DeskFlow",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private static string ResolveInstallRoot(string[] args, string version, InstallerPalette palette,
+            out bool createDesktopShortcut, out bool manageDesktopShortcut)
+        {
+            createDesktopShortcut = HasArgument(args, "--desktop-shortcut");
+            manageDesktopShortcut = createDesktopShortcut || HasArgument(args, "--no-desktop-shortcut");
+            string requested = OptionValue(args, "--install-dir");
+            if (!String.IsNullOrWhiteSpace(requested)) return requested;
+            string defaultRoot = ReadRegisteredInstallRoot();
+            if (String.IsNullOrWhiteSpace(defaultRoot))
+            {
+                defaultRoot = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Programs", "DeskFlow");
+            }
+            using (InstallerDialog dialog = new InstallerDialog(version, defaultRoot, palette))
+            {
+                if (dialog.ShowDialog() != DialogResult.OK) return "";
+                createDesktopShortcut = dialog.CreateDesktopShortcut;
+                manageDesktopShortcut = true;
+                return dialog.SelectedInstallRoot;
+            }
+        }
+
+        private static InstallResult InstallApplication(byte[] payload, string payloadHash, string embeddedVersion,
+            string executablePath, string installRoot, bool manageDesktopShortcut, bool createDesktopShortcut,
+            Action<int, string> report)
+        {
+            Report(report, 4, "正在准备安装目录");
+            EnsureWritableDirectory(installRoot);
+            string appRoot = Path.Combine(installRoot, "App");
+            string versionRoot = Path.Combine(appRoot, SafeVersion(embeddedVersion) + "-" + payloadHash.Substring(0, 8));
+            string embeddedApplication = Path.Combine(versionRoot, "DeskFlow.Native.exe");
+            if (!File.Exists(embeddedApplication)) Extract(payload, appRoot, versionRoot, report);
+            else Report(report, 72, "应用文件已准备完成");
+
+            Directory.CreateDirectory(installRoot);
+            string stableLauncher = Path.Combine(installRoot, "DeskFlow.exe");
+            Report(report, 78, "正在安装启动程序");
+            InstallStableLauncher(stableLauncher);
+            string uninstaller = Path.Combine(installRoot, "DeskFlow.Uninstall.exe");
+            Report(report, 84, "正在安装卸载程序");
+            InstallEmbeddedResource(UninstallerResource, uninstaller);
+            Report(report, 89, "正在注册应用信息");
+            WriteRegisteredInstallRoot(installRoot);
+            RegisterWindowsUninstall(installRoot, embeddedVersion, stableLauncher, uninstaller, payload.Length);
+            if (manageDesktopShortcut)
+            {
+                Report(report, 93, createDesktopShortcut ? "正在创建桌面快捷方式" : "正在更新桌面快捷方式");
+                SetDesktopShortcut(stableLauncher, createDesktopShortcut);
+            }
+
+            bool runningStableLauncher = String.Equals(executablePath, Path.GetFullPath(stableLauncher),
+                StringComparison.OrdinalIgnoreCase);
+            string currentFile = Path.Combine(installRoot, "current.json");
+            Dictionary<string, object> current = ReadCurrent(currentFile);
+            string currentVersion = Value(current, "version");
+            string currentRoot = Value(current, "path");
+            string currentApplication = String.IsNullOrWhiteSpace(currentRoot)
+                ? "" : Path.Combine(currentRoot, "DeskFlow.Native.exe");
+            bool currentValid = File.Exists(currentApplication);
+            int versionComparison = CompareVersions(embeddedVersion, currentVersion);
+            bool explicitSameVersionInstall = !runningStableLauncher && versionComparison == 0 &&
+                !String.Equals(Path.GetFullPath(currentRoot), Path.GetFullPath(versionRoot), StringComparison.OrdinalIgnoreCase);
+            if (!currentValid || versionComparison > 0 || explicitSameVersionInstall)
+            {
+                Report(report, 97, "正在写入版本信息");
+                WriteCurrent(currentFile, embeddedVersion, versionRoot, currentVersion, currentRoot);
+                currentApplication = embeddedApplication;
+                currentRoot = versionRoot;
+            }
+            Report(report, 100, "安装已完成");
+            return new InstallResult { CurrentApplication = currentApplication, CurrentRoot = currentRoot };
+        }
+
+        private static void Report(Action<int, string> report, int progress, string message)
+        {
+            if (report != null) report(Math.Max(0, Math.Min(100, progress)), message);
+        }
+
+        private sealed class InstallResult
+        {
+            internal string CurrentApplication;
+            internal string CurrentRoot;
+        }
+
+        private static InstallerPalette ReadInstallerPalette()
+        {
+            bool light = false;
+            Color accent = ColorTranslator.FromHtml("#DE7622");
+            try
+            {
+                string path = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "DeskFlow", "config.json");
+                if (File.Exists(path))
+                {
+                    Dictionary<string, object> value = new JavaScriptSerializer()
+                        .Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+                    light = String.Equals(Value(value, "theme"), "light", StringComparison.OrdinalIgnoreCase);
+                    string configuredAccent = Value(value, "theme_accent");
+                    if (!String.IsNullOrWhiteSpace(configuredAccent)) accent = ColorTranslator.FromHtml(configuredAccent);
+                }
+            }
+            catch { }
+            return InstallerPalette.Create(light, accent);
+        }
+
+        private static void ApplyGlassBackdrop(Form form, bool light)
+        {
+            try
+            {
+                Margins margins = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                int dark = light ? 0 : 1;
+                int corner = DwmRound;
+                int resetBackdrop = DwmBackdropNone;
+                int disableRedirectionAlpha = 0;
+                DwmExtendFrameIntoClientArea(form.Handle, ref margins);
+                DwmSetWindowAttribute(form.Handle, DwmDarkMode, ref dark, sizeof(int));
+                DwmSetWindowAttribute(form.Handle, DwmCornerPreference, ref corner, sizeof(int));
+                DwmSetWindowAttribute(form.Handle, DwmRedirectionBitmapAlpha,
+                    ref disableRedirectionAlpha, sizeof(int));
+                SetAccent(form.Handle, AccentState.Disabled, 0);
+                DwmSetWindowAttribute(form.Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
+                int accentResult = SetAccent(form.Handle, AccentState.Acrylic,
+                    light ? 0x44F4F2EFu : 0x99241F1Bu);
+                if (accentResult == 0)
+                {
+                    int backdrop = DwmBackdropTransient;
+                    DwmSetWindowAttribute(form.Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
+                }
+                DwmFlush();
+            }
+            catch { }
+        }
+
+        private static int SetAccent(IntPtr window, AccentState state, uint tint)
+        {
+            AccentPolicy policy = new AccentPolicy
+            {
+                State = state,
+                Flags = 2,
+                GradientColor = tint
+            };
+            int size = Marshal.SizeOf(policy);
+            IntPtr pointer = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, pointer, false);
+                WindowCompositionAttributeData data = new WindowCompositionAttributeData
+                {
+                    Attribute = WindowCompositionAttribute.AccentPolicy,
+                    Data = pointer,
+                    SizeOfData = size
+                };
+                return SetWindowCompositionAttribute(window, ref data);
+            }
+            finally { Marshal.FreeHGlobal(pointer); }
+        }
+
+        private enum AccentState { Disabled = 0, Acrylic = 4 }
+        private enum WindowCompositionAttribute { AccentPolicy = 19 }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AccentPolicy
+        {
+            internal AccentState State;
+            internal int Flags;
+            internal uint GradientColor;
+            internal int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowCompositionAttributeData
+        {
+            internal WindowCompositionAttribute Attribute;
+            internal IntPtr Data;
+            internal int SizeOfData;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Margins
+        {
+            internal int Left;
+            internal int Right;
+            internal int Top;
+            internal int Bottom;
+        }
+
+        private static void EnableWindowDrag(Form form, params Control[] targets)
+        {
+            foreach (Control target in targets.Where(item => item != null))
+            {
+                target.MouseDown += delegate(object sender, MouseEventArgs eventArgs)
+                {
+                    if (eventArgs.Button != MouseButtons.Left) return;
+                    ReleaseCapture();
+                    SendMessage(form.Handle, WmNcLButtonDown, new IntPtr(HtCaption), IntPtr.Zero);
+                };
+            }
+        }
+
+        private static void PaintWindowSurface(Graphics graphics, Size size, InstallerPalette palette)
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle bounds = new Rectangle(0, 0, size.Width - 1, size.Height - 1);
+            using (GraphicsPath content = RoundedRectangle(bounds, ContentCornerRadius))
+            {
+                GraphicsState state = graphics.Save();
+                graphics.SetClip(content, CombineMode.Intersect);
+                using (SolidBrush background = new SolidBrush(palette.Background))
+                    graphics.FillRectangle(background, bounds);
+                using (SolidBrush topbar = new SolidBrush(palette.Topbar))
+                    graphics.FillRectangle(topbar, new Rectangle(0, 0, size.Width, 72));
+                graphics.Restore(state);
+                using (Pen border = new Pen(palette.Border))
+                {
+                    graphics.DrawPath(border, content);
+                    graphics.DrawLine(border, 0, 71, size.Width, 71);
+                }
+            }
+        }
+
+        private sealed class WindowSurface : Panel
+        {
+            private readonly InstallerPalette palette;
+
+            internal WindowSurface(InstallerPalette value)
+            {
+                palette = value;
+                Dock = DockStyle.Fill;
+                Margin = Padding.Empty;
+                BackColor = palette.Background;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnResize(EventArgs eventArgs)
+            {
+                base.OnResize(eventArgs);
+                if (Width <= 0 || Height <= 0) return;
+                using (GraphicsPath path = RoundedRectangle(
+                    new Rectangle(0, 0, Width, Height), ContentCornerRadius))
+                {
+                    Region previous = Region;
+                    Region = new Region(path);
+                    if (previous != null) previous.Dispose();
+                }
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                PaintWindowSurface(eventArgs.Graphics, ClientSize, palette);
+                base.OnPaint(eventArgs);
+            }
+        }
+
+        private static bool IsInstalledLauncher(string directory, string executable)
+        {
+            if (!String.Equals(Path.GetFileName(executable), "DeskFlow.exe", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return File.Exists(Path.Combine(directory, "current.json")) &&
+                Directory.Exists(Path.Combine(directory, "App"));
+        }
+
+        private static string NormalizeInstallRoot(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) throw new ArgumentException("请选择安装位置");
+            string expanded = Environment.ExpandEnvironmentVariables(value.Trim());
+            if (expanded.Length == 2 && Char.IsLetter(expanded[0]) && expanded[1] == ':')
+                expanded += Path.DirectorySeparatorChar;
+            string full = Path.GetFullPath(expanded);
+            string driveRoot = Path.GetPathRoot(full);
+            if (String.Equals(full.TrimEnd(Path.DirectorySeparatorChar),
+                driveRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                full = Path.Combine(driveRoot, "DeskFlow");
+            return full.TrimEnd(Path.DirectorySeparatorChar);
+        }
+
+        private static void EnsureWritableDirectory(string path)
+        {
+            Directory.CreateDirectory(path);
+            string probe = Path.Combine(path, ".deskflow-write-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (FileStream stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    stream.WriteByte(0);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw new UnauthorizedAccessException("没有写入该安装位置的权限，请选择其他文件夹");
+            }
+            finally { if (File.Exists(probe)) try { File.Delete(probe); } catch { } }
+        }
+
+        private static string ReadRegisteredInstallRoot()
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\DeskFlow"))
+                    return key == null ? "" : Convert.ToString(key.GetValue("InstallLocation", ""));
+            }
+            catch { return ""; }
+        }
+
+        private static void WriteRegisteredInstallRoot(string value)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\DeskFlow"))
+                    key.SetValue("InstallLocation", value, Microsoft.Win32.RegistryValueKind.String);
+            }
+            catch { }
+        }
+
+        private static void RegisterWindowsUninstall(string installRoot, string version,
+            string launcher, string uninstaller, long payloadSize)
+        {
+            using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UninstallRegistryPath))
+            {
+                key.SetValue("DisplayName", "DeskFlow", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("DisplayVersion", version, Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("Publisher", "DeskFlow", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("InstallLocation", installRoot, Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("DisplayIcon", launcher + ",0", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("UninstallString", Quote(uninstaller), Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("QuietUninstallString", Quote(uninstaller) + " --silent", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"), Microsoft.Win32.RegistryValueKind.String);
+                long estimatedKilobytes = Math.Max(1, (payloadSize + new FileInfo(launcher).Length +
+                    new FileInfo(uninstaller).Length + 1023L) / 1024L);
+                key.SetValue("EstimatedSize", estimatedKilobytes > Int32.MaxValue ? Int32.MaxValue : (int)estimatedKilobytes,
+                    Microsoft.Win32.RegistryValueKind.DWord);
+                key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
+                key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+        }
+
+        private static void SetDesktopShortcut(string launcher, bool create)
+        {
+            string shortcutPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "DeskFlow.lnk");
+            if (!create)
+            {
+                if (File.Exists(shortcutPath)) try { File.Delete(shortcutPath); } catch { }
+                return;
+            }
+
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) throw new InvalidOperationException("无法创建桌面快捷方式");
+            object shell = null;
+            object shortcut = null;
+            try
+            {
+                shell = Activator.CreateInstance(shellType);
+                shortcut = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell,
+                    new object[] { shortcutPath });
+                Type shortcutType = shortcut.GetType();
+                shortcutType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, shortcut, new object[] { launcher });
+                shortcutType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, shortcut,
+                    new object[] { Path.GetDirectoryName(launcher) });
+                shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut,
+                    new object[] { launcher + ",0" });
+                shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut,
+                    new object[] { "DeskFlow 桌面效率工具箱" });
+                shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
+            }
+            finally
+            {
+                if (shortcut != null && Marshal.IsComObject(shortcut)) Marshal.FinalReleaseComObject(shortcut);
+                if (shell != null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
+            }
+        }
+
+        private static bool HasArgument(string[] args, string name)
+        {
+            return args.Any(value => String.Equals(value, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string OptionValue(string[] args, string name)
+        {
+            for (int index = 0; index + 1 < args.Length; index++)
+                if (String.Equals(args[index], name, StringComparison.OrdinalIgnoreCase)) return args[index + 1];
+            return "";
+        }
+
+        private static IEnumerable<string> ForwardArguments(string[] args)
+        {
+            for (int index = 0; index < args.Length; index++)
+            {
+                string value = args[index];
+                if (String.Equals(value, "--install-dir", StringComparison.OrdinalIgnoreCase))
+                {
+                    index++;
+                    continue;
+                }
+                if (String.Equals(value, "--no-launch", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(value, "--packaged", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(value, "--desktop-shortcut", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(value, "--no-desktop-shortcut", StringComparison.OrdinalIgnoreCase)) continue;
+                yield return value;
+            }
+        }
+
+        private static byte[] ReadPayload()
+        {
+            using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource))
+            {
+                if (resource == null) throw new InvalidOperationException("应用资源不完整，请重新下载 DeskFlow.exe");
+                using (MemoryStream memory = new MemoryStream())
+                {
+                    resource.CopyTo(memory);
+                    return memory.ToArray();
+                }
+            }
+        }
+
+        private static string Hash(byte[] value)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(value)).Replace("-", "");
+        }
+
+        private static string ReadPayloadVersion(byte[] payload)
+        {
+            using (MemoryStream memory = new MemoryStream(payload, false))
+            using (ZipArchive archive = new ZipArchive(memory, ZipArchiveMode.Read, false))
+            {
+                ZipArchiveEntry entry = archive.GetEntry("version.json");
+                if (entry == null) throw new InvalidDataException("应用资源缺少版本信息");
+                using (StreamReader reader = new StreamReader(entry.Open(), Encoding.UTF8))
+                {
+                    Dictionary<string, object> value = new JavaScriptSerializer()
+                        .Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                    string version = Value(value, "version");
+                    if (String.IsNullOrWhiteSpace(version)) throw new InvalidDataException("应用版本信息无效");
+                    return version;
+                }
+            }
+        }
+
+        private static Dictionary<string, object> ReadCurrent(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new Dictionary<string, object>();
+                return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path))
+                    ?? new Dictionary<string, object>();
+            }
+            catch { return new Dictionary<string, object>(); }
+        }
+
+        private static void WriteCurrent(string path, string version, string root, string previousVersion, string previousRoot)
+        {
+            Dictionary<string, object> value = new Dictionary<string, object>
+            {
+                { "version", version }, { "path", root },
+                { "previousVersion", previousVersion }, { "previousPath", previousRoot },
+                { "updatedAt", DateTime.UtcNow.ToString("o") }
+            };
+            string temporary = path + ".new-" + Guid.NewGuid().ToString("N");
+            File.WriteAllText(temporary, new JavaScriptSerializer().Serialize(value));
+            try
+            {
+                if (File.Exists(path))
+                {
+                    string backup = path + ".bak";
+                    File.Replace(temporary, path, backup, true);
+                    try { File.Delete(backup); } catch { }
+                }
+                else File.Move(temporary, path);
+            }
+            finally { if (File.Exists(temporary)) try { File.Delete(temporary); } catch { } }
+        }
+
+        private static void InstallStableLauncher(string destination)
+        {
+            string source = Path.GetFullPath(Application.ExecutablePath);
+            if (String.Equals(source, Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase)) return;
+            string temporary = destination + ".new-" + Guid.NewGuid().ToString("N");
+            File.Copy(source, temporary, true);
+            try
+            {
+                if (File.Exists(destination))
+                {
+                    string backup = destination + ".bak";
+                    File.Replace(temporary, destination, backup, true);
+                    try { File.Delete(backup); } catch { }
+                }
+                else File.Move(temporary, destination);
+            }
+            finally { if (File.Exists(temporary)) try { File.Delete(temporary); } catch { } }
+        }
+
+        private static void InstallEmbeddedResource(string resourceName, string destination)
+        {
+            string temporary = destination + ".new-" + Guid.NewGuid().ToString("N");
+            using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+            {
+                if (resource == null) throw new InvalidDataException("安装包缺少卸载程序");
+                using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    resource.CopyTo(output);
+            }
+            try
+            {
+                if (File.Exists(destination))
+                {
+                    string backup = destination + ".bak";
+                    File.Replace(temporary, destination, backup, true);
+                    try { File.Delete(backup); } catch { }
+                }
+                else File.Move(temporary, destination);
+            }
+            finally { if (File.Exists(temporary)) try { File.Delete(temporary); } catch { } }
+        }
+
+        private static int CompareVersions(string left, string right)
+        {
+            Version leftVersion;
+            Version rightVersion;
+            if (!Version.TryParse(NormalizeVersion((left ?? "").Split('-')[0]), out leftVersion)) return -1;
+            if (!Version.TryParse(NormalizeVersion((right ?? "").Split('-')[0]), out rightVersion)) return 1;
+            return leftVersion.CompareTo(rightVersion);
+        }
+
+        private static string NormalizeVersion(string value)
+        {
+            int dots = value.Count(character => character == '.');
+            if (dots == 0) return value + ".0.0";
+            if (dots == 1) return value + ".0";
+            return value;
+        }
+
+        private static string SafeVersion(string value)
+        {
+            return new string((value ?? "").Select(character =>
+                Char.IsLetterOrDigit(character) || character == '.' || character == '-' || character == '_'
+                    ? character : '-').ToArray());
+        }
+
+        private static string Value(Dictionary<string, object> value, string key)
+        {
+            object raw;
+            return value != null && value.TryGetValue(key, out raw) && raw != null
+                ? Convert.ToString(raw).Trim()
+                : "";
+        }
+
+        private static void Extract(byte[] payload, string appRoot, string versionRoot, Action<int, string> report)
+        {
+            Directory.CreateDirectory(appRoot);
+            string temporaryRoot = Path.Combine(appRoot, ".install-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporaryRoot);
+            try
+            {
+                string rootPrefix = Path.GetFullPath(temporaryRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                using (MemoryStream memory = new MemoryStream(payload, false))
+                using (ZipArchive archive = new ZipArchive(memory, ZipArchiveMode.Read, false))
+                {
+                    int entryCount = Math.Max(1, archive.Entries.Count);
+                    for (int entryIndex = 0; entryIndex < archive.Entries.Count; entryIndex++)
+                    {
+                        ZipArchiveEntry entry = archive.Entries[entryIndex];
+                        Report(report, 10 + (int)Math.Round(60.0 * (entryIndex + 1) / entryCount),
+                            "正在部署应用文件");
+                        string relativePath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        string destination = Path.GetFullPath(Path.Combine(temporaryRoot, relativePath));
+                        if (!destination.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("安装包包含无效路径");
+                        if (String.IsNullOrEmpty(entry.Name))
+                        {
+                            Directory.CreateDirectory(destination);
+                            continue;
+                        }
+                        Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                        using (Stream input = entry.Open())
+                        using (FileStream output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            input.CopyTo(output);
+                    }
+                }
+
+                if (!File.Exists(Path.Combine(temporaryRoot, "DeskFlow.Native.exe")))
+                    throw new InvalidDataException("安装包缺少主程序");
+                try { Directory.Move(temporaryRoot, versionRoot); }
+                catch (IOException)
+                {
+                    if (!File.Exists(Path.Combine(versionRoot, "DeskFlow.Native.exe"))) throw;
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(temporaryRoot))
+                {
+                    try { Directory.Delete(temporaryRoot, true); }
+                    catch { }
+                }
+            }
+        }
+
+        private sealed class InstallerPalette
+        {
+            internal bool Light;
+            internal Color Background;
+            internal Color Topbar;
+            internal Color Surface;
+            internal Color Elevated;
+            internal Color Input;
+            internal Color Border;
+            internal Color BorderStrong;
+            internal Color Text;
+            internal Color Muted;
+            internal Color Accent;
+            internal Color AccentHover;
+            internal Color AccentSoft;
+            internal Color AccentForeground;
+
+            internal static InstallerPalette Create(bool light, Color accent)
+            {
+                Color background = ColorTranslator.FromHtml(light ? "#F3F5F8" : "#10131E");
+                return new InstallerPalette
+                {
+                    Light = light,
+                    Background = background,
+                    Topbar = ColorTranslator.FromHtml(light ? "#F9FAFC" : "#131724"),
+                    Surface = ColorTranslator.FromHtml(light ? "#FBFCFD" : "#171C2A"),
+                    Elevated = ColorTranslator.FromHtml(light ? "#E9EDF4" : "#22283B"),
+                    Input = ColorTranslator.FromHtml(light ? "#F0F3F8" : "#121722"),
+                    Border = ColorTranslator.FromHtml(light ? "#CCD6E4" : "#343C55"),
+                    BorderStrong = ColorTranslator.FromHtml(light ? "#B9C5D6" : "#46506D"),
+                    Text = ColorTranslator.FromHtml(light ? "#26374D" : "#EDF0FA"),
+                    Muted = ColorTranslator.FromHtml(light ? "#748297" : "#8994AD"),
+                    Accent = accent,
+                    AccentHover = Blend(accent, light ? Color.Black : Color.White, light ? 90 : 86),
+                    AccentSoft = Blend(accent, background, light ? 14 : 20),
+                    AccentForeground = AccentText(accent)
+                };
+            }
+
+            private static Color AccentText(Color accent)
+            {
+                string value = ColorTranslator.ToHtml(accent).ToUpperInvariant();
+                if (value == "#C65D7B") return ColorTranslator.FromHtml("#241116");
+                if (value == "#F596AA") return ColorTranslator.FromHtml("#351D23");
+                if (value == "#F2A900") return ColorTranslator.FromHtml("#332400");
+                return Color.White;
+            }
+
+            internal static Color Blend(Color first, Color second, int firstPercent)
+            {
+                int secondPercent = 100 - firstPercent;
+                return Color.FromArgb(
+                    (first.R * firstPercent + second.R * secondPercent) / 100,
+                    (first.G * firstPercent + second.G * secondPercent) / 100,
+                    (first.B * firstPercent + second.B * secondPercent) / 100);
+            }
+        }
+
+        private sealed class InstallerDialog : Form
+        {
+            private readonly ThemedPathInput pathBox;
+            private readonly ThemedCheckBox desktopShortcut;
+            private readonly InstallerPalette palette;
+            internal string SelectedInstallRoot { get; private set; }
+            internal bool CreateDesktopShortcut { get { return desktopShortcut.Checked; } }
+
+            internal InstallerDialog(string version, string defaultRoot, InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                Text = "安装 DeskFlow";
+                ClientSize = new Size(680, 448);
+                MinimumSize = MaximumSize = new Size(680, 448);
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.CenterScreen;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                ShowInTaskbar = true;
+                BackColor = palette.Background;
+                Font = new Font("Microsoft YaHei UI", 9F);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                AutoScaleDimensions = new SizeF(96F, 96F);
+                DoubleBuffered = true;
+                HandleCreated += delegate { ApplyGlassBackdrop(this, palette.Light); };
+                try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+                catch { }
+
+                BrandBadge brand = new BrandBadge(Icon, palette)
+                {
+                    Location = new Point(24, 16),
+                    Size = new Size(40, 40)
+                };
+                Label brandName = CreateLabel("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandCaption = CreateLabel("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
+                ThemedButton close = new ThemedButton("×", palette, ButtonKind.Ghost)
+                {
+                    Location = new Point(628, 16),
+                    Size = new Size(32, 32),
+                    Font = new Font("Segoe UI", 14F, FontStyle.Regular),
+                    TabStop = false
+                };
+                close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+
+                Label eyebrow = CreateLabel("DESKFLOW SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 98));
+                Label title = new Label
+                {
+                    Text = "安装 DeskFlow",
+                    Font = new Font("Microsoft YaHei UI", 21F, FontStyle.Bold),
+                    ForeColor = palette.Text,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(32, 120)
+                };
+                PillLabel versionPill = new PillLabel("V " + version, palette)
+                {
+                    Location = new Point(252, 130),
+                    Size = new Size(78, 26)
+                };
+                Label subtitle = new Label
+                {
+                    Text = "选择程序安装位置，安装过程不会影响个人数据。",
+                    ForeColor = palette.Muted,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(36, 169)
+                };
+                Label pathLabel = new Label
+                {
+                    Text = "安装位置",
+                    Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
+                    ForeColor = palette.Text,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(36, 214)
+                };
+                pathBox = new ThemedPathInput(palette)
+                {
+                    Value = defaultRoot,
+                    Location = new Point(36, 241),
+                    Size = new Size(486, 44)
+                };
+                ThemedButton browse = new ThemedButton("选择目录", palette, ButtonKind.Secondary)
+                {
+                    Location = new Point(532, 241),
+                    Size = new Size(110, 44)
+                };
+                browse.Click += delegate { Browse(); };
+                Label detail = new Label
+                {
+                    Text = "个人配置、日志与缓存保存在当前 Windows 用户目录，不随安装位置迁移。",
+                    ForeColor = palette.Muted,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(38, 299)
+                };
+                desktopShortcut = new ThemedCheckBox("添加桌面快捷方式", palette)
+                {
+                    Checked = true,
+                    Location = new Point(36, 322),
+                    Size = new Size(220, 26)
+                };
+                Panel separator = new Panel
+                {
+                    Location = new Point(1, 352),
+                    Size = new Size(678, 1),
+                    BackColor = palette.Border
+                };
+                ThemedButton cancel = new ThemedButton("取消", palette, ButtonKind.Secondary)
+                {
+                    Location = new Point(438, 381),
+                    Size = new Size(92, 42)
+                };
+                cancel.DialogResult = DialogResult.Cancel;
+                ThemedButton install = new ThemedButton("立即安装", palette, ButtonKind.Primary)
+                {
+                    Location = new Point(540, 381),
+                    Size = new Size(104, 42)
+                };
+                install.Click += delegate { ConfirmInstall(); };
+
+                WindowSurface surface = new WindowSurface(palette);
+                surface.Controls.AddRange(new Control[] {
+                    brand, brandName, brandCaption, close, eyebrow, title, versionPill, subtitle,
+                    pathLabel, pathBox, browse, detail, desktopShortcut, separator, cancel, install
+                });
+                Controls.Add(surface);
+                AcceptButton = install;
+                CancelButton = cancel;
+                EnableWindowDrag(this, this, surface, brand, brandName, brandCaption, eyebrow, title, versionPill,
+                    subtitle, pathLabel, detail);
+            }
+
+            private static Label CreateLabel(string text, float size, FontStyle style, Color color, Point location)
+            {
+                return new Label
+                {
+                    Text = text,
+                    Location = location,
+                    AutoSize = true,
+                    BackColor = Color.Transparent,
+                    ForeColor = color,
+                    Font = new Font("Microsoft YaHei UI", size, style)
+                };
+            }
+
+            internal static Label CreateInstallerLabel(string text, float size, FontStyle style, Color color, Point location)
+            {
+                return CreateLabel(text, size, style, color, location);
+            }
+
+            private void Browse()
+            {
+                using (FolderBrowserDialog dialog = new FolderBrowserDialog())
+                {
+                    dialog.Description = "选择 DeskFlow 安装位置";
+                    dialog.ShowNewFolderButton = true;
+                    if (Directory.Exists(pathBox.Value)) dialog.SelectedPath = pathBox.Value;
+                    if (dialog.ShowDialog(this) == DialogResult.OK) pathBox.Value = dialog.SelectedPath;
+                }
+            }
+
+            private void ConfirmInstall()
+            {
+                try
+                {
+                    string selected = NormalizeInstallRoot(pathBox.Value);
+                    EnsureWritableDirectory(selected);
+                    SelectedInstallRoot = selected;
+                    DialogResult = DialogResult.OK;
+                    Close();
+                }
+                catch (Exception exception)
+                {
+                    MessageBox.Show(this, exception.Message, "安装位置不可用",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+
+            protected override void OnResize(EventArgs eventArgs)
+            {
+                base.OnResize(eventArgs);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                PaintWindowSurface(eventArgs.Graphics, ClientSize, palette);
+                base.OnPaint(eventArgs);
+            }
+        }
+
+        private sealed class InstallProgressDialog : Form
+        {
+            private readonly InstallerPalette palette;
+            private readonly ProgressTrack progressTrack;
+            private readonly Label status;
+            private readonly Label percentage;
+            private bool canClose;
+
+            internal InstallProgressDialog(InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                Text = "正在安装 DeskFlow";
+                ClientSize = new Size(680, 360);
+                MinimumSize = MaximumSize = new Size(680, 360);
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.CenterScreen;
+                ShowInTaskbar = true;
+                BackColor = palette.Background;
+                Font = new Font("Microsoft YaHei UI", 9F);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                AutoScaleDimensions = new SizeF(96F, 96F);
+                DoubleBuffered = true;
+                FormClosing += delegate(object sender, FormClosingEventArgs eventArgs) { if (!canClose) eventArgs.Cancel = true; };
+                HandleCreated += delegate { ApplyGlassBackdrop(this, palette.Light); };
+                try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+                BrandBadge brand = new BrandBadge(Icon, palette) { Location = new Point(24, 16), Size = new Size(40, 40) };
+                Label brandName = InstallerDialog.CreateInstallerLabel("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandCaption = InstallerDialog.CreateInstallerLabel("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
+                Label eyebrow = InstallerDialog.CreateInstallerLabel("DESKFLOW SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 104));
+                Label title = InstallerDialog.CreateInstallerLabel("正在安装 DeskFlow", 21F, FontStyle.Bold, palette.Text, new Point(32, 128));
+                Label description = InstallerDialog.CreateInstallerLabel("正在将应用部署到您选择的位置，请稍候。", 9F,
+                    FontStyle.Regular, palette.Muted, new Point(36, 177));
+                progressTrack = new ProgressTrack(palette) { Location = new Point(36, 224), Size = new Size(608, 18) };
+                status = InstallerDialog.CreateInstallerLabel("正在准备安装", 9F, FontStyle.Regular, palette.Text, new Point(36, 258));
+                percentage = InstallerDialog.CreateInstallerLabel("0%", 9F, FontStyle.Bold, palette.AccentHover, new Point(604, 258));
+                percentage.AutoSize = false;
+                percentage.Size = new Size(40, 24);
+                percentage.TextAlign = ContentAlignment.TopRight;
+                Label hint = InstallerDialog.CreateInstallerLabel("安装期间请不要关闭此窗口。", 8F, FontStyle.Regular,
+                    palette.Muted, new Point(36, 302));
+                WindowSurface surface = new WindowSurface(palette);
+                surface.Controls.AddRange(new Control[] { brand, brandName, brandCaption, eyebrow, title, description,
+                    progressTrack, status, percentage, hint });
+                Controls.Add(surface);
+                EnableWindowDrag(this, this, surface, brand, brandName, brandCaption, eyebrow, title, description,
+                    status, percentage, hint);
+            }
+
+            internal InstallResult Run(Func<Action<int, string>, InstallResult> installer)
+            {
+                InstallResult result = null;
+                Exception failure = null;
+                DateTime started = DateTime.UtcNow;
+                Shown += delegate
+                {
+                    System.Threading.Thread worker = new System.Threading.Thread(delegate()
+                    {
+                        try { result = installer(ReportProgress); }
+                        catch (Exception exception) { failure = exception; }
+                        int remaining = 750 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
+                        if (remaining > 0) System.Threading.Thread.Sleep(remaining);
+                        try
+                        {
+                            BeginInvoke(new Action(delegate
+                            {
+                                canClose = true;
+                                DialogResult = failure == null ? DialogResult.OK : DialogResult.Abort;
+                                Close();
+                            }));
+                        }
+                        catch { }
+                    });
+                    worker.IsBackground = true;
+                    worker.Name = "DeskFlow installer";
+                    worker.Start();
+                };
+                ShowDialog();
+                if (failure != null) throw failure;
+                return result;
+            }
+
+            private void ReportProgress(int value, string message)
+            {
+                if (IsDisposed) return;
+                if (InvokeRequired)
+                {
+                    try { BeginInvoke(new Action<int, string>(ReportProgress), value, message); } catch { }
+                    return;
+                }
+                progressTrack.Value = value;
+                percentage.Text = value + "%";
+                status.Text = message;
+            }
+
+            protected override void OnResize(EventArgs eventArgs)
+            {
+                base.OnResize(eventArgs);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                PaintWindowSurface(eventArgs.Graphics, ClientSize, palette);
+                base.OnPaint(eventArgs);
+            }
+        }
+
+        private sealed class InstallCompleteDialog : Form
+        {
+            private readonly InstallerPalette palette;
+
+            internal InstallCompleteDialog(string installRoot, InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                Text = "DeskFlow 安装已完成";
+                ClientSize = new Size(680, 400);
+                MinimumSize = MaximumSize = new Size(680, 400);
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.CenterScreen;
+                ShowInTaskbar = true;
+                BackColor = palette.Background;
+                Font = new Font("Microsoft YaHei UI", 9F);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                AutoScaleDimensions = new SizeF(96F, 96F);
+                DoubleBuffered = true;
+                HandleCreated += delegate { ApplyGlassBackdrop(this, palette.Light); };
+                try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+                BrandBadge brand = new BrandBadge(Icon, palette) { Location = new Point(24, 16), Size = new Size(40, 40) };
+                Label brandName = InstallerDialog.CreateInstallerLabel("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandCaption = InstallerDialog.CreateInstallerLabel("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
+                ThemedButton close = new ThemedButton("×", palette, ButtonKind.Ghost)
+                {
+                    Location = new Point(628, 16), Size = new Size(32, 32),
+                    Font = new Font("Segoe UI", 14F, FontStyle.Regular), TabStop = false
+                };
+                close.Click += delegate { Close(); };
+                CompletionBadge badge = new CompletionBadge(palette) { Location = new Point(36, 112), Size = new Size(48, 48) };
+                Label title = InstallerDialog.CreateInstallerLabel("安装已完成", 21F, FontStyle.Bold, palette.Text, new Point(100, 108));
+                Label description = InstallerDialog.CreateInstallerLabel("DeskFlow 已成功安装，程序不会自动启动。", 9F,
+                    FontStyle.Regular, palette.Muted, new Point(103, 148));
+                Label pathTitle = InstallerDialog.CreateInstallerLabel("安装位置", 9F, FontStyle.Bold, palette.Text, new Point(36, 208));
+                PathSummary path = new PathSummary(installRoot, palette) { Location = new Point(36, 235), Size = new Size(608, 48) };
+                ThemedButton finish = new ThemedButton("完成", palette, ButtonKind.Primary)
+                    { Location = new Point(536, 328), Size = new Size(108, 42) };
+                finish.Click += delegate { Close(); };
+                WindowSurface surface = new WindowSurface(palette);
+                surface.Controls.AddRange(new Control[] { brand, brandName, brandCaption, close, badge, title,
+                    description, pathTitle, path, finish });
+                Controls.Add(surface);
+                AcceptButton = finish;
+                EnableWindowDrag(this, this, surface, brand, brandName, brandCaption, badge, title, description,
+                    pathTitle, path);
+            }
+
+            protected override void OnResize(EventArgs eventArgs)
+            {
+                base.OnResize(eventArgs);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                PaintWindowSurface(eventArgs.Graphics, ClientSize, palette);
+                base.OnPaint(eventArgs);
+            }
+        }
+
+        private enum ButtonKind { Primary, Secondary, Ghost }
+
+        private sealed class ThemedButton : Button
+        {
+            private readonly InstallerPalette palette;
+            private readonly ButtonKind kind;
+            private readonly Timer hoverTimer;
+            private bool hovering;
+            private bool pressed;
+            private double hoverProgress;
+
+            internal ThemedButton(string text, InstallerPalette installerPalette, ButtonKind buttonKind)
+            {
+                palette = installerPalette;
+                kind = buttonKind;
+                Text = text;
+                Cursor = Cursors.Hand;
+                FlatStyle = FlatStyle.Flat;
+                FlatAppearance.BorderSize = 0;
+                Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                hoverTimer = new Timer { Interval = 16 };
+                hoverTimer.Tick += delegate
+                {
+                    double target = hovering ? 1.0 : 0.0;
+                    double step = target > hoverProgress ? 0.12 : -0.12;
+                    hoverProgress = Math.Max(0.0, Math.Min(1.0, hoverProgress + step));
+                    Invalidate();
+                    if (Math.Abs(target - hoverProgress) < 0.001) hoverTimer.Stop();
+                };
+            }
+
+            protected override void OnMouseEnter(EventArgs eventArgs)
+            {
+                hovering = true;
+                hoverTimer.Start();
+                Invalidate();
+                base.OnMouseEnter(eventArgs);
+            }
+
+            protected override void OnMouseLeave(EventArgs eventArgs)
+            {
+                hovering = false;
+                pressed = false;
+                hoverTimer.Start();
+                Invalidate();
+                base.OnMouseLeave(eventArgs);
+            }
+
+            protected override void OnMouseDown(MouseEventArgs eventArgs)
+            {
+                pressed = eventArgs.Button == MouseButtons.Left;
+                Invalidate();
+                base.OnMouseDown(eventArgs);
+            }
+
+            protected override void OnMouseUp(MouseEventArgs eventArgs)
+            {
+                pressed = false;
+                Invalidate();
+                base.OnMouseUp(eventArgs);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                graphics.Clear(kind == ButtonKind.Ghost ? palette.Topbar : palette.Background);
+                Rectangle bounds = kind == ButtonKind.Ghost
+                    ? new Rectangle(0, 0, Width - 1, Height - 1)
+                    : new Rectangle(2, 1 - (int)Math.Round(hoverProgress), Width - 5, Height - 9);
+                Color fill;
+                Color text;
+                if (kind == ButtonKind.Ghost)
+                {
+                    fill = hovering ? palette.Elevated : palette.Topbar;
+                    text = hovering ? palette.Text : palette.Muted;
+                }
+                else
+                {
+                    int whitePercent = pressed ? 20 : 25 + (int)Math.Round(9 * hoverProgress);
+                    fill = InstallerPalette.Blend(Color.White, palette.Background, whitePercent);
+                    int accentPercent = (int)Math.Round(hoverProgress * 100);
+                    text = kind == ButtonKind.Primary
+                        ? InstallerPalette.Blend(palette.AccentHover, palette.Accent, accentPercent)
+                        : InstallerPalette.Blend(palette.AccentHover, palette.Text, accentPercent);
+                }
+                if (kind != ButtonKind.Ghost) DrawButtonShadow(graphics, bounds);
+                using (GraphicsPath path = RoundedRectangle(bounds, kind == ButtonKind.Ghost ? 8 : 17))
+                using (SolidBrush brush = new SolidBrush(fill))
+                {
+                    graphics.FillPath(brush, path);
+                }
+                if (Focused && ShowFocusCues)
+                {
+                    Rectangle focusBounds = kind == ButtonKind.Ghost
+                        ? new Rectangle(3, 3, Width - 7, Height - 7)
+                        : new Rectangle(bounds.X + 2, bounds.Y + 2, bounds.Width - 4, bounds.Height - 4);
+                    using (GraphicsPath focus = RoundedRectangle(focusBounds, kind == ButtonKind.Ghost ? 6 : 15))
+                    using (Pen pen = new Pen(palette.Accent))
+                        graphics.DrawPath(pen, focus);
+                }
+                TextRenderer.DrawText(graphics, Text, Font, bounds, text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) hoverTimer.Dispose();
+                base.Dispose(disposing);
+            }
+
+            private static void DrawButtonShadow(Graphics graphics, Rectangle buttonBounds)
+            {
+                for (int layer = 6; layer >= 1; layer--)
+                {
+                    Rectangle shadowBounds = buttonBounds;
+                    shadowBounds.Offset(0, 1);
+                    int expansion = layer / 3;
+                    shadowBounds.Inflate(expansion, expansion);
+                    int alpha = Math.Max(1, (int)Math.Round((4 + (7 - layer) * 3) * 0.3));
+                    using (GraphicsPath shadow = RoundedRectangle(shadowBounds, 17 + expansion))
+                    using (SolidBrush brush = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0)))
+                        graphics.FillPath(brush, shadow);
+                }
+            }
+        }
+
+        private sealed class ProgressTrack : Control
+        {
+            private readonly InstallerPalette palette;
+            private int value;
+            internal int Value
+            {
+                get { return value; }
+                set { this.value = Math.Max(0, Math.Min(100, value)); Invalidate(); }
+            }
+
+            internal ProgressTrack(InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle bounds = new Rectangle(0, 2, Width - 1, Math.Max(4, Height - 5));
+                using (GraphicsPath track = RoundedRectangle(bounds, bounds.Height / 2))
+                using (SolidBrush background = new SolidBrush(palette.Input))
+                using (Pen border = new Pen(palette.Border))
+                {
+                    graphics.FillPath(background, track);
+                    graphics.DrawPath(border, track);
+                }
+                int fillWidth = (int)Math.Round((bounds.Width - 2) * value / 100.0);
+                if (fillWidth <= 0) return;
+                Rectangle fillBounds = new Rectangle(bounds.X + 1, bounds.Y + 1,
+                    Math.Max(bounds.Height - 2, fillWidth), bounds.Height - 2);
+                if (fillBounds.Right > bounds.Right - 1) fillBounds.Width = bounds.Right - 1 - fillBounds.X;
+                using (GraphicsPath fill = RoundedRectangle(fillBounds, fillBounds.Height / 2))
+                using (LinearGradientBrush brush = new LinearGradientBrush(fillBounds,
+                    palette.Accent, palette.AccentHover, LinearGradientMode.Horizontal))
+                    graphics.FillPath(brush, fill);
+            }
+        }
+
+        private sealed class CompletionBadge : Control
+        {
+            private readonly InstallerPalette palette;
+            internal CompletionBadge(InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle bounds = new Rectangle(1, 1, Width - 3, Height - 3);
+                using (SolidBrush brush = new SolidBrush(palette.AccentSoft)) graphics.FillEllipse(brush, bounds);
+                using (Pen border = new Pen(palette.AccentHover, 1.5F)) graphics.DrawEllipse(border, bounds);
+                Point[] check = { new Point(14, 24), new Point(21, 31), new Point(34, 16) };
+                using (Pen pen = new Pen(palette.AccentHover, 3F))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
+                    graphics.DrawLines(pen, check);
+                }
+            }
+        }
+
+        private sealed class PathSummary : Control
+        {
+            private readonly InstallerPalette palette;
+            internal PathSummary(string path, InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                Text = path;
+                Font = new Font("Microsoft YaHei UI", 9F);
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+                using (GraphicsPath path = RoundedRectangle(bounds, 8))
+                using (SolidBrush brush = new SolidBrush(palette.Input))
+                using (Pen pen = new Pen(palette.Border))
+                {
+                    graphics.FillPath(brush, path);
+                    graphics.DrawPath(pen, path);
+                }
+                TextRenderer.DrawText(graphics, Text, Font, new Rectangle(14, 0, Width - 28, Height), palette.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                    TextFormatFlags.PathEllipsis);
+            }
+        }
+
+        private sealed class ThemedCheckBox : CheckBox
+        {
+            private readonly InstallerPalette palette;
+            private bool hovering;
+
+            internal ThemedCheckBox(string text, InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                Text = text;
+                Font = new Font("Microsoft YaHei UI", 9F);
+                ForeColor = palette.Text;
+                Cursor = Cursors.Hand;
+                AutoSize = false;
+                BackColor = palette.Background;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnMouseEnter(EventArgs eventArgs)
+            {
+                hovering = true;
+                Invalidate();
+                base.OnMouseEnter(eventArgs);
+            }
+
+            protected override void OnMouseLeave(EventArgs eventArgs)
+            {
+                hovering = false;
+                Invalidate();
+                base.OnMouseLeave(eventArgs);
+            }
+
+            protected override void OnCheckedChanged(EventArgs eventArgs)
+            {
+                Invalidate();
+                base.OnCheckedChanged(eventArgs);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                graphics.Clear(palette.Background);
+                Rectangle box = new Rectangle(1, Math.Max(1, (Height - 20) / 2), 19, 19);
+                Color border = Checked || hovering ? palette.AccentHover : palette.BorderStrong;
+                Color fill = Checked ? palette.Accent : hovering ? palette.AccentSoft : palette.Input;
+                using (GraphicsPath path = RoundedRectangle(box, 5))
+                using (SolidBrush brush = new SolidBrush(fill))
+                using (Pen pen = new Pen(border, Checked ? 1.5F : 1F))
+                {
+                    graphics.FillPath(brush, path);
+                    graphics.DrawPath(pen, path);
+                }
+                if (Checked)
+                {
+                    Point[] check = { new Point(6, box.Top + 10), new Point(9, box.Top + 13), new Point(15, box.Top + 6) };
+                    using (Pen pen = new Pen(palette.AccentForeground, 2.2F))
+                    {
+                        pen.StartCap = LineCap.Round;
+                        pen.EndCap = LineCap.Round;
+                        pen.LineJoin = LineJoin.Round;
+                        graphics.DrawLines(pen, check);
+                    }
+                }
+                Rectangle textBounds = new Rectangle(29, 0, Math.Max(0, Width - 29), Height);
+                TextRenderer.DrawText(graphics, Text, Font, textBounds, palette.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                if (Focused && ShowFocusCues)
+                    ControlPaint.DrawFocusRectangle(graphics, new Rectangle(27, 2, Math.Max(1, Width - 29), Height - 4));
+            }
+        }
+
+        private sealed class ThemedPathInput : UserControl
+        {
+            private readonly InstallerPalette palette;
+            private readonly TextBox editor;
+            internal string Value
+            {
+                get { return editor.Text; }
+                set { editor.Text = value ?? ""; }
+            }
+
+            internal ThemedPathInput(InstallerPalette installerPalette)
+            {
+                palette = installerPalette;
+                BackColor = palette.Background;
+                Cursor = Cursors.IBeam;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                editor = new TextBox
+                {
+                    BorderStyle = BorderStyle.None,
+                    BackColor = palette.Input,
+                    ForeColor = palette.Text,
+                    Font = new Font("Microsoft YaHei UI", 9F),
+                    Location = new Point(14, 12),
+                    Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right
+                };
+                editor.GotFocus += delegate { Invalidate(); };
+                editor.LostFocus += delegate { Invalidate(); };
+                editor.HandleCreated += delegate
+                {
+                    try { SetWindowTheme(editor.Handle, "", ""); }
+                    catch { }
+                    editor.BackColor = palette.Input;
+                };
+                Controls.Add(editor);
+                Click += delegate { editor.Focus(); };
+            }
+
+            protected override void OnResize(EventArgs eventArgs)
+            {
+                base.OnResize(eventArgs);
+                editor.Width = Math.Max(20, Width - 28);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+                Color border = editor.Focused ? palette.Accent : palette.Border;
+                using (GraphicsPath path = RoundedRectangle(bounds, 8))
+                using (SolidBrush brush = new SolidBrush(palette.Input))
+                using (Pen pen = new Pen(border, editor.Focused ? 1.5F : 1F))
+                {
+                    graphics.FillPath(brush, path);
+                    graphics.DrawPath(pen, path);
+                }
+            }
+        }
+
+        private sealed class BrandBadge : Control
+        {
+            private readonly Icon icon;
+            private readonly InstallerPalette palette;
+
+            internal BrandBadge(Icon sourceIcon, InstallerPalette installerPalette)
+            {
+                icon = sourceIcon;
+                palette = installerPalette;
+                BackColor = palette.Topbar;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath path = RoundedRectangle(new Rectangle(0, 0, Width - 1, Height - 1), 10))
+                using (SolidBrush brush = new SolidBrush(palette.Accent))
+                    graphics.FillPath(brush, path);
+                if (icon != null)
+                {
+                    Rectangle iconBounds = new Rectangle(9, 9, 22, 22);
+                    using (GraphicsPath iconPath = RoundedRectangle(iconBounds, 5))
+                    {
+                        GraphicsState state = graphics.Save();
+                        graphics.SetClip(iconPath, CombineMode.Intersect);
+                        graphics.DrawIcon(icon, iconBounds);
+                        graphics.Restore(state);
+                    }
+                }
+            }
+        }
+
+        private sealed class PillLabel : Control
+        {
+            private readonly InstallerPalette palette;
+
+            internal PillLabel(string text, InstallerPalette installerPalette)
+            {
+                Text = text;
+                palette = installerPalette;
+                Font = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold);
+                BackColor = palette.Background;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs eventArgs)
+            {
+                Graphics graphics = eventArgs.Graphics;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+                using (GraphicsPath path = RoundedRectangle(bounds, Math.Max(1, Height / 2)))
+                using (SolidBrush brush = new SolidBrush(palette.AccentSoft))
+                using (Pen pen = new Pen(InstallerPalette.Blend(palette.Accent, palette.Border, 48)))
+                {
+                    graphics.FillPath(brush, path);
+                    graphics.DrawPath(pen, path);
+                }
+                TextRenderer.DrawText(graphics, Text, Font, bounds, palette.AccentHover,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+        }
+
+        private static GraphicsPath RoundedRectangle(Rectangle bounds, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int diameter = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
+            if (diameter <= 0)
+            {
+                path.AddRectangle(bounds);
+                return path;
+            }
+            Rectangle arc = new Rectangle(bounds.X, bounds.Y, diameter, diameter);
+            path.AddArc(arc, 180, 90);
+            arc.X = bounds.Right - diameter;
+            path.AddArc(arc, 270, 90);
+            arc.Y = bounds.Bottom - diameter;
+            path.AddArc(arc, 0, 90);
+            arc.X = bounds.Left;
+            path.AddArc(arc, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static string Quote(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return "\"\"";
+            if (value.IndexOfAny(new[] { ' ', '\t', '\"' }) < 0) return value;
+            return "\"" + value.Replace("\"", "\\\"") + "\"";
+        }
+    }
+}

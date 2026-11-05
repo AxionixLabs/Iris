@@ -18,7 +18,7 @@ $distBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     [IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
 }
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$launcherSource = Join-Path $hostRoot 'DeskFlow.Launcher.cs.txt'
+$launcherSource = Join-Path $hostRoot 'DeskFlow.Installer.cs.txt'
 $uninstallerSource = Join-Path $hostRoot 'DeskFlow.Uninstaller.cs.txt'
 $icon = Join-Path $hostRoot 'DeskFlow.ico'
 $payload = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Payload.' + [Guid]::NewGuid().ToString('N') + '.zip')
@@ -47,7 +47,6 @@ if (-not (Test-Path -LiteralPath $icon)) {
 if (-not (Test-Path -LiteralPath $uninstallerSource)) {
     throw "Uninstaller source not found: $uninstallerSource"
 }
-
 if (-not $SkipBuild) {
     & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version
     if ($LASTEXITCODE -ne 0) { throw "Application build failed with exit code $LASTEXITCODE" }
@@ -145,6 +144,6 @@ finally {
 
 $file = Get-Item -LiteralPath $output
 Write-Host ("Packaged: {0} ({1:N2} MB)" -f $file.FullName, ($file.Length / 1MB))
-Write-Host 'Package mode: online'
+Write-Host 'Package mode: interactive installer'
 Write-Host ("Update package: {0}" -f $releasePackage)
 Write-Host ("Update API payload: {0}" -f $updateResponse)
