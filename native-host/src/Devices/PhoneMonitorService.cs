@@ -32,7 +32,7 @@ namespace DeskFlow.Native
         private const long MaxSubmissionBytes = 10L * 1024L * 1024L;
         private const int SubmissionLogWindowSeconds = 30;
         private const int SubmissionLogAfterSeconds = 10;
-        private const int SubmissionLogMaximumLines = 500;
+        private const int SubmissionLogMaximumLines = 10000;
         private const long MaxAttachmentBytes = 50L * 1024L * 1024L;
         private const long MaxTotalAttachmentBytes = 64L * 1024L * 1024L;
         private const int SubmissionTimeoutMilliseconds = 60000;
@@ -62,6 +62,14 @@ namespace DeskFlow.Native
             internal string Path = "";
             internal DateTime StartedAt;
             internal DateTime EndedAt;
+            internal double MediaDurationSeconds;
+        }
+
+        private sealed class MediaDurationCacheEntry
+        {
+            internal long Length;
+            internal long LastWriteTicks;
+            internal double DurationSeconds;
         }
 
         private sealed class SubmissionAttachment
@@ -98,6 +106,7 @@ namespace DeskFlow.Native
         }
 
         private readonly object gate = new object();
+        private readonly object mediaDurationGate = new object();
         private readonly Func<string> adbProvider;
         private readonly Func<string> scrcpyProvider;
         private readonly Func<string> ffmpegProvider;
@@ -107,6 +116,8 @@ namespace DeskFlow.Native
         private string submissionEndpoint;
         private readonly ManualResetEvent stopEvent = new ManualResetEvent(false);
         private readonly List<VideoSegment> segments = new List<VideoSegment>();
+        private readonly Dictionary<string, MediaDurationCacheEntry> mediaDurationCache =
+            new Dictionary<string, MediaDurationCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> trackedPackages = new List<string>();
         private Process logProcess;
         private StreamWriter logWriter;
@@ -371,7 +382,13 @@ namespace DeskFlow.Native
                 pendingStoppedAt = stoppedAt;
                 pendingSegments = segments
                     .Where(item => IsUsableVideo(item.Path))
-                    .Select(item => new VideoSegment { Path = item.Path, StartedAt = item.StartedAt, EndedAt = item.EndedAt })
+                    .Select(item => new VideoSegment
+                    {
+                        Path = item.Path,
+                        StartedAt = item.StartedAt,
+                        EndedAt = item.EndedAt,
+                        MediaDurationSeconds = item.MediaDurationSeconds
+                    })
                     .ToList();
                 double duration = PreciseDuration(stoppedAt - startedAt);
                 Dictionary<string, object> result = State(true, "监听已停止，请确认本次是否发现 Bug");
@@ -458,7 +475,8 @@ namespace DeskFlow.Native
                 {
                     Path = item.Path,
                     StartedAt = item.StartedAt,
-                    EndedAt = item.EndedAt
+                    EndedAt = item.EndedAt,
+                    MediaDurationSeconds = item.MediaDurationSeconds
                 }).ToList();
             }
             try { MarkBugConfirmed(sessionPath); }
@@ -767,7 +785,14 @@ namespace DeskFlow.Native
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out started)) started = file.CreationTime;
                 if (started < sessionStart) started = sessionStart;
                 DateTime ended = file.LastWriteTime > started ? file.LastWriteTime : started.AddSeconds(1);
-                result.Add(new VideoSegment { Path = file.FullName, StartedAt = started, EndedAt = ended });
+                VideoSegment segment = new VideoSegment
+                {
+                    Path = file.FullName,
+                    StartedAt = started,
+                    EndedAt = ended
+                };
+                segment.MediaDurationSeconds = ResolveMediaDurationSeconds(segment);
+                result.Add(segment);
             }
             return result.OrderBy(item => item.StartedAt).ToList();
         }
@@ -1143,6 +1168,7 @@ namespace DeskFlow.Native
                         }
                     }
                     segmentCompleted = IsUsableVideo(path);
+                    if (segmentCompleted) segment.MediaDurationSeconds = ResolveMediaDurationSeconds(segment);
                     if (!segmentCompleted) TryDeleteFile(path);
                 }
                 catch (Exception exception)
@@ -2259,7 +2285,7 @@ namespace DeskFlow.Native
                     double startSecond = Math.Max(0, Math.Round(
                         (item.StartedAt - sessionStart).TotalSeconds, 3, MidpointRounding.AwayFromZero));
                     double duration = Math.Max(.001, Math.Round(
-                        (EffectiveEnd(item) - item.StartedAt).TotalSeconds, 3, MidpointRounding.AwayFromZero));
+                        ResolveMediaDurationSeconds(item), 3, MidpointRounding.AwayFromZero));
                     return new Dictionary<string, object>
                     {
                         { "url", url },
@@ -2269,6 +2295,95 @@ namespace DeskFlow.Native
                 })
                 .Where(item => item != null)
                 .ToArray();
+        }
+
+        private double ResolveMediaDurationSeconds(VideoSegment segment)
+        {
+            if (segment == null) return .001;
+            if (segment.MediaDurationSeconds > 0) return segment.MediaDurationSeconds;
+            double fallback = Math.Max(.001, (EffectiveEnd(segment) - segment.StartedAt).TotalSeconds);
+            try
+            {
+                FileInfo file = new FileInfo(segment.Path);
+                if (!file.Exists) return fallback;
+                string fullPath = file.FullName;
+                lock (mediaDurationGate)
+                {
+                    MediaDurationCacheEntry cached;
+                    if (mediaDurationCache.TryGetValue(fullPath, out cached) &&
+                        cached.Length == file.Length && cached.LastWriteTicks == file.LastWriteTimeUtc.Ticks)
+                    {
+                        segment.MediaDurationSeconds = cached.DurationSeconds;
+                        return cached.DurationSeconds;
+                    }
+                }
+
+                double duration = ProbeMediaDurationSeconds(fullPath);
+                if (duration <= 0 || Double.IsNaN(duration) || Double.IsInfinity(duration)) duration = fallback;
+                segment.MediaDurationSeconds = duration;
+                lock (mediaDurationGate)
+                {
+                    mediaDurationCache[fullPath] = new MediaDurationCacheEntry
+                    {
+                        Length = file.Length,
+                        LastWriteTicks = file.LastWriteTimeUtc.Ticks,
+                        DurationSeconds = duration
+                    };
+                }
+                return duration;
+            }
+            catch { return fallback; }
+        }
+
+        private double ProbeMediaDurationSeconds(string path)
+        {
+            string ffprobe = FindFfprobe();
+            if (ffprobe.Length > 0)
+            {
+                CommandResult result = Run(ffprobe,
+                    "-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 " + Quote(path),
+                    15000);
+                double duration;
+                if (result.ExitCode == 0 && Double.TryParse((result.Output ?? "").Trim(),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out duration) && duration > 0)
+                    return duration;
+            }
+            return ProbeWindowsMediaDurationSeconds(path);
+        }
+
+        private static double ProbeWindowsMediaDurationSeconds(string path)
+        {
+            try
+            {
+                var sourceOperation = StorageFile.GetFileFromPathAsync(path);
+                WaitForWinRt(delegate { return sourceOperation.Status; }, 15000);
+                StorageFile source = sourceOperation.GetResults();
+                var clipOperation = MediaClip.CreateFromFileAsync(source);
+                WaitForWinRt(delegate { return clipOperation.Status; }, 15000);
+                MediaClip clip = clipOperation.GetResults();
+                return clip.OriginalDuration.TotalSeconds;
+            }
+            catch { return 0; }
+        }
+
+        private string FindFfprobe()
+        {
+            string ffmpeg = FindFfmpeg();
+            if (!String.IsNullOrWhiteSpace(ffmpeg))
+            {
+                try
+                {
+                    string directory = Path.GetDirectoryName(ffmpeg);
+                    if (!String.IsNullOrWhiteSpace(directory))
+                    {
+                        string sibling = Path.Combine(directory, "ffprobe.exe");
+                        if (File.Exists(sibling)) return sibling;
+                    }
+                }
+                catch { }
+            }
+            CommandResult probe = Run("ffprobe.exe", "-version", 5000);
+            return probe.ExitCode == 0 ? "ffprobe.exe" : "";
         }
 
         private static string ScrcpyRecordingArgs(string targetSerial, string localPath)

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties } from 'react'
+import { flushSync } from 'react-dom'
 import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Usb, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket } from 'lucide-react'
 import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
 import type {
@@ -25,6 +26,15 @@ const formatEndpointHost = (value:string) => {
   try { return new URL(value).host }
   catch { return String(value||'').replace(/^https?:\/\//i,'').split('/')[0] }
 }
+const deviceOperationStatusLabel = (status:DeviceOperation['status']) =>
+  status === 'success' ? '已完成' : status === 'error' ? '失败' : '进行中'
+const monitorPreviewDuration = (task:MonitorTask|null|undefined) => {
+  const sessionDuration = Math.max(0,Number(task?.duration_seconds)||0)
+  const segments = Array.isArray(task?.preview_segments) ? task.preview_segments : []
+  const previewEnd = segments.reduce((latest,segment) => Math.max(latest,
+    Math.max(0,Number(segment.start_second)||0)+Math.max(0,Number(segment.duration_seconds)||0)),0)
+  return previewEnd>0 ? Math.min(sessionDuration||previewEnd,previewEnd) : sessionDuration
+}
 export default function App() {
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
   const [tab, setTab] = useState<AppTab>(initialMainView.tab)
@@ -37,13 +47,11 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState('')
   const hotkeyOriginalRef = useRef('')
   const debugUnlockClicksRef = useRef<number[]>([])
+  const themeTransitionActiveRef = useRef(false)
   const [clips, setClips] = useState<Clip[]>([])
   const [clipQuery, setClipQuery] = useState('')
   const [androidDevices, setAndroidDevices] = useState<AndroidDevice[]>([])
   const [selectedDeviceSerial, setSelectedDeviceSerial] = useState('')
-  const [selectedLogPackage, setSelectedLogPackage] = useState('')
-  const [logAppsLoading, setLogAppsLoading] = useState(false)
-  const [logAppMenuOpen, setLogAppMenuOpen] = useState(false)
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false)
   const [deviceLoading, setDeviceLoading] = useState(false)
   const [deviceError, setDeviceError] = useState('')
@@ -151,7 +159,6 @@ export default function App() {
   const supplementalPreviewRequestRef = useRef(0)
   const deviceSelectRef = useRef<HTMLDivElement>(null)
   const selectedDeviceSerialRef = useRef('')
-  const logAppSelectRef = useRef<HTMLDivElement>(null)
   const monitorTemplateSelectRef = useRef<HTMLDivElement>(null)
   const logAppsRequestRef = useRef(0)
   const logAppsLoadedSerialRef = useRef('')
@@ -399,18 +406,14 @@ export default function App() {
     return () => document.body.classList.remove('clipboard-popup-active')
   }, [clipboardPopup])
   useEffect(() => {
-    if (!deviceMenuOpen && !logAppMenuOpen && !monitorTemplateMenuOpen) return
+    if (!deviceMenuOpen && !monitorTemplateMenuOpen) return
     const closeMenu = (event:PointerEvent) => {
       if (!deviceSelectRef.current?.contains(event.target as Node)) setDeviceMenuOpen(false)
-      if (!logAppSelectRef.current?.contains(event.target as Node)) setLogAppMenuOpen(false)
       if (!monitorTemplateSelectRef.current?.contains(event.target as Node)) setMonitorTemplateMenuOpen(false)
     }
     document.addEventListener('pointerdown', closeMenu)
     return () => document.removeEventListener('pointerdown', closeMenu)
-  }, [deviceMenuOpen, logAppMenuOpen, monitorTemplateMenuOpen])
-  useEffect(() => {
-    if (deviceToolState.log.active || logAppsLoading) setLogAppMenuOpen(false)
-  }, [deviceToolState.log.active, logAppsLoading])
+  }, [deviceMenuOpen, monitorTemplateMenuOpen])
   useEffect(() => {
     if (!logRecordsDialog) setNoTicketDetail(null)
   },[logRecordsDialog])
@@ -743,6 +746,8 @@ export default function App() {
     return c.text.toLowerCase().includes(query)
   }),[clips,clipQuery])
   const selectedDevice = androidDevices.find(device => device.serial === selectedDeviceSerial) || null
+  const selectedDeviceName = selectedDevice?.model?.trim() || selectedDevice?.product?.trim() ||
+    selectedDevice?.serial || '当前设备'
   const deviceReady = selectedDevice?.state === 'device'
   const androidLogApps = useMemo<AndroidLogApp[]>(() => {
     const seen = new Set<string>()
@@ -753,13 +758,6 @@ export default function App() {
       return [{name: typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : packageName, package: packageName}]
     })
   }, [config.android_log_apps])
-  const activeLogPackage = deviceToolState.log.target_package || ''
-  const displayedLogPackage = deviceToolState.log.active ? activeLogPackage : selectedLogPackage
-  const displayedLogApp = androidLogApps.find(item => item.package === displayedLogPackage)
-  const displayedLogAppName = displayedLogPackage ? displayedLogApp?.name || displayedLogPackage : '全部'
-  const displayedLogAppTitle = displayedLogPackage
-    ? `${displayedLogAppName} · ${displayedLogPackage}`
-    : '全部'
   const aiPromptTemplates = useMemo(
     ()=>normalizeAiPromptTemplates(config.ai_prompt_templates),
     [config.ai_prompt_templates],
@@ -818,6 +816,7 @@ export default function App() {
     })) as Record<string,SubmissionTask>
   },[deviceLogRecords,submissionTasks])
   const monitorState = deviceToolState.monitor || {active:false,pending:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}
+  const monitorTimelineDuration = useMemo(()=>monitorPreviewDuration(monitorSession),[monitorSession])
   const monitorPreviewSegment = useMemo(() => {
     const segments = Array.isArray(monitorSession?.preview_segments)
       ? [...monitorSession.preview_segments].sort((left, right) => left.start_second - right.start_second)
@@ -1026,20 +1025,16 @@ export default function App() {
   }
   const refreshAndroidLogApps = async (serial:string) => {
     const requestId = ++logAppsRequestRef.current
-    setLogAppsLoading(true)
     const result = await call('get_android_log_apps', serial)
     if (requestId !== logAppsRequestRef.current) return
-    setLogAppsLoading(false)
     if (!result?.ok || !Array.isArray(result.apps)) {
       setConfig(current => ({...current, android_log_apps:[]}))
-      setSelectedLogPackage('')
       if (result?.message) showToast(result.message)
       return
     }
     const applications = result.apps as AndroidLogApp[]
     logAppsLoadedSerialRef.current = serial
     setConfig(current => ({...current, android_log_apps:applications}))
-    setSelectedLogPackage(current => applications.some(app => app.package === current) ? current : '')
   }
   useEffect(() => {
     if (tab !== 'device') return
@@ -1062,9 +1057,7 @@ export default function App() {
     if (!selectedDeviceSerial || !deviceReady) {
       logAppsRequestRef.current += 1
       logAppsLoadedSerialRef.current = ''
-      setLogAppsLoading(false)
       setConfig(current => ({...current, android_log_apps:[]}))
-      setSelectedLogPackage('')
       return
     }
     if (logAppsLoadedSerialRef.current === selectedDeviceSerial) return
@@ -1470,26 +1463,6 @@ export default function App() {
     postScreenControl({action:'key',key_action:0,key_code:keyCode,repeat:event.repeat?1:0,meta_state:metaState})
     postScreenControl({action:'key',key_action:1,key_code:keyCode,repeat:0,meta_state:metaState})
   }
-  const startDeviceLog = async () => {
-    setDeviceTaskBusy('log')
-    try {
-      const result = await call('start_android_log', selectedDeviceSerial, selectedLogPackage)
-      showToast(result?.message || '日志任务启动失败')
-      addDeviceOperation('日志抓取', result?.ok ? `已开始抓取${displayedLogAppName === '全部' ? '全部日志' : displayedLogAppName}` : (result?.message || '启动失败'), result?.ok ? 'info' : 'error')
-      await refreshDeviceToolState()
-      await refreshDeviceLogRecords()
-    } finally { setDeviceTaskBusy(null) }
-  }
-  const stopDeviceLog = async () => {
-    setDeviceTaskBusy('log')
-    try {
-      const result = await call('stop_android_log')
-      showToast(result?.message || '日志任务停止失败')
-      addDeviceOperation('日志抓取', result?.ok ? '日志抓取完成' : (result?.message || '保存失败'), result?.ok ? 'success' : 'error', result?.ok ? String(result.path || '') : '')
-      await refreshDeviceToolState()
-      await refreshDeviceLogRecords()
-    } finally { setDeviceTaskBusy(null) }
-  }
   const startDeviceRecording = async () => {
     setDeviceTaskBusy('recording')
     try {
@@ -1508,7 +1481,7 @@ export default function App() {
       await refreshDeviceToolState()
     } finally { setDeviceTaskBusy(null) }
   }
-  const startPhoneMonitor = async (message='设备已连接，常驻采集已启动', manageBusy=true) => {
+  const startPhoneMonitor = async (message='', manageBusy=true) => {
     if (!selectedDevice) return null
     if (manageBusy) setMonitorBusy(true)
     try {
@@ -1519,7 +1492,9 @@ export default function App() {
         androidLogApps.map(item => item.package),
       )
       if (!result?.ok) showToast(result?.message || '常驻采集启动失败')
-      addDeviceOperation('手机监听', result?.ok ? message : (result?.message || '常驻采集启动失败'), result?.ok ? 'info' : 'error')
+      addDeviceOperation('手机监听', result?.ok
+        ? (message || `${selectedDeviceName} 已连接，常驻采集已启动`)
+        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok ? 'info' : 'error')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
       return result
@@ -1552,8 +1527,8 @@ export default function App() {
             return
           }
           await startPhoneMonitor(monitorState.device===selectedDevice.serial
-            ? '设备恢复连接，已重新开始常驻采集'
-            : '已切换到当前设备并继续常驻采集',false)
+            ? `${selectedDeviceName} 已恢复连接，重新开始常驻采集`
+            : `已切换到 ${selectedDeviceName}，继续常驻采集`,false)
         } finally { setMonitorBusy(false) }
       })(),250)
       return () => window.clearTimeout(switchTimer)
@@ -1599,18 +1574,19 @@ export default function App() {
       const result = await call('stop_android_monitor')
       if (!result?.ok) {
         showToast(result?.message || '手机监听停止失败')
-        addDeviceOperation('手机监听', result?.message || '停止失败', 'error')
+        addDeviceOperation('手机监听', `${selectedDeviceName}：${result?.message || '停止失败'}`, 'error')
         return
       }
       const snapshot = result as MonitorTask
       const confirmed = await call('confirm_android_monitor_bug',String(snapshot.session_id||''))
       if (!confirmed?.ok) showToast(confirmed?.message||'无法标记缺陷监听记录')
-      addDeviceOperation('手机监听', '已冻结当前采集段，正在整理提单数据', 'success', snapshot.session_path || snapshot.path || '')
+      addDeviceOperation('手机监听', `${selectedDeviceName} 已冻结当前采集段，正在整理提单数据`, 'success', snapshot.session_path || snapshot.path || '')
       const duration = Math.max(0, Number(snapshot.duration_seconds) || 0)
+      const previewDuration = monitorPreviewDuration(snapshot)
       setMonitorSession(snapshot)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
-      setMonitorDefectSecond(duration)
+      setMonitorDefectSecond(previewDuration||duration)
       setMonitorRadius(15)
       setMonitorDeleteUnusedLogs(false)
       setMonitorAiSupplement('')
@@ -1679,7 +1655,7 @@ export default function App() {
     const snapshot = result as MonitorTask
     const reusableSubmission = reusableAiSubmissionByRecordId[record.id]?.response
     const savedDraft = findSubmissionDraft(record)
-    const duration = Math.max(0,Number(snapshot.duration_seconds)||0)
+    const duration = monitorPreviewDuration(snapshot)
     const savedRadius = Number(savedDraft?.radius)
     const restoredImages = (savedDraft?.supplementalImages||[])
       .map(item=>normalizeSupplementalImage(item))
@@ -1784,7 +1760,7 @@ export default function App() {
     if (!monitorDeleteUnusedLogs) {
       setMonitorDialog(null)
       setMonitorSession(null)
-      addDeviceOperation('手机监听','未发现 Bug，常驻采集继续运行','info')
+      addDeviceOperation('手机监听',`${selectedDeviceName} 未发现 Bug，继续常驻采集`,'info')
       return
     }
     setMonitorBusy(true)
@@ -1792,19 +1768,19 @@ export default function App() {
       const stopped = await call('stop_android_monitor')
       if (!stopped?.ok) {
         showToast(stopped?.message || '无法重置常驻采集')
-        addDeviceOperation('手机监听', stopped?.message || '无法重置常驻采集', 'error')
+        addDeviceOperation('手机监听', `${selectedDeviceName}：${stopped?.message || '无法重置常驻采集'}`, 'error')
         return
       }
       const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
       if (!discarded?.ok) {
         showToast(discarded?.message || '无法删除当前采集段')
-        addDeviceOperation('手机监听', discarded?.message || '无法删除当前采集段', 'error')
+        addDeviceOperation('手机监听', `${selectedDeviceName}：${discarded?.message || '无法删除当前采集段'}`, 'error')
         return
       }
       setMonitorDialog(null)
       setMonitorSession(null)
-      addDeviceOperation('手机监听','未发现 Bug，本次数据已丢弃','info')
-      await startPhoneMonitor('未发现 Bug，已从当前时间重新采集',false)
+      addDeviceOperation('手机监听',`${selectedDeviceName} 未发现 Bug，本次数据已丢弃`,'info')
+      await startPhoneMonitor(`${selectedDeviceName} 未发现 Bug，已从当前时间重新采集`,false)
     } finally {
       setMonitorBusy(false)
     }
@@ -1824,7 +1800,7 @@ export default function App() {
       setMonitorDialog(null)
       setMonitorSession(null)
       setMonitorSupplementalImages([])
-      await startPhoneMonitor('已取消提单，并从当前时间继续常驻采集',false)
+      await startPhoneMonitor(`${selectedDeviceName} 已取消提单，并从当前时间继续常驻采集`,false)
     } finally { setMonitorBusy(false) }
   }
   const submitPhoneMonitorAiAnalysis = async () => {
@@ -1857,7 +1833,7 @@ export default function App() {
       path:sessionPath,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
     })
     if (!analysisRecordId) {
-      await startPhoneMonitor('提单数据已冻结，已从当前时间继续常驻采集',false)
+      await startPhoneMonitor(`${selectedDeviceName} 提单数据已冻结，已从当前时间继续常驻采集`,false)
     }
     const result = analysisRecordId
       ? await callSubmission(
@@ -2142,6 +2118,61 @@ export default function App() {
   const saveShot = async () => { const currentAnnotations=editorAnnotations(); const data=renderOutput(currentAnnotations);if(!data){showToast('请先框选截图区域');return}commitTextAnnotation();const result=await call('save_screenshot',data,screenshotHistoryId,currentAnnotations,selection);showToast(result?.message||'截图保存失败');if(result?.ok){void finishScreenshot(true)} }
   const copyShot = async () => { const currentAnnotations=editorAnnotations(); const data=renderOutput(currentAnnotations);if(!data){showToast('请先框选截图区域');return}commitTextAnnotation();const result=await call('copy_screenshot',data,screenshotHistoryId,currentAnnotations,selection);showToast(result?.message||'复制失败');if(result?.ok){if(result.history_id)setScreenshotHistoryId(result.history_id);void refreshScreenshotHistory();void finishScreenshot(true)} }
   const saveConfig = async (patch:Record<string,any>) => {setConfig(current=>({...current,...patch}));const r=await call('save_config',patch);if(r){setConfig(current=>({...current,...r}));showToast('配置已保存')}}
+  const changeTheme = async (nextTheme:'dark'|'light') => {
+    const currentTheme = config.theme === 'light' ? 'light' : 'dark'
+    if (nextTheme===currentTheme||themeTransitionActiveRef.current) return
+    themeTransitionActiveRef.current=true
+    const root = document.documentElement
+    let transitionLayer:HTMLDivElement|null=null
+    try {
+      const direction = nextTheme==='light' ? 'dark-to-light' : 'light-to-dark'
+      const applyTheme = () => {
+        document.body.classList.toggle('theme-light',nextTheme==='light')
+        flushSync(()=>setConfig(current=>({...current,theme:nextTheme})))
+      }
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const sourceShell = document.querySelector<HTMLElement>('.app-shell')
+      if (sourceShell&&!reduceMotion) {
+        root.dataset.themeTransition=direction
+        const mirrorShell=sourceShell.cloneNode(true) as HTMLElement
+        mirrorShell.setAttribute('aria-hidden','true')
+        mirrorShell.querySelectorAll<HTMLElement>('[id]').forEach(element=>element.removeAttribute('id'))
+        mirrorShell.querySelectorAll<HTMLElement>('button,input,textarea,select,a').forEach(element=>element.tabIndex=-1)
+        const sourceScrollNodes=[sourceShell,...Array.from(sourceShell.querySelectorAll<HTMLElement>('*'))]
+        const mirrorScrollNodes=[mirrorShell,...Array.from(mirrorShell.querySelectorAll<HTMLElement>('*'))]
+        sourceScrollNodes.forEach((node,index)=>{
+          const mirror=mirrorScrollNodes[index]
+          if (mirror) { mirror.scrollTop=node.scrollTop; mirror.scrollLeft=node.scrollLeft }
+        })
+        transitionLayer=document.createElement('div')
+        transitionLayer.className=`theme-transition-layer theme-transition-${direction} theme-transition-from-${currentTheme}`
+        transitionLayer.setAttribute('aria-hidden','true')
+        transitionLayer.appendChild(mirrorShell)
+        document.body.appendChild(transitionLayer)
+        applyTheme()
+        const saveTheme=call('save_config',{theme:nextTheme})
+        await new Promise<void>(resolve=>{
+          let settled=false
+          const finish=()=>{if(settled)return;settled=true;resolve()}
+          transitionLayer?.addEventListener('animationend',finish,{once:true})
+          window.setTimeout(finish,850)
+        })
+        transitionLayer.remove()
+        transitionLayer=null
+        void saveTheme.then(result=>{
+          if (result) setConfig(current=>({...current,...result}))
+        })
+      } else applyTheme()
+      if (!sourceShell||reduceMotion) {
+        const result = await call('save_config',{theme:nextTheme})
+        if (result) setConfig(current=>({...current,...result}))
+      }
+    } finally {
+      transitionLayer?.remove()
+      delete root.dataset.themeTransition
+      themeTransitionActiveRef.current=false
+    }
+  }
   const saveDebugVersion = async () => {
     const version = debugVersionDraft.trim()
     if (!version) { showToast('请输入版本号','error'); return }
@@ -2515,14 +2546,6 @@ export default function App() {
               </div>
             </div>
             <div className="device-action-grid">
-              <section className="device-action-panel device-target-app-panel">
-                <div className="device-action-label"><span><PackageSearch size={18}/></span><b>目标应用</b></div>
-                <div ref={logAppSelectRef} className={`device-log-app-select${logAppMenuOpen?' open':''}`}>
-                  <span>应用</span>
-                  <button type="button" className="device-log-app-trigger" title={displayedLogAppTitle} aria-label="选择目标应用" aria-haspopup="listbox" aria-expanded={logAppMenuOpen} disabled={deviceToolState.log.active||deviceTaskBusy==='log'||monitorBusy||logAppsLoading} onClick={()=>setLogAppMenuOpen(open=>!open)}><span>{logAppsLoading?'读取应用中':displayedLogAppName}</span><ChevronDown size={14}/></button>
-                  {logAppMenuOpen&&<div className="device-log-app-menu" role="listbox" aria-label="目标应用列表"><button type="button" role="option" aria-selected={!selectedLogPackage} className={!selectedLogPackage?'selected':''} onClick={()=>{setSelectedLogPackage('');setLogAppMenuOpen(false)}}><span><b>全部</b></span>{!selectedLogPackage&&<Check size={14}/>}</button>{androidLogApps.map(app=><button type="button" role="option" aria-selected={app.package===selectedLogPackage} className={app.package===selectedLogPackage?'selected':''} key={app.package} title={`${app.name} · ${app.package}`} onClick={()=>{setSelectedLogPackage(app.package);setLogAppMenuOpen(false)}}><span><b>{app.name}</b><small>{app.package}</small></span>{app.package===selectedLogPackage&&<Check size={14}/>}</button>)}</div>}
-                </div>
-              </section>
               <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
                 <div className="device-action-compact">
                   <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>{monitorState.active?`常驻抓取 ${formatElapsed(monitorState.duration_seconds)}`:'设备连接后自动开始常驻抓取'}</small></div></div>
@@ -2542,14 +2565,14 @@ export default function App() {
                     ? <div className={`device-operation-item device-operation-latest ${item.status}`} key={item.id}>
                         <i className="device-operation-latest-status" aria-hidden="true"/>
                         <div className="device-operation-latest-copy">
-                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近</em></span><time>{item.time}</time></span>
+                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{deviceOperationStatusLabel(item.status)}</em></span><time>{item.time}</time></span>
                           <p>{item.message}</p>
-                          {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={()=>void call('open_url',item.url)}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>{item.path}</small>}
+                          {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={()=>void call('open_url',item.url)}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>位置：{item.path}</small>}
                         </div>
                       </div>
                     : <div className={`device-operation-item device-operation-history ${item.status}`} key={item.id} aria-label={`${item.feature}，${item.message}，${item.time}`} title={item.message}>
                         <i aria-hidden="true"/>
-                        <div><b>{item.feature}</b></div>
+                        <div className="device-operation-history-copy"><b>{item.feature}</b><em>{item.message}</em></div>
                         <span className="device-operation-history-tail">{item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={()=>void call('open_url',item.url)}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
                       </div>
                   ) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
@@ -2572,7 +2595,7 @@ export default function App() {
             <button type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Clipboard size={15}/><span>启动与记录</span></button>
           </nav>
           <div className={`settings-layout settings-section-${settingsSection}`}>
-            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'dark'})}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>saveConfig({theme:'light'})}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="40" max="100" step="1" value={Math.round((config.window_opacity ?? 1) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??1)*100),40,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 1) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
+            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="40" max="100" step="1" value={Math.round((config.window_opacity ?? 1) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??1)*100),40,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 1) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
@@ -2640,7 +2663,6 @@ export default function App() {
         {monitorDialog==='confirm'?<>
           <div className="monitor-dialog-icon"><Bug size={22}/></div>
           <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>选择“是”后保留当前数据并进入提单，选择“否”将继续当前采集。</p></div>
-          <div className="monitor-session-summary"><span>监听时长 <b>{formatElapsed(monitorSession.duration_seconds)}</b></span><span>录屏分片 <b>{monitorSession.segment_count || 0}</b></span></div>
           <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>删除之前日志并重新录制</span></label>
           <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>void confirmPhoneMonitorBug()}>是</button></div>
         </>:<>
@@ -2670,7 +2692,7 @@ export default function App() {
                   {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加补充图片" aria-label="添加补充图片" disabled={monitorBusy||monitorImagePasting} onClick={()=>void chooseMonitorSupplementalImages()}>{monitorImagePasting?<LoaderCircle className="spinning" size={18}/>:<Plus size={20}/>}</button>}
                 </div>
               </div>
-              <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={Math.max(.1,monitorSession.duration_seconds)} step="0.1" value={Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds))} style={rangeProgressStyle(Math.min(monitorDefectSecond,Math.max(.1,monitorSession.duration_seconds)),0,Math.max(.1,monitorSession.duration_seconds))} onChange={event=>setMonitorDefectSecond(Math.round(Number(event.target.value)*10)/10)}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorSession.duration_seconds)}</span></div></div>
+              <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={Math.max(.1,monitorTimelineDuration)} step="0.1" value={Math.min(monitorDefectSecond,Math.max(.1,monitorTimelineDuration))} style={rangeProgressStyle(Math.min(monitorDefectSecond,Math.max(.1,monitorTimelineDuration)),0,Math.max(.1,monitorTimelineDuration))} onChange={event=>setMonitorDefectSecond(Math.round(Number(event.target.value)*10)/10)}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorTimelineDuration)}</span></div></div>
               <div className="monitor-radius-field"><span>录屏保留范围</span><div role="group" aria-label="录屏保留范围">{([5,10,15,30] as const).map(seconds=><button key={seconds} type="button" className={monitorRadius===seconds?'active':''} onClick={()=>setMonitorRadius(seconds)}>±{seconds} 秒</button>)}</div></div>
             </div>
           </div>

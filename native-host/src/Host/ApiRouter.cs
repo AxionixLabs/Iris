@@ -218,7 +218,6 @@ namespace DeskFlow.Native
             if (safe.ContainsKey("hotkey") || safe.ContainsKey("ai_submission_hotkey") ||
                 safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
-            if (safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
             if (safe.ContainsKey("analysis_endpoint_mode")) form.ReloadAnalysisEndpoint();
             return DecorateConfig(next);
         }

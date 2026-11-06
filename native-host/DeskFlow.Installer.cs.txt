@@ -235,12 +235,12 @@ namespace DeskFlow.Package
                 int dark = light ? 0 : 1;
                 int corner = DwmRound;
                 int resetBackdrop = DwmBackdropNone;
-                int disableRedirectionAlpha = 0;
+                int enableRedirectionAlpha = 1;
                 DwmExtendFrameIntoClientArea(form.Handle, ref margins);
                 DwmSetWindowAttribute(form.Handle, DwmDarkMode, ref dark, sizeof(int));
                 DwmSetWindowAttribute(form.Handle, DwmCornerPreference, ref corner, sizeof(int));
                 DwmSetWindowAttribute(form.Handle, DwmRedirectionBitmapAlpha,
-                    ref disableRedirectionAlpha, sizeof(int));
+                    ref enableRedirectionAlpha, sizeof(int));
                 SetAccent(form.Handle, AccentState.Disabled, 0);
                 DwmSetWindowAttribute(form.Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
                 int accentResult = SetAccent(form.Handle, AccentState.Acrylic,
@@ -326,54 +326,16 @@ namespace DeskFlow.Package
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle bounds = new Rectangle(0, 0, size.Width - 1, size.Height - 1);
             using (GraphicsPath content = RoundedRectangle(bounds, ContentCornerRadius))
+            using (Pen border = new Pen(palette.Border))
             {
-                GraphicsState state = graphics.Save();
-                graphics.SetClip(content, CombineMode.Intersect);
-                using (SolidBrush background = new SolidBrush(palette.Background))
-                    graphics.FillRectangle(background, bounds);
-                using (SolidBrush topbar = new SolidBrush(palette.Topbar))
-                    graphics.FillRectangle(topbar, new Rectangle(0, 0, size.Width, 72));
-                graphics.Restore(state);
-                using (Pen border = new Pen(palette.Border))
-                {
-                    graphics.DrawPath(border, content);
-                    graphics.DrawLine(border, 0, 71, size.Width, 71);
-                }
+                graphics.DrawPath(border, content);
+                graphics.DrawLine(border, 0, 71, size.Width, 71);
             }
         }
 
-        private sealed class WindowSurface : Panel
+        private sealed class GlassLabel : Label
         {
-            private readonly InstallerPalette palette;
-
-            internal WindowSurface(InstallerPalette value)
-            {
-                palette = value;
-                Dock = DockStyle.Fill;
-                Margin = Padding.Empty;
-                BackColor = palette.Background;
-                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            }
-
-            protected override void OnResize(EventArgs eventArgs)
-            {
-                base.OnResize(eventArgs);
-                if (Width <= 0 || Height <= 0) return;
-                using (GraphicsPath path = RoundedRectangle(
-                    new Rectangle(0, 0, Width, Height), ContentCornerRadius))
-                {
-                    Region previous = Region;
-                    Region = new Region(path);
-                    if (previous != null) previous.Dispose();
-                }
-            }
-
-            protected override void OnPaint(PaintEventArgs eventArgs)
-            {
-                PaintWindowSurface(eventArgs.Graphics, ClientSize, palette);
-                base.OnPaint(eventArgs);
-            }
+            internal GlassLabel() { BackColor = Color.Transparent; }
         }
 
         private static bool IsInstalledLauncher(string directory, string executable)
@@ -794,10 +756,9 @@ namespace DeskFlow.Package
                 MaximizeBox = false;
                 MinimizeBox = false;
                 ShowInTaskbar = true;
-                BackColor = palette.Background;
+                BackColor = Color.Black;
                 Font = new Font("Microsoft YaHei UI", 9F);
-                AutoScaleMode = AutoScaleMode.Dpi;
-                AutoScaleDimensions = new SizeF(96F, 96F);
+                AutoScaleMode = AutoScaleMode.None;
                 DoubleBuffered = true;
                 HandleCreated += delegate { ApplyGlassBackdrop(this, palette.Light); };
                 try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
@@ -820,12 +781,11 @@ namespace DeskFlow.Package
                 close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
 
                 Label eyebrow = CreateLabel("DESKFLOW SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 98));
-                Label title = new Label
+                Label title = new GlassLabel
                 {
                     Text = "安装 DeskFlow",
                     Font = new Font("Microsoft YaHei UI", 21F, FontStyle.Bold),
                     ForeColor = palette.Text,
-                    BackColor = Color.Transparent,
                     AutoSize = true,
                     Location = new Point(32, 120)
                 };
@@ -834,20 +794,18 @@ namespace DeskFlow.Package
                     Location = new Point(252, 130),
                     Size = new Size(78, 26)
                 };
-                Label subtitle = new Label
+                Label subtitle = new GlassLabel
                 {
                     Text = "选择程序安装位置，安装过程不会影响个人数据。",
                     ForeColor = palette.Muted,
-                    BackColor = Color.Transparent,
                     AutoSize = true,
                     Location = new Point(36, 169)
                 };
-                Label pathLabel = new Label
+                Label pathLabel = new GlassLabel
                 {
                     Text = "安装位置",
                     Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
                     ForeColor = palette.Text,
-                    BackColor = Color.Transparent,
                     AutoSize = true,
                     Location = new Point(36, 214)
                 };
@@ -863,11 +821,10 @@ namespace DeskFlow.Package
                     Size = new Size(110, 44)
                 };
                 browse.Click += delegate { Browse(); };
-                Label detail = new Label
+                Label detail = new GlassLabel
                 {
                     Text = "个人配置、日志与缓存保存在当前 Windows 用户目录，不随安装位置迁移。",
                     ForeColor = palette.Muted,
-                    BackColor = Color.Transparent,
                     AutoSize = true,
                     Location = new Point(38, 299)
                 };
@@ -896,26 +853,23 @@ namespace DeskFlow.Package
                 };
                 install.Click += delegate { ConfirmInstall(); };
 
-                WindowSurface surface = new WindowSurface(palette);
-                surface.Controls.AddRange(new Control[] {
+                Controls.AddRange(new Control[] {
                     brand, brandName, brandCaption, close, eyebrow, title, versionPill, subtitle,
                     pathLabel, pathBox, browse, detail, desktopShortcut, separator, cancel, install
                 });
-                Controls.Add(surface);
                 AcceptButton = install;
                 CancelButton = cancel;
-                EnableWindowDrag(this, this, surface, brand, brandName, brandCaption, eyebrow, title, versionPill,
+                EnableWindowDrag(this, this, brand, brandName, brandCaption, eyebrow, title, versionPill,
                     subtitle, pathLabel, detail);
             }
 
             private static Label CreateLabel(string text, float size, FontStyle style, Color color, Point location)
             {
-                return new Label
+                return new GlassLabel
                 {
                     Text = text,
                     Location = location,
                     AutoSize = true,
-                    BackColor = Color.Transparent,
                     ForeColor = color,
                     Font = new Font("Microsoft YaHei UI", size, style)
                 };
@@ -983,10 +937,9 @@ namespace DeskFlow.Package
                 FormBorderStyle = FormBorderStyle.None;
                 StartPosition = FormStartPosition.CenterScreen;
                 ShowInTaskbar = true;
-                BackColor = palette.Background;
+                BackColor = Color.Black;
                 Font = new Font("Microsoft YaHei UI", 9F);
-                AutoScaleMode = AutoScaleMode.Dpi;
-                AutoScaleDimensions = new SizeF(96F, 96F);
+                AutoScaleMode = AutoScaleMode.None;
                 DoubleBuffered = true;
                 FormClosing += delegate(object sender, FormClosingEventArgs eventArgs) { if (!canClose) eventArgs.Cancel = true; };
                 HandleCreated += delegate { ApplyGlassBackdrop(this, palette.Light); };
@@ -1007,11 +960,9 @@ namespace DeskFlow.Package
                 percentage.TextAlign = ContentAlignment.TopRight;
                 Label hint = InstallerDialog.CreateInstallerLabel("安装期间请不要关闭此窗口。", 8F, FontStyle.Regular,
                     palette.Muted, new Point(36, 302));
-                WindowSurface surface = new WindowSurface(palette);
-                surface.Controls.AddRange(new Control[] { brand, brandName, brandCaption, eyebrow, title, description,
+                Controls.AddRange(new Control[] { brand, brandName, brandCaption, eyebrow, title, description,
                     progressTrack, status, percentage, hint });
-                Controls.Add(surface);
-                EnableWindowDrag(this, this, surface, brand, brandName, brandCaption, eyebrow, title, description,
+                EnableWindowDrag(this, this, brand, brandName, brandCaption, eyebrow, title, description,
                     status, percentage, hint);
             }
 
@@ -1086,10 +1037,9 @@ namespace DeskFlow.Package
                 FormBorderStyle = FormBorderStyle.None;
                 StartPosition = FormStartPosition.CenterScreen;
                 ShowInTaskbar = true;
-                BackColor = palette.Background;
+                BackColor = Color.Black;
                 Font = new Font("Microsoft YaHei UI", 9F);
-                AutoScaleMode = AutoScaleMode.Dpi;
-                AutoScaleDimensions = new SizeF(96F, 96F);
+                AutoScaleMode = AutoScaleMode.None;
                 DoubleBuffered = true;
                 HandleCreated += delegate { ApplyGlassBackdrop(this, palette.Light); };
                 try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -1112,12 +1062,10 @@ namespace DeskFlow.Package
                 ThemedButton finish = new ThemedButton("完成", palette, ButtonKind.Primary)
                     { Location = new Point(536, 328), Size = new Size(108, 42) };
                 finish.Click += delegate { Close(); };
-                WindowSurface surface = new WindowSurface(palette);
-                surface.Controls.AddRange(new Control[] { brand, brandName, brandCaption, close, badge, title,
+                Controls.AddRange(new Control[] { brand, brandName, brandCaption, close, badge, title,
                     description, pathTitle, path, finish });
-                Controls.Add(surface);
                 AcceptButton = finish;
-                EnableWindowDrag(this, this, surface, brand, brandName, brandCaption, badge, title, description,
+                EnableWindowDrag(this, this, brand, brandName, brandCaption, badge, title, description,
                     pathTitle, path);
             }
 
@@ -1135,7 +1083,7 @@ namespace DeskFlow.Package
 
         private enum ButtonKind { Primary, Secondary, Ghost }
 
-        private sealed class ThemedButton : Button
+        private sealed class ThemedButton : Control, IButtonControl
         {
             private readonly InstallerPalette palette;
             private readonly ButtonKind kind;
@@ -1143,6 +1091,7 @@ namespace DeskFlow.Package
             private bool hovering;
             private bool pressed;
             private double hoverProgress;
+            public DialogResult DialogResult { get; set; }
 
             internal ThemedButton(string text, InstallerPalette installerPalette, ButtonKind buttonKind)
             {
@@ -1150,11 +1099,11 @@ namespace DeskFlow.Package
                 kind = buttonKind;
                 Text = text;
                 Cursor = Cursors.Hand;
-                FlatStyle = FlatStyle.Flat;
-                FlatAppearance.BorderSize = 0;
+                BackColor = Color.Black;
                 Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                    ControlStyles.Selectable | ControlStyles.StandardClick, true);
                 hoverTimer = new Timer { Interval = 16 };
                 hoverTimer.Tick += delegate
                 {
@@ -1164,6 +1113,23 @@ namespace DeskFlow.Package
                     Invalidate();
                     if (Math.Abs(target - hoverProgress) < 0.001) hoverTimer.Stop();
                 };
+            }
+
+            public void NotifyDefault(bool value) { Invalidate(); }
+
+            public void PerformClick()
+            {
+                if (Enabled && Visible) OnClick(EventArgs.Empty);
+            }
+
+            protected override void OnKeyDown(KeyEventArgs eventArgs)
+            {
+                if (eventArgs.KeyCode == Keys.Space || eventArgs.KeyCode == Keys.Enter)
+                {
+                    PerformClick();
+                    eventArgs.Handled = true;
+                }
+                base.OnKeyDown(eventArgs);
             }
 
             protected override void OnMouseEnter(EventArgs eventArgs)
@@ -1201,10 +1167,7 @@ namespace DeskFlow.Package
             {
                 Graphics graphics = eventArgs.Graphics;
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.Clear(kind == ButtonKind.Ghost ? palette.Topbar : palette.Background);
-                Rectangle bounds = kind == ButtonKind.Ghost
-                    ? new Rectangle(0, 0, Width - 1, Height - 1)
-                    : new Rectangle(2, 1 - (int)Math.Round(hoverProgress), Width - 5, Height - 9);
+                Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
                 Color fill;
                 Color text;
                 if (kind == ButtonKind.Ghost)
@@ -1221,11 +1184,11 @@ namespace DeskFlow.Package
                         ? InstallerPalette.Blend(palette.AccentHover, palette.Accent, accentPercent)
                         : InstallerPalette.Blend(palette.AccentHover, palette.Text, accentPercent);
                 }
-                if (kind != ButtonKind.Ghost) DrawButtonShadow(graphics, bounds);
-                using (GraphicsPath path = RoundedRectangle(bounds, kind == ButtonKind.Ghost ? 8 : 17))
-                using (SolidBrush brush = new SolidBrush(fill))
+                if (kind != ButtonKind.Ghost)
                 {
-                    graphics.FillPath(brush, path);
+                    using (GraphicsPath path = RoundedRectangle(bounds, Math.Max(1, Height / 2)))
+                    using (SolidBrush brush = new SolidBrush(fill))
+                        graphics.FillPath(brush, path);
                 }
                 if (Focused && ShowFocusCues)
                 {
@@ -1236,8 +1199,24 @@ namespace DeskFlow.Package
                     using (Pen pen = new Pen(palette.Accent))
                         graphics.DrawPath(pen, focus);
                 }
-                TextRenderer.DrawText(graphics, Text, Font, bounds, text,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                if (kind == ButtonKind.Ghost)
+                {
+                    float centerX = (Width - 1) / 2F;
+                    float centerY = (Height - 1) / 2F;
+                    const float arm = 3.5F;
+                    using (Pen pen = new Pen(text, 1.35F))
+                    {
+                        pen.StartCap = LineCap.Round;
+                        pen.EndCap = LineCap.Round;
+                        graphics.DrawLine(pen, centerX - arm, centerY - arm, centerX + arm, centerY + arm);
+                        graphics.DrawLine(pen, centerX + arm, centerY - arm, centerX - arm, centerY + arm);
+                    }
+                }
+                else
+                {
+                    TextRenderer.DrawText(graphics, Text, Font, bounds, text,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                }
             }
 
             protected override void Dispose(bool disposing)
@@ -1277,6 +1256,7 @@ namespace DeskFlow.Package
                 palette = installerPalette;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Color.Black;
             }
 
             protected override void OnPaint(PaintEventArgs eventArgs)
@@ -1311,6 +1291,7 @@ namespace DeskFlow.Package
                 palette = installerPalette;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Color.Black;
             }
 
             protected override void OnPaint(PaintEventArgs eventArgs)
@@ -1341,6 +1322,7 @@ namespace DeskFlow.Package
                 Font = new Font("Microsoft YaHei UI", 9F);
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Color.Black;
             }
 
             protected override void OnPaint(PaintEventArgs eventArgs)
@@ -1361,10 +1343,21 @@ namespace DeskFlow.Package
             }
         }
 
-        private sealed class ThemedCheckBox : CheckBox
+        private sealed class ThemedCheckBox : Control
         {
             private readonly InstallerPalette palette;
             private bool hovering;
+            private bool isChecked;
+            internal bool Checked
+            {
+                get { return isChecked; }
+                set
+                {
+                    if (isChecked == value) return;
+                    isChecked = value;
+                    Invalidate();
+                }
+            }
 
             internal ThemedCheckBox(string text, InstallerPalette installerPalette)
             {
@@ -1374,9 +1367,10 @@ namespace DeskFlow.Package
                 ForeColor = palette.Text;
                 Cursor = Cursors.Hand;
                 AutoSize = false;
-                BackColor = palette.Background;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                    ControlStyles.Selectable | ControlStyles.StandardClick, true);
+                BackColor = Color.Black;
             }
 
             protected override void OnMouseEnter(EventArgs eventArgs)
@@ -1393,17 +1387,30 @@ namespace DeskFlow.Package
                 base.OnMouseLeave(eventArgs);
             }
 
-            protected override void OnCheckedChanged(EventArgs eventArgs)
+            protected override void OnMouseUp(MouseEventArgs eventArgs)
             {
-                Invalidate();
-                base.OnCheckedChanged(eventArgs);
+                if (eventArgs.Button == MouseButtons.Left && ClientRectangle.Contains(eventArgs.Location))
+                {
+                    Checked = !Checked;
+                    Focus();
+                }
+                base.OnMouseUp(eventArgs);
+            }
+
+            protected override void OnKeyDown(KeyEventArgs eventArgs)
+            {
+                if (eventArgs.KeyCode == Keys.Space)
+                {
+                    Checked = !Checked;
+                    eventArgs.Handled = true;
+                }
+                base.OnKeyDown(eventArgs);
             }
 
             protected override void OnPaint(PaintEventArgs eventArgs)
             {
                 Graphics graphics = eventArgs.Graphics;
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.Clear(palette.Background);
                 Rectangle box = new Rectangle(1, Math.Max(1, (Height - 20) / 2), 19, 19);
                 Color border = Checked || hovering ? palette.AccentHover : palette.BorderStrong;
                 Color fill = Checked ? palette.Accent : hovering ? palette.AccentSoft : palette.Input;
@@ -1431,6 +1438,7 @@ namespace DeskFlow.Package
                 if (Focused && ShowFocusCues)
                     ControlPaint.DrawFocusRectangle(graphics, new Rectangle(27, 2, Math.Max(1, Width - 29), Height - 4));
             }
+
         }
 
         private sealed class ThemedPathInput : UserControl
@@ -1446,14 +1454,14 @@ namespace DeskFlow.Package
             internal ThemedPathInput(InstallerPalette installerPalette)
             {
                 palette = installerPalette;
-                BackColor = palette.Background;
                 Cursor = Cursors.IBeam;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Color.Black;
                 editor = new TextBox
                 {
                     BorderStyle = BorderStyle.None,
-                    BackColor = palette.Input,
+                    BackColor = Color.Black,
                     ForeColor = palette.Text,
                     Font = new Font("Microsoft YaHei UI", 9F),
                     Location = new Point(14, 12),
@@ -1465,7 +1473,7 @@ namespace DeskFlow.Package
                 {
                     try { SetWindowTheme(editor.Handle, "", ""); }
                     catch { }
-                    editor.BackColor = palette.Input;
+                    editor.BackColor = Color.Black;
                 };
                 Controls.Add(editor);
                 Click += delegate { editor.Focus(); };
@@ -1484,10 +1492,8 @@ namespace DeskFlow.Package
                 Rectangle bounds = new Rectangle(0, 0, Width - 1, Height - 1);
                 Color border = editor.Focused ? palette.Accent : palette.Border;
                 using (GraphicsPath path = RoundedRectangle(bounds, 8))
-                using (SolidBrush brush = new SolidBrush(palette.Input))
                 using (Pen pen = new Pen(border, editor.Focused ? 1.5F : 1F))
                 {
-                    graphics.FillPath(brush, path);
                     graphics.DrawPath(pen, path);
                 }
             }
@@ -1502,9 +1508,9 @@ namespace DeskFlow.Package
             {
                 icon = sourceIcon;
                 palette = installerPalette;
-                BackColor = palette.Topbar;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Color.Black;
             }
 
             protected override void OnPaint(PaintEventArgs eventArgs)
@@ -1537,9 +1543,9 @@ namespace DeskFlow.Package
                 Text = text;
                 palette = installerPalette;
                 Font = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold);
-                BackColor = palette.Background;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                BackColor = Color.Black;
             }
 
             protected override void OnPaint(PaintEventArgs eventArgs)

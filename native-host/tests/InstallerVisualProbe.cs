@@ -91,7 +91,7 @@ internal static class InstallerVisualProbe
     {
         foreach (Control child in parent.Controls)
         {
-            if (child is Button && String.Equals(child.Text, "确认卸载", StringComparison.Ordinal))
+            if (String.Equals(child.Text, "确认卸载", StringComparison.Ordinal))
                 child.Enabled = false;
             DisableUninstallAction(child);
         }
