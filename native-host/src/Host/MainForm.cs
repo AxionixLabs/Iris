@@ -978,8 +978,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
-            bool light = JsonUtil.StringValue(ConfigValue("theme"), "dark") == "light";
-            BackColor = light ? Color.FromArgb(242, 245, 249) : Color.FromArgb(20, 23, 34);
+            // Keep the native acrylic surface stable across web theme changes. The
+            // WebView applies light/dark tinting; rebuilding DWM here exposes an
+            // intermediate compositor frame through transparent controls.
+            BackColor = Color.FromArgb(44, 46, 52);
             NativeMethods.Margins margins = new NativeMethods.Margins
             {
                 Left = -1,
@@ -987,7 +989,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Top = -1,
                 Bottom = -1
             };
-            int dark = light ? 0 : 1;
+            int dark = 1;
             int corner = fullScreen ? DwmDoNotRound : DwmRound;
             int resetBackdrop = DwmBackdropNone;
             int disableRedirectionAlpha = 0;
@@ -1003,7 +1005,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
             int accentResult = SetAccent(
                 NativeMethods.AccentState.Acrylic,
-                light ? 0x44F4F2EFu : 0x99241F1Bu);
+                0x224A4642u);
             int backdropResult = 0;
             if (accentResult == 0)
             {
@@ -1013,7 +1015,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
             nativeBackdropActive = accentResult != 0 || backdropResult == 0;
             int flushResult = NativeMethods.DwmFlush();
-            NativeLog.Write("backdrop theme=" + (light ? "light" : "dark") +
+            NativeLog.Write("backdrop theme=neutral" +
                 " frame=" + frameResult + " dark=" + darkResult + " corner=" + cornerResult +
                 " alpha=" + alphaResult + " accent=" + accentResult + " fallback=" + backdropResult +
                 " flush=" + flushResult);

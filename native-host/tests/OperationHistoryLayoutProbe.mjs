@@ -32,17 +32,26 @@ const evaluate = async expression => {
   return result.result.value
 }
 
-const fixtureCreated = await evaluate(`(()=>{
-  if(document.querySelector('.device-operation-latest'))return false;
+const fixture = await evaluate(`(()=>{
   const list=document.querySelector('.device-operation-list');
-  if(!list)return false;
-  const item=document.createElement('div');
-  item.className='device-operation-item device-operation-latest success';
-  item.dataset.layoutProbe='true';
-  item.innerHTML='<i class="device-operation-latest-status" aria-hidden="true"></i><div class="device-operation-latest-copy"><span class="device-operation-latest-head"><span><b>布局验证任务</b><em>最近</em></span><time>10:30</time></span><p>描述文本应从内容列开始，不占用状态点所在列。</p><small>C:\\DeskFlow\\logs\\layout-probe.log</small></div>';
-  list.prepend(item);
-  return true;
+  if(!list)return null;
+  let latestCreated=false;
+  if(!document.querySelector('.device-operation-latest')){
+    const item=document.createElement('div');
+    item.className='device-operation-item device-operation-latest success';
+    item.dataset.layoutProbe='true';
+    item.innerHTML='<i class="device-operation-latest-status" aria-hidden="true"></i><div class="device-operation-latest-copy"><span class="device-operation-latest-head"><span><b>布局验证任务</b><em>最近任务</em><em class="operation-state success">已完成</em></span><time>10:30</time></span><p>描述文本应从内容列开始，不占用状态点所在列。</p><small>位置：C:\\DeskFlow\\logs\\layout-probe.log</small></div>';
+    list.prepend(item);
+    latestCreated=true;
+  }
+  const history=document.createElement('div');
+  history.className='device-operation-item device-operation-history info';
+  history.dataset.layoutProbe='true';
+  history.innerHTML='<i aria-hidden="true"></i><div class="device-operation-history-copy"><b>手机监听</b><em>这是一段较长的次要任务描述，用于验证摘要会在时间之前自动省略。</em></div><span class="device-operation-history-tail"><time>10:29</time></span>';
+  list.append(history);
+  return {latestCreated};
 })()`)
+if (!fixture) throw new Error('Operation history list is not available')
 
 const readLayout = `(()=>{
   const button=document.querySelector('.device-operation-heading-actions>button');
@@ -50,11 +59,15 @@ const readLayout = `(()=>{
   const dot=document.querySelector('.device-operation-latest-status');
   const title=document.querySelector('.device-operation-latest-head b');
   const description=document.querySelector('.device-operation-latest-copy>p');
-  if(!button||!item||!dot||!title||!description)return null;
+  const historyDescription=document.querySelector('[data-layout-probe].device-operation-history .device-operation-history-copy>em');
+  const historyTail=document.querySelector('[data-layout-probe].device-operation-history .device-operation-history-tail');
+  if(!button||!item||!dot||!title||!description||!historyDescription||!historyTail)return null;
   const itemRect=item.getBoundingClientRect();
   const dotRect=dot.getBoundingClientRect();
   const titleRect=title.getBoundingClientRect();
   const descriptionRect=description.getBoundingClientRect();
+  const historyDescriptionRect=historyDescription.getBoundingClientRect();
+  const historyTailRect=historyTail.getBoundingClientRect();
   return {
     buttonOpacity:Number(getComputedStyle(button).opacity),
     buttonPointerEvents:getComputedStyle(button).pointerEvents,
@@ -62,7 +75,11 @@ const readLayout = `(()=>{
     itemCenterY:itemRect.top+itemRect.height/2,
     dotRight:dotRect.right,
     titleLeft:titleRect.left,
-    descriptionLeft:descriptionRect.left
+    descriptionLeft:descriptionRect.left,
+    descriptionText:description.textContent.trim(),
+    historyDescriptionRight:historyDescriptionRect.right,
+    historyTailLeft:historyTailRect.left,
+    historyTextOverflow:getComputedStyle(historyDescription).textOverflow
   };
 })()`
 
@@ -86,15 +103,17 @@ if(screenshotPath){
   const {writeFile}=await import('node:fs/promises')
   await writeFile(screenshotPath,Buffer.from(capture.data,'base64'))
 }
-if (fixtureCreated) await evaluate(`document.querySelector('[data-layout-probe="true"]')?.remove()`)
+await evaluate(`document.querySelectorAll('[data-layout-probe="true"]').forEach(item=>item.remove())`)
 socket.close()
 
 const verticalDelta = Math.abs(initial.dotCenterY - initial.itemCenterY)
 const contentLeftDelta = Math.abs(initial.descriptionLeft - initial.titleLeft)
-const output = { initial, hovered, verticalDelta, contentLeftDelta }
+const historyGap = initial.historyTailLeft - initial.historyDescriptionRight
+const output = { initial, hovered, verticalDelta, contentLeftDelta, historyGap }
 console.log(JSON.stringify(output))
 if (initial.buttonOpacity !== 0 || initial.buttonPointerEvents !== 'none' ||
     hovered.buttonOpacity < 0.99 || hovered.buttonPointerEvents !== 'auto' ||
-    verticalDelta > 1 || contentLeftDelta > 1 || initial.descriptionLeft <= initial.dotRight) {
+    verticalDelta > 1 || contentLeftDelta > 1 || initial.descriptionLeft <= initial.dotRight ||
+    historyGap < 0 || initial.historyTextOverflow !== 'ellipsis') {
   process.exit(1)
 }
