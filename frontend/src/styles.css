@@ -232,6 +232,8 @@ html.native-host body.screenshot-active #root,html.native-host body.screenshot-c
 /* Keep native Acrylic visible through the WebView content surfaces. */
 html.native-host .app-shell{background:rgba(16,19,30,var(--df-glass-shell-alpha,.28))}
 html.native-host,html.native-host body,html.native-host #root{background:transparent!important}
+html.native-host .app-shell .main{background:rgba(16,19,30,.5)}
+html.native-host .app-shell.theme-light .main{background:rgba(243,245,248,.5)}
 html.native-host .app-shell,
 html.native-host .app-shell .topbar,
 html.native-host .app-shell .sidebar,
@@ -974,8 +976,20 @@ html.native-host .app-shell.theme-light .device-log-record-panel{
 .app-shell.theme-light .monitor-cleanup-option{color:#748297}.app-shell.theme-light .monitor-cleanup-option:has(input:checked){color:#a94d58}
 
 /* Keep the light native surface translucent enough for the DWM Acrylic layer. */
+html.native-host .app-shell .topbar,
+html.native-host .app-shell .settings-category-tabs,
+html.native-host .app-shell .settings-group,
+html.native-host .app-shell .about-card,
+html.native-host .app-shell .searchbox,
+html.native-host .app-shell .clip-card,
+html.native-host .app-shell .device-selector-bar,
+html.native-host .app-shell .device-info-grid>div,
+html.native-host .app-shell .device-action-panel,
+html.native-host .app-shell .device-operation-panel{
+  background:rgb(20 25 37 / var(--df-glass-panel-alpha,0))!important;
+}
 html.native-host .app-shell.theme-light{
-  background:rgb(243 245 248 / calc(var(--df-glass-shell-alpha,.28) * .72))!important;
+  background:rgb(243 245 248 / var(--df-glass-shell-alpha,.6))!important;
 }
 html.native-host .app-shell.theme-light .topbar,
 html.native-host .app-shell.theme-light .settings-category-tabs,
@@ -987,13 +1001,13 @@ html.native-host .app-shell.theme-light .device-selector-bar,
 html.native-host .app-shell.theme-light .device-info-grid>div,
 html.native-host .app-shell.theme-light .device-action-panel,
 html.native-host .app-shell.theme-light .device-operation-panel{
-  background:rgb(251 252 253 / calc(var(--df-glass-panel-alpha,.36) * .72))!important;
+  background:rgb(251 252 253 / var(--df-glass-panel-alpha,.6))!important;
   -webkit-backdrop-filter:blur(27px) saturate(151%);
   backdrop-filter:blur(27px) saturate(151%);
 }
 html.native-host .app-shell.theme-light .sidebar,
 html.native-host .app-shell.theme-light footer{
-  background:rgb(235 239 245 / calc(var(--df-glass-shell-alpha,.28) * .72))!important;
+  background:rgb(235 239 245 / var(--df-glass-shell-alpha,.6))!important;
   -webkit-backdrop-filter:blur(27px) saturate(151%);
   backdrop-filter:blur(27px) saturate(151%);
 }
