@@ -11,7 +11,7 @@
   "dev_mode": true,
   "window_width": 1325,
   "window_height": 979,
-  "window_opacity": 1.0,
+  "window_opacity": 0.0,
   "theme": "dark",
   "theme_accent": "#DE7622",
   "screenshot_output_dir": "%USERPROFILE%\\Pictures\\DeskFlow",

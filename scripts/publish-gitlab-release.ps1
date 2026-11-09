@@ -314,7 +314,9 @@ else {
 }
 
 $linksUri = "$releaseUri/assets/links"
-$existingLinks = @(Invoke-GitLabJson -Method GET -Uri $linksUri -Headers $headers)
+# Invoke-RestMethod emits a JSON array as one object, so ForEach-Object is required
+# to flatten it; otherwise a single element holding the whole array is returned.
+$existingLinks = @(Invoke-GitLabJson -Method GET -Uri $linksUri -Headers $headers | ForEach-Object { $_ })
 $directPrefix = (Get-RequiredText $settings.directAssetPathPrefix 'directAssetPathPrefix').TrimEnd('/')
 if (-not $directPrefix.StartsWith('/')) { $directPrefix = '/' + $directPrefix }
 foreach ($file in $artifacts) {
@@ -332,7 +334,11 @@ foreach ($file in $artifacts) {
         Write-Host "Created release link: $($file.Name)"
     }
     else {
-        Invoke-GitLabJson -Method PUT -Uri "$linksUri/$($existing.id)" -Headers $headers -Body $linkBody | Out-Null
+        $linkId = [string]$existing.id
+        if ($linkId -notmatch '^[0-9]+$') {
+            throw "Unexpected release link identifier for $($file.Name): '$linkId'"
+        }
+        Invoke-GitLabJson -Method PUT -Uri "$linksUri/$linkId" -Headers $headers -Body $linkBody | Out-Null
         Write-Host "Updated release link: $($file.Name)"
     }
 }

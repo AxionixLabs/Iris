@@ -735,7 +735,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal double SetWindowOpacity(object value, bool persist)
         {
-            double opacity = Math.Round(Math.Max(0.4, Math.Min(1.0, JsonUtil.DoubleValue(value, 0.92))), 2);
+            double opacity = Math.Round(Math.Max(0.0, Math.Min(1.0, JsonUtil.DoubleValue(value, 0.0))), 2);
             if (persist) config.Update(new Dictionary<string, object> { { "window_opacity", opacity } });
             return opacity;
         }
@@ -1005,7 +1005,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
             int accentResult = SetAccent(
                 NativeMethods.AccentState.Acrylic,
-                0x224A4642u);
+                0x664A4642u);
             int backdropResult = 0;
             if (accentResult == 0)
             {
