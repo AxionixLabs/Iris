@@ -36,6 +36,12 @@ const monitorPreviewDuration = (task:MonitorTask|null|undefined) => {
   return previewEnd>0 ? Math.min(sessionDuration||previewEnd,previewEnd) : sessionDuration
 }
 const normalizeMonitorSecond = (value:number) => Math.max(0,Math.round(((Number(value)||0)+1e-8)*10)/10)
+const submissionRecordingRadiusOptions = [5,10,15,30] as const
+type SubmissionRecordingRadius = typeof submissionRecordingRadiusOptions[number]
+const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRadius => {
+  const seconds = Number(value) as SubmissionRecordingRadius
+  return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
+}
 const drawFrameAnnotation = (ctx:CanvasRenderingContext2D, annotation:Annotation, canvasWidth:number) => {
   const roundedRect = (x:number,y:number,w:number,h:number,radius:number) => {
     const left=Math.min(x,x+w),top=Math.min(y,y+h),right=Math.max(x,x+w),bottom=Math.max(y,y+h)
@@ -117,7 +123,6 @@ export default function App() {
   const [monitorImagePasting, setMonitorImagePasting] = useState(false)
   const [supplementalImagePreview, setSupplementalImagePreview] = useState<{item:SupplementalImage;data:string;loading:boolean;error:string}|null>(null)
   const [monitorDefectSecond, setMonitorDefectSecond] = useState(0)
-  const [monitorRadius, setMonitorRadius] = useState<5|10|15|30>(15)
   const [monitorBusy, setMonitorBusy] = useState(false)
   const [submissionNotice, setSubmissionNotice] = useState('')
   const [monitorAnalysisRecordId, setMonitorAnalysisRecordId] = useState('')
@@ -138,7 +143,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -153,6 +158,7 @@ export default function App() {
   const [zentaoBusy, setZentaoBusy] = useState<'validate'|'save'|null>(null)
   const [zentaoStatus, setZentaoStatus] = useState<{kind:'success'|'error'; message:string}|null>(null)
   const [zentaoConnection, setZentaoConnection] = useState<ZentaoConnection>({visible:false,status:'expired',username:'',message:''})
+  const [zentaoConfigExpanded, setZentaoConfigExpanded] = useState(true)
   const [environmentDialog, setEnvironmentDialog] = useState(false)
   const [environmentLoading, setEnvironmentLoading] = useState(false)
   const [environmentInstallBusy, setEnvironmentInstallBusy] = useState('')
@@ -340,39 +346,41 @@ export default function App() {
       await refreshUpdateState(nativeApi)
     }
   }
-  const refreshZentaoSession = async (providedApi?: NativeApi) => {
+  const refreshZentaoSession = async (providedApi?: NativeApi):Promise<boolean|null> => {
     const requestId = ++zentaoSessionRequestRef.current
     const nativeApi = providedApi || await waitForApi(3000)
     if (!nativeApi || !hasApiMethod(nativeApi, 'check_zentao_session') ||
-      !hasApiMethod(nativeApi, 'reconnect_zentao_session')) return
+      !hasApiMethod(nativeApi, 'reconnect_zentao_session')) return false
     let checked:any
-    try { checked = await nativeApi.check_zentao_session() } catch { return }
-    if (requestId !== zentaoSessionRequestRef.current || !checked) return
+    try { checked = await nativeApi.check_zentao_session() } catch { return false }
+    if (requestId !== zentaoSessionRequestRef.current || !checked) return null
     if (!checked.configured || checked.status === 'unconfigured') {
       setZentaoConnection({visible:false,status:'expired',username:'',message:String(checked.message || '')})
-      return
+      return false
     }
     const checkedName = String(checked.display_name || checked.username || '')
     if (checked.status === 'online') {
       setZentaoConnection({visible:true,status:'online',username:checkedName,message:String(checked.message || '')})
-      return
+      return true
     }
     setZentaoConnection({visible:true,status:'expired',username:checkedName,message:String(checked.message || 'Token 已过期')})
     await new Promise(resolve => window.setTimeout(resolve, 500))
-    if (requestId !== zentaoSessionRequestRef.current) return
+    if (requestId !== zentaoSessionRequestRef.current) return null
     setZentaoConnection({visible:true,status:'reconnecting',username:checkedName,message:'正在重新登录禅道'})
     let reconnected:any
     try { reconnected = await nativeApi.reconnect_zentao_session() } catch {
       reconnected = {configured:true,status:'expired',username:checkedName,message:'禅道重新登录失败'}
     }
-    if (requestId !== zentaoSessionRequestRef.current) return
+    if (requestId !== zentaoSessionRequestRef.current) return null
     const nextName = String(reconnected?.display_name || reconnected?.username || checkedName)
+    const online = reconnected?.status === 'online'
     setZentaoConnection({
       visible: reconnected?.configured !== false,
-      status: reconnected?.status === 'online' ? 'online' : 'expired',
+      status: online ? 'online' : 'expired',
       username: nextName,
-      message: String(reconnected?.message || (reconnected?.status === 'online' ? '禅道已连接' : '禅道登录已过期')),
+      message: String(reconnected?.message || (online ? '禅道已连接' : '禅道登录已过期')),
     })
+    return online
   }
   const addDeviceOperation = (feature:string, message:string, status:DeviceOperation['status']='success', path='') => {
     const now = new Date()
@@ -1155,7 +1163,12 @@ export default function App() {
     }
   }
   useEffect(() => {
-    if (tab === 'settings' && settingsSection === 'zentao') void loadZentaoConfig()
+    if (tab !== 'settings' || settingsSection !== 'zentao') return
+    let active = true
+    void Promise.all([loadZentaoConfig(),refreshZentaoSession()]).then(([,online])=>{
+      if (active && online!==null) setZentaoConfigExpanded(!online)
+    })
+    return () => { active = false }
   }, [tab, settingsSection])
   const refreshClips = async (q='') => { const r=await call('get_clipboard_history',q); if(r) setClips(r) }
   const refreshScreenshotHistory = async () => {
@@ -1753,7 +1766,6 @@ export default function App() {
     setMonitorAnalysisRecordId('')
     setMonitorPreviousSubmissionId('')
     setMonitorDefectSecond(normalizeMonitorSecond(Number(snapshot.duration_seconds)||0))
-    setMonitorRadius(15)
     setMonitorDeleteUnusedLogs(false)
     setMonitorAiSupplement('')
     setMonitorSupplementalImages([])
@@ -1787,7 +1799,6 @@ export default function App() {
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
       setMonitorDefectSecond(normalizeMonitorSecond(previewDuration||duration))
-      setMonitorRadius(15)
       setMonitorDeleteUnusedLogs(false)
       setMonitorAiSupplement('')
       setMonitorSupplementalImages([])
@@ -1833,7 +1844,8 @@ export default function App() {
     const key = submissionDraftKey(recordId,sessionPath)
     if (!recordId&&!normalizedFilePath(sessionPath)) return
     const draft:SubmissionDraft = {
-      recordId,sessionPath,defectSecond:monitorDefectSecond,radius:monitorRadius,
+      recordId,sessionPath,defectSecond:monitorDefectSecond,
+      radius:normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds),
       templateId:monitorAiTemplate.id,systemPrompt,additionalContext,
       supplementalImages:supplementalImages.map(item=>({...item})),updatedAt:Date.now(),
     }
@@ -1856,7 +1868,6 @@ export default function App() {
     const reusableSubmission = reusableAiSubmissionByRecordId[record.id]?.response
     const savedDraft = findSubmissionDraft(record)
     const duration = monitorPreviewDuration(snapshot)
-    const savedRadius = Number(savedDraft?.radius)
     const restoredImages = (savedDraft?.supplementalImages||[])
       .map(item=>normalizeSupplementalImage(item))
       .filter((item):item is SupplementalImage=>item!==null)
@@ -1873,7 +1884,6 @@ export default function App() {
     setMonitorDefectSecond(normalizeMonitorSecond(savedDraft
       ? Math.max(0,Math.min(duration,Number(savedDraft.defectSecond)||0))
       : duration))
-    setMonitorRadius(([5,10,15,30].includes(savedRadius)?savedRadius:15) as 5|10|15|30)
     setMonitorDeleteUnusedLogs(false)
     setMonitorAiSupplement(savedDraft?.additionalContext||'')
     setMonitorSupplementalImages(restoredImages)
@@ -2022,6 +2032,7 @@ export default function App() {
     const previousSubmissionId = monitorPreviousSubmissionId
     const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
     const annotatedFrameData = currentMonitorFrameEdit?.annotatedData || ''
+    const recordingRadius = normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)
     const pendingOperationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
     const sessionPath = session.session_path || session.path || ''
     rememberSubmissionDraft(analysisRecordId,sessionPath,systemPrompt,supplementalPrompt,
@@ -2039,12 +2050,12 @@ export default function App() {
     const result = analysisRecordId
       ? await callSubmission(
           'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
-          monitorDefectSecond, monitorRadius, monitorAiTemplate.name, systemPrompt,
+          monitorDefectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
           supplementalPrompt, previousSubmissionId, supplementalImages, annotatedFrameData,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
-          monitorDefectSecond, monitorRadius, monitorAiTemplate.name, systemPrompt,
+          monitorDefectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
           supplementalPrompt, previousSubmissionId, supplementalImages, annotatedFrameData,
         )
     if (!result?.ok && !analysisRecordId) {
@@ -2783,20 +2794,18 @@ export default function App() {
         {tab==='settings'&&<section className={`view settings-page settings-section-${settingsSection}`}>
           <div className="eyebrow">设置</div>
           <nav className="settings-category-tabs" aria-label="设置分类">
-            <button type="button" className={settingsSection==='appearance'?'active':''} onClick={()=>setSettingsSection('appearance')}><Moon size={15}/><span>外观</span></button>
-            <button type="button" className={settingsSection==='font'?'active':''} onClick={()=>setSettingsSection('font')}><Type size={15}/><span>字体</span></button>
-            <button type="button" className={settingsSection==='hotkeys'?'active':''} onClick={()=>setSettingsSection('hotkeys')}><Command size={15}/><span>快捷键</span></button>
-            <button type="button" className={settingsSection==='screenshot'?'active':''} onClick={()=>setSettingsSection('screenshot')}><Camera size={15}/><span>截图</span></button>
-            <button type="button" className={settingsSection==='zentao'?'active':''} onClick={()=>setSettingsSection('zentao')}><Globe2 size={15}/><span>禅道配置</span></button>
-            <button type="button" className={settingsSection==='ai'?'active':''} onClick={()=>setSettingsSection('ai')}><Sparkles size={15}/><span>提示词模板</span></button>
-            <button type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Clipboard size={15}/><span>启动与记录</span></button>
+            <button type="button" className={settingsSection==='appearance'?'active':''} onClick={()=>setSettingsSection('appearance')}><Moon size={15}/><span>外观与字体</span></button>
+            <button type="button" className={settingsSection==='hotkeys'?'active':''} onClick={()=>setSettingsSection('hotkeys')}><Command size={15}/><span>快捷与截图</span></button>
+            <button type="button" className={settingsSection==='zentao'?'active':''} onClick={()=>setSettingsSection('zentao')}><Sparkles size={15}/><span>提单配置</span></button>
+            <button type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Settings2 size={15}/><span>系统设置</span></button>
           </nav>
           <div className={`settings-layout settings-section-${settingsSection}`}>
             <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="0" max="100" step="1" value={Math.round((config.window_opacity ?? 0) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??0)*100),0,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 0) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
-            <section className="settings-group zentao-settings-group"><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>连接地址、登录凭据与会话</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}</div><form className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form></section>
+            <section className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`}><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<button type="button" className="zentao-collapse-toggle" title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded(value=>!value)}>{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</button></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form>}</section>
+            <section className="settings-group"><div className="settings-category"><Video size={16}/><div><b>录屏附件</b><span>设置缺陷节点前后的录屏保留范围</span></div></div><div className="setting-row"><div><b>录屏保留范围</b><span>AI 一键提单和人工提交均使用此范围</span></div><div className="theme-switch" role="group" aria-label="录屏保留范围">{submissionRecordingRadiusOptions.map(seconds=><button type="button" key={seconds} className={normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)===seconds?'theme-option active':'theme-option'} onClick={()=>void saveConfig({submission_recording_radius_seconds:seconds})}>±{seconds} 秒</button>)}</div></div></section>
             <section className="settings-group ai-template-settings-group">
               <div className="settings-category"><Sparkles size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>
               <div className="ai-template-manager">
@@ -2892,7 +2901,6 @@ export default function App() {
                 </div>
               </div>
               <div className="monitor-timeline-field"><div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div><input type="range" min="0" max={monitorTimelineMax} step="0.1" value={Math.min(monitorDefectSecond,monitorTimelineMax)} style={rangeProgressStyle(Math.min(monitorDefectSecond,monitorTimelineMax),0,monitorTimelineMax)} onChange={event=>setMonitorDefectSecond(normalizeMonitorSecond(Number(event.target.value)))}/><div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorTimelineMax)}</span></div></div>
-              <div className="monitor-radius-field"><span>录屏保留范围</span><div role="group" aria-label="录屏保留范围">{([5,10,15,30] as const).map(seconds=><button key={seconds} type="button" className={monitorRadius===seconds?'active':''} onClick={()=>setMonitorRadius(seconds)}>±{seconds} 秒</button>)}</div></div>
             </div>
           </div>
           <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</button><button type="button" className="primary" disabled={monitorBusy||!monitorAiTemplate||!monitorSystemPromptDraft.trim()} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorBusy?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</button></div>

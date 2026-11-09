@@ -23,6 +23,7 @@
       "prompt": "项目上下文使用规则\n\n1、缺陷标题前缀：【Test】\n2、安卓开发：xxx；iOS开发：xxx"
     }
   ],
+  "submission_recording_radius_seconds": 15,
   "font_app_title_size": 14,
   "font_app_title_bold": true,
   "font_feature_title_size": 25,

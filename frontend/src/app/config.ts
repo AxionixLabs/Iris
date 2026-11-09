@@ -16,8 +16,13 @@ export const loadMainViewState = ():MainViewState => {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(mainViewStorageKey) || '{}')
     const tab = ['settings','device','devicemesh'].includes(parsed?.tab) ? parsed.tab as MainTab : defaultMainView.tab
-    const settingsSection = ['appearance','font','hotkeys','screenshot','zentao','ai','system'].includes(parsed?.settingsSection)
-      ? parsed.settingsSection as SettingsSection : defaultMainView.settingsSection
+    const settingsSectionMap:Record<string,SettingsSection> = {
+      appearance:'appearance', font:'appearance',
+      hotkeys:'hotkeys', screenshot:'hotkeys',
+      zentao:'zentao', ai:'zentao',
+      system:'system',
+    }
+    const settingsSection = settingsSectionMap[String(parsed?.settingsSection || '')] || defaultMainView.settingsSection
     return {tab,settingsSection}
   } catch { return {...defaultMainView} }
 }

@@ -29,6 +29,7 @@ namespace DeskFlow.Native
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
             "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
+            "submission_recording_radius_seconds",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -175,6 +176,11 @@ namespace DeskFlow.Native
                 if (safe.ContainsKey(key)) safe[key] = Clamp(JsonUtil.IntValue(safe[key], 12), 8, 48);
             foreach (string key in new[] { "clipboard_history_width", "screenshot_history_height" })
                 if (safe.ContainsKey(key)) safe[key] = Clamp(JsonUtil.IntValue(safe[key], 100), 60, 100);
+            if (safe.ContainsKey("submission_recording_radius_seconds"))
+            {
+                int radius = JsonUtil.IntValue(safe["submission_recording_radius_seconds"], 15);
+                safe["submission_recording_radius_seconds"] = new[] { 5, 10, 15, 30 }.Contains(radius) ? radius : 15;
+            }
             foreach (string key in new[] { "font_app_title_bold", "font_feature_title_bold", "font_feature_body_bold", "font_description_bold" })
                 if (safe.ContainsKey(key)) safe[key] = JsonUtil.BoolValue(safe[key], false);
 

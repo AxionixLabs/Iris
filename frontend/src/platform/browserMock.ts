@@ -56,6 +56,7 @@ const initialConfig = {
   current_version:'0.2.0', debug_version_editable:true,
   android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
+  submission_recording_radius_seconds:15,
   font_app_title_size:14, font_app_title_bold:true, font_feature_title_size:25,
   font_feature_title_bold:true, font_feature_body_size:12, font_feature_body_bold:false,
   font_description_size:10, font_description_bold:false,

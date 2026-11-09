@@ -56,6 +56,6 @@ export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:P
 export type HotkeyFieldKey = 'hotkey'|'ai_submission_hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
 export type MainTab = 'settings'|'device'|'devicemesh'
 export type AppTab = MainTab|'clipboard'|'screenshot'
-export type SettingsSection = 'appearance'|'font'|'hotkeys'|'screenshot'|'zentao'|'ai'|'system'
+export type SettingsSection = 'appearance'|'hotkeys'|'zentao'|'system'
 export type MainViewState = { tab:MainTab; settingsSection:SettingsSection }
 export type ThemeAccent = { name:string; color:string; foreground:string }
