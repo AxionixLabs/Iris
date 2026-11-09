@@ -459,7 +459,7 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitAiAnalysis(string requestedSessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string zentaoToken)
+            string annotatedScreenshotData, string zentaoToken)
         {
             string sessionPath;
             DateTime sessionStart;
@@ -488,13 +488,14 @@ namespace DeskFlow.Native
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, deviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
-                promptTitle, systemPrompt, additionalContext, supplementalImages);
+                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData);
         }
 
         internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string targetSerial, string recordId,
             string activeLogPath, double defectSecond, int videoRadius, string promptTitle,
             string systemPrompt, string additionalContext, string previousSubmissionId,
-            IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken)
+            IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
+            string zentaoToken)
         {
             CapturedLogRecord record = FindLogRecord(targetSerial, recordId, activeLogPath);
             if (record == null) return Result(false, "日志记录不存在或已被删除");
@@ -511,7 +512,7 @@ namespace DeskFlow.Native
                 processMap, outputDirectory, record.StartedAt, record.EndedAt, record.DeviceName,
                 record.Videos, false, defectSecond, videoRadius, submissionSource,
                 previousSubmissionId, zentaoToken, promptTitle, systemPrompt, additionalContext,
-                supplementalImages);
+                supplementalImages, annotatedScreenshotData);
         }
 
         private static string ResolveSubmissionSource(string additionalContext)
@@ -524,7 +525,8 @@ namespace DeskFlow.Native
             DateTime sessionStart, DateTime sessionEnd, string sourceDeviceName, List<VideoSegment> sourceVideos,
             bool clearPending, double defectSecond, int videoRadius, string submissionSource,
             string previousSubmissionId, string zentaoToken, string promptTitle, string systemPrompt,
-            string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages)
+            string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages,
+            string annotatedScreenshotData)
         {
             submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
             if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
@@ -556,7 +558,10 @@ namespace DeskFlow.Native
                 DateTime defectTime = sessionStart.AddSeconds(defectSecond);
                 string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android", promptTitle,
                     systemPrompt, additionalContext);
-                string screenshotPath = SaveDefectScreenshot(sourceVideos, sessionPath, defectTime, submissionId);
+                string screenshotPath = SaveAnnotatedDefectScreenshot(annotatedScreenshotData, sessionPath,
+                    defectTime, submissionId);
+                if (screenshotPath.Length == 0)
+                    screenshotPath = SaveDefectScreenshot(sourceVideos, sessionPath, defectTime, submissionId);
                 string referenceScreenshotPath = screenshotPath.Length > 0
                     ? CreateReferenceScreenshot(screenshotPath) : "";
                 if (screenshotPath.Length > 0 && referenceScreenshotPath.Length == 0)
@@ -1285,6 +1290,48 @@ namespace DeskFlow.Native
             TryDeleteFile(output);
             CopySegments(selected, destination);
             return false;
+        }
+
+        private string SaveAnnotatedDefectScreenshot(string imageData, string sessionPath,
+            DateTime defectTime, string submissionId)
+        {
+            imageData = (imageData ?? "").Trim();
+            if (imageData.Length == 0) return "";
+            const string prefix = "data:image/png;base64,";
+            if (!imageData.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("标注帧格式无效");
+
+            string output = "";
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(imageData.Substring(prefix.Length));
+                if (bytes.Length == 0 || bytes.LongLength > MaxAttachmentBytes)
+                    throw new InvalidOperationException("标注帧大小无效");
+                string root = outputRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                    Path.DirectorySeparatorChar;
+                string trustedSession = Path.GetFullPath(sessionPath).TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!trustedSession.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("监听会话目录范围无效");
+                string screenshotDirectory = Path.Combine(sessionPath, "screenshots");
+                Directory.CreateDirectory(screenshotDirectory);
+                output = Path.Combine(screenshotDirectory, "defect_" +
+                    defectTime.ToString("yyyyMMdd_HHmmss_fff") + "_" + SafePart(submissionId) + "_annotated.png");
+                TryDeleteFile(output);
+                File.WriteAllBytes(output, bytes);
+                using (Image image = Image.FromFile(output))
+                {
+                    if (image.Width < 1 || image.Height < 1 || image.Width > 8192 || image.Height > 8192)
+                        throw new InvalidOperationException("标注帧分辨率无效");
+                }
+                NativeLog.Write("using annotated defect screenshot " + Path.GetFileName(output));
+                return output;
+            }
+            catch
+            {
+                if (output.Length > 0) TryDeleteFile(output);
+                throw;
+            }
         }
 
         private string SaveDefectScreenshot(IEnumerable<VideoSegment> sourceSegments, string sessionPath,

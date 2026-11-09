@@ -119,13 +119,13 @@ namespace DeskFlow.Native
                 case "submit_android_monitor_ai_analysis": return devices.SubmitMonitorAiAnalysis(
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
-                    DictionaryListArg(args, 7), zentao.GetAccessToken());
+                    DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken());
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
-                    DictionaryListArg(args, 8), zentao.GetAccessToken());
+                    DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken());
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));

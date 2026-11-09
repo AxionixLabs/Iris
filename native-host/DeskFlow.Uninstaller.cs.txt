@@ -268,7 +268,6 @@ namespace DeskFlow.Package
 
         private static Palette ReadPalette()
         {
-            bool light = false;
             Color accent = ColorTranslator.FromHtml("#DE7622");
             try
             {
@@ -279,14 +278,12 @@ namespace DeskFlow.Package
                     Dictionary<string, object> value = new JavaScriptSerializer()
                         .Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
                     object raw;
-                    if (value.TryGetValue("theme", out raw))
-                        light = String.Equals(Convert.ToString(raw), "light", StringComparison.OrdinalIgnoreCase);
                     if (value.TryGetValue("theme_accent", out raw) && raw != null)
                         accent = ColorTranslator.FromHtml(Convert.ToString(raw));
                 }
             }
             catch { }
-            return Palette.Create(light, accent);
+            return Palette.Create(false, accent);
         }
 
         private static void ApplyGlassBackdrop(Form form, bool light)

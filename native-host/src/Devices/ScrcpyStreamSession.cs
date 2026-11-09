@@ -68,10 +68,16 @@ namespace DeskFlow.Native
 
     internal sealed class ScrcpyStreamSession : IDisposable
     {
-        private const ulong PacketFlagConfig = 1UL << 63;
-        private const ulong PacketFlagKeyFrame = 1UL << 62;
-        private const ulong PacketPtsMask = (1UL << 62) - 1;
+        private const ulong LegacyPacketFlagConfig = 1UL << 63;
+        private const ulong LegacyPacketFlagKeyFrame = 1UL << 62;
+        private const ulong LegacyPacketPtsMask = (1UL << 62) - 1;
+        private const ulong SessionPacketFlag = 1UL << 63;
+        private const ulong SessionProtocolPacketFlagConfig = 1UL << 62;
+        private const ulong SessionProtocolPacketFlagKeyFrame = 1UL << 61;
+        private const ulong SessionProtocolPacketPtsMask = (1UL << 61) - 1;
         private const int MaxPacketSize = 16 * 1024 * 1024;
+        private const int MaxVideoDimension = 16384;
+        private const int ProtocolAttemptCount = 2;
         private const byte ControlInjectKeycode = 0;
         private const byte ControlInjectText = 1;
         private const byte ControlInjectTouch = 2;
@@ -93,6 +99,13 @@ namespace DeskFlow.Native
         private volatile Process serverProcess;
         private int localPort;
         private volatile bool stopping;
+
+        private sealed class VideoProtocolMetadata
+        {
+            internal int Width;
+            internal int Height;
+            internal bool UsesSessionPackets;
+        }
 
         internal ScrcpyStreamSession(string adbPath, string scrcpyPath, string serial,
             Action<Process> processTracker, Action<ScrcpyVideoPacket> packetReceived,
@@ -232,107 +245,46 @@ namespace DeskFlow.Native
 
         private void Run()
         {
+            Exception failure = null;
             try
             {
-                string version = GetScrcpyVersion();
-                string serverPath = Path.Combine(Path.GetDirectoryName(scrcpyPath), "scrcpy-server");
-                if (!File.Exists(serverPath)) throw new FileNotFoundException("未找到 scrcpy-server", serverPath);
-
-                RunChecked(adbPath, DeviceArgs("push " + Quote(serverPath) + " /data/local/tmp/deskflow-scrcpy-server.jar"), 15000,
-                    "无法上传 scrcpy-server");
-                ThrowIfStopping();
-                string scid = CreateSessionId();
-                string socketName = "scrcpy_" + scid;
-                localPort = CreateForward(socketName);
-                ThrowIfStopping();
-
-                string serverArguments = DeviceArgs("shell CLASSPATH=/data/local/tmp/deskflow-scrcpy-server.jar app_process / " +
-                    "com.genymobile.scrcpy.Server " + version + " scid=" + scid +
-                    " log_level=warn audio=false control=true tunnel_forward=true max_size=1280" +
-                    " video_bit_rate=4000000 max_fps=30 clipboard_autosync=false cleanup=true");
-                serverProcess = CreateProcess(adbPath, serverArguments, true);
-                serverProcess.EnableRaisingEvents = true;
-                serverProcess.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+                for (int attempt = 1; attempt <= ProtocolAttemptCount && !stopping; attempt++)
                 {
-                    if (!String.IsNullOrWhiteSpace(args.Data)) NativeLog.Write("scrcpy server: " + args.Data);
-                };
-                serverProcess.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                {
-                    if (!String.IsNullOrWhiteSpace(args.Data)) NativeLog.Write("scrcpy server: " + args.Data);
-                };
-                if (!serverProcess.Start()) throw new InvalidOperationException("scrcpy server 启动失败");
-                if (processTracker != null) processTracker(serverProcess);
-                serverProcess.BeginErrorReadLine();
-                serverProcess.BeginOutputReadLine();
-                ThrowIfStopping();
-
-                videoClient = ConnectVideoWithHandshake(localPort, 10000);
-                ThrowIfStopping();
-                NetworkStream video = videoClient.GetStream();
-                controlClient = ConnectWithRetry(localPort, 5000);
-                ThrowIfStopping();
-
-                string deviceName = Encoding.UTF8.GetString(ReadExact(video, 64)).TrimEnd('\0');
-                uint codecId = ReadUInt32(ReadExact(video, 4), 0);
-                int width = checked((int)ReadUInt32(ReadExact(video, 4), 0));
-                int height = checked((int)ReadUInt32(ReadExact(video, 4), 0));
-                if (codecId != 0x68323634) throw new NotSupportedException("实时画面仅支持 H.264 编码");
-                if (width <= 0 || height <= 0) throw new InvalidDataException("scrcpy 返回了无效的视频尺寸");
-
-                lock (gate)
-                {
-                    state.Ready = true;
-                    state.DeviceName = deviceName;
-                    state.Width = width;
-                    state.Height = height;
-                    state.Codec = "avc1.42E01E";
-                    state.Error = "";
-                }
-                NativeLog.Write("scrcpy stream ready serial=" + serial + " device=" + deviceName + " size=" + width + "x" + height);
-                PublishState();
-
-                while (!stopping)
-                {
-                    byte[] header = ReadExact(video, 12);
-                    ulong ptsAndFlags = ReadUInt64(header, 0);
-                    int packetSize = checked((int)ReadUInt32(header, 8));
-                    if (packetSize <= 0 || packetSize > MaxPacketSize)
-                        throw new InvalidDataException("scrcpy 视频包大小无效：" + packetSize);
-                    byte[] data = ReadExact(video, packetSize);
-                    bool isConfig = (ptsAndFlags & PacketFlagConfig) != 0;
-                    string codec = isConfig ? DetectAvcCodec(data) : State.Codec;
-                    if (isConfig && codec.Length > 0)
+                    try
                     {
-                        lock (gate) state.Codec = codec;
+                        RunStreamAttempt(attempt);
+                        failure = null;
+                        return;
                     }
-                    if (packetReceived != null)
+                    catch (Exception exception)
                     {
-                        packetReceived(new ScrcpyVideoPacket
+                        failure = exception;
+                        bool retry = IsRetryableProtocolFailure(exception) && attempt < ProtocolAttemptCount && !stopping;
+                        NativeLog.Write("scrcpy stream attempt failed serial=" + serial +
+                            " attempt=" + attempt + "/" + ProtocolAttemptCount +
+                            " retry=" + retry.ToString().ToLowerInvariant() + ": " + exception);
+                        CleanupAttempt();
+                        if (!retry) break;
+                        lock (gate)
                         {
-                            Data = data,
-                            PresentationTimeUs = (long)(ptsAndFlags & PacketPtsMask),
-                            IsConfig = isConfig,
-                            IsKeyFrame = (ptsAndFlags & PacketFlagKeyFrame) != 0,
-                            Width = width,
-                            Height = height,
-                            Codec = codec.Length > 0 ? codec : "avc1.42E01E"
-                        });
+                            state.Ready = false;
+                            state.Error = "";
+                            state.Width = 0;
+                            state.Height = 0;
+                        }
+                        PublishState();
+                        Thread.Sleep(180);
                     }
                 }
-            }
-            catch (Exception exception)
-            {
-                if (!stopping)
+                if (!stopping && failure != null)
                 {
-                    lock (gate) state.Error = FriendlyError(exception);
-                    NativeLog.Write("scrcpy stream failed serial=" + serial + ": " + exception);
+                    lock (gate) state.Error = FriendlyError(failure);
+                    NativeLog.Write("scrcpy stream failed serial=" + serial + ": " + failure);
                 }
             }
             finally
             {
-                CloseClient(videoClient);
-                CloseClient(controlClient);
-                StopServerProcess();
+                CleanupAttempt();
                 lock (gate)
                 {
                     state.Active = false;
@@ -341,6 +293,154 @@ namespace DeskFlow.Native
                 RemoveForward();
                 PublishState();
             }
+        }
+
+        private void RunStreamAttempt(int attempt)
+        {
+            string version = GetScrcpyVersion();
+            string serverPath = Path.Combine(Path.GetDirectoryName(scrcpyPath), "scrcpy-server");
+            if (!File.Exists(serverPath)) throw new FileNotFoundException("未找到 scrcpy-server", serverPath);
+
+            NativeLog.Write("scrcpy stream starting serial=" + serial + " version=" + version +
+                " attempt=" + attempt + "/" + ProtocolAttemptCount);
+            RunChecked(adbPath, DeviceArgs("push " + Quote(serverPath) + " /data/local/tmp/deskflow-scrcpy-server.jar"), 15000,
+                "无法上传 scrcpy-server");
+            ThrowIfStopping();
+            string scid = CreateSessionId();
+            string socketName = "scrcpy_" + scid;
+            localPort = CreateForward(socketName);
+            ThrowIfStopping();
+
+            string serverArguments = DeviceArgs("shell CLASSPATH=/data/local/tmp/deskflow-scrcpy-server.jar app_process / " +
+                "com.genymobile.scrcpy.Server " + version + " scid=" + scid +
+                " log_level=warn audio=false control=true tunnel_forward=true max_size=1280" +
+                " video_bit_rate=4000000 max_fps=30 clipboard_autosync=false cleanup=true");
+            serverProcess = CreateProcess(adbPath, serverArguments, true);
+            serverProcess.EnableRaisingEvents = true;
+            serverProcess.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                if (!String.IsNullOrWhiteSpace(args.Data)) NativeLog.Write("scrcpy server: " + args.Data);
+            };
+            serverProcess.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
+            {
+                if (!String.IsNullOrWhiteSpace(args.Data)) NativeLog.Write("scrcpy server: " + args.Data);
+            };
+            if (!serverProcess.Start()) throw new InvalidOperationException("scrcpy server 启动失败");
+            if (processTracker != null) processTracker(serverProcess);
+            serverProcess.BeginErrorReadLine();
+            serverProcess.BeginOutputReadLine();
+            ThrowIfStopping();
+
+            videoClient = ConnectVideoWithHandshake(localPort, 10000);
+            ThrowIfStopping();
+            NetworkStream video = videoClient.GetStream();
+            controlClient = ConnectWithRetry(localPort, 5000);
+            ThrowIfStopping();
+
+            string deviceName = Encoding.UTF8.GetString(ReadExact(video, 64)).TrimEnd('\0');
+            uint codecId = ReadUInt32(ReadExact(video, 4), 0);
+            VideoProtocolMetadata metadata = ReadInitialVideoMetadata(video);
+            int width = metadata.Width;
+            int height = metadata.Height;
+            if (codecId != 0x68323634)
+                throw new NotSupportedException("实时画面仅支持 H.264 编码，scrcpy 返回编码 0x" +
+                    codecId.ToString("X8", CultureInfo.InvariantCulture));
+
+            lock (gate)
+            {
+                state.Ready = true;
+                state.DeviceName = deviceName;
+                state.Width = width;
+                state.Height = height;
+                state.Codec = "avc1.42E01E";
+                state.Error = "";
+            }
+            NativeLog.Write("scrcpy stream ready serial=" + serial + " device=" + deviceName +
+                " size=" + width + "x" + height + " protocol=" +
+                (metadata.UsesSessionPackets ? "session" : "legacy"));
+            PublishState();
+
+            while (!stopping)
+            {
+                byte[] header = ReadExact(video, 12);
+                ulong ptsAndFlags = ReadUInt64(header, 0);
+                if (metadata.UsesSessionPackets && (ptsAndFlags & SessionPacketFlag) != 0)
+                {
+                    width = ReadBoundedProtocolInt(header, 4, MaxVideoDimension, "会话视频宽度");
+                    height = ReadBoundedProtocolInt(header, 8, MaxVideoDimension, "会话视频高度");
+                    lock (gate)
+                    {
+                        state.Width = width;
+                        state.Height = height;
+                    }
+                    NativeLog.Write("scrcpy stream session serial=" + serial + " size=" + width + "x" + height);
+                    PublishState();
+                    continue;
+                }
+                int packetSize = ReadBoundedProtocolInt(header, 8, MaxPacketSize, "视频包长度");
+                byte[] data = ReadExact(video, packetSize);
+                ulong configFlag = metadata.UsesSessionPackets ? SessionProtocolPacketFlagConfig : LegacyPacketFlagConfig;
+                ulong keyFrameFlag = metadata.UsesSessionPackets ? SessionProtocolPacketFlagKeyFrame : LegacyPacketFlagKeyFrame;
+                ulong ptsMask = metadata.UsesSessionPackets ? SessionProtocolPacketPtsMask : LegacyPacketPtsMask;
+                bool isConfig = (ptsAndFlags & configFlag) != 0;
+                string codec = isConfig ? DetectAvcCodec(data) : State.Codec;
+                if (isConfig && codec.Length > 0)
+                {
+                    lock (gate) state.Codec = codec;
+                }
+                if (packetReceived != null)
+                {
+                    packetReceived(new ScrcpyVideoPacket
+                    {
+                        Data = data,
+                        PresentationTimeUs = (long)(ptsAndFlags & ptsMask),
+                        IsConfig = isConfig,
+                        IsKeyFrame = (ptsAndFlags & keyFrameFlag) != 0,
+                        Width = width,
+                        Height = height,
+                        Codec = codec.Length > 0 ? codec : "avc1.42E01E"
+                    });
+                }
+            }
+        }
+
+        private static VideoProtocolMetadata ReadInitialVideoMetadata(Stream video)
+        {
+            byte[] firstField = ReadExact(video, 4);
+            uint firstValue = ReadUInt32(firstField, 0);
+            if ((firstValue & 0x80000000U) != 0)
+            {
+                byte[] dimensions = ReadExact(video, 8);
+                return new VideoProtocolMetadata
+                {
+                    Width = ReadBoundedProtocolInt(dimensions, 0, MaxVideoDimension, "会话视频宽度"),
+                    Height = ReadBoundedProtocolInt(dimensions, 4, MaxVideoDimension, "会话视频高度"),
+                    UsesSessionPackets = true
+                };
+            }
+            return new VideoProtocolMetadata
+            {
+                Width = ReadBoundedProtocolInt(firstField, 0, MaxVideoDimension, "视频宽度"),
+                Height = ReadBoundedProtocolInt(ReadExact(video, 4), 0, MaxVideoDimension, "视频高度"),
+                UsesSessionPackets = false
+            };
+        }
+
+        private void CleanupAttempt()
+        {
+            TcpClient video = videoClient;
+            TcpClient control = controlClient;
+            videoClient = null;
+            controlClient = null;
+            CloseClient(video);
+            CloseClient(control);
+            StopServerProcess();
+            RemoveForward();
+        }
+
+        private static bool IsRetryableProtocolFailure(Exception exception)
+        {
+            return exception is InvalidDataException || exception is EndOfStreamException || exception is OverflowException;
         }
 
         private bool SendControl(byte[] message)
@@ -583,6 +683,8 @@ namespace DeskFlow.Native
         private static string FriendlyError(Exception exception)
         {
             if (exception is EndOfStreamException) return "手机实时画面连接已断开";
+            if (exception is OverflowException)
+                return "scrcpy 视频协议数据异常，请检查 scrcpy 客户端与 scrcpy-server 版本是否一致";
             return exception.Message;
         }
 
@@ -623,6 +725,18 @@ namespace DeskFlow.Native
         {
             return ((uint)buffer[offset] << 24) | ((uint)buffer[offset + 1] << 16) |
                 ((uint)buffer[offset + 2] << 8) | buffer[offset + 3];
+        }
+
+        private static int ReadBoundedProtocolInt(byte[] buffer, int offset, int maximum, string field)
+        {
+            uint raw = ReadUInt32(buffer, offset);
+            if (raw == 0 || raw > (uint)maximum)
+            {
+                throw new InvalidDataException("scrcpy 视频协议数据异常：" + field + "=" +
+                    raw.ToString(CultureInfo.InvariantCulture) + " (0x" +
+                    raw.ToString("X8", CultureInfo.InvariantCulture) + ")");
+            }
+            return (int)raw;
         }
 
         private static ulong ReadUInt64(byte[] buffer, int offset)
