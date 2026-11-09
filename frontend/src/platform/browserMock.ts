@@ -51,6 +51,7 @@ const initialConfig = {
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
   clipboard_history_width:100, screenshot_history_height:100, window_opacity:0,
   theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
   analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
   current_version:'0.2.0', debug_version_editable:true,
@@ -131,6 +132,9 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       return {ok:false,active:false,ready:false,serial,backend:'browser-mock',error:'浏览器演示模式不提供实时手机画面'}
     },
     async stop_android_screen_mirror(serial:string) { return {ok:true,active:false,ready:false,serial} },
+    async start_external_scrcpy(serial:string) { return {ok:true,active:true,serial,pid:0,message:'演示分离画面已打开'} },
+    async get_external_scrcpy_state() { return {ok:true,active:false,serial:'',pid:0,message:'演示分离画面'} },
+    async stop_external_scrcpy() { return {ok:true,active:false,message:'演示分离画面已停止'} },
     async toggle_android_screen_power() { return {ok:true,message:'演示模式：已切换屏幕电源'} },
     async get_screenshot_history() { return [] },
     async check_zentao_session() { return {configured:false,status:'unconfigured',message:'演示模式未配置禅道'} },
@@ -156,5 +160,8 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async minimize_window() { return {ok:true} },
     async close_window() { return {ok:true} },
     async toggle_fullscreen() { return {ok:true,fullscreen:false} },
+    async set_compact_mode(enabled:boolean) { return {ok:true,compact:enabled} },
+    async set_separate_screen_mode(enabled:boolean) { return {ok:true,separate_screen:enabled,duration:0} },
+    async get_window_mode_state() { return {ok:true,compact:false,fullscreen:false,separate_screen:!!config.separate_screen_mode,animating:false} },
   }
 }

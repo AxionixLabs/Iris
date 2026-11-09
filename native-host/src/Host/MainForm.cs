@@ -37,6 +37,7 @@ namespace DeskFlow.Native
         private const int DwmRound = 2;
         private const int DwmBackdropNone = 1;
         private const int DwmBackdropTransient = 3;
+        private const int CompactAnimationDurationMs = 280;
         private const int DeviceMeshPreferredViewportWidth = 1280;
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
 
@@ -67,6 +68,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer backdropRefreshTimer;
+        private System.Windows.Forms.Timer compactAnimationTimer;
         private readonly bool showOnReady;
         private readonly bool selfTest;
         private readonly bool packagedApplication;
@@ -81,12 +83,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private string activeView = "settings";
         private bool mainWindowShown;
         private bool fullScreen;
+        private bool compactMode;
+        private bool separateScreenMode;
         private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
         private bool externalActivationRequested;
         private double fullScreenScale = 1.0;
         private int backdropRefreshPasses;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
+        private Rectangle compactRestoreBounds;
+        private Rectangle separateScreenRestoreBounds;
+        private double compactScreenAspect = 9.0 / 19.5;
 
         internal MainForm(bool showAfterLoad, bool runSelfTest, bool isPackagedApplication)
             : this(showAfterLoad, runSelfTest, isPackagedApplication, new WindowsPlatformServices())
@@ -420,8 +427,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             NativeLog.Write("show AI submission window");
             autoHideOnDeactivate = false;
             WindowState = FormWindowState.Normal;
+            bool restoreCompactView = compactMode;
+            if (restoreCompactView) ExitCompactMode();
             PositionMainWindow();
-            ShowView("window.openAiSubmission&&window.openAiSubmission()", true, false);
+            ShowView((restoreCompactView ? "window.exitCompactMode&&window.exitCompactMode();" : "") +
+                "window.openAiSubmission&&window.openAiSubmission()", true, false);
         }
 
         private async void ShowDeviceMeshAsync(Rectangle bounds)
@@ -615,6 +625,176 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             WindowState = FormWindowState.Minimized;
         }
 
+        internal Dictionary<string, object> SetCompactMode(bool enabled, double screenAspect)
+        {
+            if (screenshotActive)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "compact", compactMode }, { "message", "截图编辑器已打开" }
+                };
+            if (enabled && fullScreen)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "compact", compactMode }, { "message", "请先退出全屏模式" }
+                };
+            if (enabled && separateScreenMode)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "compact", compactMode }, { "message", "分离模式下不支持极简模式" }
+                };
+            if (compactAnimationTimer != null)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "compact", compactMode }, { "message", "窗口正在切换，请稍候" }
+                };
+
+            Rectangle target;
+            if (enabled)
+            {
+                if (!compactMode) compactRestoreBounds = Bounds;
+                compactMode = true;
+                if (!Double.IsNaN(screenAspect) && !Double.IsInfinity(screenAspect) && screenAspect > 0.1)
+                    compactScreenAspect = Math.Max(0.25, Math.Min(3.0, screenAspect));
+                target = CompactWindowBounds();
+            }
+            else
+            {
+                compactMode = false;
+                target = NormalizeWindowBounds(compactRestoreBounds);
+            }
+
+            MinimumSize = Size.Empty;
+            WindowState = FormWindowState.Normal;
+            AnimateWindowBounds(target, delegate
+            {
+                if (!compactMode) MinimumSize = new Size(720, 520);
+                ApplyCurrentBackdrop();
+                NativeLog.Write("compact animation completed bounds=" + Bounds);
+            });
+            NativeLog.Write("compact=" + compactMode + " target=" + target + " aspect=" +
+                compactScreenAspect.ToString("0.###"));
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "compact", compactMode }, { "width", target.Width }, { "height", target.Height },
+                { "duration", CompactAnimationDurationMs }
+            };
+        }
+
+        internal Dictionary<string, object> GetWindowModeState()
+        {
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "compact", compactMode }, { "fullscreen", fullScreen },
+                { "separate_screen", separateScreenMode },
+                { "animating", compactAnimationTimer != null }, { "width", Width }, { "height", Height }
+            };
+        }
+
+        internal Dictionary<string, object> SetSeparateScreenMode(bool enabled)
+        {
+            if (screenshotActive)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "separate_screen", separateScreenMode },
+                    { "message", "截图编辑器已打开" }
+                };
+            if (enabled == separateScreenMode)
+                return new Dictionary<string, object>
+                {
+                    { "ok", true }, { "separate_screen", separateScreenMode },
+                    { "width", Width }, { "height", Height }, { "duration", 0 }
+                };
+            if (enabled && compactMode)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "separate_screen", separateScreenMode },
+                    { "message", "请先退出极简模式" }
+                };
+            if (fullScreen)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "separate_screen", separateScreenMode },
+                    { "message", "请先退出全屏模式" }
+                };
+            if (compactAnimationTimer != null)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "separate_screen", separateScreenMode },
+                    { "message", "窗口正在切换，请稍候" }
+                };
+            Rectangle target;
+            if (enabled)
+            {
+                separateScreenRestoreBounds = Bounds;
+                separateScreenMode = true;
+                target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
+            }
+            else
+            {
+                separateScreenMode = false;
+                target = NormalizeWindowBounds(separateScreenRestoreBounds);
+            }
+
+            MinimumSize = Size.Empty;
+            WindowState = FormWindowState.Normal;
+            AnimateWindowBounds(target, delegate
+            {
+                MinimumSize = new Size(720, 520);
+                ApplyCurrentBackdrop();
+                NativeLog.Write("separate screen animation completed bounds=" + Bounds);
+            });
+            NativeLog.Write("separate_screen=" + separateScreenMode + " target=" + target);
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "separate_screen", separateScreenMode },
+                { "width", target.Width }, { "height", target.Height },
+                { "duration", CompactAnimationDurationMs }
+            };
+        }
+
+        private void ExitCompactMode()
+        {
+            if (!compactMode) return;
+            StopCompactAnimation();
+            compactMode = false;
+            MinimumSize = Size.Empty;
+            WindowState = FormWindowState.Normal;
+            RestoreDeskFlowBounds(compactRestoreBounds);
+            MinimumSize = new Size(720, 520);
+        }
+
+        private void AnimateWindowBounds(Rectangle target, Action completed)
+        {
+            StopCompactAnimation();
+            Rectangle start = Bounds;
+            Stopwatch clock = Stopwatch.StartNew();
+            compactAnimationTimer = new System.Windows.Forms.Timer();
+            compactAnimationTimer.Interval = 15;
+            compactAnimationTimer.Tick += delegate
+            {
+                double progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / CompactAnimationDurationMs);
+                double eased = 1.0 - Math.Pow(1.0 - progress, 3.0);
+                int left = start.Left + (int)Math.Round((target.Left - start.Left) * eased);
+                int top = start.Top + (int)Math.Round((target.Top - start.Top) * eased);
+                int width = start.Width + (int)Math.Round((target.Width - start.Width) * eased);
+                int height = start.Height + (int)Math.Round((target.Height - start.Height) * eased);
+                Bounds = new Rectangle(left, top, Math.Max(1, width), Math.Max(1, height));
+                if (progress < 1.0) return;
+                Bounds = target;
+                StopCompactAnimation();
+                if (completed != null) completed();
+            };
+            compactAnimationTimer.Start();
+        }
+
+        private void StopCompactAnimation()
+        {
+            if (compactAnimationTimer == null) return;
+            compactAnimationTimer.Stop();
+            compactAnimationTimer.Dispose();
+            compactAnimationTimer = null;
+        }
+
         internal Dictionary<string, object> ApplyUpdate()
         {
             Dictionary<string, object> result = updates.BeginApply(Process.GetCurrentProcess().Id);
@@ -631,10 +811,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal Dictionary<string, object> ToggleFullscreen()
         {
-            if (screenshotActive)
+            if (screenshotActive || compactMode)
                 return new Dictionary<string, object>
                 {
-                    { "ok", false }, { "fullscreen", fullScreen }, { "message", "截图编辑器已打开" }
+                    { "ok", false }, { "fullscreen", fullScreen },
+                    { "message", compactMode ? "请先退出极简模式" : "截图编辑器已打开" }
                 };
 
             if (!fullScreen)
@@ -1063,13 +1244,90 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Bounds = target;
                 return;
             }
+            if (compactMode)
+            {
+                PositionCompactWindow();
+                return;
+            }
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             MinimumSize = new Size(720, 520);
             int width = Math.Min(area.Width, Math.Max(720,
                 JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth)));
             int height = Math.Min(area.Height, Math.Max(520,
                 JsonUtil.IntValue(ConfigValue("window_height"), DefaultMainWindowHeight)));
-            Bounds = new Rectangle(area.Left + (area.Width - width) / 2, area.Top + (area.Height - height) / 2, width, height);
+            Rectangle normalBounds = new Rectangle(area.Left + (area.Width - width) / 2,
+                area.Top + (area.Height - height) / 2, width, height);
+            Bounds = separateScreenMode ? SeparateScreenWindowBounds(
+                separateScreenRestoreBounds.Width >= 720 ? separateScreenRestoreBounds : normalBounds) : normalBounds;
+        }
+
+        private void PositionCompactWindow()
+        {
+            Rectangle target = CompactWindowBounds();
+            MinimumSize = Size.Empty;
+            WindowState = FormWindowState.Normal;
+            Bounds = target;
+        }
+
+        private Rectangle CompactWindowBounds()
+        {
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            const int titleHeight = 52;
+            int width;
+            int height;
+            if (compactScreenAspect > 1.0)
+            {
+                width = Math.Max(520, Math.Min(960, area.Width - 32));
+                height = Math.Min(area.Height - 32,
+                    titleHeight + (int)Math.Round(width / compactScreenAspect));
+            }
+            else
+            {
+                height = Math.Max(560, Math.Min(940, area.Height - 32));
+                width = Math.Max(320, Math.Min(560,
+                    (int)Math.Round((height - titleHeight) * compactScreenAspect)));
+            }
+            width = Math.Min(area.Width, width);
+            height = Math.Min(area.Height, height);
+            return new Rectangle(area.Left + (area.Width - width) / 2,
+                area.Top + (area.Height - height) / 2, width, height);
+        }
+
+        private Rectangle SeparateScreenWindowBounds(Rectangle source)
+        {
+            Rectangle normalized = NormalizeWindowBounds(source);
+            Rectangle area = Screen.FromRectangle(normalized).WorkingArea;
+            int width = Math.Min(area.Width, Math.Max(820, Math.Min(960, normalized.Width - 320)));
+            int height = Math.Min(area.Height, Math.Max(520, normalized.Height));
+            int centerX = normalized.Left + normalized.Width / 2;
+            int left = Math.Max(area.Left, Math.Min(centerX - width / 2, area.Right - width));
+            int top = Math.Max(area.Top, Math.Min(normalized.Top, area.Bottom - height));
+            return new Rectangle(left, top, width, height);
+        }
+
+        private void RestoreDeskFlowBounds(Rectangle source)
+        {
+            Bounds = NormalizeWindowBounds(source);
+        }
+
+        private Rectangle NormalizeWindowBounds(Rectangle source)
+        {
+            if (source.Width < 720 || source.Height < 520)
+            {
+                Rectangle primary = Screen.PrimaryScreen.WorkingArea;
+                int defaultWidth = Math.Min(primary.Width, Math.Max(720,
+                    JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth)));
+                int defaultHeight = Math.Min(primary.Height, Math.Max(520,
+                    JsonUtil.IntValue(ConfigValue("window_height"), DefaultMainWindowHeight)));
+                return new Rectangle(primary.Left + (primary.Width - defaultWidth) / 2,
+                    primary.Top + (primary.Height - defaultHeight) / 2, defaultWidth, defaultHeight);
+            }
+            Rectangle area = Screen.FromRectangle(source).WorkingArea;
+            int width = Math.Min(area.Width, source.Width);
+            int height = Math.Min(area.Height, source.Height);
+            int left = Math.Max(area.Left, Math.Min(source.Left, area.Right - width));
+            int top = Math.Max(area.Top, Math.Min(source.Top, area.Bottom - height));
+            return new Rectangle(left, top, width, height);
         }
 
         private void RestoreWindowedBounds()
@@ -1275,6 +1533,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();
+            StopCompactAnimation();
             ShowInTaskbar = false;
             Hide();
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })

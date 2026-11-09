@@ -15,6 +15,7 @@ declare global {
     openAiSubmission?:()=>void
     focusSearch?:(reconnectDevice?:boolean)=>void
     restoreMain?:()=>void
+    exitCompactMode?:()=>void
   }
 }
 

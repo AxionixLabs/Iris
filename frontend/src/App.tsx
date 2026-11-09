@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket, ZoomIn, ZoomOut } from 'lucide-react'
+import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket, ZoomIn, ZoomOut } from 'lucide-react'
 import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
@@ -42,6 +42,9 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
+type CompactTransitionPhase = 'idle'|'preparing'|'entering'|'leaving'
+type CompactTransitionRect = {left:number;top:number;width:number;height:number}
+type CompactTransitionSnapshot = {data:string;from:CompactTransitionRect;to:CompactTransitionRect;duration:number;direction:'entering'|'leaving'}
 const drawFrameAnnotation = (ctx:CanvasRenderingContext2D, annotation:Annotation, canvasWidth:number) => {
   const roundedRect = (x:number,y:number,w:number,h:number,radius:number) => {
     const left=Math.min(x,x+w),top=Math.min(y,y+h),right=Math.max(x,x+w),bottom=Math.max(y,y+h)
@@ -88,6 +91,11 @@ export default function App() {
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
   const [windowFullscreen, setWindowFullscreen] = useState(false)
   const [windowScale, setWindowScale] = useState(1)
+  const [compactMode, setCompactMode] = useState(false)
+  const [compactTransition, setCompactTransition] = useState<CompactTransitionPhase>('idle')
+  const [compactSnapshot, setCompactSnapshot] = useState<CompactTransitionSnapshot|null>(null)
+  const [separateScreenBusy, setSeparateScreenBusy] = useState(false)
+  const compactRestoreScreenRectRef = useRef<CompactTransitionRect|null>(null)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialMainView.settingsSection)
   const [clipboardPopup, setClipboardPopup] = useState(false)
   const [hotkeyEditing, setHotkeyEditing] = useState<HotkeyFieldKey|null>(null)
@@ -143,7 +151,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: false, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -207,6 +215,7 @@ export default function App() {
   const screenRevealFrameRef = useRef(0)
   const screenRevealTimerRef = useRef(0)
   const screenMirrorStopTimersRef = useRef(new Map<string,number>())
+  const externalScrcpyErrorRef = useRef('')
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorPreviewTargetRef = useRef(0)
   const monitorPreviewSeekFrameRef = useRef(0)
@@ -1099,6 +1108,126 @@ export default function App() {
     if (!hasApiMethod(a, name)) { showToast('请在 Windows 桌面应用中运行此功能'); return null }
     try { return await a[name](...args) } catch(e) { showToast(String(e)); return null }
   }
+  const captureCompactScreen = () => {
+    const canvas = screenCanvasRef.current
+    const panel = canvas?.closest<HTMLElement>('.device-screen-panel')
+    if (!canvas || !panel) return null
+    const bounds = panel.getBoundingClientRect()
+    let data = ''
+    try { data = canvas.toDataURL('image/png') } catch {}
+    return {
+      data,
+      rect:{left:bounds.left,top:bounds.top,width:bounds.width,height:bounds.height} as CompactTransitionRect,
+    }
+  }
+  const changeCompactMode = async (enabled:boolean):Promise<boolean> => {
+    if (compactTransition!=='idle' || enabled===compactMode) return false
+    if (enabled && windowFullscreen) {
+      showToast('请先退出全屏模式')
+      return false
+    }
+    const captured = captureCompactScreen()
+    if (enabled && captured) compactRestoreScreenRectRef.current = captured.rect
+    if (enabled) {
+      setCompactTransition('preparing')
+      await new Promise(resolve=>window.setTimeout(resolve,90))
+    }
+    const sourceWidth = Number(screenViewportFrame?.sourceWidth || screenMirror.width || 0)
+    const sourceHeight = Number(screenViewportFrame?.sourceHeight || screenMirror.height || 0)
+    const aspectRatio = sourceWidth>0 && sourceHeight>0 ? sourceWidth/sourceHeight : 9/19.5
+    const result = await call('set_compact_mode',enabled,aspectRatio)
+    if (!result?.ok) {
+      setCompactTransition('idle')
+      showToast(result?.message||'无法切换极简模式')
+      return false
+    }
+    const duration = Math.max(180,Number(result.duration)||280)
+    const nativeWidth = Math.max(1,Number(result.width)||window.innerWidth)
+    const nativeHeight = Math.max(1,Number(result.height)||window.innerHeight)
+    const target = enabled
+      ? {left:0,top:52,width:nativeWidth,height:Math.max(1,nativeHeight-52)}
+      : compactRestoreScreenRectRef.current || {left:0,top:66,width:nativeWidth,height:Math.max(1,nativeHeight-66)}
+    flushSync(()=>{
+      if (captured?.data) setCompactSnapshot({data:captured.data,from:captured.rect,to:target,duration,direction:enabled?'entering':'leaving'})
+      setCompactMode(!!result.compact)
+      setCompactTransition(enabled?'entering':'leaving')
+      if (enabled) {
+        setClipboardPopup(false)
+        previousMainTabRef.current='device'
+        setTab('device')
+      }
+    })
+    await new Promise(resolve=>window.setTimeout(resolve,duration))
+    const animationDeadline = Date.now()+1600
+    while (Date.now()<animationDeadline) {
+      const state = await call('get_window_mode_state')
+      if (!state?.animating) break
+      await new Promise(resolve=>window.setTimeout(resolve,40))
+    }
+    setCompactSnapshot(null)
+    setCompactTransition('idle')
+    return true
+  }
+  const toggleWindowFullscreen = async () => {
+    if (compactTransition!=='idle') return
+    if (compactMode) {
+      if (!await changeCompactMode(false)) return
+    }
+    const result = await call('toggle_fullscreen')
+    if (typeof result?.fullscreen!=='boolean') {
+      if (result?.message) showToast(result.message)
+      return
+    }
+    setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1)
+    setWindowFullscreen(result.fullscreen)
+  }
+  const changeSeparateScreenMode = async (enabled:boolean) => {
+    if (separateScreenBusy || enabled===!!config.separate_screen_mode) return
+    setSeparateScreenBusy(true)
+    try {
+      if (compactMode && !await changeCompactMode(false)) return
+      if (windowFullscreen) await toggleWindowFullscreen()
+      const layout = await call('set_separate_screen_mode',enabled)
+      if (!layout?.ok) {
+        showToast(layout?.message||'无法切换分离模式','error')
+        return
+      }
+      const saved = await call('save_config',{separate_screen_mode:enabled})
+      if (!saved) {
+        await call('set_separate_screen_mode',!enabled)
+        showToast('分离模式保存失败','error')
+        return
+      }
+      setConfig(current=>({...current,...saved,separate_screen_mode:enabled}))
+      showToast(enabled?'已开启分离模式':'已关闭分离模式')
+      const duration=Math.max(0,Number(layout.duration)||0)
+      if(duration>0) await new Promise(resolve=>window.setTimeout(resolve,duration+40))
+    } finally {
+      setSeparateScreenBusy(false)
+    }
+  }
+  useEffect(() => {
+    window.exitCompactMode = () => setCompactMode(false)
+    return () => { window.exitCompactMode = undefined }
+  },[])
+  useEffect(() => {
+    document.body.classList.toggle('compact-mode-active',compactMode&&!clipboardPopup)
+    return () => document.body.classList.remove('compact-mode-active')
+  },[compactMode,clipboardPopup])
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      const nativeApi = await waitForApi(1600)
+      if (!active || !hasApiMethod(nativeApi,'set_separate_screen_mode')) return
+      try {
+        const result = await nativeApi.set_separate_screen_mode(!!config.separate_screen_mode)
+        if (active && result?.ok===false) showToast(result.message||'分离模式布局应用失败','error')
+      } catch (error) {
+        if (active) showToast(String(error),'error')
+      }
+    })()
+    return () => { active=false }
+  },[config.separate_screen_mode])
   const callSubmission = async (name:string,...args:any[]) => {
     const a = await waitForApi(1200)
     if (!hasApiMethod(a,name)) return {ok:false,message:'请在 Windows 桌面应用中运行此功能'}
@@ -1491,7 +1620,7 @@ export default function App() {
     }
   },[selectedDeviceSerial])
   useEffect(() => {
-    const enabled = tab === 'device' && !!selectedDeviceSerial && deviceReady
+    const enabled = tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     if (!enabled) return
 
@@ -1548,7 +1677,44 @@ export default function App() {
       }, 900)
       screenMirrorStopTimersRef.current.set(serial,timer)
     }
-  }, [tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey])
+  }, [tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
+  useEffect(() => {
+    let cancelled = false
+    const syncExternalScrcpy = async () => {
+      const nativeApi = await waitForApi(1600)
+      if (cancelled || !nativeApi) return
+      if (!config.separate_screen_mode || !selectedDeviceSerial || !deviceReady) {
+        if (hasApiMethod(nativeApi,'stop_external_scrcpy')) {
+          try { await nativeApi.stop_external_scrcpy() } catch {}
+        }
+        externalScrcpyErrorRef.current=''
+        return
+      }
+      if (!hasApiMethod(nativeApi,'start_external_scrcpy')) return
+      try {
+        const result = await nativeApi.start_external_scrcpy(selectedDeviceSerial,selectedDeviceName)
+        if (cancelled) return
+        if (result?.ok) {
+          externalScrcpyErrorRef.current=''
+          return
+        }
+        const message=String(result?.message||result?.error||'分离画面启动失败')
+        if (externalScrcpyErrorRef.current!==message) {
+          externalScrcpyErrorRef.current=message
+          showToast(message,'error')
+        }
+      } catch (error) {
+        if (cancelled) return
+        const message=String(error)
+        if (externalScrcpyErrorRef.current!==message) {
+          externalScrcpyErrorRef.current=message
+          showToast(message,'error')
+        }
+      }
+    }
+    void syncExternalScrcpy()
+    return () => { cancelled=true }
+  },[config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
   useEffect(() => {
     if (tab !== 'device') return
     const canvas = screenCanvasRef.current
@@ -2668,8 +2834,9 @@ export default function App() {
       {textEditorView&&<textarea ref={textEditorRef} rows={1} wrap="soft" className="screenshot-inline-text" value={textInput} onChange={e=>{textInputRef.current=e.target.value;setTextInput(e.target.value)}} onCompositionEnd={e=>{textInputRef.current=e.currentTarget.value;setTextInput(e.currentTarget.value)}} onKeyDown={e=>{if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();commitTextAnnotation()}else if(e.key==='Escape'){e.preventDefault();textInputRef.current='';setTextEditorPoint(null);setTextInput('')}}} onPointerDown={e=>e.stopPropagation()} style={{left:textEditorView.left,top:textEditorView.top,width:textEditorWidth,fontSize:textEditorFontSize,color:ink}} />}
       {toast&&<div className={`screenshot-toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
     </div>}
-    <div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    <header className="topbar native-drag-region"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void call('toggle_fullscreen').then(result=>{if(typeof result?.fullscreen!=='boolean')return;setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1);setWindowFullscreen(result.fullscreen)})}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
+    <div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${compactMode&&!clipboardPopup ? ' compact-mode' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${compactTransition!=='idle' ? ` compact-transition compact-transition-${compactTransition}` : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    <header className="topbar native-drag-region">{compactMode&&!clipboardPopup?<><div className="compact-device-title"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>{selectedDeviceName}</b></div></div><div className="window-actions"><button className="icon-btn compact-mode-restore" type="button" title="返回主界面" aria-label="关闭极简模式" onClick={()=>void changeCompactMode(false)}><PanelLeftOpen size={16}/></button><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn compact-mode-fullscreen" type="button" title="全屏" aria-label="全屏" onClick={()=>void toggleWindowFullscreen()}><Maximize2 size={16}/></button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></>:<><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions">{tab==='device'&&!config.separate_screen_mode&&<button className="icon-btn compact-mode-toggle" type="button" title="极简模式" aria-label="开启极简模式" onClick={()=>void changeCompactMode(true)}><PanelLeftClose size={16}/></button>}<button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void toggleWindowFullscreen()}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></>}</header>
+    {compactSnapshot&&<div className={`compact-transition-snapshot ${compactSnapshot.direction}`} style={{'--compact-from-left':`${compactSnapshot.from.left}px`,'--compact-from-top':`${compactSnapshot.from.top}px`,'--compact-from-width':`${compactSnapshot.from.width}px`,'--compact-from-height':`${compactSnapshot.from.height}px`,'--compact-to-left':`${compactSnapshot.to.left}px`,'--compact-to-top':`${compactSnapshot.to.top}px`,'--compact-to-width':`${compactSnapshot.to.width}px`,'--compact-to-height':`${compactSnapshot.to.height}px`,'--compact-transition-duration':`${compactSnapshot.duration}ms`} as CSSProperties}><img src={compactSnapshot.data} alt="" aria-hidden="true"/></div>}
     <div className="body">
       <aside className="sidebar">
         <nav className="settings-nav-list sidebar-primary-nav" aria-label="主功能">
@@ -2707,8 +2874,8 @@ export default function App() {
         {tab==='screenshot'&&<section className="view screenshot-view"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><button className="primary" onClick={takeShot}><Camera size={16}/>立即截图</button></section>}
         {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"/>}
         {tab==='device'&&<section className="view device-tools-page">
-          <div className={`device-workspace${selectedDevice?'':' no-device'}`}>
-            {selectedDevice&&<section className="device-screen-panel">
+          <div className={`device-workspace${selectedDevice?'':' no-device'}${config.separate_screen_mode?' separate-screen':''}`}>
+            {!config.separate_screen_mode&&(selectedDevice||compactMode)&&<section className="device-screen-panel">
               <div className="device-screen-native">
                 <button className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()}>{screenPowerBusy?<LoaderCircle className="spinning" size={14}/>:<Power size={14}/>}</button>
                 <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
@@ -2726,8 +2893,8 @@ export default function App() {
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
                   {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
-                    <b>{screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
-                    <span title={screenMirrorMessage}>{screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
+                    <b>{!selectedDevice?'等待设备连接':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
+                    <span title={screenMirrorMessage}>{!selectedDevice?'连接 Android 设备后将自动显示实时画面':screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
                   </div>}
                 </div>
               </div>
@@ -2799,12 +2966,13 @@ export default function App() {
             <button type="button" className={settingsSection==='zentao'?'active':''} onClick={()=>setSettingsSection('zentao')}><Sparkles size={15}/><span>提单配置</span></button>
             <button type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Settings2 size={15}/><span>系统设置</span></button>
           </nav>
+          {settingsSection==='appearance'&&<section className="settings-group separate-screen-setting-group"><label className="setting-row"><div><b>分离模式</b><span>主页面隐藏实时屏幕，并为当前设备单独打开 scrcpy</span></div><input type="checkbox" checked={!!config.separate_screen_mode} disabled={separateScreenBusy} onChange={event=>void changeSeparateScreenMode(event.target.checked)}/></label></section>}
           <div className={`settings-layout settings-section-${settingsSection}`}>
             <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="0" max="100" step="1" value={Math.round((config.window_opacity ?? 0) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??0)*100),0,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 0) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
-            <section className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`}><div className="settings-category"><Globe2 size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<button type="button" className="zentao-collapse-toggle" title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded(value=>!value)}>{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</button></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form>}</section>
+            <section className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`}><div className="settings-category zentao-category-toggle" role="button" tabIndex={0} title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded(value=>!value)} onKeyDown={event=>{if(event.key!=='Enter'&&event.key!==' ')return;event.preventDefault();setZentaoConfigExpanded(value=>!value)}}><Globe2 size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<span className="zentao-collapse-indicator" aria-hidden="true">{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form>}</section>
             <section className="settings-group"><div className="settings-category"><Video size={16}/><div><b>录屏附件</b><span>设置缺陷节点前后的录屏保留范围</span></div></div><div className="setting-row"><div><b>录屏保留范围</b><span>AI 一键提单和人工提交均使用此范围</span></div><div className="theme-switch" role="group" aria-label="录屏保留范围">{submissionRecordingRadiusOptions.map(seconds=><button type="button" key={seconds} className={normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)===seconds?'theme-option active':'theme-option'} onClick={()=>void saveConfig({submission_recording_radius_seconds:seconds})}>±{seconds} 秒</button>)}</div></div></section>
             <section className="settings-group ai-template-settings-group">
               <div className="settings-category"><Sparkles size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>

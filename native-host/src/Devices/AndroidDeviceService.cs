@@ -62,6 +62,7 @@ namespace DeskFlow.Native
         private IntPtr recordingWindowHandle = IntPtr.Zero;
         private StringBuilder recordingDiagnostics = new StringBuilder();
         private ScrcpyStreamSession mirrorSession;
+        private ExternalScrcpySession externalScrcpySession;
         private readonly IProcessSupervisor childProcesses;
         private readonly IDeviceToolProvider toolProvider;
         private readonly IDesktopIntegration desktop;
@@ -453,6 +454,7 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
             Action<ScrcpyStreamState> stateChanged)
         {
+            StopExternalScrcpy();
             lock (gate)
             {
                 if (mirrorSession != null && mirrorSession.State.Active && mirrorSession.State.Serial == serial)
@@ -515,6 +517,67 @@ namespace DeskFlow.Native
             }
             session.Dispose();
             return Result(true, "实时画面已停止");
+        }
+
+        internal Dictionary<string, object> StartExternalScrcpy(string serial, string deviceName)
+        {
+            string executable;
+            Dictionary<string, object> validation = ValidateDevice(serial, out executable);
+            if (validation != null) return validation;
+            string recorder = EnsureScrcpy();
+            if (String.IsNullOrWhiteSpace(recorder))
+                return Result(false, "未找到 scrcpy，请安装 scrcpy 并加入 PATH");
+
+            StopMirror("");
+            ExternalScrcpySession previous = null;
+            ExternalScrcpySession current;
+            lock (gate)
+            {
+                if (externalScrcpySession != null && externalScrcpySession.Active &&
+                    String.Equals(externalScrcpySession.Serial, serial, StringComparison.OrdinalIgnoreCase))
+                    return externalScrcpySession.GetState();
+                previous = externalScrcpySession;
+                current = new ExternalScrcpySession(recorder, serial, deviceName, TrackChildProcess);
+                externalScrcpySession = current;
+            }
+            if (previous != null) previous.Dispose();
+            Dictionary<string, object> result = current.Start();
+            object rawOk;
+            if (!result.TryGetValue("ok", out rawOk) || !JsonUtil.BoolValue(rawOk, false))
+            {
+                lock (gate)
+                {
+                    if (ReferenceEquals(externalScrcpySession, current)) externalScrcpySession = null;
+                }
+                current.Dispose();
+            }
+            return result;
+        }
+
+        internal Dictionary<string, object> GetExternalScrcpyState()
+        {
+            lock (gate)
+            {
+                return externalScrcpySession == null
+                    ? new Dictionary<string, object>
+                    {
+                        { "ok", true }, { "active", false }, { "serial", "" },
+                        { "pid", 0 }, { "message", "分离画面未启动" }, { "error", "" }
+                    }
+                    : externalScrcpySession.GetState();
+            }
+        }
+
+        internal Dictionary<string, object> StopExternalScrcpy()
+        {
+            ExternalScrcpySession session;
+            lock (gate)
+            {
+                session = externalScrcpySession;
+                externalScrcpySession = null;
+            }
+            if (session != null) session.Dispose();
+            return Result(true, "分离画面已停止");
         }
 
         internal bool SendMirrorTouch(int action, ulong pointerId, int x, int y, int width, int height,
@@ -855,15 +918,19 @@ namespace DeskFlow.Native
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             ScrcpyStreamSession mirror = null;
+            ExternalScrcpySession external = null;
             phoneMonitor.RequestShutdown();
             lock (gate)
             {
                 mirror = mirrorSession;
                 mirrorSession = null;
+                external = externalScrcpySession;
+                externalScrcpySession = null;
             }
-            try { childProcesses.Dispose(); } catch { }
+            try { if (external != null) external.Dispose(); } catch { }
             try { if (mirror != null) mirror.Shutdown(); } catch { }
             try { phoneMonitor.Dispose(); } catch { }
+            try { childProcesses.Dispose(); } catch { }
             lock (gate)
             {
                 try { CleanupLog(); } catch { }

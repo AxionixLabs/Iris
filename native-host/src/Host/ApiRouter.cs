@@ -28,6 +28,7 @@ namespace DeskFlow.Native
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
             "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
+            "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
@@ -106,6 +107,10 @@ namespace DeskFlow.Native
                 case "start_android_screen_mirror": return form.StartAndroidScreenMirror(StringArg(args, 0));
                 case "get_android_screen_mirror_state": return form.GetAndroidScreenMirrorState(StringArg(args, 0));
                 case "stop_android_screen_mirror": return form.StopAndroidScreenMirror(StringArg(args, 0));
+                case "start_external_scrcpy": return devices.StartExternalScrcpy(
+                    StringArg(args, 0), StringArg(args, 1));
+                case "get_external_scrcpy_state": return devices.GetExternalScrcpyState();
+                case "stop_external_scrcpy": return devices.StopExternalScrcpy();
                 case "toggle_android_screen_power": return devices.ToggleMirrorPower(StringArg(args, 0));
                 case "start_android_log": return devices.StartLog(StringArg(args, 0), StringArg(args, 1));
                 case "stop_android_log": return devices.StopLog();
@@ -143,6 +148,9 @@ namespace DeskFlow.Native
                 case "open_url": return OpenUrl(StringArg(args, 0));
                 case "open_dingtalk_contact": return OpenDingTalkContact(StringArg(args, 0));
                 case "minimize_window": form.MinimizeDeskFlow(); return Ok();
+                case "set_compact_mode": return form.SetCompactMode(BoolArg(args, 0), DoubleArg(args, 1));
+                case "set_separate_screen_mode": return form.SetSeparateScreenMode(BoolArg(args, 0));
+                case "get_window_mode_state": return form.GetWindowModeState();
                 case "toggle_fullscreen": return form.ToggleFullscreen();
                 case "close_window": form.HideDeskFlow(); return Ok();
                 case "quit_app": form.QuitApplication(); return Ok();
@@ -183,6 +191,8 @@ namespace DeskFlow.Native
             }
             foreach (string key in new[] { "font_app_title_bold", "font_feature_title_bold", "font_feature_body_bold", "font_description_bold" })
                 if (safe.ContainsKey(key)) safe[key] = JsonUtil.BoolValue(safe[key], false);
+            if (safe.ContainsKey("separate_screen_mode"))
+                safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], false);
 
             if (safe.ContainsKey("theme"))
             {
@@ -253,6 +263,9 @@ namespace DeskFlow.Native
             value["current_version"] = ApplicationVersion.Current;
             value.Remove("debug_mode_unlocked");
             value["debug_version_editable"] = sessionDebugMode;
+            object rawSeparateScreen;
+            value["separate_screen_mode"] = value.TryGetValue("separate_screen_mode", out rawSeparateScreen) &&
+                JsonUtil.BoolValue(rawSeparateScreen, false);
             return value;
         }
 
