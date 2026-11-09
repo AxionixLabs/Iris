@@ -20,7 +20,7 @@
     {
       "id": "default-mobile-bug",
       "name": "Neewer Home",
-      "prompt": "项目上下文使用规则\n\n1、缺陷标题前缀：【Test】\n2、安卓开发：陈仕奇；iOS开发：陈仕奇"
+      "prompt": "项目上下文使用规则\n\n1、缺陷标题前缀：【Test】\n2、安卓开发：xxx；iOS开发：xxx"
     }
   ],
   "font_app_title_size": 14,
