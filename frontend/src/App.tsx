@@ -38,13 +38,13 @@ const monitorPreviewDuration = (task:MonitorTask|null|undefined) => {
 const normalizeMonitorSecond = (value:number) => Math.max(0,Math.round(((Number(value)||0)+1e-8)*10)/10)
 const submissionRecordingRadiusOptions = [5,10,15,30] as const
 type SubmissionRecordingRadius = typeof submissionRecordingRadiusOptions[number]
+type MonitorFrameCapture = { key:string; second:number; data:string; width:number; height:number }
 const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRadius => {
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
 type CompactTransitionPhase = 'idle'|'preparing'|'entering'|'leaving'
-type CompactTransitionRect = {left:number;top:number;width:number;height:number}
-type CompactTransitionSnapshot = {data:string;from:CompactTransitionRect;to:CompactTransitionRect;duration:number;direction:'entering'|'leaving'}
+type NativeDialogMode = ''|'monitor-confirm'|'monitor-report'|'monitor-frame-editor'
 const drawFrameAnnotation = (ctx:CanvasRenderingContext2D, annotation:Annotation, canvasWidth:number) => {
   const roundedRect = (x:number,y:number,w:number,h:number,radius:number) => {
     const left=Math.min(x,x+w),top=Math.min(y,y+h),right=Math.max(x,x+w),bottom=Math.max(y,y+h)
@@ -86,6 +86,9 @@ const drawFrameAnnotation = (ctx:CanvasRenderingContext2D, annotation:Annotation
   ctx.restore()
 }
 export default function App() {
+  const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
+  const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
+  const dialogId = dialogParams.get('dialogId') || ''
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
   const [tab, setTab] = useState<AppTab>(initialMainView.tab)
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
@@ -93,9 +96,9 @@ export default function App() {
   const [windowScale, setWindowScale] = useState(1)
   const [compactMode, setCompactMode] = useState(false)
   const [compactTransition, setCompactTransition] = useState<CompactTransitionPhase>('idle')
-  const [compactSnapshot, setCompactSnapshot] = useState<CompactTransitionSnapshot|null>(null)
+  const [windowLayoutTransition, setWindowLayoutTransition] = useState(false)
   const [separateScreenBusy, setSeparateScreenBusy] = useState(false)
-  const compactRestoreScreenRectRef = useRef<CompactTransitionRect|null>(null)
+  const windowLayoutTransitionRef = useRef(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialMainView.settingsSection)
   const [clipboardPopup, setClipboardPopup] = useState(false)
   const [hotkeyEditing, setHotkeyEditing] = useState<HotkeyFieldKey|null>(null)
@@ -139,6 +142,8 @@ export default function App() {
   const [monitorPreviewState, setMonitorPreviewState] = useState<'idle'|'loading'|'ready'|'error'>('idle')
   const [monitorPreviewMounted, setMonitorPreviewMounted] = useState(false)
   const [monitorPreviewWidth, setMonitorPreviewWidth] = useState(320)
+  const [dialogDeviceName, setDialogDeviceName] = useState('')
+  const [monitorFrameCapture, setMonitorFrameCapture] = useState<MonitorFrameCapture|null>(null)
   const [monitorFrameEdits, setMonitorFrameEdits] = useState<Record<string,MonitorFrameEdit>>({})
   const [monitorFrameEditor, setMonitorFrameEditor] = useState<MonitorFrameEditor|null>(null)
   const [monitorFrameZoom, setMonitorFrameZoom] = useState(1)
@@ -513,6 +518,10 @@ export default function App() {
     return () => document.body.classList.remove('theme-light')
   }, [config.theme])
   useEffect(() => {
+    document.body.classList.toggle('webview-dialog-window', !!dialogMode)
+    return () => document.body.classList.remove('webview-dialog-window')
+  }, [dialogMode])
+  useEffect(() => {
     const publishView = () => {
       const main = document.querySelector<HTMLElement>('.main')
       const rect = main?.getBoundingClientRect()
@@ -821,7 +830,7 @@ export default function App() {
   }),[clips,clipQuery])
   const selectedDevice = androidDevices.find(device => device.serial === selectedDeviceSerial) || null
   const selectedDeviceName = selectedDevice?.model?.trim() || selectedDevice?.product?.trim() ||
-    selectedDevice?.serial || '当前设备'
+    selectedDevice?.serial || dialogDeviceName || '当前设备'
   const deviceReady = selectedDevice?.state === 'device'
   const androidLogApps = useMemo<AndroidLogApp[]>(() => {
     const seen = new Set<string>()
@@ -922,6 +931,12 @@ export default function App() {
     ? `${monitorFrameSessionKey}|${Math.round(normalizeMonitorSecond(monitorDefectSecond)*10)}`
     : ''
   const currentMonitorFrameEdit = monitorFrameKey ? monitorFrameEdits[monitorFrameKey] : undefined
+  const currentMonitorFrameCapture = monitorFrameCapture?.key===monitorFrameKey ? monitorFrameCapture : null
+  const currentMonitorDefectFrame = currentMonitorFrameEdit
+    ? {data:currentMonitorFrameEdit.annotatedData,width:currentMonitorFrameEdit.width,height:currentMonitorFrameEdit.height}
+    : currentMonitorFrameCapture
+      ? {data:currentMonitorFrameCapture.data,width:currentMonitorFrameCapture.width,height:currentMonitorFrameCapture.height}
+      : null
   const monitorActualImages = monitorSupplementalImages.filter(item=>item.role==='defect_screenshot')
   const monitorExpectedImages = monitorSupplementalImages.filter(item=>item.role==='expected_screenshot')
   const updateMonitorPreviewWidth = (video: HTMLVideoElement) => {
@@ -929,6 +944,24 @@ export default function App() {
     const stageHeight = video.parentElement?.clientHeight || video.clientHeight || 600
     const naturalWidth = stageHeight * video.videoWidth / video.videoHeight
     setMonitorPreviewWidth(Math.round(Math.max(260, Math.min(520, naturalWidth))))
+  }
+  const captureMonitorPreviewFrame = (video=monitorPreviewRef.current):MonitorFrameCapture|null => {
+    if(!video||video!==monitorPreviewRef.current||!monitorFrameKey||video.readyState<2||video.seeking||
+      !video.videoWidth||!video.videoHeight)return null
+    const duration=Number.isFinite(video.duration)?video.duration:Number.POSITIVE_INFINITY
+    const target=Math.max(0,Math.min(Math.max(0,duration-.05),monitorPreviewTargetRef.current))
+    if(Math.abs(video.currentTime-target)>.025)return null
+    try{
+      const output=document.createElement('canvas')
+      output.width=video.videoWidth;output.height=video.videoHeight
+      const context=output.getContext('2d')
+      if(!context)return null
+      context.drawImage(video,0,0,output.width,output.height)
+      const capture:MonitorFrameCapture={key:monitorFrameKey,second:monitorDefectSecond,
+        data:output.toDataURL('image/png'),width:output.width,height:output.height}
+      setMonitorFrameCapture(capture)
+      return capture
+    }catch{return null}
   }
   const queueMonitorPreviewSeek = (video: HTMLVideoElement) => {
     window.cancelAnimationFrame(monitorPreviewSeekFrameRef.current)
@@ -939,6 +972,7 @@ export default function App() {
       const target = Math.max(0, Math.min(Math.max(0, duration - .05), monitorPreviewTargetRef.current))
       video.pause()
       if (Math.abs(video.currentTime - target) < .015) {
+        captureMonitorPreviewFrame(video)
         setMonitorPreviewState('ready')
         return
       }
@@ -947,7 +981,12 @@ export default function App() {
   }
   const handleMonitorPreviewSeeked = (video: HTMLVideoElement) => {
     if (video !== monitorPreviewRef.current) return
-    setMonitorPreviewState('ready')
+    const duration=Number.isFinite(video.duration)?video.duration:Number.POSITIVE_INFINITY
+    const target=Math.max(0,Math.min(Math.max(0,duration-.05),monitorPreviewTargetRef.current))
+    if(Math.abs(video.currentTime-target)<.015){
+      captureMonitorPreviewFrame(video)
+      setMonitorPreviewState('ready')
+    }
     // While the decoder was seeking, the slider may have moved again. Decode the
     // newest requested frame next instead of repeatedly cancelling active seeks.
     queueMonitorPreviewSeek(video)
@@ -976,28 +1015,36 @@ export default function App() {
   const openMonitorFrameEditor = () => {
     if(!monitorPreviewSegment||!monitorFrameKey)return
     const existing=monitorFrameEdits[monitorFrameKey]
+    let nextEditor:MonitorFrameEditor
     if(existing){
-      setMonitorFrameEditor({key:existing.key,second:existing.second,baseData:existing.baseData,
-        width:existing.width,height:existing.height,annotations:existing.annotations.map(item=>({...item}))})
-      setMonitorFrameAnnotations(existing.annotations.map(item=>({...item})))
+      nextEditor={key:existing.key,second:existing.second,baseData:existing.baseData,
+        width:existing.width,height:existing.height,annotations:existing.annotations.map(item=>({...item}))}
     }else{
       const video=monitorPreviewRef.current
       if(!video||monitorPreviewState!=='ready'||!video.videoWidth||!video.videoHeight){showToast('当前帧仍在加载，请稍后重试');return}
       try{
-        const output=document.createElement('canvas')
-        output.width=video.videoWidth;output.height=video.videoHeight
-        const context=output.getContext('2d')
-        if(!context)throw new Error('无法读取当前帧')
-        context.drawImage(video,0,0,output.width,output.height)
-        const baseData=output.toDataURL('image/png')
-        setMonitorFrameEditor({key:monitorFrameKey,second:monitorDefectSecond,baseData,
-          width:output.width,height:output.height,annotations:[]})
-        setMonitorFrameAnnotations([])
+        const capture=currentMonitorFrameCapture||captureMonitorPreviewFrame(video)
+        if(!capture)throw new Error('当前帧仍在定位，请稍后重试')
+        nextEditor={key:monitorFrameKey,second:monitorDefectSecond,baseData:capture.data,
+          width:capture.width,height:capture.height,annotations:[]}
       }catch(error){showToast(error instanceof Error?error.message:'无法读取当前帧','error');return}
     }
+    setMonitorFrameEditor(nextEditor)
+    setMonitorFrameAnnotations(nextEditor.annotations.map(item=>({...item})))
     monitorFrameClearedRef.current=false
     setMonitorFrameZoom(1)
     setMonitorFrameMode('arrow');setMonitorFrameDraft(null);setMonitorFrameTextPoint(null);setMonitorFrameText('')
+    if (dialogMode) {
+      void call('open_webview_dialog','monitor-frame-editor',{
+        editor:nextEditor,
+        annotations:nextEditor.annotations,
+        zoom:1,
+        mode:'arrow',
+        parent_dialog_id:dialogId,
+      }).then(result=>{
+        if (!result?.ok) showToast(result?.message||'无法打开帧标注窗口','error')
+      })
+    }
   }
   const changeMonitorFrameZoom = (delta:number) => {
     setMonitorFrameZoom(current=>Math.max(.5,Math.min(3,Math.round((current+delta)*100)/100)))
@@ -1048,7 +1095,12 @@ export default function App() {
     const finalAnnotations=monitorFrameClearedRef.current?[]:(pending?[...monitorFrameAnnotations,pending]:monitorFrameAnnotations)
     if(!finalAnnotations.length){
       setMonitorFrameEdits(current=>{const next={...current};delete next[monitorFrameEditor.key];return next})
-      monitorFrameClearedRef.current=false;setMonitorFrameEditor(null);showToast('已清除当前帧标注');return
+      setMonitorFrameCapture({key:monitorFrameEditor.key,second:monitorFrameEditor.second,
+        data:monitorFrameEditor.baseData,width:monitorFrameEditor.width,height:monitorFrameEditor.height})
+      const clearedKey=monitorFrameEditor.key
+      monitorFrameClearedRef.current=false;setMonitorFrameEditor(null);showToast('已清除当前帧标注')
+      if (dialogMode) void closeNativeDialog({action:'clear-frame',key:clearedKey})
+      return
     }
     const image=monitorFrameImageRef.current
     if(!image){showToast('当前帧尚未加载','error');return}
@@ -1061,6 +1113,11 @@ export default function App() {
     const edit:MonitorFrameEdit={...monitorFrameEditor,annotations:finalAnnotations,annotatedData:output.toDataURL('image/png')}
     setMonitorFrameEdits(current=>({...current,[edit.key]:edit}))
     monitorFrameClearedRef.current=false;setMonitorFrameEditor(null);setMonitorFrameTextPoint(null);setMonitorFrameText('');showToast('当前帧标注已应用')
+    if (dialogMode) void closeNativeDialog({action:'save-frame',edit})
+  }
+  const cancelMonitorFrameEdit = () => {
+    setMonitorFrameEditor(null)
+    if (dialogMode) void closeNativeDialog({action:'cancel'})
   }
   useEffect(() => {
     if (monitorDialog !== 'ai-report') {
@@ -1092,6 +1149,7 @@ export default function App() {
   }, [monitorDialog, monitorPreviewMounted, monitorPreviewSegment, monitorPreviewOffset])
   useEffect(() => {
     setMonitorFrameEdits({})
+    setMonitorFrameCapture(null)
     setMonitorFrameEditor(null)
   },[monitorFrameSessionKey])
   useEffect(() => {
@@ -1127,16 +1185,115 @@ export default function App() {
     if (!hasApiMethod(a, name)) { showToast('请在 Windows 桌面应用中运行此功能'); return null }
     try { return await a[name](...args) } catch(e) { showToast(String(e)); return null }
   }
-  const captureCompactScreen = () => {
-    const canvas = screenCanvasRef.current
-    const panel = canvas?.closest<HTMLElement>('.device-screen-panel')
-    if (!canvas || !panel) return null
-    const bounds = panel.getBoundingClientRect()
-    let data = ''
-    try { data = canvas.toDataURL('image/png') } catch {}
+  const closeNativeDialog = async (result:Record<string,any> = {}) => {
+    if (!dialogId) return null
+    return await call('close_webview_dialog', dialogId, result)
+  }
+  const beginDialogDrag = () => {
+    if (!dialogMode || !dialogId) return
+    if (window.chrome?.webview) {
+      window.chrome.webview.postMessage('window:drag')
+      return
+    }
+    void call('begin_webview_dialog_drag', dialogId)
+  }
+  useEffect(() => {
+    if (!dialogMode || !dialogId) return
+    let active = true
+    void (async () => {
+      const nativeApi = await waitForApi(3000)
+      if (!active || !hasApiMethod(nativeApi, 'get_webview_dialog_context')) return
+      try {
+        const context = await nativeApi.get_webview_dialog_context(dialogId)
+        if (!active || !context?.ok) return
+        const device = context.selected_device as AndroidDevice | undefined
+        if (device?.serial) {
+          setAndroidDevices([device])
+          selectedDeviceSerialRef.current = device.serial
+          setSelectedDeviceSerial(device.serial)
+        }
+        setDialogDeviceName(String(context.device_name || device?.model || device?.product || ''))
+        if (Array.isArray(context.android_log_apps))
+          setConfig(current => ({...current,android_log_apps:context.android_log_apps}))
+        if (context.session) setMonitorSession(context.session as MonitorTask)
+        if (context.analysis_record_id !== undefined)
+          setMonitorAnalysisRecordId(String(context.analysis_record_id || ''))
+        if (context.previous_submission_id !== undefined)
+          setMonitorPreviousSubmissionId(String(context.previous_submission_id || ''))
+        if (context.template_id) setMonitorAiTemplateId(String(context.template_id))
+        if (context.system_prompt) monitorRestoredSystemPromptRef.current = String(context.system_prompt)
+        if (context.additional_context !== undefined) setMonitorAiSupplement(String(context.additional_context || ''))
+        if (Array.isArray(context.supplemental_images)) {
+          setMonitorSupplementalImages(context.supplemental_images
+            .map((item:any) => normalizeSupplementalImage(item))
+            .filter((item:SupplementalImage|null):item is SupplementalImage => item !== null))
+        }
+        if (context.defect_second !== undefined)
+          setMonitorDefectSecond(normalizeMonitorSecond(Number(context.defect_second) || 0))
+        if (dialogMode === 'monitor-confirm') {
+          setMonitorDeleteUnusedLogs(false)
+          setMonitorDialog('confirm')
+        } else if (dialogMode === 'monitor-report') {
+          setMonitorDeleteUnusedLogs(false)
+          setMonitorDialog('ai-report')
+        } else if (dialogMode === 'monitor-frame-editor' && context.editor) {
+          setMonitorFrameEditor(context.editor as MonitorFrameEditor)
+          setMonitorFrameAnnotations(Array.isArray(context.annotations) ? context.annotations : [])
+          setMonitorFrameZoom(Number(context.zoom) > 0 ? Number(context.zoom) : 1)
+          setMonitorFrameMode(context.mode === 'rect' ? 'rect' : 'arrow')
+          setMonitorFrameDraft(null)
+          setMonitorFrameTextPoint(null)
+          setMonitorFrameText('')
+        }
+      } catch (error) {
+        if (active) showToast(error instanceof Error ? error.message : '无法加载弹窗内容', 'error')
+      }
+    })()
+    return () => { active = false }
+  }, [dialogMode, dialogId])
+  useEffect(() => {
+    const nativeWebView = window.chrome?.webview
+    if (!nativeWebView) return
+    const onMessage = (event:MessageEvent) => {
+      const message:any = event.data || {}
+      if (message.kind !== 'webview-dialog-result') return
+      const result = message.result || {}
+      if (dialogMode === 'monitor-report' && message.dialog_type === 'monitor-frame-editor') {
+        if (result.action === 'save-frame' && result.edit) {
+          const edit = result.edit as MonitorFrameEdit
+          setMonitorFrameEdits(current => ({...current, [edit.key]: edit}))
+          setMonitorFrameEditor(null)
+          showToast('当前帧标注已应用')
+        } else if (result.action === 'closed' || result.action === 'cancel') {
+          setMonitorFrameEditor(null)
+        }
+        return
+      }
+      if (dialogMode) return
+      if (message.dialog_type === 'monitor-confirm' || message.dialog_type === 'monitor-report') {
+        void refreshDeviceToolState()
+        void refreshDeviceLogRecords(selectedDeviceSerial)
+      }
+      if (message.dialog_type === 'monitor-frame-editor' && result.action === 'save-frame' && result.edit) {
+        const edit = result.edit as MonitorFrameEdit
+        setMonitorFrameEdits(current => ({...current, [edit.key]: edit}))
+        setMonitorFrameEditor(null)
+        showToast('当前帧标注已应用')
+      }
+    }
+    nativeWebView.addEventListener('message', onMessage)
+    return () => nativeWebView.removeEventListener('message', onMessage)
+  }, [dialogMode, dialogId, selectedDeviceSerial])
+  const liveScreenTransitionBounds = () => {
+    const canvas=screenCanvasRef.current
+    const frame=screenRenderFrameRef.current
+    if(!canvas||!frame||frame.width<=1||frame.height<=1)return {x:0,y:0,width:0,height:0}
+    const bounds=canvas.getBoundingClientRect()
     return {
-      data,
-      rect:{left:bounds.left,top:bounds.top,width:bounds.width,height:bounds.height} as CompactTransitionRect,
+      x:Math.round(bounds.left+frame.x),
+      y:Math.round(bounds.top+frame.y),
+      width:Math.round(frame.width),
+      height:Math.round(frame.height),
     }
   }
   const changeCompactMode = async (enabled:boolean):Promise<boolean> => {
@@ -1145,47 +1302,47 @@ export default function App() {
       showToast('请先退出全屏模式')
       return false
     }
-    const captured = captureCompactScreen()
-    if (enabled && captured) compactRestoreScreenRectRef.current = captured.rect
-    if (enabled) {
-      setCompactTransition('preparing')
-      await new Promise(resolve=>window.setTimeout(resolve,90))
-    }
-    const sourceWidth = Number(screenViewportFrame?.sourceWidth || screenMirror.width || 0)
-    const sourceHeight = Number(screenViewportFrame?.sourceHeight || screenMirror.height || 0)
-    const aspectRatio = sourceWidth>0 && sourceHeight>0 ? sourceWidth/sourceHeight : 9/19.5
-    const result = await call('set_compact_mode',enabled,aspectRatio)
-    if (!result?.ok) {
-      setCompactTransition('idle')
-      showToast(result?.message||'无法切换极简模式')
-      return false
-    }
-    const duration = Math.max(180,Number(result.duration)||280)
-    const nativeWidth = Math.max(1,Number(result.width)||window.innerWidth)
-    const nativeHeight = Math.max(1,Number(result.height)||window.innerHeight)
-    const target = enabled
-      ? {left:0,top:52,width:nativeWidth,height:Math.max(1,nativeHeight-52)}
-      : compactRestoreScreenRectRef.current || {left:0,top:66,width:nativeWidth,height:Math.max(1,nativeHeight-66)}
-    flushSync(()=>{
-      if (captured?.data) setCompactSnapshot({data:captured.data,from:captured.rect,to:target,duration,direction:enabled?'entering':'leaving'})
-      setCompactMode(!!result.compact)
-      setCompactTransition(enabled?'entering':'leaving')
+    windowLayoutTransitionRef.current=true
+    setWindowLayoutTransition(true)
+    try {
       if (enabled) {
-        setClipboardPopup(false)
-        previousMainTabRef.current='device'
-        setTab('device')
+        setCompactTransition('preparing')
+        await new Promise(resolve=>window.setTimeout(resolve,70))
       }
-    })
-    await new Promise(resolve=>window.setTimeout(resolve,duration))
-    const animationDeadline = Date.now()+1600
-    while (Date.now()<animationDeadline) {
-      const state = await call('get_window_mode_state')
-      if (!state?.animating) break
-      await new Promise(resolve=>window.setTimeout(resolve,40))
+      const sourceWidth = Number(screenViewportFrame?.sourceWidth || screenMirror.width || 0)
+      const sourceHeight = Number(screenViewportFrame?.sourceHeight || screenMirror.height || 0)
+      const aspectRatio = sourceWidth>0 && sourceHeight>0 ? sourceWidth/sourceHeight : 9/19.5
+      const screenBounds=liveScreenTransitionBounds()
+      const result = await call('set_compact_mode',enabled,aspectRatio,
+        screenBounds.x,screenBounds.y,screenBounds.width,screenBounds.height)
+      if (!result?.ok) {
+        setCompactTransition('idle')
+        showToast(result?.message||'无法切换极简模式')
+        return false
+      }
+      const duration = Math.max(180,Number(result.duration)||280)
+      flushSync(()=>{
+        setCompactMode(!!result.compact)
+        setCompactTransition(enabled?'entering':'leaving')
+        if (enabled) {
+          setClipboardPopup(false)
+          previousMainTabRef.current='device'
+          setTab('device')
+        }
+      })
+      await new Promise(resolve=>window.setTimeout(resolve,duration))
+      const animationDeadline = Date.now()+1200
+      while (Date.now()<animationDeadline) {
+        const state = await call('get_window_mode_state')
+        if (!state?.animating) break
+        await new Promise(resolve=>window.setTimeout(resolve,50))
+      }
+      setCompactTransition('idle')
+      return true
+    } finally {
+      windowLayoutTransitionRef.current=false
+      setWindowLayoutTransition(false)
     }
-    setCompactSnapshot(null)
-    setCompactTransition('idle')
-    return true
   }
   const toggleWindowFullscreen = async () => {
     if (compactTransition!=='idle') return
@@ -1206,7 +1363,13 @@ export default function App() {
     try {
       if (compactMode && !await changeCompactMode(false)) return
       if (windowFullscreen) await toggleWindowFullscreen()
-      const layout = await call('set_separate_screen_mode',enabled)
+      if(!enabled){
+        windowLayoutTransitionRef.current=true
+        setWindowLayoutTransition(true)
+      }
+      const screenBounds=liveScreenTransitionBounds()
+      const layout = await call('set_separate_screen_mode',enabled,
+        screenBounds.x,screenBounds.y,screenBounds.width,screenBounds.height)
       if (!layout?.ok) {
         showToast(layout?.message||'无法切换分离模式','error')
         return
@@ -1217,23 +1380,35 @@ export default function App() {
         showToast('分离模式保存失败','error')
         return
       }
-      setConfig(current=>({...current,...saved,separate_screen_mode:enabled}))
-      showToast(enabled?'已开启分离模式':'已关闭分离模式')
       const duration=Math.max(0,Number(layout.duration)||0)
       if(duration>0) await new Promise(resolve=>window.setTimeout(resolve,duration+40))
+      setConfig(current=>({...current,...saved,separate_screen_mode:enabled}))
+      showToast(enabled?'已开启分离模式':'已关闭分离模式')
     } finally {
+      if(!enabled){
+        windowLayoutTransitionRef.current=false
+        setWindowLayoutTransition(false)
+      }
       setSeparateScreenBusy(false)
     }
   }
   useEffect(() => {
     window.exitCompactMode = () => setCompactMode(false)
-    return () => { window.exitCompactMode = undefined }
+    window.exitSeparateScreenMode = () => {
+      setConfig(current=>({...current,separate_screen_mode:false}))
+      showToast('分离投屏已关闭，已返回主页面')
+    }
+    return () => {
+      window.exitCompactMode = undefined
+      window.exitSeparateScreenMode = undefined
+    }
   },[])
   useEffect(() => {
     document.body.classList.toggle('compact-mode-active',compactMode&&!clipboardPopup)
     return () => document.body.classList.remove('compact-mode-active')
   },[compactMode,clipboardPopup])
   useEffect(() => {
+    if (dialogMode) return
     let active = true
     void (async () => {
       const nativeApi = await waitForApi(1600)
@@ -1251,7 +1426,7 @@ export default function App() {
       }
     })()
     return () => { active=false }
-  },[config.separate_screen_mode])
+  },[dialogMode,config.separate_screen_mode])
   const callSubmission = async (name:string,...args:any[]) => {
     const a = await waitForApi(1200)
     if (!hasApiMethod(a,name)) return {ok:false,message:'请在 Windows 桌面应用中运行此功能'}
@@ -1377,7 +1552,7 @@ export default function App() {
       setAndroidDevices(nextDevices)
       setDeviceError('')
       setDeviceToolState(current => ({...current,adb_available:true,output_dir:result.output_dir || current.output_dir}))
-      const nextSerial = nextDevices.some(device => device.serial === requestedSerial)
+      const nextSerial = nextDevices.some(device => device.serial === requestedSerial && device.state === 'device')
         ? requestedSerial
         : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
       selectedDeviceSerialRef.current = nextSerial
@@ -1403,7 +1578,7 @@ export default function App() {
     setConfig(current => ({...current, android_log_apps:applications}))
   }
   useEffect(() => {
-    if (tab !== 'device') return
+    if (dialogMode || tab !== 'device') return
     let pollTimer = 0
     let devicePollTimer = 0
     const activationTimer = window.setTimeout(() => {
@@ -1417,9 +1592,9 @@ export default function App() {
       window.clearInterval(pollTimer)
       window.clearInterval(devicePollTimer)
     }
-  }, [tab])
+  }, [dialogMode,tab])
   useEffect(() => {
-    if (tab !== 'device') return
+    if (dialogMode || tab !== 'device') return
     if (!selectedDeviceSerial || !deviceReady) {
       logAppsRequestRef.current += 1
       logAppsLoadedSerialRef.current = ''
@@ -1429,12 +1604,12 @@ export default function App() {
     if (logAppsLoadedSerialRef.current === selectedDeviceSerial) return
     const timer = window.setTimeout(() => void refreshAndroidLogApps(selectedDeviceSerial), 180)
     return () => window.clearTimeout(timer)
-  }, [tab, selectedDeviceSerial, deviceReady])
+  }, [dialogMode,tab, selectedDeviceSerial, deviceReady])
   useEffect(() => {
-    if (tab !== 'device') return
+    if (dialogMode || tab !== 'device') return
     const timer = window.setTimeout(() => void refreshDeviceLogRecords(selectedDeviceSerial), 180)
     return () => window.clearTimeout(timer)
-  },[tab,selectedDeviceSerial])
+  },[dialogMode,tab,selectedDeviceSerial])
   const closeScreenDecoder = () => {
     const decoder = screenDecoderRef.current
     screenDecoderRef.current = null
@@ -1457,6 +1632,7 @@ export default function App() {
     if (canvas && context) context.clearRect(0,0,canvas.width,canvas.height)
   }
   const renderScreenSource = (source:CanvasImageSource, sourceWidth:number, sourceHeight:number) => {
+    if (windowLayoutTransitionRef.current) return
     const canvas = screenCanvasRef.current
     if (!canvas) return
     const cssWidth = Math.max(1,canvas.clientWidth)
@@ -1574,6 +1750,7 @@ export default function App() {
     return decoder
   }
   useEffect(() => {
+    if (dialogMode) return
     const nativeWebView = window.chrome?.webview
     screenSerialRef.current = selectedDeviceSerial
     closeScreenDecoder()
@@ -1642,8 +1819,9 @@ export default function App() {
       nativeWebView.removeEventListener('message',onMessage)
       closeScreenDecoder()
     }
-  },[selectedDeviceSerial])
+  },[dialogMode,selectedDeviceSerial])
   useEffect(() => {
+    if (dialogMode) return
     const enabled = tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     if (!enabled) return
@@ -1701,8 +1879,9 @@ export default function App() {
       }, 900)
       screenMirrorStopTimersRef.current.set(serial,timer)
     }
-  }, [tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
+  }, [dialogMode,tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
   useEffect(() => {
+    if (dialogMode) return
     let cancelled = false
     const syncExternalScrcpy = async () => {
       const nativeApi = await waitForApi(1600)
@@ -1738,23 +1917,25 @@ export default function App() {
     }
     void syncExternalScrcpy()
     return () => { cancelled=true }
-  },[config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
+  },[dialogMode,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
   useEffect(() => {
     if (!config.separate_screen_mode) return
     let cancelled=false
     void (async()=>{
       const nativeApi=await waitForApi(1200)
       if(cancelled||!hasApiMethod(nativeApi,'update_separate_screen_overlay'))return
-      const overlayDeviceName=selectedDevice
+      const connected=!!selectedDevice&&deviceReady
+      const overlayDeviceName=connected&&selectedDevice
         ? [selectedDevice.manufacturer,selectedDevice.model].filter(value=>String(value||'').trim()).join(' ')||selectedDeviceName
         : '等待设备连接'
-      const active=monitorState.active&&(!selectedDeviceSerial||monitorState.device===selectedDeviceSerial)
+      const active=connected&&monitorState.active&&monitorState.device===selectedDeviceSerial
+      const status=connected?(active?'正在抓取':'等待开始抓取'):'未连接设备'
       try { await nativeApi.update_separate_screen_overlay(active&&monitorState.device?monitorState.device:selectedDeviceSerial,
-        overlayDeviceName,'',config.theme_accent||'#DE7622') } catch {}
+        overlayDeviceName,status,config.theme_accent||'#DE7622') } catch {}
     })()
     return()=>{cancelled=true}
   },[config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,selectedDevice?.manufacturer,
-    selectedDevice?.model,monitorState.active,monitorState.device,config.theme_accent])
+    selectedDevice?.model,deviceReady,monitorState.active,monitorState.device,config.theme_accent])
   useEffect(() => {
     if (tab !== 'device') return
     const canvas = screenCanvasRef.current
@@ -1763,7 +1944,7 @@ export default function App() {
     const updateGeometry = () => {
       window.cancelAnimationFrame(frame)
       frame = window.requestAnimationFrame(() => {
-        if (!canvas.isConnected) return
+        if (!canvas.isConnected || windowLayoutTransitionRef.current) return
         renderCachedScreenFrame()
       })
     }
@@ -1777,6 +1958,11 @@ export default function App() {
       window.cancelAnimationFrame(frame)
     }
   },[tab,selectedDeviceSerial,windowFullscreen,windowScale])
+  useEffect(() => {
+    if (windowLayoutTransition || tab!=='device') return
+    const frame=window.requestAnimationFrame(()=>renderCachedScreenFrame())
+    return()=>window.cancelAnimationFrame(frame)
+  },[windowLayoutTransition,tab,compactMode,config.separate_screen_mode])
   const postScreenControl = (message:Record<string,unknown>) => {
     window.chrome?.webview?.postMessage({kind:'device-screen-control',...message})
   }
@@ -1902,6 +2088,9 @@ export default function App() {
   }
   const startPhoneMonitor = async (message='', manageBusy=true) => {
     if (!selectedDevice) return null
+    // A manual restart supersedes any auto-start timeout that was scheduled
+    // while the confirmation/report window was being opened or closed.
+    monitorAutoStartAttemptRef.current = `manual:${Date.now()}`
     if (manageBusy) setMonitorBusy(true)
     try {
       const result = await call(
@@ -1920,6 +2109,7 @@ export default function App() {
     } finally { if (manageBusy) setMonitorBusy(false) }
   }
   useEffect(() => {
+    if (dialogMode) return
     if (tab !== 'device' || !selectedDevice || !deviceReady) {
       monitorAutoStartAttemptRef.current = ''
       return
@@ -1941,7 +2131,7 @@ export default function App() {
             return
           }
           const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
-          if (!discarded?.ok) {
+          if (!discarded?.ok && !String(discarded?.message || '').includes('未找到待处理')) {
             showToast(discarded?.message||'无法清理上一段监听数据')
             return
           }
@@ -1961,21 +2151,24 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
-  const requestPhoneMonitorSubmission = () => {
+  },[dialogMode,tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  const requestPhoneMonitorSubmission = async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
       return
     }
+    monitorAutoStartAttemptRef.current = `dialog:${Date.now()}`
     const snapshot = {...monitorState}
-    setMonitorSession(snapshot)
-    setMonitorAnalysisRecordId('')
-    setMonitorPreviousSubmissionId('')
-    setMonitorDefectSecond(normalizeMonitorSecond(Number(snapshot.duration_seconds)||0))
-    setMonitorDeleteUnusedLogs(false)
-    setMonitorAiSupplement('')
-    setMonitorSupplementalImages([])
-    setMonitorDialog('confirm')
+    const result = await call('open_webview_dialog', 'monitor-confirm', {
+      session: snapshot,
+      selected_device: selectedDevice,
+      selected_device_serial: selectedDeviceSerial,
+      device_name: selectedDeviceName,
+      android_log_apps: androidLogApps,
+      defect_second: normalizeMonitorSecond(Number(snapshot.duration_seconds) || 0),
+      recording_radius: normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds),
+    })
+    if (!result?.ok) showToast(result?.message || '无法打开监听提单窗口', 'error')
   }
   useEffect(() => {
     window.openAiSubmission = () => {
@@ -1987,12 +2180,19 @@ export default function App() {
     return () => { window.openAiSubmission = undefined }
   },[monitorState])
   const confirmPhoneMonitorBug = async () => {
+    if (monitorBusy) return
+    monitorAutoStartAttemptRef.current = `dialog-confirm:${Date.now()}`
     setMonitorPreparingReport(true)
     setMonitorBusy(true)
+    // Keep the existing top-level dialog and switch its body immediately.
+    // The recording stop/finalization can take a moment; showing the report
+    // shell with its loading state avoids creating a second WebView2 window.
+    if (dialogMode) void call('resize_webview_dialog',dialogId,'monitor-report')
     setMonitorDialog('ai-report')
     try {
       const result = await call('stop_android_monitor')
       if (!result?.ok) {
+        if (dialogMode) void call('resize_webview_dialog',dialogId,'monitor-confirm')
         showToast(result?.message || '手机监听停止失败')
         addDeviceOperation('手机监听', `${selectedDeviceName}：${result?.message || '停止失败'}`, 'error')
         setMonitorDialog('confirm')
@@ -2082,26 +2282,46 @@ export default function App() {
       .map(item=>normalizeSupplementalImage(item))
       .filter((item):item is SupplementalImage=>item!==null)
       .slice(0,5)
-    monitorRestoredSystemPromptRef.current=savedDraft?.systemPrompt||null
-    setMonitorSession(snapshot)
-    setMonitorAnalysisRecordId(record.id)
-    setMonitorPreviousSubmissionId(
+    const previousSubmissionId =
       reusableSubmission?.submissionSource==='ai_one_click' &&
       reusableSubmission.status==='analyzed' &&
       reusableSubmission.outcome?.action==='notify_dingtalk'
-        ? reusableSubmission.submissionId : '',
-    )
-    setMonitorDefectSecond(normalizeMonitorSecond(savedDraft
+        ? reusableSubmission.submissionId : ''
+    const defectSecond = normalizeMonitorSecond(savedDraft
       ? Math.max(0,Math.min(duration,Number(savedDraft.defectSecond)||0))
-      : duration))
-    setMonitorDeleteUnusedLogs(false)
-    setMonitorAiSupplement(savedDraft?.additionalContext||'')
-    setMonitorSupplementalImages(restoredImages)
-    setMonitorAiTemplateId(savedDraft&&aiPromptTemplates.some(item=>item.id===savedDraft.templateId)
+      : duration)
+    const templateId = savedDraft&&aiPromptTemplates.some(item=>item.id===savedDraft.templateId)
       ? savedDraft.templateId
-      : aiPromptTemplates[0].id)
+      : aiPromptTemplates[0].id
+    const opened = await call('open_webview_dialog','monitor-report',{
+      session:snapshot,
+      selected_device:selectedDevice,
+      selected_device_serial:selectedDeviceSerial,
+      device_name:selectedDeviceName,
+      android_log_apps:androidLogApps,
+      analysis_record_id:record.id,
+      previous_submission_id:previousSubmissionId,
+      defect_second:defectSecond,
+      recording_radius:normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds),
+      template_id:templateId,
+      system_prompt:savedDraft?.systemPrompt||'',
+      additional_context:savedDraft?.additionalContext||'',
+      supplemental_images:restoredImages,
+    })
     setLogRecordsDialog(false)
-    setMonitorDialog('ai-report')
+    if (!opened?.ok) {
+      monitorRestoredSystemPromptRef.current=savedDraft?.systemPrompt||null
+      setMonitorSession(snapshot)
+      setMonitorAnalysisRecordId(record.id)
+      setMonitorPreviousSubmissionId(previousSubmissionId)
+      setMonitorDefectSecond(defectSecond)
+      setMonitorDeleteUnusedLogs(false)
+      setMonitorAiSupplement(savedDraft?.additionalContext||'')
+      setMonitorSupplementalImages(restoredImages)
+      setMonitorAiTemplateId(templateId)
+      setMonitorDialog('ai-report')
+      showToast(opened?.message||'无法打开一键提单窗口','error')
+    }
     if (savedDraft) showToast('已恢复上次提交内容')
   }
   const chooseMonitorSupplementalImages = async (role:SupplementalImageRole) => {
@@ -2175,12 +2395,25 @@ export default function App() {
     supplementalPreviewRequestRef.current++
     setSupplementalImagePreview(null)
   }
+  const openCurrentMonitorDefectFramePreview = () => {
+    if(!currentMonitorDefectFrame||!monitorFrameKey)return
+    const item:SupplementalImage={
+      path:`monitor-frame://${encodeURIComponent(monitorFrameKey)}`,
+      name:`缺陷节点 +${formatPreciseElapsed(monitorDefectSecond)}`,
+      size:0,width:currentMonitorDefectFrame.width,height:currentMonitorDefectFrame.height,
+      preview_data:currentMonitorDefectFrame.data,role:'defect_screenshot',
+    }
+    setSupplementalImagePreview({item,data:currentMonitorDefectFrame.data,loading:false,error:''})
+  }
   const finishPhoneMonitorWithoutBug = async () => {
     if (!monitorSession) return
+    if (monitorBusy) return
+    monitorAutoStartAttemptRef.current = `dialog-no-bug:${Date.now()}`
     if (!monitorDeleteUnusedLogs) {
       setMonitorDialog(null)
       setMonitorSession(null)
       addDeviceOperation('手机监听',`${selectedDeviceName} 未发现 Bug，继续常驻采集`,'info')
+      if (dialogMode) await closeNativeDialog({action:'no-bug'})
       return
     }
     setMonitorBusy(true)
@@ -2192,7 +2425,7 @@ export default function App() {
         return
       }
       const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
-      if (!discarded?.ok) {
+      if (!discarded?.ok && !String(discarded?.message || '').includes('未找到待处理')) {
         showToast(discarded?.message || '无法删除当前采集段')
         addDeviceOperation('手机监听', `${selectedDeviceName}：${discarded?.message || '无法删除当前采集段'}`, 'error')
         return
@@ -2201,26 +2434,36 @@ export default function App() {
       setMonitorSession(null)
       addDeviceOperation('手机监听',`${selectedDeviceName} 未发现 Bug，本次数据已丢弃`,'info')
       await startPhoneMonitor(`${selectedDeviceName} 未发现 Bug，已从当前时间重新采集`,false)
+      if (dialogMode) await closeNativeDialog({action:'no-bug',discarded:true})
     } finally {
       setMonitorBusy(false)
     }
   }
   const cancelPhoneMonitorAiReport = async () => {
     if (!monitorSession) return
+    if (monitorBusy) return
     if (monitorAnalysisRecordId) {
       setMonitorDialog(null)
       setMonitorSession(null)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
+      if (dialogMode) await closeNativeDialog({action:'cancel'})
       return
     }
+    monitorAutoStartAttemptRef.current = `dialog-cancel:${Date.now()}`
     setMonitorBusy(true)
     try {
-      await call('keep_android_monitor',monitorSession.session_id)
+      const kept = await call('keep_android_monitor',monitorSession.session_id)
+      const keepMessage = String(kept?.message || '')
+      if (!kept?.ok && !keepMessage.includes('未找到待处理')) {
+        showToast(keepMessage || '无法保留当前监听数据')
+        return
+      }
       setMonitorDialog(null)
       setMonitorSession(null)
       setMonitorSupplementalImages([])
       await startPhoneMonitor(`${selectedDeviceName} 已取消提单，并从当前时间继续常驻采集`,false)
+      if (dialogMode) await closeNativeDialog({action:'cancel'})
     } finally { setMonitorBusy(false) }
   }
   const submitPhoneMonitorAiAnalysis = async () => {
@@ -2241,7 +2484,12 @@ export default function App() {
     const analysisRecordId = monitorAnalysisRecordId
     const previousSubmissionId = monitorPreviousSubmissionId
     const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
-    const annotatedFrameData = currentMonitorFrameEdit?.annotatedData || ''
+    const capturedFrame = currentMonitorDefectFrame || captureMonitorPreviewFrame()
+    const defectFrameData = capturedFrame?.data || ''
+    if(monitorPreviewSegment&&!defectFrameData){
+      setSubmissionNotice('缺陷节点画面仍在定位，请等待实际结果图片显示后再提交')
+      return
+    }
     const recordingRadius = normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)
     const pendingOperationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
     const sessionPath = session.session_path || session.path || ''
@@ -2261,12 +2509,12 @@ export default function App() {
       ? await callSubmission(
           'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
           monitorDefectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
-          supplementalPrompt, previousSubmissionId, supplementalImages, annotatedFrameData,
+          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
           monitorDefectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
-          supplementalPrompt, previousSubmissionId, supplementalImages, annotatedFrameData,
+          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData,
         )
     if (!result?.ok && !analysisRecordId) {
       await call('keep_android_monitor',session.session_id)
@@ -2288,6 +2536,7 @@ export default function App() {
       setMonitorSupplementalImages([])
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
+      if (dialogMode) await closeNativeDialog({action:'error',message})
       return
     }
     const submissionId = String(result.submissionId || result.submission_id || '')
@@ -2315,6 +2564,7 @@ export default function App() {
     }
     await refreshDeviceToolState()
     await refreshDeviceLogRecords()
+    if (dialogMode) await closeNativeDialog({action:'submitted',submission_id:submissionId,status:response.status})
   }
   const pollPhoneMonitorAnalysis = async (submissionId:string, sessionPath:string, feature='手机监听', analysisEndpoint='') => {
     if (!submissionId) {
@@ -2878,9 +3128,8 @@ export default function App() {
       {textEditorView&&<textarea ref={textEditorRef} rows={1} wrap="soft" className="screenshot-inline-text" value={textInput} onChange={e=>{textInputRef.current=e.target.value;setTextInput(e.target.value)}} onCompositionEnd={e=>{textInputRef.current=e.currentTarget.value;setTextInput(e.currentTarget.value)}} onKeyDown={e=>{if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();commitTextAnnotation()}else if(e.key==='Escape'){e.preventDefault();textInputRef.current='';setTextEditorPoint(null);setTextInput('')}}} onPointerDown={e=>e.stopPropagation()} style={{left:textEditorView.left,top:textEditorView.top,width:textEditorWidth,fontSize:textEditorFontSize,color:ink}} />}
       {toast&&<div className={`screenshot-toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
     </div>}
-    <div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${compactMode&&!clipboardPopup ? ' compact-mode' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${compactTransition!=='idle' ? ` compact-transition compact-transition-${compactTransition}` : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    {!dialogMode&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${compactMode&&!clipboardPopup ? ' compact-mode' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}${compactTransition!=='idle' ? ` compact-transition compact-transition-${compactTransition}` : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     <header className="topbar native-drag-region">{compactMode&&!clipboardPopup?<><div className="compact-device-title"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div><b>{selectedDeviceName}</b></div></div><div className="window-actions"><button className="icon-btn compact-mode-restore" type="button" title="返回主界面" aria-label="关闭极简模式" onClick={()=>void changeCompactMode(false)}><PanelLeftOpen size={16}/></button><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn compact-mode-fullscreen" type="button" title="全屏" aria-label="全屏" onClick={()=>void toggleWindowFullscreen()}><Maximize2 size={16}/></button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></>:<><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}<div className="window-actions">{tab==='device'&&!config.separate_screen_mode&&<button className="icon-btn compact-mode-toggle" type="button" title="极简模式" aria-label="开启极简模式" onClick={()=>void changeCompactMode(true)}><PanelLeftClose size={16}/></button>}<button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void toggleWindowFullscreen()}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></>}</header>
-    {compactSnapshot&&<div className={`compact-transition-snapshot ${compactSnapshot.direction}`} style={{'--compact-from-left':`${compactSnapshot.from.left}px`,'--compact-from-top':`${compactSnapshot.from.top}px`,'--compact-from-width':`${compactSnapshot.from.width}px`,'--compact-from-height':`${compactSnapshot.from.height}px`,'--compact-to-left':`${compactSnapshot.to.left}px`,'--compact-to-top':`${compactSnapshot.to.top}px`,'--compact-to-width':`${compactSnapshot.to.width}px`,'--compact-to-height':`${compactSnapshot.to.height}px`,'--compact-transition-duration':`${compactSnapshot.duration}ms`} as CSSProperties}><img src={compactSnapshot.data} alt="" aria-hidden="true"/></div>}
     <div className="body">
       <aside className="sidebar">
         <nav className="settings-nav-list sidebar-primary-nav" aria-label="主功能">
@@ -3028,7 +3277,7 @@ export default function App() {
                 <div className="ai-template-editor">
                   <label><span>模板名称</span><input type="text" maxLength={80} disabled={aiTemplateBusy} value={aiTemplateDraftName} onChange={event=>setAiTemplateDraftName(event.target.value)}/></label>
                   <label><span>系统提示词</span><textarea maxLength={12000} disabled={aiTemplateBusy} value={aiTemplateDraftPrompt} onChange={event=>setAiTemplateDraftPrompt(event.target.value)} rows={10}/></label>
-                  <div className="ai-template-editor-footer"><span>至少保留一个模板，最多 20 个</span><div><button type="button" className="tool danger-action" disabled={aiTemplateBusy||aiPromptTemplates.length<=1} onClick={()=>void deleteAiPromptTemplate()}><Trash2 size={15}/>删除</button><button type="button" className="primary" disabled={aiTemplateBusy||!aiTemplateDraftName.trim()||!aiTemplateDraftPrompt.trim()} onClick={()=>void saveAiPromptTemplate()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存修改</button></div></div>
+                  <div className="ai-template-editor-footer"><span>至少保留一个模板，最多 20 个</span><div><button type="button" className="tool danger-action" title="删除提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length<=1} onClick={()=>void deleteAiPromptTemplate()}><Trash2 size={15}/><span>删除</span></button><button type="button" className="primary" title="保存提示词模板修改" disabled={aiTemplateBusy||!aiTemplateDraftName.trim()||!aiTemplateDraftPrompt.trim()} onClick={()=>void saveAiPromptTemplate()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}<span>保存修改</span></button></div></div>
                 </div>
               </div>
             </section>
@@ -3036,8 +3285,11 @@ export default function App() {
           </div>
           <div className="about-card"><button type="button" className="brand-mark about-debug-unlock" aria-label="DeskFlow" onClick={()=>{if(config.debug_version_editable)return;const now=Date.now();const clicks=[...debugUnlockClicksRef.current.filter(value=>now-value<3000),now];debugUnlockClicksRef.current=clicks;if(clicks.length<5)return;debugUnlockClicksRef.current=[];void call('enable_debug_mode').then(result=>{if(!result?.ok){showToast(result?.message||'无法开启调试模式');return}setConfig(previous=>({...previous,...result,debug_version_editable:true}));showToast('调试模式已开启')})}}><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></button><div><b>DeskFlow</b><span className="about-version">版本：{config.current_version}</span></div><button type="button" className="about-update-button tool" title={updateState.status==='downloading'?`${updateState.progress}% · ${formatFileSize(updateState.bytes_received)} / ${formatFileSize(updateState.total_bytes)}`:updateState.message} disabled={updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'} onClick={()=>void runUpdateAction()}>{updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}<span>{updateState.status==='checking'?'检查中':'检查更新'}</span></button></div>
         </section>}
-      </main>
-    </div>
+       </main>
+       </div>
+       <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
+    </div>}
+    <div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     {logRecordsDialog&&<div className="device-log-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!logRecordsBusy)setLogRecordsDialog(false)}}>
       <section className="device-log-record-panel device-log-record-dialog" role="dialog" aria-modal="true" aria-labelledby="device-log-dialog-title">
         <div className="device-log-record-heading">
@@ -3076,16 +3328,20 @@ export default function App() {
         <footer><small title={noTicketDetail.response.submissionId}>{noTicketDetail.response.submissionId}</small><button type="button" className="primary" onClick={()=>setNoTicketDetail(null)}>知道了</button></footer>
       </section>
     </div>}
-    {monitorDialog&&monitorSession&&<div className="monitor-dialog-backdrop" role="presentation">
-      <section className={`monitor-dialog${monitorDialog==='ai-report'?' monitor-dialog-report':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
+    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop${dialogMode?' monitor-dialog-window-backdrop':''}`} role="presentation">
+      <section className={`monitor-dialog${monitorDialog==='ai-report'?' monitor-dialog-report':''}${dialogMode?' monitor-dialog-window':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
+        {dialogMode&&<header className="monitor-window-titlebar dialog-drag-region" onMouseDown={event=>{if(event.button===0)beginDialogDrag()}}>
+          <div><span>{monitorDialog==='confirm'?<Bug size={16}/>:<Sparkles size={16}/>}</span><b id="monitor-dialog-title">{monitorDialog==='confirm'?'本次监听是否发现 Bug？':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</b></div>
+          <button type="button" title="关闭窗口" aria-label="关闭窗口" disabled={!!monitorBusy} onMouseDown={event=>event.stopPropagation()} onClick={()=>void (monitorDialog==='confirm'?closeNativeDialog({action:'closed'}):cancelPhoneMonitorAiReport())}><X size={17}/></button>
+        </header>}
         {monitorDialog==='confirm'?<>
-          <div className="monitor-dialog-icon"><Bug size={22}/></div>
-          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>选择“是”后保留当前数据并进入提单，选择“否”将继续当前采集。</p></div>
-          <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>删除之前日志并重新录制</span></label>
-          <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>void confirmPhoneMonitorBug()}>是</button></div>
+          {!dialogMode&&<><div className="monitor-dialog-icon"><Bug size={22}/></div><div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>选择“是”后保留当前数据并进入提单，选择“否”将继续当前采集。</p></div></>}
+          <div className={dialogMode?'monitor-dialog-window-body':''}>
+            <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>删除之前日志并重新录制</span></label>
+            <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>void confirmPhoneMonitorBug()}>是</button></div>
+          </div>
         </>:<>
-          <div className="monitor-dialog-icon"><Sparkles size={22}/></div>
-          <div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">{monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</h2><p>{monitorPreparingReport?'正在停止录屏并整理提单数据，其他内容可以先填写。':'缺陷节点截图、实际结果和预期结果图片将与日志、录屏一并提交。'}</p></div>
+          {!dialogMode&&<><div className="monitor-dialog-icon"><Sparkles size={22}/></div><div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">{monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</h2><p>{monitorPreparingReport?'正在停止录屏并整理提单数据，其他内容可以先填写。':'缺陷节点截图、实际结果和预期结果图片将与日志、录屏一并提交。'}</p></div></>}
           <div className="monitor-report-layout" style={{'--monitor-preview-width':`${monitorPreviewWidth}px`} as CSSProperties}>
             <div className="monitor-preview-panel">
               <div className="monitor-preview-heading"><span><Video size={15}/>录屏预览</span><time>+{formatPreciseElapsed(monitorDefectSecond)}</time></div>
@@ -3116,8 +3372,9 @@ export default function App() {
                     </div>
                   </div>
                   <div className="monitor-composer-image-group">
-                    <div className="monitor-composer-image-heading"><span>实际结果</span><small>{monitorActualImages.length} 张</small></div>
-                    <div className="monitor-composer-attachments" aria-label={`实际结果图片，已添加 ${monitorActualImages.length} 张，全部图片最多 5 张`}>
+                    <div className="monitor-composer-image-heading"><span>实际结果</span><small>{monitorActualImages.length+(monitorPreviewSegment?1:0)} 张</small></div>
+                    <div className="monitor-composer-attachments" aria-label={`实际结果图片，包含缺陷节点默认帧和 ${monitorActualImages.length} 张补充图片`}>
+                      {currentMonitorDefectFrame?<div className="monitor-composer-image monitor-defect-frame" title={`缺陷节点 +${formatPreciseElapsed(monitorDefectSecond)} · ${currentMonitorDefectFrame.width} × ${currentMonitorDefectFrame.height}`}><button type="button" className="monitor-composer-image-preview" aria-label="预览缺陷节点实际结果" onClick={openCurrentMonitorDefectFramePreview}><img src={currentMonitorDefectFrame.data} alt="缺陷节点实际结果"/></button><span>节点帧</span></div>:monitorPreviewSegment?<div className="monitor-composer-image monitor-defect-frame pending" title="正在生成缺陷节点实际结果"><LoaderCircle className="spinning" size={16}/><span>节点帧</span></div>:null}
                       {monitorActualImages.map(item=><div key={item.path} className="monitor-composer-image" title={`${item.name} · ${item.width} × ${item.height}`}><button type="button" className="monitor-composer-image-preview" aria-label={`预览 ${item.name}`} onClick={()=>void openSupplementalImagePreview(item)}>{item.preview_data?<img src={item.preview_data} alt={item.name}/>:<ImageIcon size={18}/>}</button><button type="button" className="monitor-supplemental-remove" title="移除图片" aria-label={`移除 ${item.name}`} disabled={monitorBusy} onClick={()=>setMonitorSupplementalImages(current=>current.filter(image=>image.path!==item.path))}><X size={11}/></button></div>)}
                       {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加实际结果图片" aria-label="添加实际结果图片" disabled={monitorBusy||monitorImagePasting} onClick={()=>void chooseMonitorSupplementalImages('defect_screenshot')}>{monitorImagePasting?<LoaderCircle className="spinning" size={16}/>:<Plus size={17}/>}</button>}
                     </div>
@@ -3131,9 +3388,9 @@ export default function App() {
         </>}
       </section>
     </div>}
-    {monitorFrameEditor&&<div className="monitor-frame-editor-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setMonitorFrameEditor(null)}}>
+    {(!dialogMode||dialogMode==='monitor-frame-editor')&&monitorFrameEditor&&<div className="monitor-frame-editor-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)cancelMonitorFrameEdit()}}>
       <section className="monitor-frame-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="monitor-frame-editor-title" style={{'--monitor-frame-ratio':monitorFrameEditor.width/monitorFrameEditor.height,'--monitor-frame-zoom':monitorFrameZoom} as CSSProperties}>
-        <header><div><span><PencilLine size={17}/></span><div><b id="monitor-frame-editor-title">标注当前帧</b><small>+{formatPreciseElapsed(monitorFrameEditor.second)} · {monitorFrameEditor.width} × {monitorFrameEditor.height}</small></div></div><button type="button" title="关闭" aria-label="关闭帧标注" onClick={()=>setMonitorFrameEditor(null)}><X size={17}/></button></header>
+         <header className="dialog-drag-region" onMouseDown={event=>{if(event.button===0&&!(event.target as HTMLElement).closest('button'))beginDialogDrag()}}><div><span><PencilLine size={17}/></span><div><b id="monitor-frame-editor-title">标注当前帧</b><small>+{formatPreciseElapsed(monitorFrameEditor.second)} · {monitorFrameEditor.width} × {monitorFrameEditor.height}</small></div></div><button type="button" title="关闭" aria-label="关闭帧标注" onClick={cancelMonitorFrameEdit}><X size={17}/></button></header>
         <div className="monitor-frame-editor-body">
           <div className="monitor-frame-canvas-viewport">
             <div className="monitor-frame-canvas-wrap">
@@ -3148,7 +3405,7 @@ export default function App() {
             <button type="button" className="monitor-frame-clear" title="清除当前帧标注" disabled={!monitorFrameAnnotations.length&&!monitorFrameDraft&&!monitorFrameTextPoint} onClick={clearMonitorFrameEdit}><Eraser size={17}/><span>清除</span></button>
           </div>
         </div>
-        <footer><button type="button" className="tool" onClick={()=>setMonitorFrameEditor(null)}>取消</button><button type="button" className="primary" onClick={saveMonitorFrameEdit}><Check size={16}/>确认</button></footer>
+         <footer><button type="button" className="tool" onClick={cancelMonitorFrameEdit}>取消</button><button type="button" className="primary" onClick={saveMonitorFrameEdit}><Check size={16}/>确认</button></footer>
       </section>
     </div>}
     {supplementalImagePreview&&<div className="submission-image-preview-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)closeSupplementalImagePreview()}}>

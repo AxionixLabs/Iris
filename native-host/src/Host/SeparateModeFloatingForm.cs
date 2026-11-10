@@ -13,6 +13,7 @@ namespace DeskFlow.Native
         private readonly Font detailFont;
         private readonly Timer autoHideTimer;
         private string deviceName = "等待设备连接";
+        private string captureStatus = "未连接设备";
         private Color accent = Color.FromArgb(222, 118, 34);
         private bool modeEnabled;
         private bool hiddenByUser;
@@ -88,6 +89,7 @@ namespace DeskFlow.Native
         internal void UpdateDevice(string name, string durationText, string accentColor)
         {
             deviceName = String.IsNullOrWhiteSpace(name) ? "等待设备连接" : name.Trim();
+            captureStatus = String.IsNullOrWhiteSpace(durationText) ? "未连接设备" : durationText.Trim();
             try
             {
                 if (!String.IsNullOrWhiteSpace(accentColor)) accent = ColorTranslator.FromHtml(accentColor);
@@ -139,7 +141,7 @@ namespace DeskFlow.Native
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
 
             DrawCaptureIcon(graphics, new Point(22, 61), true);
-            TextRenderer.DrawText(graphics, "正在抓取", bodyFont,
+            TextRenderer.DrawText(graphics, captureStatus, bodyFont,
                 new Rectangle(40, 49, Width - 56, 25), Color.FromArgb(238, 239, 242),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);

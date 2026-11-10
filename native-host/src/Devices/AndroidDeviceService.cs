@@ -69,6 +69,8 @@ namespace DeskFlow.Native
         private readonly PhoneMonitorService phoneMonitor;
         private int disposed;
 
+        internal event Action<string, bool> ExternalScrcpyExited;
+
         internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
             : this(analysisEndpoint, new WindowsPlatformServices())
         {
@@ -537,7 +539,8 @@ namespace DeskFlow.Native
                     String.Equals(externalScrcpySession.Serial, serial, StringComparison.OrdinalIgnoreCase))
                     return externalScrcpySession.GetState();
                 previous = externalScrcpySession;
-                current = new ExternalScrcpySession(recorder, serial, deviceName, TrackChildProcess);
+                current = new ExternalScrcpySession(recorder, serial, deviceName, TrackChildProcess,
+                    OnExternalScrcpyExited);
                 externalScrcpySession = current;
             }
             if (previous != null) previous.Dispose();
@@ -578,6 +581,48 @@ namespace DeskFlow.Native
             }
             if (session != null) session.Dispose();
             return Result(true, "分离画面已停止");
+        }
+
+        private void OnExternalScrcpyExited(string serial)
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                // scrcpy can exit slightly before adb updates the transport state.
+                // Require two consecutive online checks before treating this as a user close.
+                System.Threading.Thread.Sleep(350);
+                bool deviceOnline = IsDeviceOnline(serial);
+                if (deviceOnline)
+                {
+                    System.Threading.Thread.Sleep(500);
+                    deviceOnline = IsDeviceOnline(serial);
+                }
+
+                ExternalScrcpySession ended = null;
+                lock (gate)
+                {
+                    if (externalScrcpySession != null &&
+                        String.Equals(externalScrcpySession.Serial, serial, StringComparison.OrdinalIgnoreCase) &&
+                        !externalScrcpySession.Active)
+                    {
+                        ended = externalScrcpySession;
+                        externalScrcpySession = null;
+                    }
+                }
+                if (ended != null) ended.Dispose();
+                NativeLog.Write("external scrcpy exit classified serial=" + serial +
+                    " device_online=" + deviceOnline);
+                Action<string, bool> handler = ExternalScrcpyExited;
+                if (handler != null) handler(serial, deviceOnline);
+            });
+        }
+
+        private bool IsDeviceOnline(string serial)
+        {
+            string executable = EnsureAdb();
+            if (String.IsNullOrWhiteSpace(executable) || String.IsNullOrWhiteSpace(serial)) return false;
+            CommandResult state = Run(executable, DeviceArgs(serial, "get-state"), 2500);
+            return !state.TimedOut && state.ExitCode == 0 &&
+                String.Equals((state.Output ?? "").Trim(), "device", StringComparison.OrdinalIgnoreCase);
         }
 
         internal bool SendMirrorTouch(int action, ulong pointerId, int x, int y, int width, int height,

@@ -11,17 +11,19 @@ namespace DeskFlow.Native
         private readonly string serial;
         private readonly string title;
         private readonly Action<Process> trackProcess;
+        private readonly Action<string> exitedHandler;
         private Process process;
         private string error = "";
         private bool disposed;
 
         internal ExternalScrcpySession(string executablePath, string deviceSerial, string windowTitle,
-            Action<Process> processTracker)
+            Action<Process> processTracker, Action<string> processExited)
         {
             executable = executablePath;
             serial = deviceSerial;
             title = String.IsNullOrWhiteSpace(windowTitle) ? "Android Device" : windowTitle.Trim();
             trackProcess = processTracker;
+            exitedHandler = processExited;
         }
 
         internal string Serial { get { return serial; } }
@@ -105,12 +107,22 @@ namespace DeskFlow.Native
             Process exited = sender as Process;
             int exitCode = -1;
             try { exitCode = exited == null ? -1 : exited.ExitCode; } catch { }
+            bool notify;
             lock (gate)
             {
+                notify = !disposed;
                 if (!disposed && exitCode != 0 && error.Length == 0)
                     error = "scrcpy 已退出（" + exitCode + "）";
             }
             NativeLog.Write("external scrcpy exited serial=" + serial + " code=" + exitCode);
+            if (notify && exitedHandler != null)
+            {
+                try { exitedHandler(serial); }
+                catch (Exception exception)
+                {
+                    NativeLog.Write("external scrcpy exit handler failed serial=" + serial + " error=" + exception.Message);
+                }
+            }
         }
 
         private void LogOutput(object sender, DataReceivedEventArgs args)

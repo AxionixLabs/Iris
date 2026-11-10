@@ -373,6 +373,11 @@ namespace DeskFlow.Native
             try { if (mapper != null && mapper != Thread.CurrentThread) mapper.Join(5000); } catch { }
             CleanupLogProcess();
             ConsolidateMonitorLog();
+            // The recorder can finish and flush its MP4 after the in-memory segment
+            // state has already been removed during a short startup/stop race.
+            // Rescan the session directory so the completed file is still offered
+            // to the submission flow.
+            List<VideoSegment> finalizedSegments = HistoricalVideos(sessionDirectory, startedAt);
 
             lock (gate)
             {
@@ -380,7 +385,9 @@ namespace DeskFlow.Native
                 pendingSessionDirectory = sessionDirectory;
                 pendingStartedAt = startedAt;
                 pendingStoppedAt = stoppedAt;
-                pendingSegments = segments
+                List<VideoSegment> availableSegments = finalizedSegments.Count > 0
+                    ? finalizedSegments
+                    : segments
                     .Where(item => IsUsableVideo(item.Path))
                     .Select(item => new VideoSegment
                     {
@@ -390,14 +397,17 @@ namespace DeskFlow.Native
                         MediaDurationSeconds = item.MediaDurationSeconds
                     })
                     .ToList();
+                pendingSegments = availableSegments;
                 double duration = PreciseDuration(stoppedAt - startedAt);
                 Dictionary<string, object> result = State(true, "监听已停止，请确认本次是否发现 Bug");
                 result["duration_seconds"] = duration;
                 result["session_id"] = pendingSessionId;
                 result["session_path"] = pendingSessionDirectory;
+                result["segment_count"] = pendingSegments.Count;
                 result["preview_segments"] = BuildPreviewSegments(pendingSegments, pendingStartedAt);
                 ClearCurrentSession();
-                NativeLog.Write("phone monitor stopped pending=" + pendingSessionDirectory);
+                NativeLog.Write("phone monitor stopped pending=" + pendingSessionDirectory +
+                    " videos=" + pendingSegments.Count);
                 return result;
             }
         }

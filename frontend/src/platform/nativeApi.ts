@@ -16,6 +16,7 @@ declare global {
     focusSearch?:(reconnectDevice?:boolean)=>void
     restoreMain?:()=>void
     exitCompactMode?:()=>void
+    exitSeparateScreenMode?:()=>void
   }
 }
 
