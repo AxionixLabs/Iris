@@ -1,4 +1,4 @@
-import type { SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage } from './types'
+import type { SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
 
 export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','creating_bug'])
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
@@ -27,9 +27,11 @@ export const submissionDraftKey = (recordId:string,sessionPath:string) => record
   ? `record:${recordId}`
   : `path:${normalizedFilePath(sessionPath)}`
 
-export const normalizeSupplementalImage = (item:any):SupplementalImage|null => {
+export const normalizeSupplementalImage = (item:any,fallbackRole:SupplementalImageRole='expected_screenshot'):SupplementalImage|null => {
   const path = String(item?.path || '').trim()
   if (!path) return null
+  const role:SupplementalImageRole = item?.role==='defect_screenshot'||item?.role==='expected_screenshot'
+    ? item.role : fallbackRole
   return {
     path,
     name:String(item?.name || '图片'),
@@ -37,7 +39,7 @@ export const normalizeSupplementalImage = (item:any):SupplementalImage|null => {
     width:Math.max(0,Number(item?.width)||0),
     height:Math.max(0,Number(item?.height)||0),
     preview_data:String(item?.preview_data||''),
-    role:'expected_screenshot',
+    role,
   }
 }
 

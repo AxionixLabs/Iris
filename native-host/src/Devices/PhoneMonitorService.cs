@@ -1923,7 +1923,7 @@ namespace DeskFlow.Native
                 string role = image.TryGetValue("role", out rawRole)
                     ? JsonUtil.StringValue(rawRole, "").Trim().ToLowerInvariant()
                     : "expected_screenshot";
-                if (role != "expected_screenshot" && role != "reference_image")
+                if (role != "defect_screenshot" && role != "expected_screenshot" && role != "reference_image")
                     return "补充图片用途无效：" + Path.GetFileName(path);
 
                 index++;
@@ -1932,7 +1932,8 @@ namespace DeskFlow.Native
                 if (originalName.Length == 0) originalName = "image";
                 if (originalName.Length > 48) originalName = originalName.Substring(0, 48);
                 string normalizedExtension = extension == ".jpeg" ? ".jpg" : extension;
-                string prefix = role == "expected_screenshot" ? "expected" : "reference";
+                string prefix = role == "defect_screenshot" ? "actual" :
+                    role == "expected_screenshot" ? "expected" : "reference";
                 attachments.Add(new SubmissionAttachment
                 {
                     Path = path,

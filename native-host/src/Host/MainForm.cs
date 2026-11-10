@@ -65,6 +65,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly AndroidDeviceService devices;
         private readonly UpdateService updates;
         private readonly ApiRouter router;
+        private readonly SeparateModeFloatingForm separateModeFloatingWindow;
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer backdropRefreshTimer;
@@ -85,6 +86,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool fullScreen;
         private bool compactMode;
         private bool separateScreenMode;
+        private bool minimizedToTaskbar;
+        private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
         private bool externalActivationRequested;
         private double fullScreenScale = 1.0;
@@ -118,6 +121,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
+            separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
 
             Text = "DeskFlow";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
@@ -244,6 +248,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 ScheduleHotkeyRecovery();
             }
             base.WndProc(ref message);
+            if (message.Msg == NativeMethods.WM_SIZE &&
+                message.WParam.ToInt32() == NativeMethods.SIZE_RESTORED &&
+                minimizedToTaskbar && separateScreenMode)
+            {
+                minimizedToTaskbar = false;
+                ShowSeparateModeFloatingWindow();
+            }
         }
 
         private async Task InitializeWebViewAsync()
@@ -385,6 +396,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "submit_android_monitor_ai_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_android_log_record_ai_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_monitor_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
                 response["result"] = runInBackground
                     ? await Task.Run(() => router.Invoke(method, callArgs))
@@ -403,14 +415,24 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void ShowMainWindow()
         {
             if (!ready || screenshotActive) return;
+            bool wasVisible = Visible;
+            minimizedToTaskbar = false;
             bool reconnectDevice = mainWindowShown && !Visible;
             mainWindowShown = true;
             NativeLog.Write("show main window");
             autoHideOnDeactivate = false;
             WindowState = FormWindowState.Normal;
+            string focusScript = "window.focusSearch&&window.focusSearch(" +
+                (reconnectDevice ? "true" : "false") + ")";
+            if (wasVisible)
+            {
+                TopMost = false;
+                Execute(focusScript);
+                ActivateWindow(false);
+                return;
+            }
             PositionMainWindow();
-            ShowView("window.focusSearch&&window.focusSearch(" +
-                (reconnectDevice ? "true" : "false") + ")", true, false);
+            ShowView(focusScript, true, false);
         }
 
         internal void RequestMainWindowActivation()
@@ -547,6 +569,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 NativeLog.Write("capture screenshot");
                 StopAndroidScreenMirror("");
+                separateOverlayWasVisibleBeforeScreenshot = separateModeFloatingWindow.SuspendForScreenshot();
                 Opacity = 0;
                 Hide();
                 Application.DoEvents();
@@ -582,6 +605,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 pendingScreenshot = null;
                 Hide();
                 ApplyCurrentBackdrop();
+                separateModeFloatingWindow.ResumeAfterScreenshot(
+                    separateOverlayWasVisibleBeforeScreenshot, this);
+                separateOverlayWasVisibleBeforeScreenshot = false;
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
             }
         }
@@ -602,6 +628,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             PositionMainWindow();
             ApplyCurrentBackdrop();
             Opacity = 1.0;
+            separateModeFloatingWindow.ResumeAfterScreenshot(
+                separateOverlayWasVisibleBeforeScreenshot, this);
+            separateOverlayWasVisibleBeforeScreenshot = false;
             return new Dictionary<string, object> { { "ok", true } };
         }
 
@@ -621,8 +650,28 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (screenshotActive || !Visible) return;
             autoHideOnDeactivate = false;
+            minimizedToTaskbar = true;
             TopMost = false;
             WindowState = FormWindowState.Minimized;
+        }
+
+        private void ShowSeparateModeFloatingWindow()
+        {
+            if (!ready || screenshotActive || !separateScreenMode) return;
+            mainWindowShown = false;
+            autoHideOnDeactivate = false;
+            Hide();
+            separateModeFloatingWindow.ShowFromTaskbar(this);
+        }
+
+        private void ShowTaskbarWindow()
+        {
+            if (separateScreenMode)
+            {
+                ShowSeparateModeFloatingWindow();
+                return;
+            }
+            ShowMainWindow();
         }
 
         internal Dictionary<string, object> SetCompactMode(bool enabled, double screenAspect)
@@ -728,11 +777,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 separateScreenRestoreBounds = Bounds;
                 separateScreenMode = true;
                 target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
+                separateModeFloatingWindow.EnableMode(this);
             }
             else
             {
                 separateScreenMode = false;
                 target = NormalizeWindowBounds(separateScreenRestoreBounds);
+                separateModeFloatingWindow.DisableMode();
             }
 
             MinimumSize = Size.Empty;
@@ -749,6 +800,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
                 { "duration", CompactAnimationDurationMs }
+            };
+        }
+
+        internal Dictionary<string, object> UpdateSeparateScreenOverlay(string serial, string deviceName,
+            string captureDuration, string accent)
+        {
+            separateModeFloatingWindow.UpdateDevice(deviceName, captureDuration, accent);
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "visible", separateModeFloatingWindow.Visible },
+                { "serial", serial ?? "" }
             };
         }
 
@@ -1485,7 +1547,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (trayIcon != null) return;
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("打开 DeskFlow", null, delegate { ShowMainWindow(); });
+            menu.Items.Add("打开 DeskFlow", null, delegate { ShowTaskbarWindow(); });
             menu.Items.Add("剪贴板历史", null, delegate { ShowClipboardWindow(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { QuitApplication(); });
@@ -1494,7 +1556,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             trayIcon.Text = "DeskFlow";
             trayIcon.ContextMenuStrip = menu;
             trayIcon.Visible = true;
-            trayIcon.DoubleClick += delegate { ShowMainWindow(); };
+            trayIcon.DoubleClick += delegate { ShowTaskbarWindow(); };
         }
 
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs args)
@@ -1550,6 +1612,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 try { deviceMeshBrowser.Dispose(); } catch { }
                 deviceMeshBrowser = null;
             }
+            separateModeFloatingWindow.DisableMode();
+            separateModeFloatingWindow.Dispose();
             devices.Dispose();
             NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);
             Close();

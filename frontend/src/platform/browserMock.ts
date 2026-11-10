@@ -126,7 +126,8 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     },
     async get_device_tool_state() { return deviceToolState() },
     async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
-    async stop_android_monitor() { monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
+    async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
+    async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },
     async discard_android_monitor() { return {ok:true,message:'演示监听数据已清理'} },
     async start_android_screen_mirror(serial:string) {
       return {ok:false,active:false,ready:false,serial,backend:'browser-mock',error:'浏览器演示模式不提供实时手机画面'}
@@ -135,6 +136,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async start_external_scrcpy(serial:string) { return {ok:true,active:true,serial,pid:0,message:'演示分离画面已打开'} },
     async get_external_scrcpy_state() { return {ok:true,active:false,serial:'',pid:0,message:'演示分离画面'} },
     async stop_external_scrcpy() { return {ok:true,active:false,message:'演示分离画面已停止'} },
+    async update_separate_screen_overlay(serial:string) { return {ok:true,visible:!!config.separate_screen_mode,serial} },
     async toggle_android_screen_power() { return {ok:true,message:'演示模式：已切换屏幕电源'} },
     async get_screenshot_history() { return [] },
     async check_zentao_session() { return {configured:false,status:'unconfigured',message:'演示模式未配置禅道'} },

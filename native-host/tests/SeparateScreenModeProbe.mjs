@@ -1,4 +1,5 @@
 const port = Number(process.argv[2] || 9337)
+const leaveSeparated = process.argv.includes('--leave-separated')
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
 const target = targets.find(item => item.type === 'page' && item.url.includes('deskflow.local'))
 if (!target) throw new Error('DeskFlow page not found')
@@ -65,19 +66,23 @@ const separated=await evaluate(`(async()=>({
   config:await window.deskflowNative.api.get_config(),
   external:await window.deskflowNative.api.get_external_scrcpy_state()
 }))()`)
-await evaluate(`Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(button=>button.textContent.includes('设置'))?.click()`)
-await waitFor(`!!document.querySelector('${checkbox}')`)
-await waitFor(`!document.querySelector('${checkbox}').disabled`)
-await evaluate(`document.querySelector('${checkbox}').click()`)
-try {
-  await waitFor(`!document.querySelector('${checkbox}').checked && !document.querySelector('${checkbox}').disabled && !document.querySelector('.app-shell').classList.contains('separate-screen-mode') && Math.abs(innerWidth-${initial.width})<=2`)
-} catch (error) {
-  console.log(await evaluate(`({checked:document.querySelector('${checkbox}')?.checked,separate:document.querySelector('.app-shell')?.classList.contains('separate-screen-mode'),width:innerWidth,toast:document.querySelector('.toast')?.textContent||''})`))
-  throw error
+let restored=null
+if (!leaveSeparated) {
+  await evaluate(`Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(button=>button.textContent.includes('设置'))?.click()`)
+  await waitFor(`!!document.querySelector('${checkbox}')`)
+  await waitFor(`!document.querySelector('${checkbox}').disabled`)
+  await evaluate(`document.querySelector('${checkbox}').click()`)
+  try {
+    await waitFor(`!document.querySelector('${checkbox}').checked && !document.querySelector('${checkbox}').disabled && !document.querySelector('.app-shell').classList.contains('separate-screen-mode') && Math.abs(innerWidth-${initial.width})<=2`)
+  } catch (error) {
+    console.log(await evaluate(`({checked:document.querySelector('${checkbox}')?.checked,separate:document.querySelector('.app-shell')?.classList.contains('separate-screen-mode'),width:innerWidth,toast:document.querySelector('.toast')?.textContent||''})`))
+    throw error
+  }
+  restored=await evaluate(`(async()=>({width:innerWidth,height:innerHeight,config:await window.deskflowNative.api.get_config(),external:await window.deskflowNative.api.get_external_scrcpy_state()}))()`)
 }
-const restored=await evaluate(`(async()=>({width:innerWidth,height:innerHeight,config:await window.deskflowNative.api.get_config(),external:await window.deskflowNative.api.get_external_scrcpy_state()}))()`)
 socket.close()
 console.log(JSON.stringify({initial,separated,restored},null,2))
 if (separated.width>=initial.width || separated.compactButton || separated.screenPanel ||
-    separated.config.separate_screen_mode!==true || restored.config.separate_screen_mode!==false ||
-    restored.external.active || Math.abs(restored.width-initial.width)>2) process.exit(1)
+    separated.config.separate_screen_mode!==true || (!leaveSeparated &&
+    (restored.config.separate_screen_mode!==false || restored.external.active ||
+    Math.abs(restored.width-initial.width)>2))) process.exit(1)
