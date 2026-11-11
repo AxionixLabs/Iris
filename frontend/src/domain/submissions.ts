@@ -1,6 +1,6 @@
 import type { SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
 
-export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','creating_bug'])
+export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','reanalyzing','creating_bug'])
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
 export const submissionTaskStorageKey = 'deskflow.submission-tasks.v1'
 
@@ -9,7 +9,7 @@ export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
   return {
     ...raw,
     submissionId:String(raw?.submissionId || raw?.submission_id || ''),
-    status:['queued','analyzing','creating_bug','analyzed','failed'].includes(status) ? status : 'queued',
+    status:['queued','analyzing','reanalyzing','creating_bug','analyzed','expired','failed'].includes(status) ? status : 'queued',
   }
 }
 
@@ -46,7 +46,13 @@ export const normalizeSupplementalImage = (item:any,fallbackRole:SupplementalIma
 export const submissionStatusLabel = (response:SubmissionResponse) => {
   if (response.status==='queued') return '排队中'
   if (response.status==='analyzing') return '分析中'
+  if (response.status==='reanalyzing') return '重新分析中'
   if (response.status==='creating_bug') return '提单中'
+  if (response.status==='expired') return '已过期'
+  if (response.decisionStatus==='expired') return '已过期'
+  if (response.decisionStatus==='awaiting_confirmation') return '待确认'
+  if (response.decisionStatus==='reanalyzing') return '重新分析中'
+  if (response.decisionStatus==='created') return '已提单'
   if (response.status==='failed') return '失败'
   return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
 }

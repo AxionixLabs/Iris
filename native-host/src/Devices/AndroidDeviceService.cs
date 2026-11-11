@@ -67,6 +67,7 @@ namespace DeskFlow.Native
         private readonly IDeviceToolProvider toolProvider;
         private readonly IDesktopIntegration desktop;
         private readonly PhoneMonitorService phoneMonitor;
+        private bool deviceToolCacheClearing;
         private int disposed;
 
         internal event Action<string, bool> ExternalScrcpyExited;
@@ -401,6 +402,7 @@ namespace DeskFlow.Native
             if (validation != null) return validation;
             lock (gate)
             {
+                if (deviceToolCacheClearing) return Result(false, "正在清空设备缓存，请稍候");
                 RefreshLogState();
                 if (logProcess != null || recordingSerial.Length > 0)
                     return Result(false, "请先停止当前日志抓取或屏幕录制任务");
@@ -425,6 +427,14 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
         {
             return phoneMonitor.GetAnalysisStatus(submissionId, analysisEndpoint);
+        }
+
+        internal Dictionary<string, object> ConfirmMonitorAnalysis(string submissionId, string action,
+            string requestId, int analysisRevision, string remark, string zentaoToken,
+            string analysisEndpoint = "")
+        {
+            return phoneMonitor.ConfirmAnalysis(submissionId, action, requestId, analysisRevision,
+                remark, zentaoToken, requestedEndpoint: analysisEndpoint);
         }
 
         internal Dictionary<string, object> GetLogRecords(string serial)
@@ -713,6 +723,7 @@ namespace DeskFlow.Native
                 return Result(false, "应用包名格式不正确");
             lock (gate)
             {
+                if (deviceToolCacheClearing) return Result(false, "正在清空设备缓存，请稍候");
                 RefreshLogState();
                 if (logProcess != null) return Result(false, "已有日志抓取任务正在运行");
                 string processId = "";
@@ -796,6 +807,7 @@ namespace DeskFlow.Native
             if (phoneMonitor.IsActive) return Result(false, "请先停止手机监听");
             lock (gate)
             {
+                if (deviceToolCacheClearing) return Result(false, "正在清空设备缓存，请稍候");
                 if (recordingSerial.Length > 0) return Result(false, "已有录屏任务尚未保存");
                 string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
                 string fileName = "android_record_" + SafePart(serial) + "_" + timestamp + ".mp4";
@@ -957,6 +969,69 @@ namespace DeskFlow.Native
                 return Result(true, "已打开保存目录", outputDirectory);
             }
             catch (Exception exception) { return Result(false, exception.Message); }
+        }
+
+        internal Dictionary<string, object> ClearDeviceToolCache()
+        {
+            lock (gate)
+            {
+                if (deviceToolCacheClearing) return Result(false, "正在清空设备缓存，请稍候");
+                RefreshLogState();
+                if (logProcess != null || recordingSerial.Length > 0)
+                    return Result(false, "日志或录屏正在运行，请先停止后再清空缓存");
+                deviceToolCacheClearing = true;
+            }
+
+            try
+            {
+                Dictionary<string, object> monitorCheck = phoneMonitor.ClearStoredData();
+                if (!JsonUtil.BoolValue(monitorCheck.ContainsKey("ok") ? monitorCheck["ok"] : null, false))
+                    return monitorCheck;
+
+                int deleted = 0;
+                List<string> failures = new List<string>();
+                Directory.CreateDirectory(outputDirectory);
+                foreach (string entry in Directory.GetFileSystemEntries(outputDirectory))
+                {
+                    try
+                    {
+                        if (Directory.Exists(entry)) Directory.Delete(entry, true);
+                        else if (File.Exists(entry)) File.Delete(entry);
+                        deleted++;
+                    }
+                    catch (Exception exception)
+                    {
+                        failures.Add(Path.GetFileName(entry) + "：" + exception.Message);
+                    }
+                }
+
+                lock (gate)
+                {
+                    lastLogPath = "";
+                    lastRecordingPath = "";
+                }
+                if (failures.Count > 0)
+                {
+                    Dictionary<string, object> result = Result(false,
+                        "部分设备缓存无法删除：" + String.Join("；", failures.Take(3)));
+                    result["deleted"] = deleted;
+                    result["path"] = outputDirectory;
+                    return result;
+                }
+                Dictionary<string, object> success = Result(true,
+                    deleted > 0 ? "设备日志和录屏缓存已清空" : "设备缓存已经为空");
+                success["deleted"] = deleted;
+                success["path"] = outputDirectory;
+                return success;
+            }
+            catch (Exception exception)
+            {
+                return Result(false, "清空设备缓存失败：" + exception.Message);
+            }
+            finally
+            {
+                lock (gate) deviceToolCacheClearing = false;
+            }
         }
 
         public void Dispose()

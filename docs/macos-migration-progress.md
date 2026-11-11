@@ -146,6 +146,24 @@
 - 已知限制：当前只在 Windows 11 LTSC build 26100、系统透明效果开启的环境验证；节能模式、远程桌面、透明效果关闭和旧版 Windows 仍需人工回归。
 - 状态变更：未开始 -> 待验证。
 
+### 2026-11-11：DeviceMesh WebView2 生命周期回收
+
+- 契约：无业务接口变化；宿主只在 DeviceMesh 页面活跃时保留独立 WebView2。
+- Windows：`MainForm` 在离开 DeviceMesh 后启动 30 秒一次性回收定时器；重新进入页面会取消定时器；超时后移除并释放控件，应用退出时同步释放。
+- 自动化测试：`native-host/build.ps1` 通过；`node native-host/tests/DeviceMeshLifecycleProbe.mjs 9337` 返回 `opened=true, disposed=true, rebuilt=true`。
+- 人工测试：页面重新创建和布局探针已通过；仍需在 macOS WKWebView 宿主中实现同等生命周期回收。
+- 已知限制：当前仍使用 WebView2；macOS 版本需要在宿主迁移时使用对应 WKWebView 生命周期。
+- 状态变更：Windows 已实现 -> 待验证。
+
+### 2026-11-11：更新链路本地发布冒烟
+
+- 契约：保持 `GET /deskflow/Version` 的版本、下载地址、大小、SHA-256 和更新说明字段不变。
+- Windows：更新服务完成检查、异步下载、SHA-256 校验、ZIP 解压和 `current.json` 下次启动指针写入。
+- 自动化测试：编译并运行 `UpdateServiceSmoke`，返回 `ok=true`、`status=scheduled`、`progress=100`，覆盖 UTF-8 更新说明和版本比较。
+- 生产验证：尚未连接线上发布服务器；实际发布前仍需用真实 `Version.json`、更新 ZIP 和签名包做一次端到端验证。
+- 已知限制：更新服务仍依赖 Windows 更新助手；macOS 需要独立的 `.app` 替换和签名更新流程。
+- 状态变更：Windows 待验证 -> 本地冒烟通过，生产验证待完成。
+
 ## 进度更新模板
 
 每次完成一个能力后，在此处追加记录：

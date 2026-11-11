@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -15,6 +17,8 @@ namespace DeskFlow.Native
         private const string DefaultAiPrompt = "项目上下文使用规则\r\n\r\n1. 当前测试项目为 Neewer Home AI 集成测试。\r\n2. 当前测试轮次为第一轮。\r\n3. Android 开发负责人为陈仕奇。\r\n4. iOS 开发负责人为陈仕奇。\r\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\r\n6. 根据开发人员信息进行初步判定缺陷归属人。";
         private const string LegacySafflowerAccent = "#EC2D7A";
         private const string SafflowerAccent = "#C65D7B";
+        private const int MaxMonitorFrameFiles = 20;
+        private const long MaxMonitorFrameBytes = 20L * 1024L * 1024L;
         private static readonly HashSet<string> DingTalkContactUrls = new HashSet<string>(
             new[]
             {
@@ -101,6 +105,7 @@ namespace DeskFlow.Native
                 case "apply_update": return form.ApplyUpdate();
                 case "set_debug_version": return SetDebugVersion(StringArg(args, 0));
                 case "enable_debug_mode": return EnableDebugMode();
+                case "disable_debug_mode": return DisableDebugMode();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
                 case "get_android_devices": return devices.GetDevices(
@@ -138,11 +143,16 @@ namespace DeskFlow.Native
                     DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken());
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
+                case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
+                    StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), IntArg(args, 3),
+                    StringArg(args, 4), zentao.GetAccessToken(), StringArg(args, 5));
                 case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken());
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
+                case "clear_device_cache": return devices.ClearDeviceToolCache();
+                case "open_monitor_frame": return OpenMonitorFrame(StringArg(args, 0), DoubleArg(args, 1));
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
                 case "clear_clipboard_history": return clipboard.Clear();
@@ -204,7 +214,7 @@ namespace DeskFlow.Native
             foreach (string key in new[] { "font_app_title_bold", "font_feature_title_bold", "font_feature_body_bold", "font_description_bold" })
                 if (safe.ContainsKey(key)) safe[key] = JsonUtil.BoolValue(safe[key], false);
             if (safe.ContainsKey("separate_screen_mode"))
-                safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], false);
+                safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], true);
 
             if (safe.ContainsKey("theme"))
             {
@@ -277,7 +287,7 @@ namespace DeskFlow.Native
             value["debug_version_editable"] = sessionDebugMode;
             object rawSeparateScreen;
             value["separate_screen_mode"] = value.TryGetValue("separate_screen_mode", out rawSeparateScreen) &&
-                JsonUtil.BoolValue(rawSeparateScreen, false);
+                JsonUtil.BoolValue(rawSeparateScreen, true);
             return value;
         }
 
@@ -296,6 +306,15 @@ namespace DeskFlow.Native
             Dictionary<string, object> result = DecorateConfig(config.Get());
             result["ok"] = true;
             result["message"] = "调试模式已开启";
+            return result;
+        }
+
+        private Dictionary<string, object> DisableDebugMode()
+        {
+            sessionDebugMode = false;
+            Dictionary<string, object> result = DecorateConfig(config.Get());
+            result["ok"] = true;
+            result["message"] = "调试模式已关闭";
             return result;
         }
 
@@ -489,6 +508,76 @@ namespace DeskFlow.Native
                 return Ok();
             }
             catch (Exception exception) { return Result(false, exception.Message); }
+        }
+
+        private Dictionary<string, object> OpenMonitorFrame(string dataUrl, double second)
+        {
+            string path = "";
+            try
+            {
+                dataUrl = (dataUrl ?? "").Trim();
+                int separator = dataUrl.IndexOf(',');
+                if (separator <= 0 || separator > 128 ||
+                    !dataUrl.Substring(0, separator).StartsWith("data:image/", StringComparison.OrdinalIgnoreCase) ||
+                    dataUrl.Substring(0, separator).IndexOf(";base64", StringComparison.OrdinalIgnoreCase) < 0)
+                    throw new InvalidOperationException("没有可展示的当前帧图片");
+                byte[] encoded = Convert.FromBase64String(dataUrl.Substring(separator + 1));
+                if (encoded.Length == 0 || encoded.Length > MaxMonitorFrameBytes)
+                    throw new InvalidOperationException("当前帧图片大小异常");
+
+                string directory = MonitorFrameDirectory();
+                Directory.CreateDirectory(directory);
+                path = Path.Combine(directory, "defect_frame_" +
+                    DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + "_" +
+                    Math.Round(Math.Max(0, second), 1).ToString("0.0", CultureInfo.InvariantCulture) +
+                    "s.png");
+                File.WriteAllBytes(path, encoded);
+                PruneMonitorFrames(directory);
+                desktop.OpenTarget(path);
+                return new Dictionary<string, object> { { "ok", true }, { "path", path } };
+            }
+            catch (Exception exception)
+            {
+                if (path.Length > 0) try { File.Delete(path); } catch { }
+                return Result(false, "无法用系统图片查看器打开当前帧：" + exception.Message);
+            }
+        }
+
+        // The frame viewer opens a real file, so keep only the most recent snapshots.
+        private static void PruneMonitorFrames(string directory)
+        {
+            try
+            {
+                FileInfo[] files = new DirectoryInfo(directory).GetFiles("defect_frame_*.png");
+                if (files.Length <= MaxMonitorFrameFiles) return;
+                foreach (FileInfo file in files.OrderByDescending(item => item.LastWriteTimeUtc)
+                    .Skip(MaxMonitorFrameFiles))
+                {
+                    try { file.Delete(); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private string MonitorFrameDirectory()
+        {
+            return Path.Combine(config.UserDirectory, "monitor_frames");
+        }
+
+        // Frame snapshots only exist so the system viewer can display the current
+        // frame. Once a submission is accepted they are no longer needed.
+        internal void ClearMonitorFrames()
+        {
+            try
+            {
+                string directory = MonitorFrameDirectory();
+                if (!Directory.Exists(directory)) return;
+                foreach (string file in Directory.GetFiles(directory, "defect_frame_*.png"))
+                {
+                    try { File.Delete(file); } catch { }
+                }
+            }
+            catch { }
         }
 
         private static object Arg(object[] args, int index) { return index < args.Length ? args[index] : null; }

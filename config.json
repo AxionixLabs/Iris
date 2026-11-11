@@ -8,6 +8,7 @@
   "clipboard_history_width": 100,
   "screenshot_history_height": 100,
   "startup_enabled": false,
+  "separate_screen_mode": true,
   "dev_mode": true,
   "window_width": 1325,
   "window_height": 979,

@@ -29,6 +29,8 @@ namespace DeskFlow.Native
         private const int DefaultMainWindowHeight = 979;
         private const int WmPowerBroadcast = 0x0218;
         private const int PowerResumeAutomatic = 0x0012;
+        private const int WmEnterSizeMove = 0x0231;
+        private const int WmExitSizeMove = 0x0232;
         private const int DwmDarkMode = 20;
         private const int DwmCornerPreference = 33;
         private const int DwmSystemBackdrop = 38;
@@ -40,6 +42,13 @@ namespace DeskFlow.Native
         private const int CompactAnimationDurationMs = 280;
         private const int DeviceMeshPreferredViewportWidth = 1280;
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
+        // Submissions carry the defect frame to the server, so the local
+        // snapshots kept for the system viewer are removed once accepted.
+        private static readonly HashSet<string> SubmissionMethods = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "submit_android_monitor_ai_analysis",
+            "submit_android_log_record_ai_analysis"
+        };
 
         private const string BridgeScript = @"(function(){
 if(window.deskflowNative&&window.deskflowNative.api)return;
@@ -50,7 +59,7 @@ window.deskflowNative={api:api};
 window.chrome.webview.addEventListener('message',function(event){var message=event.data||{};if(message.kind!=='rpc-result')return;var task=pending[String(message.id)];if(!task)return;delete pending[String(message.id)];if(message.ok)task.resolve(message.result);else task.reject(new Error(message.error||'Native API error'));});
 function markNative(){if(document.documentElement)document.documentElement.classList.add('native-host');}
 markNative();document.addEventListener('DOMContentLoaded',markNative,{once:true});
-document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.native-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;window.chrome.webview.postMessage('window:drag');});
+ document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.native-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;event.preventDefault();event.stopPropagation();window.chrome.webview.postMessage('window:drag');});
 setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 })();";
 
@@ -78,6 +87,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer backdropRefreshTimer;
+        private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
+        private readonly System.Windows.Forms.Timer windowMoveVisualTimer;
         private System.Windows.Forms.Timer compactAnimationTimer;
         private WindowTransitionForm windowTransitionForm;
         private readonly bool showOnReady;
@@ -178,6 +189,23 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (backdropRefreshPasses <= 0) backdropRefreshTimer.Stop();
             };
 
+            deviceMeshDisposeTimer = new System.Windows.Forms.Timer();
+            deviceMeshDisposeTimer.Interval = 30000;
+            deviceMeshDisposeTimer.Tick += delegate
+            {
+                deviceMeshDisposeTimer.Stop();
+                if (quitting || String.Equals(activeView, "devicemesh", StringComparison.Ordinal)) return;
+                DisposeDeviceMeshBrowser();
+            };
+
+            windowMoveVisualTimer = new System.Windows.Forms.Timer();
+            windowMoveVisualTimer.Interval = 120;
+            windowMoveVisualTimer.Tick += delegate
+            {
+                windowMoveVisualTimer.Stop();
+                SetWindowMovePerformanceMode(false);
+            };
+
             Shown += async delegate { await InitializeWebViewAsync(); };
             VisibleChanged += delegate
             {
@@ -250,7 +278,19 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == NativeMethods.WM_HOTKEY)
+            if (message.Msg == WmEnterSizeMove)
+            {
+                windowMoveVisualTimer.Stop();
+                SetWindowMovePerformanceMode(true);
+            }
+            else if (message.Msg == WmExitSizeMove)
+            {
+                // Restore the more expensive acrylic and animated surfaces only
+                // after the final native move frame has settled.
+                windowMoveVisualTimer.Stop();
+                windowMoveVisualTimer.Start();
+            }
+            else if (message.Msg == NativeMethods.WM_HOTKEY)
             {
                 int id = message.WParam.ToInt32();
                 if (id == HotkeyMain) ShowMainWindow();
@@ -371,8 +411,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (command == "window:drag")
             {
                 NativeMethods.ReleaseCapture();
-                NativeMethods.SendMessage(dragOwner.Handle, NativeMethods.WM_NCLBUTTONDOWN,
-                    new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
+                IntPtr caption = new IntPtr(NativeMethods.HTCAPTION);
+                // Do not block the WebView2 callback during the modal Windows
+                // move loop. Keep a synchronous fallback for rare failures.
+                if (!NativeMethods.PostMessage(dragOwner.Handle, NativeMethods.WM_NCLBUTTONDOWN,
+                    caption, IntPtr.Zero))
+                {
+                    NativeMethods.SendMessage(dragOwner.Handle, NativeMethods.WM_NCLBUTTONDOWN,
+                        caption, IntPtr.Zero);
+                }
                 return;
             }
 
@@ -417,22 +464,28 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
                     String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_records", StringComparison.Ordinal) ||
                     String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
+                    String.Equals(method, "clear_device_cache", StringComparison.Ordinal) ||
+                    String.Equals(method, "open_monitor_frame", StringComparison.Ordinal) ||
                     String.Equals(method, "prepare_android_log_record_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "toggle_android_screen_power", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_android_monitor_ai_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_android_log_record_ai_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_monitor_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "confirm_android_monitor_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
                 response["result"] = runInBackground
                     ? await Task.Run(() => router.Invoke(method, callArgs))
                     : router.Invoke(method, callArgs);
+                if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
+                    router.ClearMonitorFrames();
             }
             catch (Exception exception)
             {
@@ -632,6 +685,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!ready || screenshotActive) return;
             NativeLog.Write("show AI submission window");
+            // The report window is intentionally independent from the hidden
+            // main WebView. Reusing it keeps an unfinished submission intact
+            // when the AI hotkey is pressed again.
+            foreach (string dialogType in new[] { "monitor-frame-editor", "monitor-report", "monitor-confirm" })
+            {
+                WebViewDialogForm existing = webViewDialogs.Values.FirstOrDefault(item =>
+                    String.Equals(item.DialogType, dialogType, StringComparison.OrdinalIgnoreCase));
+                if (existing == null) continue;
+                if (!existing.Visible) existing.Show(this);
+                existing.WindowState = FormWindowState.Normal;
+                existing.Activate();
+                existing.BringToFront();
+                return;
+            }
             bool restoreCompactView = Visible && compactMode;
             if (restoreCompactView) ExitCompactMode();
             // The confirmation dialog is a separate top-level WebView2 window.
@@ -646,6 +713,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (webViewEnvironment == null || quitting) return;
             try
             {
+                deviceMeshDisposeTimer.Stop();
                 if (deviceMeshBrowser == null)
                 {
                     deviceMeshBrowser = new WebView2
@@ -672,7 +740,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     normalizedBounds.Width / (double)DeviceMeshPreferredViewportWidth));
                 deviceMeshBrowser.Bounds = normalizedBounds;
                 deviceMeshBrowser.ZoomFactor = zoom;
-                if (!string.Equals(activeView, "devicemesh", StringComparison.Ordinal)) return;
+                if (!string.Equals(activeView, "devicemesh", StringComparison.Ordinal))
+                {
+                    HideDeviceMesh();
+                    return;
+                }
                 deviceMeshBrowser.Visible = true;
                 deviceMeshBrowser.BringToFront();
                 deviceMeshBrowser.Focus();
@@ -688,9 +760,24 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         private void HideDeviceMesh()
         {
-            if (deviceMeshBrowser == null || !deviceMeshBrowser.Visible) return;
-            deviceMeshBrowser.Visible = false;
-            browser.BringToFront();
+            if (deviceMeshBrowser == null) return;
+            if (deviceMeshBrowser.Visible)
+            {
+                deviceMeshBrowser.Visible = false;
+                browser.BringToFront();
+            }
+            if (!quitting) deviceMeshDisposeTimer.Start();
+        }
+
+        private void DisposeDeviceMeshBrowser()
+        {
+            deviceMeshDisposeTimer.Stop();
+            WebView2 browserToDispose = deviceMeshBrowser;
+            deviceMeshBrowser = null;
+            if (browserToDispose == null) return;
+            try { Controls.Remove(browserToDispose); } catch { }
+            try { browserToDispose.Dispose(); } catch { }
+            NativeLog.Write("DeviceMesh WebView2 disposed after inactivity");
         }
 
         private Rectangle ReadViewBounds(object raw)
@@ -879,40 +966,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     (serial ?? ""));
                 return;
             }
-            Action restore = delegate
-            {
-                if (quitting || IsDisposed || !separateScreenMode) return;
-                NativeLog.Write("external scrcpy closed; restoring main window serial=" + (serial ?? ""));
-                devices.StopExternalScrcpy();
-                config.Update(new Dictionary<string, object> { { "separate_screen_mode", false } });
-                Execute("window.exitSeparateScreenMode&&window.exitSeparateScreenMode()");
-                Dictionary<string, object> result = SetSeparateScreenMode(false);
-                int duration = result.ContainsKey("duration")
-                    ? JsonUtil.IntValue(result["duration"], CompactAnimationDurationMs) : 0;
-                if (duration <= 0)
-                {
-                    ShowMainWindow();
-                    return;
-                }
-                System.Windows.Forms.Timer restoreTimer = new System.Windows.Forms.Timer();
-                restoreTimer.Interval = duration + 30;
-                restoreTimer.Tick += delegate
-                {
-                    restoreTimer.Stop();
-                    restoreTimer.Dispose();
-                    ShowMainWindow();
-                };
-                restoreTimer.Start();
-            };
-            try
-            {
-                if (InvokeRequired) BeginInvoke(restore);
-                else restore();
-            }
-            catch (Exception exception)
-            {
-                NativeLog.Write("restore after external scrcpy exit failed: " + exception.Message);
-            }
+            // Closing the external scrcpy window is not a request to leave
+            // separate mode. Keep DeskFlow hidden and preserve the setting so
+            // the user can bring the main window back with the foreground hotkey
+            // or explicitly disable separate mode from Settings.
+            NativeLog.Write("external scrcpy closed; keeping separate mode and main window hidden serial=" +
+                (serial ?? ""));
         }
 
         internal Dictionary<string, object> SetCompactMode(bool enabled, double screenAspect,
@@ -1577,6 +1636,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
+        private void SetWindowMovePerformanceMode(bool moving)
+        {
+            if (!ready || browser == null || browser.CoreWebView2 == null) return;
+            Execute("(function(){var root=document.documentElement; if(root) root.classList.toggle('native-window-moving'," +
+                (moving ? "true" : "false") + ");})();");
+        }
+
         private void RefreshBackdropSurface()
         {
             browser.DefaultBackgroundColor = Color.Transparent;
@@ -1962,6 +2028,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();
             StopCompactAnimation();
+            deviceMeshDisposeTimer.Stop();
+            windowMoveVisualTimer.Stop();
+            windowMoveVisualTimer.Dispose();
             ShowInTaskbar = false;
             Hide();
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
@@ -1973,11 +2042,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 trayIcon.Dispose();
                 trayIcon = null;
             }
-            if (deviceMeshBrowser != null)
-            {
-                try { deviceMeshBrowser.Dispose(); } catch { }
-                deviceMeshBrowser = null;
-            }
+            DisposeDeviceMeshBrowser();
             foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
             {
                 try { dialog.CloseFromHost(); } catch { }
@@ -1995,6 +2060,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         }
 
         private object ConfigValue(string key) { object value; return config.Get().TryGetValue(key, out value) ? value : null; }
+        private static bool ResponseSucceeded(object result)
+        {
+            Dictionary<string, object> payload = result as Dictionary<string, object>;
+            object ok;
+            return payload != null && payload.TryGetValue("ok", out ok) && JsonUtil.BoolValue(ok, false);
+        }
         private bool ConfigBool(string key, bool fallback) { return JsonUtil.BoolValue(ConfigValue(key), fallback); }
         private static object Get(Dictionary<string, object> dictionary, string key) { object value; return dictionary.TryGetValue(key, out value) ? value : null; }
         private static object[] ToArray(object value)

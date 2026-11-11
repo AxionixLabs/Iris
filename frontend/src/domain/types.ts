@@ -7,9 +7,7 @@ export type AndroidDevice = { serial:string; state:string; manufacturer:string; 
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
-export type MonitorTask = { active:boolean; pending:boolean; capture_healthy?:boolean; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
-export type MonitorFrameEdit = { key:string; second:number; baseData:string; annotatedData:string; width:number; height:number; annotations:Annotation[] }
-export type MonitorFrameEditor = Omit<MonitorFrameEdit,'annotatedData'>
+export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
 export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
 export type DeviceOperation = { id:string; feature:string; message:string; time:string; path?:string; url?:string; linkLabel?:string; status:'success'|'error'|'info' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
@@ -26,7 +24,7 @@ export type UpdateState = {
   ok:boolean; status:UpdateStatus; message:string; current_version:string; available_version:string
   release_notes:string[]; mandatory:boolean; bytes_received:number; total_bytes:number; progress:number; update_endpoint:string
 }
-export type SubmissionStatus = 'queued'|'analyzing'|'creating_bug'|'analyzed'|'failed'
+export type SubmissionStatus = 'queued'|'analyzing'|'reanalyzing'|'creating_bug'|'analyzed'|'expired'|'failed'
 export type SubmissionOutcome =
   | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
   | { action:'notify_dingtalk'; reason:string; steps?:string[] }
@@ -38,10 +36,13 @@ export type SubmissionAnalysis = {
 }
 export type SubmissionResponse = {
   submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; status:SubmissionStatus
+  decisionStatus?:'awaiting_confirmation'|'reanalyzing'|'created'|'expired'|string
+  analysisRevision?:number; analysisExpiresAt?:string
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
   attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';fileName:string;mediaType:string;size:number;sha256:string}>
   receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
-  outcome?:SubmissionOutcome; error?:string; message?:string; http_status?:number
+  outcome?:SubmissionOutcome; failure?:{code?:string;message?:string;retryable?:boolean}
+  error?:string; message?:string; http_status?:number
   submission_id?:string; analysis_status?:SubmissionStatus; path?:string; screenshot_path?:string; video_path?:string
   analysis_endpoint?:string
 }

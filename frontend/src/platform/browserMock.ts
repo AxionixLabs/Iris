@@ -106,6 +106,10 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       config = {...config,debug_version_editable:true}
       return {...config,ok:true,message:'调试模式已开启'}
     },
+    async disable_debug_mode() {
+      config = {...config,debug_version_editable:false}
+      return {...config,ok:true,message:'调试模式已关闭'}
+    },
     async save_config(patch:Record<string,unknown>) {
       config = {...config,...patch}
       return {...config,ok:true}
@@ -128,6 +132,15 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
     async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
     async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },
+    async confirm_android_monitor_analysis(submissionId:string, action:'create_bug'|'reanalyze', _requestId:string, analysisRevision:number, remark='') {
+      await delay(180)
+      return {
+        ok:true, submissionId, submission_id:submissionId, status:'analyzed', analysis_status:'analyzed',
+        decisionStatus:action==='create_bug'?'created':'awaiting_confirmation', analysisRevision:action==='create_bug'?analysisRevision:analysisRevision+1,
+        analysis:{title:'演示分析结果',summary:remark||'演示模式分析结果',steps:['打开设备页','点击连接'],actualResult:'演示实际结果',expectedResult:'演示预期结果'},
+        ...(action==='create_bug'?{outcome:{action:'create_bug',title:'演示缺陷',bugId:4638,bugUrl:'https://zentao.example.test/bug-view-4638.html'}}:{}),
+      }
+    },
     async discard_android_monitor() { return {ok:true,message:'演示监听数据已清理'} },
     async start_android_screen_mirror(serial:string) {
       return {ok:false,active:false,ready:false,serial,backend:'browser-mock',error:'浏览器演示模式不提供实时手机画面'}

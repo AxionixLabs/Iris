@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket, ZoomIn, ZoomOut } from 'lucide-react'
+import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, X, Minus, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket } from 'lucide-react'
 import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
-  MonitorFrameEdit, MonitorFrameEditor, MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
+  MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
   Selection, SettingsSection, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask,
   SupplementalImage, SupplementalImageRole, UpdateState, ZentaoConnection,
 } from './domain/types'
@@ -39,52 +39,13 @@ const normalizeMonitorSecond = (value:number) => Math.max(0,Math.round(((Number(
 const submissionRecordingRadiusOptions = [5,10,15,30] as const
 type SubmissionRecordingRadius = typeof submissionRecordingRadiusOptions[number]
 type MonitorFrameCapture = { key:string; second:number; data:string; width:number; height:number }
+type SubmissionDecisionDialog = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRadius => {
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
 type CompactTransitionPhase = 'idle'|'preparing'|'entering'|'leaving'
-type NativeDialogMode = ''|'monitor-confirm'|'monitor-report'|'monitor-frame-editor'
-const drawFrameAnnotation = (ctx:CanvasRenderingContext2D, annotation:Annotation, canvasWidth:number) => {
-  const roundedRect = (x:number,y:number,w:number,h:number,radius:number) => {
-    const left=Math.min(x,x+w),top=Math.min(y,y+h),right=Math.max(x,x+w),bottom=Math.max(y,y+h)
-    const r=Math.max(0,Math.min(radius,(right-left)/2,(bottom-top)/2))
-    ctx.beginPath();ctx.moveTo(left+r,top);ctx.lineTo(right-r,top);ctx.quadraticCurveTo(right,top,right,top+r)
-    ctx.lineTo(right,bottom-r);ctx.quadraticCurveTo(right,bottom,right-r,bottom);ctx.lineTo(left+r,bottom)
-    ctx.quadraticCurveTo(left,bottom,left,bottom-r);ctx.lineTo(left,top+r);ctx.quadraticCurveTo(left,top,left+r,top);ctx.closePath();ctx.stroke()
-  }
-  const arrow = (x:number,y:number,w:number,h:number) => {
-    const endX=x+w,endY=y+h,angle=Math.atan2(h,w),head=Math.max(10,(ctx.lineWidth||3)*4)
-    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(endX,endY);ctx.moveTo(endX,endY)
-    ctx.lineTo(endX-head*Math.cos(angle-Math.PI/6),endY-head*Math.sin(angle-Math.PI/6));ctx.moveTo(endX,endY)
-    ctx.lineTo(endX-head*Math.cos(angle+Math.PI/6),endY-head*Math.sin(angle+Math.PI/6));ctx.stroke()
-  }
-  const wrappedText = (text:string,x:number,y:number,fontSize:number,maxWidth:number) => {
-    const lines:string[]=[]
-    text.split('\n').forEach(paragraph=>{
-      if(!paragraph){lines.push('');return}
-      let line=''
-      Array.from(paragraph).forEach(character=>{
-        const candidate=line+character
-        if(line&&ctx.measureText(candidate).width>Math.max(1,maxWidth)){lines.push(line);line=character}else line=candidate
-      })
-      lines.push(line)
-    })
-    const lineHeight=Math.round(fontSize*1.25)
-    lines.forEach((line,index)=>ctx.fillText(line,x,y+index*lineHeight))
-  }
-  ctx.save()
-  ctx.strokeStyle=annotation.color;ctx.fillStyle=annotation.color
-  ctx.lineWidth=annotation.width||Math.max(3,Math.round(canvasWidth/480));ctx.lineCap='round';ctx.lineJoin='round'
-  if(annotation.type==='rect')roundedRect(annotation.x,annotation.y,annotation.w,annotation.h,Math.max(8,canvasWidth/140))
-  if(annotation.type==='arrow')arrow(annotation.x,annotation.y,annotation.w,annotation.h)
-  if(annotation.type==='text'){
-    const fontSize=Math.max(12,annotation.fontSize||Math.max(22,Math.round(canvasWidth/34)))
-    ctx.font=`600 ${fontSize}px sans-serif`;ctx.textBaseline='top'
-    wrappedText(annotation.text||'',annotation.x,annotation.y,fontSize,canvasWidth-annotation.x)
-  }
-  ctx.restore()
-}
+type NativeDialogMode = ''|'monitor-confirm'|'monitor-report'
 export default function App() {
   const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
@@ -113,7 +74,7 @@ export default function App() {
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false)
   const [deviceLoading, setDeviceLoading] = useState(false)
   const [deviceError, setDeviceError] = useState('')
-  const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
+  const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,stopping:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
   const [deviceOperations, setDeviceOperations] = useState<DeviceOperation[]>([])
   const [submissionTasks, setSubmissionTasks] = useState<Record<string,SubmissionTask>>(loadSubmissionTasks)
   const [submissionDrafts, setSubmissionDrafts] = useState<Record<string,SubmissionDraft>>(loadSubmissionDrafts)
@@ -123,6 +84,9 @@ export default function App() {
   const [logRecordsBusy, setLogRecordsBusy] = useState<'delete'|'prepare'|null>(null)
   const [logRecordsDialog, setLogRecordsDialog] = useState(false)
   const [noTicketDetail, setNoTicketDetail] = useState<NoTicketDetail|null>(null)
+  const [submissionDecisionDialog, setSubmissionDecisionDialog] = useState<SubmissionDecisionDialog|null>(null)
+  const [submissionDecisionRemark, setSubmissionDecisionRemark] = useState('')
+  const [submissionDecisionBusy, setSubmissionDecisionBusy] = useState<'create_bug'|'reanalyze'|null>(null)
   const [monitorDialog, setMonitorDialog] = useState<'confirm'|'ai-report'|null>(null)
   const [monitorSession, setMonitorSession] = useState<MonitorTask|null>(null)
   const [monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs] = useState(false)
@@ -144,21 +108,13 @@ export default function App() {
   const [monitorPreviewWidth, setMonitorPreviewWidth] = useState(320)
   const [dialogDeviceName, setDialogDeviceName] = useState('')
   const [monitorFrameCapture, setMonitorFrameCapture] = useState<MonitorFrameCapture|null>(null)
-  const [monitorFrameEdits, setMonitorFrameEdits] = useState<Record<string,MonitorFrameEdit>>({})
-  const [monitorFrameEditor, setMonitorFrameEditor] = useState<MonitorFrameEditor|null>(null)
-  const [monitorFrameZoom, setMonitorFrameZoom] = useState(1)
-  const [monitorFrameMode, setMonitorFrameMode] = useState<'arrow'|'rect'>('arrow')
-  const [monitorFrameAnnotations, setMonitorFrameAnnotations] = useState<Annotation[]>([])
-  const [monitorFrameDraft, setMonitorFrameDraft] = useState<Annotation|null>(null)
-  const [monitorFrameTextPoint, setMonitorFrameTextPoint] = useState<Point|null>(null)
-  const [monitorFrameText, setMonitorFrameText] = useState('')
   const [deviceTaskBusy, setDeviceTaskBusy] = useState<'log'|'recording'|null>(null)
   const [screenPowerBusy, setScreenPowerBusy] = useState(false)
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: false, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -178,6 +134,8 @@ export default function App() {
   const [environmentLoading, setEnvironmentLoading] = useState(false)
   const [environmentInstallBusy, setEnvironmentInstallBusy] = useState('')
   const [environmentStatus, setEnvironmentStatus] = useState<EnvironmentStatus>({ok:true,winget_available:false,tools:[]})
+  const [cacheClearDialog, setCacheClearDialog] = useState(false)
+  const [cacheClearBusy, setCacheClearBusy] = useState(false)
   const [toast, setToast] = useState('')
   const [toastKind, setToastKind] = useState<'default'|'error'>('default')
   const [shot, setShot] = useState('')
@@ -226,12 +184,6 @@ export default function App() {
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorPreviewTargetRef = useRef(0)
   const monitorPreviewSeekFrameRef = useRef(0)
-  const monitorFrameCanvasRef = useRef<HTMLCanvasElement>(null)
-  const monitorFrameImageRef = useRef<HTMLImageElement|null>(null)
-  const monitorFrameImageSourceRef = useRef('')
-  const monitorFrameDrawOriginRef = useRef<Point|null>(null)
-  const monitorFrameClearedRef = useRef(false)
-  const monitorFrameTextRef = useRef<HTMLTextAreaElement>(null)
   const monitorRestoredSystemPromptRef = useRef<string|null>(null)
   const supplementalPreviewRequestRef = useRef(0)
   const deviceSelectRef = useRef<HTMLDivElement>(null)
@@ -244,6 +196,7 @@ export default function App() {
   const monitorAutoStartAttemptRef = useRef('')
   const zentaoSessionRequestRef = useRef(0)
   const submissionPollsRef = useRef(new Set<string>())
+  const submissionDecisionRequestIdsRef = useRef<Record<string,string>>({})
   const resumedSubmissionTasksRef = useRef(false)
   const textInputRef = useRef('')
   const toastTimerRef = useRef<number|null>(null)
@@ -423,8 +376,12 @@ export default function App() {
       return {message:`${duplicatePrefix}已进入分析队列`,status:'info' as const,path:sessionPath}
     if (response.status === 'analyzing')
       return {message:'AI 正在分析日志',status:'info' as const,path:sessionPath}
+    if (response.status === 'reanalyzing' || response.decisionStatus === 'reanalyzing')
+      return {message:'正在根据补充说明重新分析',status:'info' as const,path:sessionPath}
     if (response.status === 'creating_bug')
       return {message:`分析完成，正在创建禅道 BUG${response.product?.name?` · ${response.product.name}`:''}`,status:'info' as const,path:sessionPath}
+    if (response.status === 'expired' || response.decisionStatus === 'expired')
+      return {message:'禅道分析数据已过期，请重新发起提单',status:'error' as const,path:sessionPath}
     if (response.status === 'failed')
       return {message:response.error || response.message || '日志分析失败',status:'error' as const,path:sessionPath}
     if (response.outcome?.action === 'create_bug')
@@ -436,6 +393,8 @@ export default function App() {
       }
     if (response.outcome?.action === 'notify_dingtalk')
       return {message:`未自动提单：${response.outcome.reason}`,status:'info' as const,path:sessionPath}
+    if (response.decisionStatus === 'awaiting_confirmation')
+      return {message:response.analysis?.title?`分析完成，请确认提单 · ${response.analysis.title}`:'分析完成，请确认是否提单',status:'info' as const,path:sessionPath}
     return {message:response.analysis?.title?`分析完成 · ${response.analysis.title}`:'日志分析完成',status:'success' as const,path:sessionPath}
   }
   const updateSubmissionTask = (raw:any, feature:string, sessionPath:string) => {
@@ -625,7 +584,8 @@ export default function App() {
         if (active && history) setClips(history)
       } catch {}
       if (active) {
-        await refreshZentaoSession(a)
+        const online = await refreshZentaoSession(a)
+        if (active && online !== null) setZentaoConfigExpanded(!online)
       }
     }
     loadInitialData()
@@ -930,13 +890,10 @@ export default function App() {
   const monitorFrameKey = monitorPreviewSegment&&monitorFrameSessionKey
     ? `${monitorFrameSessionKey}|${Math.round(normalizeMonitorSecond(monitorDefectSecond)*10)}`
     : ''
-  const currentMonitorFrameEdit = monitorFrameKey ? monitorFrameEdits[monitorFrameKey] : undefined
   const currentMonitorFrameCapture = monitorFrameCapture?.key===monitorFrameKey ? monitorFrameCapture : null
-  const currentMonitorDefectFrame = currentMonitorFrameEdit
-    ? {data:currentMonitorFrameEdit.annotatedData,width:currentMonitorFrameEdit.width,height:currentMonitorFrameEdit.height}
-    : currentMonitorFrameCapture
-      ? {data:currentMonitorFrameCapture.data,width:currentMonitorFrameCapture.width,height:currentMonitorFrameCapture.height}
-      : null
+  const currentMonitorDefectFrame = currentMonitorFrameCapture
+    ? {data:currentMonitorFrameCapture.data,width:currentMonitorFrameCapture.width,height:currentMonitorFrameCapture.height}
+    : null
   const monitorActualImages = monitorSupplementalImages.filter(item=>item.role==='defect_screenshot')
   const monitorExpectedImages = monitorSupplementalImages.filter(item=>item.role==='expected_screenshot')
   const updateMonitorPreviewWidth = (video: HTMLVideoElement) => {
@@ -991,133 +948,19 @@ export default function App() {
     // newest requested frame next instead of repeatedly cancelling active seeks.
     queueMonitorPreviewSeek(video)
   }
-  const monitorFrameCanvasPoint = (event:React.PointerEvent<HTMLCanvasElement>):Point => {
-    const canvas=monitorFrameCanvasRef.current!
-    const bounds=canvas.getBoundingClientRect()
-    return {
-      x:Math.max(0,Math.min(canvas.width,(event.clientX-bounds.left)*canvas.width/bounds.width)),
-      y:Math.max(0,Math.min(canvas.height,(event.clientY-bounds.top)*canvas.height/bounds.height)),
-    }
-  }
-  const monitorFrameTextAnnotation = ():Annotation|null => {
-    const text=monitorFrameText.trim()
-    return monitorFrameTextPoint&&text&&monitorFrameEditor
-      ? {type:'text',x:monitorFrameTextPoint.x,y:monitorFrameTextPoint.y,w:0,h:0,color:ink,
-          fontSize:Math.max(22,Math.round(monitorFrameEditor.width/34)),text}
-      : null
-  }
-  const commitMonitorFrameText = () => {
-    const pending=monitorFrameTextAnnotation()
-    if(pending)setMonitorFrameAnnotations(items=>[...items,pending])
-    setMonitorFrameTextPoint(null)
-    setMonitorFrameText('')
-  }
-  const openMonitorFrameEditor = () => {
+  // The defect frame is reviewed in the system image viewer instead of an
+  // in-app annotation window, so export the current frame to a real file first.
+  const openMonitorFrameInViewer = async () => {
     if(!monitorPreviewSegment||!monitorFrameKey)return
-    const existing=monitorFrameEdits[monitorFrameKey]
-    let nextEditor:MonitorFrameEditor
-    if(existing){
-      nextEditor={key:existing.key,second:existing.second,baseData:existing.baseData,
-        width:existing.width,height:existing.height,annotations:existing.annotations.map(item=>({...item}))}
-    }else{
-      const video=monitorPreviewRef.current
-      if(!video||monitorPreviewState!=='ready'||!video.videoWidth||!video.videoHeight){showToast('当前帧仍在加载，请稍后重试');return}
-      try{
-        const capture=currentMonitorFrameCapture||captureMonitorPreviewFrame(video)
-        if(!capture)throw new Error('当前帧仍在定位，请稍后重试')
-        nextEditor={key:monitorFrameKey,second:monitorDefectSecond,baseData:capture.data,
-          width:capture.width,height:capture.height,annotations:[]}
-      }catch(error){showToast(error instanceof Error?error.message:'无法读取当前帧','error');return}
-    }
-    setMonitorFrameEditor(nextEditor)
-    setMonitorFrameAnnotations(nextEditor.annotations.map(item=>({...item})))
-    monitorFrameClearedRef.current=false
-    setMonitorFrameZoom(1)
-    setMonitorFrameMode('arrow');setMonitorFrameDraft(null);setMonitorFrameTextPoint(null);setMonitorFrameText('')
-    if (dialogMode) {
-      void call('open_webview_dialog','monitor-frame-editor',{
-        editor:nextEditor,
-        annotations:nextEditor.annotations,
-        zoom:1,
-        mode:'arrow',
-        parent_dialog_id:dialogId,
-      }).then(result=>{
-        if (!result?.ok) showToast(result?.message||'无法打开帧标注窗口','error')
-      })
-    }
-  }
-  const changeMonitorFrameZoom = (delta:number) => {
-    setMonitorFrameZoom(current=>Math.max(.5,Math.min(3,Math.round((current+delta)*100)/100)))
-  }
-  const monitorFramePointerDown = (event:React.PointerEvent<HTMLCanvasElement>) => {
-    if(!monitorFrameEditor)return
-    if(monitorFrameTextPoint)commitMonitorFrameText()
-    const point=monitorFrameCanvasPoint(event)
-    event.currentTarget.setPointerCapture(event.pointerId)
-    monitorFrameClearedRef.current=false
-    monitorFrameDrawOriginRef.current=point
-    setMonitorFrameDraft({type:monitorFrameMode,x:point.x,y:point.y,w:0,h:0,color:ink,
-      width:Math.max(3,Math.round(monitorFrameEditor.width/320))})
-  }
-  const monitorFramePointerMove = (event:React.PointerEvent<HTMLCanvasElement>) => {
-    const origin=monitorFrameDrawOriginRef.current
-    if(!origin||!monitorFrameDraft)return
-    const point=monitorFrameCanvasPoint(event)
-    setMonitorFrameDraft({...monitorFrameDraft,w:point.x-origin.x,h:point.y-origin.y})
-  }
-  const monitorFramePointerUp = (event:React.PointerEvent<HTMLCanvasElement>) => {
-    const origin=monitorFrameDrawOriginRef.current
-    const draftAnnotation=monitorFrameDraft
-    monitorFrameDrawOriginRef.current=null
-    if(!origin||!draftAnnotation||!monitorFrameEditor){setMonitorFrameDraft(null);return}
-    const point=monitorFrameCanvasPoint(event)
-    const completed={...draftAnnotation,w:point.x-origin.x,h:point.y-origin.y}
-    if(Math.hypot(completed.w,completed.h)>=8){
-      setMonitorFrameAnnotations(items=>[...items,completed])
-      const fontSize=Math.max(22,Math.round(monitorFrameEditor.width/34))
-      const textX=completed.type==='rect'?Math.min(completed.x,completed.x+completed.w)+12:completed.x+completed.w+12
-      const textY=completed.type==='rect'?Math.min(completed.y,completed.y+completed.h)+12:completed.y+completed.h-fontSize/2
-      setMonitorFrameTextPoint({
-        x:Math.max(4,Math.min(monitorFrameEditor.width-fontSize*2,textX)),
-        y:Math.max(4,Math.min(monitorFrameEditor.height-fontSize*1.5,textY)),
-      })
-      setMonitorFrameText('')
-    }
-    setMonitorFrameDraft(null)
-  }
-  const clearMonitorFrameEdit = () => {
-    monitorFrameClearedRef.current=true
-    setMonitorFrameAnnotations([]);setMonitorFrameDraft(null);setMonitorFrameTextPoint(null);setMonitorFrameText('')
-  }
-  const saveMonitorFrameEdit = () => {
-    if(!monitorFrameEditor)return
-    const pending=monitorFrameClearedRef.current?null:monitorFrameTextAnnotation()
-    const finalAnnotations=monitorFrameClearedRef.current?[]:(pending?[...monitorFrameAnnotations,pending]:monitorFrameAnnotations)
-    if(!finalAnnotations.length){
-      setMonitorFrameEdits(current=>{const next={...current};delete next[monitorFrameEditor.key];return next})
-      setMonitorFrameCapture({key:monitorFrameEditor.key,second:monitorFrameEditor.second,
-        data:monitorFrameEditor.baseData,width:monitorFrameEditor.width,height:monitorFrameEditor.height})
-      const clearedKey=monitorFrameEditor.key
-      monitorFrameClearedRef.current=false;setMonitorFrameEditor(null);showToast('已清除当前帧标注')
-      if (dialogMode) void closeNativeDialog({action:'clear-frame',key:clearedKey})
+    const video=monitorPreviewRef.current
+    if(!video||monitorPreviewState!=='ready'||!video.videoWidth||!video.videoHeight){
+      showToast('当前帧仍在加载，请稍后重试')
       return
     }
-    const image=monitorFrameImageRef.current
-    if(!image){showToast('当前帧尚未加载','error');return}
-    const output=document.createElement('canvas')
-    output.width=monitorFrameEditor.width;output.height=monitorFrameEditor.height
-    const context=output.getContext('2d')
-    if(!context){showToast('无法生成标注帧','error');return}
-    context.drawImage(image,0,0,output.width,output.height)
-    finalAnnotations.forEach(annotation=>drawFrameAnnotation(context,annotation,output.width))
-    const edit:MonitorFrameEdit={...monitorFrameEditor,annotations:finalAnnotations,annotatedData:output.toDataURL('image/png')}
-    setMonitorFrameEdits(current=>({...current,[edit.key]:edit}))
-    monitorFrameClearedRef.current=false;setMonitorFrameEditor(null);setMonitorFrameTextPoint(null);setMonitorFrameText('');showToast('当前帧标注已应用')
-    if (dialogMode) void closeNativeDialog({action:'save-frame',edit})
-  }
-  const cancelMonitorFrameEdit = () => {
-    setMonitorFrameEditor(null)
-    if (dialogMode) void closeNativeDialog({action:'cancel'})
+    const capture=currentMonitorFrameCapture||captureMonitorPreviewFrame(video)
+    if(!capture){showToast('当前帧仍在定位，请稍后重试');return}
+    const result=await call('open_monitor_frame',capture.data,capture.second)
+    if(result&&result.ok===false)showToast(result.message||'无法用系统图片查看器打开当前帧','error')
   }
   useEffect(() => {
     if (monitorDialog !== 'ai-report') {
@@ -1148,33 +991,8 @@ export default function App() {
     return () => window.cancelAnimationFrame(monitorPreviewSeekFrameRef.current)
   }, [monitorDialog, monitorPreviewMounted, monitorPreviewSegment, monitorPreviewOffset])
   useEffect(() => {
-    setMonitorFrameEdits({})
     setMonitorFrameCapture(null)
-    setMonitorFrameEditor(null)
   },[monitorFrameSessionKey])
-  useEffect(() => {
-    if(!monitorFrameTextPoint)return
-    window.requestAnimationFrame(()=>monitorFrameTextRef.current?.focus({preventScroll:true}))
-  },[monitorFrameTextPoint])
-  useEffect(() => {
-    const editor=monitorFrameEditor,canvas=monitorFrameCanvasRef.current
-    if(!editor||!canvas)return
-    const render=(image:HTMLImageElement) => {
-      const context=canvas.getContext('2d')
-      if(!context)return
-      canvas.width=editor.width;canvas.height=editor.height
-      context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(image,0,0,canvas.width,canvas.height)
-      monitorFrameAnnotations.forEach(annotation=>drawFrameAnnotation(context,annotation,canvas.width))
-      if(monitorFrameDraft)drawFrameAnnotation(context,monitorFrameDraft,canvas.width)
-      const pending=monitorFrameTextAnnotation()
-      if(pending)drawFrameAnnotation(context,pending,canvas.width)
-    }
-    if(monitorFrameImageSourceRef.current!==editor.baseData||!monitorFrameImageRef.current){
-      const image=new Image();monitorFrameImageSourceRef.current=editor.baseData;monitorFrameImageRef.current=null
-      image.onload=()=>{if(monitorFrameImageSourceRef.current===editor.baseData){monitorFrameImageRef.current=image;render(image)}}
-      image.src=editor.baseData
-    }else render(monitorFrameImageRef.current)
-  },[monitorFrameEditor,monitorFrameAnnotations,monitorFrameDraft,monitorFrameTextPoint,monitorFrameText,ink])
   useEffect(() => {
     if (!submissionNotice) return
     const timer = window.setTimeout(()=>setSubmissionNotice(''),6000)
@@ -1236,14 +1054,6 @@ export default function App() {
         } else if (dialogMode === 'monitor-report') {
           setMonitorDeleteUnusedLogs(false)
           setMonitorDialog('ai-report')
-        } else if (dialogMode === 'monitor-frame-editor' && context.editor) {
-          setMonitorFrameEditor(context.editor as MonitorFrameEditor)
-          setMonitorFrameAnnotations(Array.isArray(context.annotations) ? context.annotations : [])
-          setMonitorFrameZoom(Number(context.zoom) > 0 ? Number(context.zoom) : 1)
-          setMonitorFrameMode(context.mode === 'rect' ? 'rect' : 'arrow')
-          setMonitorFrameDraft(null)
-          setMonitorFrameTextPoint(null)
-          setMonitorFrameText('')
         }
       } catch (error) {
         if (active) showToast(error instanceof Error ? error.message : '无法加载弹窗内容', 'error')
@@ -1258,27 +1068,10 @@ export default function App() {
       const message:any = event.data || {}
       if (message.kind !== 'webview-dialog-result') return
       const result = message.result || {}
-      if (dialogMode === 'monitor-report' && message.dialog_type === 'monitor-frame-editor') {
-        if (result.action === 'save-frame' && result.edit) {
-          const edit = result.edit as MonitorFrameEdit
-          setMonitorFrameEdits(current => ({...current, [edit.key]: edit}))
-          setMonitorFrameEditor(null)
-          showToast('当前帧标注已应用')
-        } else if (result.action === 'closed' || result.action === 'cancel') {
-          setMonitorFrameEditor(null)
-        }
-        return
-      }
       if (dialogMode) return
       if (message.dialog_type === 'monitor-confirm' || message.dialog_type === 'monitor-report') {
         void refreshDeviceToolState()
         void refreshDeviceLogRecords(selectedDeviceSerial)
-      }
-      if (message.dialog_type === 'monitor-frame-editor' && result.action === 'save-frame' && result.edit) {
-        const edit = result.edit as MonitorFrameEdit
-        setMonitorFrameEdits(current => ({...current, [edit.key]: edit}))
-        setMonitorFrameEditor(null)
-        showToast('当前帧标注已应用')
       }
     }
     nativeWebView.addEventListener('message', onMessage)
@@ -1395,8 +1188,7 @@ export default function App() {
   useEffect(() => {
     window.exitCompactMode = () => setCompactMode(false)
     window.exitSeparateScreenMode = () => {
-      setConfig(current=>({...current,separate_screen_mode:false}))
-      showToast('分离投屏已关闭，已返回主页面')
+      showToast('分离投屏已关闭，主页面保持隐藏')
     }
     return () => {
       window.exitCompactMode = undefined
@@ -1432,6 +1224,82 @@ export default function App() {
     if (!hasApiMethod(a,name)) return {ok:false,message:'请在 Windows 桌面应用中运行此功能'}
     try { return await a[name](...args) }
     catch (error) { return {ok:false,message:String(error)} }
+  }
+  const openSubmissionDecision = (record:DeviceLogRecord, response:SubmissionResponse) => {
+    setSubmissionDecisionRemark('')
+    setSubmissionDecisionDialog({
+      recordId:record.id,
+      title:record.kind==='monitor'?'手机监听':androidLogApps.find(item=>item.package===record.application)?.name||record.application||'日志记录',
+      startedAt:record.started_at,
+      response,
+    })
+  }
+  const confirmSubmissionDecision = async (action:'create_bug'|'reanalyze') => {
+    const current = submissionDecisionDialog
+    if (!current || submissionDecisionBusy) return
+    const response = current.response
+    const analysisRevision = Math.max(0,Number(response.analysisRevision)||0)
+    if (!response.submissionId || analysisRevision<=0) {
+      showToast('分析结果缺少有效版本，无法确认提单','error')
+      return
+    }
+    const remark = submissionDecisionRemark.trim()
+    if (action==='reanalyze' && !remark) {
+      showToast('请先填写补充说明','error')
+      return
+    }
+    const requestKey = `${response.submissionId}:${action}:${analysisRevision}`
+    const requestId = submissionDecisionRequestIdsRef.current[requestKey] ||
+      `deskflow-${action}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    submissionDecisionRequestIdsRef.current[requestKey] = requestId
+    setSubmissionDecisionBusy(action)
+    try {
+      const result = await callSubmission(
+        'confirm_android_monitor_analysis', response.submissionId, action, requestId,
+        analysisRevision, action==='reanalyze'?remark:'', response.analysis_endpoint||'',
+      )
+      if (!result?.ok) {
+        if (Number(result?.http_status)===409) {
+          const refreshed = await callSubmission('get_android_monitor_analysis', response.submissionId, response.analysis_endpoint)
+          if (refreshed?.ok) {
+            const next = updateSubmissionTask(refreshed,current.title,current.response.path||'')
+            setSubmissionDecisionDialog(value=>value?({...value,response:next}):value)
+            setSubmissionDecisionRemark('')
+            showToast('分析版本已更新，请根据最新结果重新确认','error')
+            return
+          }
+        }
+        if (Number(result?.http_status)===410) {
+          const expired = updateSubmissionTask(result,current.title,current.response.path||'')
+          setSubmissionDecisionDialog(value=>value?({...value,response:expired}):value)
+          showToast('禅道分析数据已过期，需要重新发起提单','error')
+          return
+        }
+        const failure = result?.failure?.message || result?.message || result?.error ||
+          (Number(result?.http_status)===410?'禅道分析数据已过期，需要重新发起提单':'确认提单失败')
+        if (result?.submission_id || result?.submissionId) {
+          const next = updateSubmissionTask(result,current.title,current.response.path||'')
+          setSubmissionDecisionDialog(value=>value?({...value,response:next}):value)
+        }
+        showToast(failure,'error')
+        return
+      }
+      const next = updateSubmissionTask(result,current.title,current.response.path||'')
+      if (action==='reanalyze') {
+        setSubmissionDecisionDialog(value=>value?({...value,response:next}):value)
+        setSubmissionDecisionRemark('')
+        showToast(next.decisionStatus==='awaiting_confirmation'?'已完成重新分析，请确认最新结果':'正在重新分析')
+        if (pendingSubmissionStatuses.has(next.status))
+          void pollPhoneMonitorAnalysis(next.submissionId,current.response.path||'',current.title,next.analysis_endpoint)
+      } else {
+        setSubmissionDecisionDialog(null)
+        const presentation = submissionPresentation(next,current.response.path||'')
+        showToast(presentation.message,presentation.status==='error'?'error':'default')
+      }
+      delete submissionDecisionRequestIdsRef.current[requestKey]
+    } finally {
+      setSubmissionDecisionBusy(null)
+    }
   }
   const rememberLastAiTemplate = (templateId:string) => {
     if (!templateId || templateId===config.ai_last_prompt_template_id) return
@@ -1919,7 +1787,10 @@ export default function App() {
     return () => { cancelled=true }
   },[dialogMode,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
   useEffect(() => {
-    if (!config.separate_screen_mode) return
+    // Detached WebView dialogs have no live device-state polling. They must
+    // never overwrite the separate-mode floating status with their initial
+    // inactive snapshot; the main window is the single overlay owner.
+    if (dialogMode || !config.separate_screen_mode) return
     let cancelled=false
     void (async()=>{
       const nativeApi=await waitForApi(1200)
@@ -2099,10 +1970,13 @@ export default function App() {
         [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial,
         androidLogApps.map(item => item.package),
       )
-      if (!result?.ok) showToast(result?.message || '常驻采集启动失败')
+      const startMessage = String(result?.message || '')
+      const deferredByPendingSession = !result?.ok && startMessage.includes('待处理的监听会话')
+      if (!result?.ok && !deferredByPendingSession) showToast(result?.message || '常驻采集启动失败')
       addDeviceOperation('手机监听', result?.ok
         ? (message || `${selectedDeviceName} 已连接，常驻采集已启动`)
-        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok ? 'info' : 'error')
+        : deferredByPendingSession ? `${selectedDeviceName}：等待当前监听会话处理完成`
+        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok || deferredByPendingSession ? 'info' : 'error')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
       return result
@@ -2114,6 +1988,7 @@ export default function App() {
       monitorAutoStartAttemptRef.current = ''
       return
     }
+    if (monitorState.stopping) return
     if (monitorState.active && monitorState.device===selectedDevice.serial && monitorState.capture_healthy!==false) {
       monitorAutoStartAttemptRef.current = ''
       return
@@ -2142,7 +2017,7 @@ export default function App() {
       })(),250)
       return () => window.clearTimeout(switchTimer)
     }
-    if (monitorState.pending || monitorBusy || deviceTaskBusy!==null ||
+    if (monitorState.stopping || monitorState.pending || monitorBusy || deviceTaskBusy!==null ||
       deviceToolState.log.active || deviceToolState.recording.active) return
     if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
     const timer = window.setTimeout(()=>{
@@ -2151,7 +2026,7 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[dialogMode,tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  },[dialogMode,tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
   const requestPhoneMonitorSubmission = async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
@@ -2579,11 +2454,15 @@ export default function App() {
         await new Promise(resolve=>window.setTimeout(resolve,delay))
         const result = await call('get_android_monitor_analysis', submissionId, analysisEndpoint)
         if (!result?.ok) {
-          if (Number(result?.http_status)===404) {
-            const missing = updateSubmissionTask({
-              ...result,submissionId,status:'failed',error:'分析任务不存在或已过期',
+          const statusCode = Number(result?.http_status)
+          if (statusCode===404 || statusCode===410 || (statusCode>=400 && statusCode<500)) {
+            const failure = updateSubmissionTask({
+              ...result,submissionId,
+              status:statusCode===410?'expired':'failed',
+              analysis_status:statusCode===410?'expired':'failed',
+              error:statusCode===404?'分析任务不存在或已过期':result?.failure?.message||result?.message||'日志分析失败',
             },feature,sessionPath)
-            setSubmissionNotice(submissionPresentation(missing,sessionPath).message)
+            setSubmissionNotice(submissionPresentation(failure,sessionPath).message)
             return
           }
           continue
@@ -2856,6 +2735,15 @@ export default function App() {
     setUpdateState(current=>({...current,current_version:currentVersion,status:'idle',message:'尚未检查更新',available_version:'',release_notes:[]}))
     showToast(`调试版本已切换为 ${currentVersion}`)
   }
+  const disableDebugMode = async () => {
+    const result = await call('disable_debug_mode')
+    if (!result?.ok) {
+      showToast(result?.message || '无法关闭调试模式', 'error')
+      return
+    }
+    setConfig(current => ({...current, ...result, debug_version_editable:false}))
+    showToast('调试模式已关闭')
+  }
   const refreshEnvironmentStatus = async (showLoading=true) => {
     if (showLoading) setEnvironmentLoading(true)
     try {
@@ -2884,16 +2772,34 @@ export default function App() {
       showToast(result?.message||'无法启动安装')
     } finally { setEnvironmentInstallBusy('') }
   }
+  const clearDeviceCache = async () => {
+    if (cacheClearBusy) return
+    setCacheClearBusy(true)
+    try {
+      const result = await call('clear_device_cache')
+      if (!result?.ok) {
+        showToast(result?.message || '清空设备缓存失败', 'error')
+        return
+      }
+      setCacheClearDialog(false)
+      setSelectedLogRecordIds([])
+      await Promise.all([refreshDeviceToolState(), refreshDeviceLogRecords()])
+      showToast(result.message || '设备日志和录屏缓存已清空')
+    } catch (error:any) {
+      showToast(error?.message || '清空设备缓存失败', 'error')
+    } finally { setCacheClearBusy(false) }
+  }
   useEffect(() => {
-    if (!environmentDialog&&!supplementalImagePreview) return
+    if (!environmentDialog&&!supplementalImagePreview&&!cacheClearDialog) return
     const closeDialog = (event:KeyboardEvent) => {
       if (event.key!=='Escape') return
       if (supplementalImagePreview) closeSupplementalImagePreview()
-      else setEnvironmentDialog(false)
+      else if (environmentDialog) setEnvironmentDialog(false)
+      else if (!cacheClearBusy) setCacheClearDialog(false)
     }
     window.addEventListener('keydown',closeDialog)
     return () => window.removeEventListener('keydown',closeDialog)
-  },[environmentDialog,supplementalImagePreview])
+  },[environmentDialog,supplementalImagePreview,cacheClearDialog,cacheClearBusy])
   const selectAiTemplateEditor = (template:AiPromptTemplate) => {
     setAiTemplateEditorId(template.id)
     setAiTemplateDraftName(template.name)
@@ -3261,7 +3167,7 @@ export default function App() {
           </nav>
           {settingsSection==='appearance'&&<section className="settings-group separate-screen-setting-group"><label className="setting-row"><div><b>分离模式</b><span>主页面隐藏实时屏幕，并为当前设备单独打开 scrcpy</span></div><input type="checkbox" checked={!!config.separate_screen_mode} disabled={separateScreenBusy} onChange={event=>void changeSeparateScreenMode(event.target.checked)}/></label></section>}
           <div className={`settings-layout settings-section-${settingsSection}`}>
-            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>主题、主题色、透明度与历史栏布局</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="0" max="100" step="1" value={Math.round((config.window_opacity ?? 0) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??0)*100),0,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 0) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></section>
+            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>{config.debug_version_editable?'主题、主题色、透明度与历史栏布局':'主题与主题色'}</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div>{config.debug_version_editable&&<><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="0" max="100" step="1" value={Math.round((config.window_opacity ?? 0) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??0)*100),0,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 0) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></>}</section>
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
@@ -3281,7 +3187,7 @@ export default function App() {
                 </div>
               </div>
             </section>
-            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.debug_version_editable?'后台运行、环境切换与历史容量':'后台运行与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{config.debug_version_editable&&<div className="setting-row analysis-endpoint-row"><div><b>环境切换</b><span>切换本地调试与线上服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="运行环境"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={formatEndpointHost(config.analysis_endpoint)}>{formatEndpointHost(config.analysis_endpoint)}</code></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试版本号</b><span>修改后用于验证应用更新的版本比较逻辑</span></div><div className="debug-version-control"><input className="text-field" type="text" maxLength={32} value={debugVersionDraft} onChange={event=>setDebugVersionDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void saveDebugVersion()}}/><button type="button" className="primary" disabled={!debugVersionDraft.trim()||debugVersionDraft.trim()===config.current_version} onClick={()=>void saveDebugVersion()}><Check size={15}/>应用</button></div></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><button type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</button></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label></section>
+            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.debug_version_editable?'后台运行、环境切换与历史容量':'后台运行与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{config.debug_version_editable&&<div className="setting-row analysis-endpoint-row"><div><b>环境切换</b><span>切换本地调试与线上服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="运行环境"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={formatEndpointHost(config.analysis_endpoint)}>{formatEndpointHost(config.analysis_endpoint)}</code></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试版本号</b><span>修改后用于验证应用更新的版本比较逻辑</span></div><div className="debug-version-control"><input className="text-field" type="text" maxLength={32} value={debugVersionDraft} onChange={event=>setDebugVersionDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void saveDebugVersion()}}/><button type="button" className="primary" disabled={!debugVersionDraft.trim()||debugVersionDraft.trim()===config.current_version} onClick={()=>void saveDebugVersion()}><Check size={15}/>应用</button></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试模式</b><span>关闭后隐藏调试配置</span></div><button type="button" className="tool" onClick={()=>void disableDebugMode()}><Power size={15}/>关闭调试模式</button></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><button type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</button></div><label className="setting-row"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label><div className="setting-row device-cache-setting"><div><b>设备缓存</b><span>清空 Documents\DeskFlow\DeviceTools 中的日志、录屏及监听数据</span></div><button type="button" className="tool danger-action" onClick={()=>setCacheClearDialog(true)}><Trash2 size={15}/>清空缓存</button></div></section>
           </div>
           <div className="about-card"><button type="button" className="brand-mark about-debug-unlock" aria-label="DeskFlow" onClick={()=>{if(config.debug_version_editable)return;const now=Date.now();const clicks=[...debugUnlockClicksRef.current.filter(value=>now-value<3000),now];debugUnlockClicksRef.current=clicks;if(clicks.length<5)return;debugUnlockClicksRef.current=[];void call('enable_debug_mode').then(result=>{if(!result?.ok){showToast(result?.message||'无法开启调试模式');return}setConfig(previous=>({...previous,...result,debug_version_editable:true}));showToast('调试模式已开启')})}}><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></button><div><b>DeskFlow</b><span className="about-version">版本：{config.current_version}</span></div><button type="button" className="about-update-button tool" title={updateState.status==='downloading'?`${updateState.progress}% · ${formatFileSize(updateState.bytes_received)} / ${formatFileSize(updateState.total_bytes)}`:updateState.message} disabled={updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'} onClick={()=>void runUpdateAction()}>{updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}<span>{updateState.status==='checking'?'检查中':'检查更新'}</span></button></div>
         </section>}
@@ -3307,13 +3213,14 @@ export default function App() {
             const submission = submissionTask?.response
             const bugOutcome = submission?.outcome?.action==='create_bug' ? submission.outcome : null
             const noTicketOutcome = submission?.outcome?.action==='notify_dingtalk' ? submission.outcome : null
+            const awaitingConfirmation = submission?.decisionStatus==='awaiting_confirmation'
             const recordTitle = record.kind==='monitor'?'手机监听':application
             return <div className={`device-log-record-item${record.active?' active':''}`} key={record.id}>
               <label className="device-log-record-check" title={record.active?'当前日志不可选择':'选择日志'}><input type="checkbox" checked={selectedLogRecordIds.includes(record.id)} disabled={record.active||!!logRecordsBusy} onChange={event=>toggleLogRecord(record.id,event.target.checked)}/><span aria-hidden="true"/></label>
               <div className="device-log-record-copy">
                 <span>{noTicketOutcome?<button type="button" className="device-log-title-button" title="查看未提单原因" onClick={()=>setNoTicketDetail({recordId:record.id,title:recordTitle,startedAt:record.started_at,response:submission})}><span>{recordTitle}</span><ChevronRight size={12}/></button>:<b>{recordTitle}</b>}{record.active&&<em>进行中</em>}{submission&&<em className={`analysis-status ${submission.status}`}>{submissionStatusLabel(submission)}</em>}{record.has_video&&<Video size={13}/>}</span>
                 <small title={record.path}>{record.started_at} · {formatElapsed(record.duration_seconds)} · {formatFileSize(record.size_bytes)}</small>
-                {submission&&<small className={`device-log-analysis-result ${submission.status}`}>{bugOutcome?<button type="button" title={bugOutcome.bugUrl} onClick={()=>void call('open_url',bugOutcome.bugUrl)}>BUG #{bugOutcome.bugId} · {bugOutcome.title}<ArrowUpRight size={11}/></button>:submission.outcome?.action==='notify_dingtalk'?submission.outcome.reason:submission.status==='failed'?(submission.error||submission.message||'分析失败'):submission.status==='creating_bug'?'分析完成，正在创建禅道 BUG':submission.status==='analyzing'?'AI 正在分析日志':'等待分析服务处理'}</small>}
+                {submission&&<small className={`device-log-analysis-result ${submission.status}`}>{bugOutcome?<button type="button" title={bugOutcome.bugUrl} onClick={()=>void call('open_url',bugOutcome.bugUrl)}>BUG #{bugOutcome.bugId} · {bugOutcome.title}<ArrowUpRight size={11}/></button>:awaitingConfirmation?<button type="button" title="查看分析结果并确认提单" onClick={()=>openSubmissionDecision(record,submission)}>查看分析结果并确认提单<ArrowUpRight size={11}/></button>:submission.outcome?.action==='notify_dingtalk'?submission.outcome.reason:submission.status==='failed'?(submission.failure?.message||submission.error||submission.message||'分析失败'):submission.status==='expired'?'禅道分析数据已过期，请重新发起提单':submission.status==='creating_bug'?'分析完成，正在创建禅道 BUG':submission.status==='analyzing'||submission.status==='reanalyzing'?'AI 正在分析日志':'等待分析服务处理'}</small>}
               </div>
               <button type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)}>{logRecordsBusy==='prepare'?<LoaderCircle className="spinning" size={13}/>:<Sparkles size={13}/>}<span>AI 一键提单</span></button>
             </div>
@@ -3326,6 +3233,18 @@ export default function App() {
         <header><div><span><Bug size={15}/>未自动提单</span><h2 id="device-log-reason-title">{noTicketDetail.title}</h2><small>{noTicketDetail.startedAt}</small></div><button type="button" className="device-log-close" title="关闭" aria-label="关闭未提单原因" onClick={()=>setNoTicketDetail(null)}><X size={16}/></button></header>
         <div className="device-log-reason-content"><span>接口返回原因</span><p>{noTicketDetail.response.outcome.reason||noTicketDetail.response.analysis?.routing?.reason||'接口未返回具体原因'}</p>{Array.isArray(noTicketDetail.response.outcome.steps)&&noTicketDetail.response.outcome.steps.length>0&&<div className="device-log-reason-steps"><span>识别到的操作步骤</span><ol>{noTicketDetail.response.outcome.steps.map((step,index)=><li key={`${noTicketDetail.recordId}-${index}`}>{step}</li>)}</ol></div>}</div>
         <footer><small title={noTicketDetail.response.submissionId}>{noTicketDetail.response.submissionId}</small><button type="button" className="primary" onClick={()=>setNoTicketDetail(null)}>知道了</button></footer>
+      </section>
+    </div>}
+    {submissionDecisionDialog&&<div className="submission-decision-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!submissionDecisionBusy)setSubmissionDecisionDialog(null)}}>
+      <section className="submission-decision-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-decision-title">
+        <header><div><span><Sparkles size={15}/>分析结果待确认</span><h2 id="submission-decision-title">{submissionDecisionDialog.response.analysis?.title||submissionDecisionDialog.title}</h2><small>{submissionDecisionDialog.startedAt}{submissionDecisionDialog.response.analysisRevision?` · 第 ${submissionDecisionDialog.response.analysisRevision} 版`:''}</small></div><button type="button" className="device-log-close" title="关闭" aria-label="关闭分析结果" disabled={!!submissionDecisionBusy} onClick={()=>setSubmissionDecisionDialog(null)}><X size={16}/></button></header>
+        <div className="submission-decision-content">
+          {submissionDecisionDialog.response.analysis?.summary&&<p className="submission-decision-summary">{submissionDecisionDialog.response.analysis.summary}</p>}
+          <div className="submission-decision-facts"><div><span>实际结果</span><p>{submissionDecisionDialog.response.analysis?.actualResult||'接口未返回实际结果'}</p></div><div><span>预期结果</span><p>{submissionDecisionDialog.response.analysis?.expectedResult||'接口未返回预期结果'}</p></div></div>
+          {submissionDecisionDialog.response.analysis?.steps?.length?<div className="submission-decision-steps"><span>复现步骤</span><ol>{submissionDecisionDialog.response.analysis.steps.map((step,index)=><li key={`${submissionDecisionDialog.response.submissionId}-${index}`}>{step}</li>)}</ol></div>:null}
+          <label className="submission-decision-remark"><span>补充说明（可选，用于重新分析）</span><textarea value={submissionDecisionRemark} maxLength={4000} rows={4} disabled={!!submissionDecisionBusy||submissionDecisionDialog.response.decisionStatus!=='awaiting_confirmation'} onChange={event=>setSubmissionDecisionRemark(event.target.value)} placeholder="补充复现条件、实际表现或优先级"/></label>
+        </div>
+        <footer><small title={submissionDecisionDialog.response.submissionId}>{submissionDecisionDialog.response.submissionId}</small><div><button type="button" className="tool" disabled={!!submissionDecisionBusy||submissionDecisionDialog.response.decisionStatus!=='awaiting_confirmation'} onClick={()=>void confirmSubmissionDecision('reanalyze')}>{submissionDecisionBusy==='reanalyze'?<LoaderCircle className="spinning" size={14}/>:<RotateCcw size={14}/>}重新分析</button><button type="button" className="primary" disabled={!!submissionDecisionBusy||submissionDecisionDialog.response.decisionStatus!=='awaiting_confirmation'} onClick={()=>void confirmSubmissionDecision('create_bug')}>{submissionDecisionBusy==='create_bug'?<LoaderCircle className="spinning" size={14}/>:<Check size={14}/>}确认提单</button></div></footer>
       </section>
     </div>}
     {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop${dialogMode?' monitor-dialog-window-backdrop':''}`} role="presentation">
@@ -3345,11 +3264,9 @@ export default function App() {
           <div className="monitor-report-layout" style={{'--monitor-preview-width':`${monitorPreviewWidth}px`} as CSSProperties}>
             <div className="monitor-preview-panel">
               <div className="monitor-preview-heading"><span><Video size={15}/>录屏预览</span><time>+{formatPreciseElapsed(monitorDefectSecond)}</time></div>
-              <div className={`monitor-preview-stage${!monitorPreparingReport&&monitorPreviewSegment?' clickable':''}`} role={!monitorPreparingReport&&monitorPreviewSegment?'button':undefined} tabIndex={!monitorPreparingReport&&monitorPreviewSegment?0:undefined} title={!monitorPreparingReport&&monitorPreviewSegment?'点击查看并标注当前帧':undefined} onClick={()=>{if(!monitorPreparingReport)openMonitorFrameEditor()}} onKeyDown={event=>{if(!monitorPreparingReport&&monitorPreviewSegment&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openMonitorFrameEditor()}}}>
+              <div className={`monitor-preview-stage${!monitorPreparingReport&&monitorPreviewSegment?' clickable':''}`} role={!monitorPreparingReport&&monitorPreviewSegment?'button':undefined} tabIndex={!monitorPreparingReport&&monitorPreviewSegment?0:undefined} title={!monitorPreparingReport&&monitorPreviewSegment?'点击用系统图片查看器查看当前帧':undefined} onClick={()=>{if(!monitorPreparingReport)void openMonitorFrameInViewer()}} onKeyDown={event=>{if(!monitorPreparingReport&&monitorPreviewSegment&&(event.key==='Enter'||event.key===' ')){event.preventDefault();void openMonitorFrameInViewer()}}}>
                 {monitorPreparingReport?<div className="monitor-preview-empty"><LoaderCircle className="spinning" size={25}/><span>正在停止录屏并整理预览</span></div>:monitorPreviewSegment?<>
-                  {monitorPreviewMounted&&<video key={monitorPreviewSegment.url} ref={monitorPreviewRef} src={monitorPreviewSegment.url} muted playsInline preload="metadata" onLoadStart={()=>setMonitorPreviewState('loading')} onLoadedMetadata={event=>{updateMonitorPreviewWidth(event.currentTarget);queueMonitorPreviewSeek(event.currentTarget)}} onSeeked={event=>handleMonitorPreviewSeeked(event.currentTarget)} onLoadedData={event=>{setMonitorPreviewState('ready');queueMonitorPreviewSeek(event.currentTarget)}} onError={()=>setMonitorPreviewState('error')}/>}
-                  {currentMonitorFrameEdit&&<img className="monitor-preview-edited-frame" src={currentMonitorFrameEdit.annotatedData} alt="已标注的缺陷帧"/>}
-                  {currentMonitorFrameEdit&&<span className="monitor-preview-edited-badge"><PencilLine size={12}/>已标注</span>}
+                  {monitorPreviewMounted&&<video key={monitorPreviewSegment.url} ref={monitorPreviewRef} src={monitorPreviewSegment.url} muted playsInline preload="auto" onLoadStart={()=>setMonitorPreviewState('loading')} onLoadedMetadata={event=>{updateMonitorPreviewWidth(event.currentTarget);queueMonitorPreviewSeek(event.currentTarget)}} onSeeked={event=>handleMonitorPreviewSeeked(event.currentTarget)} onLoadedData={event=>{setMonitorPreviewState('ready');queueMonitorPreviewSeek(event.currentTarget)}} onError={()=>setMonitorPreviewState('error')}/>}
                   {monitorPreviewState!=='ready'&&monitorPreviewState!=='error'&&<div className="monitor-preview-overlay"><LoaderCircle className="spinning" size={20}/><span>{monitorPreviewMounted?'正在定位画面':'正在准备录屏预览'}</span></div>}
                   {monitorPreviewState==='error'&&<div className="monitor-preview-overlay error"><Video size={20}/><span>录屏预览加载失败</span></div>}
                 </>:<div className="monitor-preview-empty"><Video size={25}/><span>本次监听没有可用录屏</span></div>}
@@ -3388,31 +3305,18 @@ export default function App() {
         </>}
       </section>
     </div>}
-    {(!dialogMode||dialogMode==='monitor-frame-editor')&&monitorFrameEditor&&<div className="monitor-frame-editor-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)cancelMonitorFrameEdit()}}>
-      <section className="monitor-frame-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="monitor-frame-editor-title" style={{'--monitor-frame-ratio':monitorFrameEditor.width/monitorFrameEditor.height,'--monitor-frame-zoom':monitorFrameZoom} as CSSProperties}>
-         <header className="dialog-drag-region" onMouseDown={event=>{if(event.button===0&&!(event.target as HTMLElement).closest('button'))beginDialogDrag()}}><div><span><PencilLine size={17}/></span><div><b id="monitor-frame-editor-title">标注当前帧</b><small>+{formatPreciseElapsed(monitorFrameEditor.second)} · {monitorFrameEditor.width} × {monitorFrameEditor.height}</small></div></div><button type="button" title="关闭" aria-label="关闭帧标注" onClick={cancelMonitorFrameEdit}><X size={17}/></button></header>
-        <div className="monitor-frame-editor-body">
-          <div className="monitor-frame-canvas-viewport">
-            <div className="monitor-frame-canvas-wrap">
-              <canvas ref={monitorFrameCanvasRef} onPointerDown={monitorFramePointerDown} onPointerMove={monitorFramePointerMove} onPointerUp={monitorFramePointerUp} onPointerCancel={monitorFramePointerUp}/>
-              {monitorFrameTextPoint&&<textarea ref={monitorFrameTextRef} className="monitor-frame-inline-text" rows={1} value={monitorFrameText} onChange={event=>setMonitorFrameText(event.target.value)} onPointerDown={event=>event.stopPropagation()} onKeyDown={event=>{if(event.key==='Enter'&&event.ctrlKey){event.preventDefault();commitMonitorFrameText()}else if(event.key==='Escape'){event.preventDefault();setMonitorFrameTextPoint(null);setMonitorFrameText('')}}} style={{left:`${monitorFrameTextPoint.x/monitorFrameEditor.width*100}%`,top:`${monitorFrameTextPoint.y/monitorFrameEditor.height*100}%`,fontSize:`clamp(13px,${Math.max(22,Math.round(monitorFrameEditor.width/34))/monitorFrameEditor.width*100}cqw,28px)`,color:ink}}/>}
-            </div>
-          </div>
-          <div className="monitor-frame-toolbar" aria-label="当前帧标注工具">
-            <div className="monitor-frame-tools" role="group" aria-label="标注形状"><button type="button" className={monitorFrameMode==='arrow'?'active':''} title="箭头" aria-label="箭头" onClick={()=>{commitMonitorFrameText();setMonitorFrameMode('arrow')}}><ArrowUpRight size={17}/></button><button type="button" className={monitorFrameMode==='rect'?'active':''} title="矩形框选" aria-label="矩形框选" onClick={()=>{commitMonitorFrameText();setMonitorFrameMode('rect')}}><Square size={17}/></button></div>
-            <div className="monitor-frame-colors" aria-label="标注颜色">{annotationColors.map(color=><button key={color} type="button" className={ink===color?'active':''} title={color} aria-label={`选择颜色 ${color}`} style={{'--swatch':color} as CSSProperties} onClick={()=>setInk(color)}/>)}</div>
-            <div className="monitor-frame-zoom" role="group" aria-label="图片缩放"><button type="button" title="缩小" aria-label="缩小当前帧" disabled={monitorFrameZoom<=.5} onClick={()=>changeMonitorFrameZoom(-.25)}><ZoomOut size={16}/></button><button type="button" className="monitor-frame-zoom-value" title="重置为 100%" aria-label="重置缩放" onClick={()=>setMonitorFrameZoom(1)}>{Math.round(monitorFrameZoom*100)}%</button><button type="button" title="放大" aria-label="放大当前帧" disabled={monitorFrameZoom>=3} onClick={()=>changeMonitorFrameZoom(.25)}><ZoomIn size={16}/></button></div>
-            <button type="button" className="monitor-frame-clear" title="清除当前帧标注" disabled={!monitorFrameAnnotations.length&&!monitorFrameDraft&&!monitorFrameTextPoint} onClick={clearMonitorFrameEdit}><Eraser size={17}/><span>清除</span></button>
-          </div>
-        </div>
-         <footer><button type="button" className="tool" onClick={cancelMonitorFrameEdit}>取消</button><button type="button" className="primary" onClick={saveMonitorFrameEdit}><Check size={16}/>确认</button></footer>
-      </section>
-    </div>}
     {supplementalImagePreview&&<div className="submission-image-preview-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)closeSupplementalImagePreview()}}>
       <section className="submission-image-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-image-preview-title">
         <header><div><b id="submission-image-preview-title">{supplementalImagePreview.item.name}</b><span>{supplementalImagePreview.item.width} × {supplementalImagePreview.item.height}</span></div><button type="button" title="关闭预览" aria-label="关闭图片预览" onClick={closeSupplementalImagePreview}><X size={17}/></button></header>
         <div className="submission-image-preview-stage"><img src={supplementalImagePreview.data} alt={supplementalImagePreview.item.name}/>{supplementalImagePreview.loading&&<span><LoaderCircle className="spinning" size={18}/>正在加载原图</span>}</div>
         {supplementalImagePreview.error&&<p>{supplementalImagePreview.error}</p>}
+      </section>
+    </div>}
+    {cacheClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!cacheClearBusy)setCacheClearDialog(false)}}>
+      <section className="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-clear-dialog-title">
+        <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="cache-clear-dialog-title">清空设备缓存</h2><p>将删除本机设备工具目录中的日志、录屏和监听数据。</p></div><button type="button" title="关闭" aria-label="关闭清空设备缓存" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}><X size={17}/></button></header>
+        <div className="cache-clear-dialog-body"><b>删除位置</b><code>Documents\DeskFlow\DeviceTools</code><span>配置、截图历史、WebView 数据和应用文件不会受到影响。</span></div>
+        <footer><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}>取消</button><button type="button" className="danger-action" disabled={cacheClearBusy} onClick={()=>void clearDeviceCache()}>{cacheClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
       </section>
     </div>}
     {environmentDialog&&<div className="environment-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
