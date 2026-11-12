@@ -1,0 +1,171 @@
+// Compile with the production WebViewDialogForm.cs and NativeMethods.cs.
+// The lightweight host fixture avoids starting device capture or touching user data.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using DeskFlow.Native;
+using Microsoft.Web.WebView2.Core;
+
+internal static class DialogWindowFocusSmoke
+{
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetTopWindow(IntPtr parent);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    private static int exitCode = 1;
+
+    [STAThread]
+    private static int Main()
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        string root = Path.Combine(Path.GetTempPath(), "DeskFlow.DialogFocus." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "index.html"), "<!doctype html><title>Dialog focus probe</title><button>Probe</button>" +
+            "<script>setTimeout(function(){requestAnimationFrame(function(){requestAnimationFrame(function(){window.chrome.webview.postMessage('fixture-ready')})})},180)</script>");
+        using (MainForm host = new MainForm(root))
+        {
+            host.Shown += async delegate
+            {
+                try
+                {
+                    await Run(host, root);
+                    exitCode = 0;
+                }
+                catch (Exception exception) { Console.Error.WriteLine(exception); }
+                finally { host.Close(); }
+            };
+            Application.Run(host);
+        }
+        // WebView2 releases its profile asynchronously; only remove this probe's data.
+        try { Directory.Delete(root, true); } catch { }
+        return exitCode;
+    }
+
+    private static async Task Run(MainForm host, string root)
+    {
+        CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "profile"));
+        foreach (string type in new[] { "monitor-confirm", "monitor-report" })
+        {
+            using (WebViewDialogForm dialog = new WebViewDialogForm(host, environment, root, "", type, type))
+            {
+                host.Dialogs.Add(dialog);
+                dialog.ShowAndActivate();
+                Require(dialog.Opacity == 0, type + " exposed an unpainted native background");
+                Require(dialog.Owner == null && !dialog.TopMost, type + " was created as an owned/topmost window");
+                host.Activate();
+                host.BringToFront();
+                await WaitFor(delegate { return dialog.Opacity == 1 || host.Failure != null; });
+                if (host.Failure != null) throw host.Failure;
+                Require(Form.ActiveForm == host, type + " stole focus when WebView2 finished loading");
+                Require(host.HiddenBeforeReady.Contains(type), type + " revealed before frontend content was ready");
+                Require(IsAbove(host, dialog), type + " remained above the focused main window");
+
+                dialog.ShowAndActivate();
+                await Task.Delay(80);
+                Require(Form.ActiveForm == dialog && IsAbove(dialog, host), type + " did not activate on explicit reopening");
+                host.Activate();
+                host.BringToFront();
+                await Task.Delay(80);
+                Require(Form.ActiveForm == host && IsAbove(host, dialog), type + " remained pinned above the main window");
+
+                host.Hide();
+                Require(dialog.Visible, type + " hid together with the main window");
+                host.Show();
+                dialog.Hide();
+                dialog.Owner = host;
+                dialog.TopMost = true;
+                dialog.ShowAndActivate();
+                Require(dialog.Owner == null && !dialog.TopMost, type + " reuse retained stale ownership/topmost state");
+                host.Activate();
+                host.BringToFront();
+                await Task.Delay(80);
+                Require(Form.ActiveForm == host && IsAbove(host, dialog), type + " reuse did not restore normal focus order");
+                dialog.HideForBackgroundWork();
+                Require(!dialog.Visible && dialog.CoreWebView != null, type + " did not hide while keeping its background worker alive");
+                await dialog.CoreWebView.ExecuteScriptAsync("setTimeout(function(){window.chrome.webview.postMessage('fixture-background-done')},20)");
+                await WaitFor(delegate { return host.BackgroundCompleted.Contains(type); });
+                dialog.NotifyContentReady();
+                dialog.ShowAndActivate();
+                Require(!dialog.Visible, type + " reopened a background submission as an empty window");
+                dialog.CloseFromHost();
+                Require(!dialog.Visible, type + " close did not synchronously hide the window");
+                await WaitFor(delegate { return host.ClosedDialogs.Contains(type); });
+                Console.WriteLine("PASS=" + type + ": painted-content reveal, independent Z-order, focus switching, background hide, no late reopen, synchronous close, lifecycle callback");
+            }
+        }
+    }
+
+    private static async Task WaitFor(Func<bool> condition)
+    {
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            if (condition()) return;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("Dialog lifecycle check timed out");
+    }
+
+    private static bool IsAbove(Form upper, Form lower)
+    {
+        for (IntPtr window = GetTopWindow(IntPtr.Zero); window != IntPtr.Zero; window = GetWindow(window, 2))
+        {
+            if (window == upper.Handle) return true;
+            if (window == lower.Handle) return false;
+        }
+        return false;
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}
+
+namespace DeskFlow.Native
+{
+    internal sealed class MainForm : Form
+    {
+        internal readonly HashSet<string> ClosedDialogs = new HashSet<string>();
+        internal readonly HashSet<string> HiddenBeforeReady = new HashSet<string>();
+        internal readonly HashSet<string> BackgroundCompleted = new HashSet<string>();
+        internal readonly List<WebViewDialogForm> Dialogs = new List<WebViewDialogForm>();
+        internal Exception Failure;
+        private readonly string outputDirectory;
+        internal MainForm(string directory)
+        {
+            outputDirectory = directory;
+            Text = "DeskFlow dialog focus test";
+            ClientSize = new Size(600, 420);
+        }
+        internal bool DialogDevToolsEnabled { get { return false; } }
+        internal string DialogDeviceOutputDirectory { get { return outputDirectory; } }
+        internal void OnDialogWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
+        {
+            string message = args.TryGetWebMessageAsString();
+            foreach (WebViewDialogForm dialog in Dialogs)
+                if (!dialog.IsDisposed && Object.ReferenceEquals(dialog.CoreWebView, sender))
+                {
+                    if (message == "fixture-background-done")
+                    {
+                        BackgroundCompleted.Add(dialog.DialogId);
+                        continue;
+                    }
+                    if (message != "fixture-ready") continue;
+                    if (dialog.Opacity == 0) HiddenBeforeReady.Add(dialog.DialogId);
+                    dialog.NotifyContentReady();
+                }
+        }
+        internal void OnWebViewDialogClosed(WebViewDialogForm dialog) { ClosedDialogs.Add(dialog.DialogId); }
+        internal void HandleWebViewDialogFailure(WebViewDialogForm dialog, Exception exception) { Failure = exception; }
+    }
+    internal static class NativeLog
+    {
+        internal static void Write(string message) { Console.WriteLine(message); }
+    }
+}

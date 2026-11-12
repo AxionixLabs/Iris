@@ -93,6 +93,8 @@ namespace DeskFlow.Native
                 case "get_webview_dialog_context": return form.GetWebViewDialogContext(StringArg(args, 0));
                 case "close_webview_dialog": return form.CloseWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
+                case "hide_webview_dialog": return form.HideWebViewDialog(
+                    StringArg(args, 0), DictionaryArg(args, 1));
                 case "begin_webview_dialog_drag": return form.BeginWebViewDialogDrag(StringArg(args, 0));
                 case "resize_webview_dialog": return form.ResizeWebViewDialog(
                     StringArg(args, 0), StringArg(args, 1));
@@ -166,13 +168,12 @@ namespace DeskFlow.Native
                 case "copy_screenshot": return CopyScreenshot(args);
                 case "set_startup": return SetStartup(BoolArg(args, 0));
                 case "open_url": return OpenUrl(StringArg(args, 0));
+                case "notify_submission_feedback": return form.NotifySubmissionFeedback(
+                    StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3), StringArg(args, 4));
                 case "open_dingtalk_contact": return OpenDingTalkContact(StringArg(args, 0));
                 case "minimize_window": form.MinimizeDeskFlow(); return Ok();
-                case "set_compact_mode": return form.SetCompactMode(BoolArg(args, 0), DoubleArg(args, 1),
-                    IntArg(args, 2), IntArg(args, 3), IntArg(args, 4), IntArg(args, 5));
                 case "set_separate_screen_mode": return form.SetSeparateScreenMode(BoolArg(args, 0),
                     IntArg(args, 1), IntArg(args, 2), IntArg(args, 3), IntArg(args, 4));
-                case "get_window_mode_state": return form.GetWindowModeState();
                 case "toggle_fullscreen": return form.ToggleFullscreen();
                 case "close_window": form.HideDeskFlow(); return Ok();
                 case "quit_app": form.QuitApplication(); return Ok();

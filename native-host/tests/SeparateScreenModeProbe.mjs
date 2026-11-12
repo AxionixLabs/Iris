@@ -53,14 +53,13 @@ await evaluate(`document.querySelector('${checkbox}').click()`)
 try {
   await waitFor(`document.querySelector('${checkbox}').checked && !document.querySelector('${checkbox}').disabled && document.querySelector('.app-shell').classList.contains('separate-screen-mode') && !document.querySelector('.device-screen-panel') && innerWidth<${initial.width}`)
 } catch (error) {
-  console.log(await evaluate(`({checked:document.querySelector('${checkbox}')?.checked,separate:document.querySelector('.app-shell')?.classList.contains('separate-screen-mode'),width:innerWidth,toast:document.querySelector('.toast')?.textContent||'',mode:window.deskflowNative.api.get_window_mode_state()})`))
+  console.log(await evaluate(`({checked:document.querySelector('${checkbox}')?.checked,separate:document.querySelector('.app-shell')?.classList.contains('separate-screen-mode'),width:innerWidth,toast:document.querySelector('.toast')?.textContent||''})`))
   throw error
 }
 await evaluate(`Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(button=>button.textContent.includes('手机工具'))?.click()`)
 await waitFor(`!!document.querySelector('.device-workspace')`)
 const separated=await evaluate(`(async()=>({
   width:innerWidth,height:innerHeight,
-  compactButton:!!document.querySelector('.compact-mode-toggle'),
   screenPanel:!!document.querySelector('.device-screen-panel'),
   columns:getComputedStyle(document.querySelector('.device-workspace')).gridTemplateColumns,
   config:await window.deskflowNative.api.get_config(),
@@ -82,7 +81,7 @@ if (!leaveSeparated) {
 }
 socket.close()
 console.log(JSON.stringify({initial,separated,restored},null,2))
-if (separated.width>=initial.width || separated.compactButton || separated.screenPanel ||
+if (separated.width>=initial.width || separated.screenPanel ||
     separated.config.separate_screen_mode!==true || (!leaveSeparated &&
     (restored.config.separate_screen_mode!==false || restored.external.active ||
     Math.abs(restored.width-initial.width)>2))) process.exit(1)

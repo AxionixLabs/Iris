@@ -175,8 +175,6 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async minimize_window() { return {ok:true} },
     async close_window() { return {ok:true} },
     async toggle_fullscreen() { return {ok:true,fullscreen:false} },
-    async set_compact_mode(enabled:boolean) { return {ok:true,compact:enabled} },
     async set_separate_screen_mode(enabled:boolean) { return {ok:true,separate_screen:enabled,duration:0} },
-    async get_window_mode_state() { return {ok:true,compact:false,fullscreen:false,separate_screen:!!config.separate_screen_mode,animating:false} },
   }
 }

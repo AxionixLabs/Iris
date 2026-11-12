@@ -89,12 +89,15 @@ using System.Reflection;
         /reference:System.Security.dll `
         /reference:System.Net.Http.dll `
         /reference:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll" `
+        /reference:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.InteropServices.WindowsRuntime.dll" `
         /reference:System.IO.Compression.dll `
         /reference:System.IO.Compression.FileSystem.dll `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Graphics.winmd" `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.Data.winmd" `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.UI.winmd" `
         /reference:"$webviewLib\Microsoft.Web.WebView2.Core.dll" `
         /reference:"$webviewLib\Microsoft.Web.WebView2.WinForms.dll" `
         $sources `

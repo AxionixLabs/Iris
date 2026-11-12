@@ -1,0 +1,199 @@
+// Run after the frontend build. Exercises the real <video>/canvas pipeline in an
+// isolated headless Edge profile, with generated media and an intercepted API.
+import assert from 'node:assert/strict'
+import {spawn,spawnSync} from 'node:child_process'
+import {createServer} from 'node:http'
+import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {dirname,join,resolve,sep} from 'node:path'
+import {fileURLToPath} from 'node:url'
+
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..')
+const temporary=await mkdtemp(join(tmpdir(),'deskflow-frame-snapshot-'))
+const frontend=join(root,'frontend/dist')
+const edge=process.env.DESKFLOW_TEST_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+let browser,socket,server,evaluate
+const requests=[],networkErrors=[]
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+try{
+  for(const [name,filter] of [['first',"testsrc2=size=720x1600:rate=10:duration=4,select='eq(n,0)+eq(n,7)+eq(n,21)+eq(n,39)'"],['second','color=c=purple:size=720x1600:rate=10:duration=4']]){
+    const generated=spawnSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i',filter,
+      '-fps_mode','vfr','-c:v','libx264','-preset','ultrafast','-crf','30','-pix_fmt','yuv420p',join(temporary,`${name}.mp4`)],{windowsHide:true,encoding:'utf8'})
+    assert.equal(generated.status,0,generated.stderr||generated.error?.message)
+  }
+  server=createServer(async(request,response)=>{
+    requests.push({url:request.url,range:request.headers.range})
+    try{
+      const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname)
+      const media=/^\/(first|second)\.mp4$/.test(pathname)
+      const file=media?join(temporary,pathname.slice(1)):resolve(frontend,`.${pathname==='/'?'/index.html':pathname}`)
+      if(!media&&!file.startsWith(frontend+sep)){response.writeHead(403).end();return}
+      const content=await readFile(file)
+      const type=media?'video/mp4':file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html'
+      const headers={'Content-Type':type,'Access-Control-Allow-Origin':'*','Accept-Ranges':'bytes'}
+      const range=request.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
+      if(range){
+        const start=Number(range[1]),end=range[2]?Number(range[2]):content.length-1
+        response.writeHead(206,{...headers,'Content-Range':`bytes ${start}-${end}/${content.length}`,'Content-Length':end-start+1})
+        response.end(content.subarray(start,end+1))
+      }else{response.writeHead(200,{...headers,'Content-Length':content.length});response.end(content)}
+    }catch{response.writeHead(404).end()}
+  })
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const port=server.address().port
+  browser=spawn(edge,['--headless=new','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',
+    `--user-data-dir=${join(temporary,'profile')}`,'about:blank'],{windowsHide:true,stdio:'ignore'})
+  let debugPort
+  for(let attempt=0;attempt<100;attempt++){
+    try{debugPort=Number((await readFile(join(temporary,'profile/DevToolsActivePort'),'utf8')).split('\n')[0]);break}catch{}
+    await delay(100)
+  }
+  assert.ok(debugPort,'Headless browser did not start')
+  const targets=await(await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()
+  const target=targets.find(item=>item.type==='page')
+  socket=new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve,reject)=>{socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true})})
+  let sequence=0
+  const pending=new Map()
+  const exceptions=[]
+  socket.addEventListener('message',event=>{
+    const message=JSON.parse(event.data)
+    if(message.method==='Runtime.exceptionThrown')exceptions.push(message.params.exceptionDetails)
+    if(message.method==='Network.loadingFailed')networkErrors.push(message.params)
+    const task=pending.get(message.id)
+    if(!task)return
+    pending.delete(message.id)
+    clearTimeout(task.timer)
+    message.error?task.reject(new Error(message.error.message)):task.resolve(message.result)
+  })
+  const send=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++sequence
+    const timer=setTimeout(()=>{pending.delete(id);reject(new Error(`Timed out: ${method}`))},15000)
+    pending.set(id,{resolve,reject,timer})
+    socket.send(JSON.stringify({id,method,params}))
+  })
+  evaluate=async expression=>{
+    const result=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})
+    if(result.exceptionDetails)throw new Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text)
+    return result.result.value
+  }
+  const waitFor=async(expression,message)=>{
+    for(let attempt=0;attempt<400;attempt++){
+      if(await evaluate(expression))return
+      await delay(50)
+    }
+    throw new Error(message)
+  }
+  const setup=`(()=>{
+    ${process.argv.includes('--without-frame-callback')?"HTMLVideoElement.prototype.requestVideoFrameCallback=undefined;HTMLVideoElement.prototype.cancelVideoFrameCallback=undefined;":''}
+    window.__encodes={dataUrl:0,blob:0};window.__submissions=[];window.__frameCanvases=[];window.__dialogMessages=[];window.__dialogLifecycle=[];
+    window.chrome={webview:{postMessage:message=>window.__dialogMessages.push({message,hasContent:!!document.querySelector('.monitor-dialog-window'),configReady:!!window.__configReady}),addEventListener:()=>{},removeEventListener:()=>{}}};
+    const originalDataUrl=HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL=function(...args){window.__encodes.dataUrl++;return originalDataUrl.apply(this,args)};
+    const originalBlob=HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob=function(...args){window.__encodes.blob++;return originalBlob.apply(this,args)};
+    const originalDraw=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(source,...args){if(source instanceof HTMLVideoElement)window.__frameCanvases.push(this.canvas);return originalDraw.call(this,source,...args)};
+    window.__setRange=value=>{const input=document.querySelector('.monitor-timeline-field input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,String(value));input.dispatchEvent(new Event('input',{bubbles:true}))};
+    window.__fingerprint=()=>{const canvas=document.querySelector('.monitor-defect-frame canvas');if(!canvas)return null;const bytes=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;let hash=0;for(let i=0;i<bytes.length;i++)hash=(hash*31+bytes[i])>>>0;return {second:Number(canvas.dataset.frameSecond),key:canvas.dataset.frameKey,hash,width:canvas.width,height:canvas.height}};
+    const methods={
+      get_config:async()=>{await new Promise(resolve=>setTimeout(resolve,160));window.__configReady=true;return null},get_update_state:async()=>({status:'idle'}),get_clipboard_history:async()=>[],
+      check_zentao_session:async()=>({configured:false}),get_screenshot_history:async()=>[],
+      get_webview_dialog_context:async()=>({ok:true,analysis_record_id:'snapshot-test',defect_second:1,
+        session:{session_id:'snapshot-test',session_path:'snapshot-test',duration_seconds:8,preview_segments:[
+          {url:'http://localhost:${port}/first.mp4',start_second:0,duration_seconds:4},
+          {url:'http://localhost:${port}/second.mp4',start_second:4,duration_seconds:4}]}}),
+      submit_android_log_record_ai_analysis:async(...args)=>{window.__submissions.push(args);return {ok:false,message:'Submission intercepted by test'}},
+      hide_webview_dialog:async()=>{window.__dialogLifecycle.push({action:'hide-request',hasContent:!!document.querySelector('.monitor-dialog-window')});await new Promise(resolve=>window.__resolveHide=resolve);window.__dialogLifecycle.push({action:'hidden',hasContent:!!document.querySelector('.monitor-dialog-window')});return {ok:true}},
+      close_webview_dialog:async()=>{window.__dialogLifecycle.push({action:'closed'});return {ok:true}},save_config:async()=>null,
+      get_android_log_records:async()=>({ok:true,records:[]}),get_android_device_tool_state:async()=>null,
+    };
+    window.deskflowNative={api:methods};
+  })()`
+  await send('Page.enable')
+  await send('Runtime.enable')
+  await send('Network.enable')
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:setup})
+  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:960,deviceScaleFactor:1,mobile:false})
+  await send('Page.navigate',{url:`http://127.0.0.1:${port}/index.html?dialog=monitor-report&dialogId=snapshot-test`})
+  await waitFor(`window.__fingerprint?.()?.second===1`,'Initial actual-result snapshot did not appear')
+  await waitFor(`window.__dialogMessages.some(item=>item.message.kind==='webview-dialog-ready')`,'Dialog readiness handshake missing')
+  assert.equal(await evaluate(`window.__dialogMessages.filter(item=>item.message.kind==='webview-dialog-ready').every(item=>item.hasContent&&item.configReady)`),true,'Dialog was revealed before its DOM and theme were ready')
+  const initial=await evaluate('window.__fingerprint()')
+  assert.ok(initial.width<720&&initial.height<=176,'Thumbnail must be downscaled')
+  assert.deepEqual(await evaluate('window.__encodes'),{dataUrl:0,blob:0})
+  assert.equal(await evaluate('window.__frameCanvases.length'),1,'Dragging must not copy full-resolution frames')
+  const range=await evaluate(`(()=>{const r=document.querySelector('.monitor-timeline-field input').getBoundingClientRect();return {x:r.left+r.width/8,y:r.top+r.height/2}})()`)
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',x:range.x,y:range.y,button:'left',clickCount:1})
+  await evaluate(`(async()=>{for(const second of [1.4,6.2,.6,5.2]){window.__setRange(second);await new Promise(resolve=>setTimeout(resolve,45))}})()`)
+  await waitFor(`(()=>{const v=document.querySelector('.monitor-preview-stage video');return v?.currentSrc.endsWith('/second.mp4')&&!v.seeking&&Math.abs(v.currentTime-1.2)<.05})()`,'Preview did not follow the drag across video segments')
+  assert.deepEqual(await evaluate('window.__fingerprint()'),initial,'Actual result changed before pointer release')
+  assert.deepEqual(await evaluate('window.__encodes'),{dataUrl:0,blob:0})
+  assert.equal(await evaluate('window.__frameCanvases.length'),1,'Dragging copied full-resolution frames')
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:range.x,y:range.y,button:'left',clickCount:1})
+  await waitFor(`window.__fingerprint()?.second===5.2`,'Actual result did not update after pointer release')
+  const final=await evaluate('window.__fingerprint()')
+  assert.notEqual(final.hash,initial.hash,'Actual result must reflect the new video segment')
+  await evaluate(`document.querySelector('[aria-label="预览缺陷节点实际结果"]').click()`)
+  await waitFor(`!!document.querySelector('.submission-image-preview-stage canvas')`,'Full-size snapshot preview did not open')
+  assert.deepEqual(await evaluate(`(()=>{const c=document.querySelector('.submission-image-preview-stage canvas');return [c.width,c.height]})()`),[720,1600])
+  assert.deepEqual(await evaluate('window.__encodes'),{dataUrl:0,blob:0},'Opening preview must not encode a PNG')
+  await evaluate(`document.querySelector('.submission-image-preview-dialog>header>button').click()`)
+  await evaluate('window.__setRange(2.3)')
+  await waitFor(`window.__fingerprint()?.second===2.3`,'Variable-frame-rate snapshot did not settle')
+  await evaluate(`document.querySelector('[aria-label="预览缺陷节点实际结果"]').click()`)
+  await waitFor(`!!document.querySelector('.submission-image-preview-stage canvas')`,'Variable-frame-rate preview did not open')
+  const frameDifference=await evaluate(`(()=>{const actual=document.querySelector('.submission-image-preview-stage canvas');const video=document.querySelector('.monitor-preview-stage video');const expected=document.createElement('canvas');expected.width=video.videoWidth;expected.height=video.videoHeight;expected.getContext('2d').drawImage(video,0,0);const a=actual.getContext('2d').getImageData(0,0,actual.width,actual.height).data;const b=expected.getContext('2d').getImageData(0,0,expected.width,expected.height).data;window.__expectedPixels=a;let difference=0;for(let i=0;i<a.length;i++)difference+=Math.abs(a[i]-b[i]);expected.width=0;return difference/a.length})()`)
+  assert.ok(frameDifference<2,`Actual-result pixels differ from the displayed video: ${frameDifference}`)
+  await evaluate(`document.querySelector('.submission-image-preview-dialog>header>button').click()`)
+  await evaluate(`document.querySelector('.monitor-timeline-field input').focus()`)
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35})
+  assert.equal((await evaluate('window.__fingerprint()')).second,2.3,'Actual result changed before key release')
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'End',code:'End',windowsVirtualKeyCode:35})
+  await waitFor(`window.__fingerprint()?.second===8`,'End-of-video frame did not settle after key release')
+  assert.deepEqual(await evaluate('window.__encodes'),{dataUrl:0,blob:0})
+  await evaluate('window.__setRange(2.3)')
+  await waitFor(`window.__fingerprint()?.second===2.3`,'Returning to a variable-rate frame did not settle')
+  await evaluate(`document.querySelector('.monitor-dialog-actions .primary').click()`)
+  await waitFor(`typeof window.__resolveHide==='function'`,'Submission did not request native hiding')
+  assert.equal(await evaluate(`!!document.querySelector('.monitor-dialog-window')`),true,'Submission cleared its content before native hiding finished')
+  assert.equal(await evaluate('window.__submissions.length'),0,'Upload started before native hiding finished')
+  await evaluate(`window.__resolveHide()`)
+  await waitFor(`window.__submissions.length===1`,'Submission did not export the confirmed frame')
+  const submitted=await evaluate(`(async()=>{const args=window.__submissions[0];const bitmap=await createImageBitmap(await(await fetch(args[9])).blob());const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d').drawImage(bitmap,0,0);const bytes=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;let difference=0,maxDifference=0;for(let i=0;i<bytes.length;i++){const delta=Math.abs(bytes[i]-window.__expectedPixels[i]);difference+=delta;maxDifference=Math.max(maxDifference,delta)}const result={second:args[2],width:bitmap.width,height:bitmap.height,meanDifference:difference/bytes.length,maxDifference,encodes:window.__encodes,liveCanvases:window.__frameCanvases.filter(c=>c.width>0).length};bitmap.close();return result})()`)
+  assert.equal(submitted.second,2.3)
+  assert.equal(submitted.meanDifference,0,'Uploaded PNG does not match the full-resolution actual-result snapshot')
+  assert.deepEqual([submitted.width,submitted.height],[720,1600],'Submission must preserve source resolution')
+  assert.deepEqual(submitted.encodes,{dataUrl:0,blob:1},'Only submission should encode one PNG')
+  await waitFor(`window.__frameCanvases.every(canvas=>canvas.width===0)`,'Snapshot resources were not released after closing')
+  assert.deepEqual(await evaluate('window.__dialogLifecycle.map(item=>item.action)'),['hide-request','hidden','closed'])
+  await send('Page.reload')
+  await waitFor(`window.__fingerprint?.()?.second===1`,'Cancel fixture did not reopen')
+  await evaluate(`document.querySelector('.monitor-dialog-actions .tool').click()`)
+  await waitFor(`typeof window.__resolveHide==='function'`,'Cancel did not hide its native window')
+  assert.equal(await evaluate(`!!document.querySelector('.monitor-dialog-window')`),true,'Cancel exposed a blank surface before native hiding')
+  await evaluate(`window.__resolveHide()`)
+  await waitFor(`window.__dialogLifecycle.some(item=>item.action==='closed')`,'Cancel did not finish closing')
+  assert.deepEqual(await evaluate('window.__dialogLifecycle.map(item=>item.action)'),['hide-request','hidden','closed'])
+  assert.equal(await evaluate('window.__submissions.length'),0,'Cancel unexpectedly submitted data')
+
+  await send('Page.navigate',{url:`http://127.0.0.1:${port}/index.html?dialog=monitor-confirm&dialogId=snapshot-test`})
+  await waitFor(`document.querySelector('#monitor-dialog-title')?.textContent.includes('本次监听是否发现 Bug')`,'Confirmation fixture did not open')
+  await evaluate(`document.querySelector('.monitor-dialog-actions .tool').click()`)
+  await waitFor(`typeof window.__resolveHide==='function'`,'No-BUG confirmation did not hide its native window')
+  assert.equal(await evaluate(`!!document.querySelector('.monitor-dialog-window')`),true,'No-BUG confirmation exposed a blank surface')
+  await evaluate(`window.__resolveHide()`)
+  await waitFor(`window.__dialogLifecycle.some(item=>item.action==='closed')`,'No-BUG confirmation did not finish closing')
+  assert.deepEqual(await evaluate('window.__dialogLifecycle.map(item=>item.action)'),['hide-request','hidden','closed'])
+  assert.equal(exceptions.length,0,JSON.stringify(exceptions))
+  console.log(JSON.stringify({result:'passed',frameCallback:!process.argv.includes('--without-frame-callback'),checks:['painted dialog readiness','native hide before React unmount','background submit lifecycle','cancel hides before unmount','no-BUG confirmation hides before unmount','cross-origin video capture','preview follows rapid dragging across segments','actual result stays unchanged during dragging','actual result updates on release','full-size preview without encoding','variable-frame-rate pixels match preview','paused end frame','single asynchronous PNG export','source resolution retained','snapshot resources released'],frameDifference,initial,final,submitted}))
+}catch(error){
+  console.error(JSON.stringify({requests,networkErrors}))
+  if(evaluate)try{console.error(JSON.stringify(await evaluate(`({text:document.body.innerText.slice(-1500),video:(()=>{const v=document.querySelector('video');return v?{src:v.currentSrc,time:v.currentTime,ready:v.readyState,seeking:v.seeking,error:v.error?.message}:null})(),frame:window.__fingerprint?.(),encodes:window.__encodes})`)))}catch{}
+  throw error
+}finally{
+  socket?.close()
+  if(browser&&!browser.killed){browser.kill();await delay(500)}
+  if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}
+  await rm(temporary,{recursive:true,force:true,maxRetries:5,retryDelay:200}).catch(()=>{})
+}

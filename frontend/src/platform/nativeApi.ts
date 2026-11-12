@@ -13,9 +13,9 @@ declare global {
     openScreenshot?:(url?:string,path?:string)=>void
     openClipboard?:()=>void
     openAiSubmission?:()=>void
+    openSubmissionFeedback?:(submissionId:string,analysisEndpoint?:string)=>void
     focusSearch?:(reconnectDevice?:boolean)=>void
     restoreMain?:()=>void
-    exitCompactMode?:()=>void
     exitSeparateScreenMode?:()=>void
   }
 }

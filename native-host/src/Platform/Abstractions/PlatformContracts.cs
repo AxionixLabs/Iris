@@ -11,6 +11,12 @@ namespace DeskFlow.Native
         IGlobalHotkeyService Hotkeys { get; }
         IDeviceToolProvider DeviceTools { get; }
         IProcessSupervisor CreateProcessSupervisor();
+        IDesktopNotificationService CreateNotificationService();
+    }
+
+    internal interface IDesktopNotificationService : IDisposable
+    {
+        bool Show(string key, string title, string message, Action activated);
     }
 
     internal interface IPlatformPaths
