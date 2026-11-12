@@ -24,7 +24,7 @@ export type UpdateState = {
   ok:boolean; status:UpdateStatus; message:string; current_version:string; available_version:string
   release_notes:string[]; mandatory:boolean; bytes_received:number; total_bytes:number; progress:number; update_endpoint:string
 }
-export type SubmissionStatus = 'queued'|'analyzing'|'reanalyzing'|'creating_bug'|'analyzed'|'expired'|'failed'
+export type SubmissionStatus = 'queued'|'analyzing'|'reanalyzing'|'creating_bug'|'awaiting_confirmation'|'analyzed'|'expired'|'failed'
 export type SubmissionOutcome =
   | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
   | { action:'notify_dingtalk'; reason:string; steps?:string[] }
@@ -36,6 +36,7 @@ export type SubmissionAnalysis = {
 }
 export type SubmissionResponse = {
   submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; status:SubmissionStatus
+  echo?:boolean
   decisionStatus?:'awaiting_confirmation'|'reanalyzing'|'created'|'expired'|string
   analysisRevision?:number; analysisExpiresAt?:string
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}

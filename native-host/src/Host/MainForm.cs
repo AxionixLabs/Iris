@@ -31,6 +31,8 @@ namespace DeskFlow.Native
         private const int PowerResumeAutomatic = 0x0012;
         private const int WmEnterSizeMove = 0x0231;
         private const int WmExitSizeMove = 0x0232;
+        private const int WmSysCommand = 0x0112;
+        private const int ScMinimize = 0xF020;
         private const int DwmDarkMode = 20;
         private const int DwmCornerPreference = 33;
         private const int DwmSystemBackdrop = 38;
@@ -107,7 +109,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool mainWindowShown;
         private bool fullScreen;
         private bool separateScreenMode;
-        private bool minimizedToTaskbar;
         private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
         private bool externalActivationRequested;
@@ -287,8 +288,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
             else if (message.Msg == WmExitSizeMove)
             {
-                // Restore the more expensive acrylic and animated surfaces only
-                // after the final native move frame has settled.
+                // Resume animations after the final move frame settles. The
+                // acrylic surface stays unchanged throughout the native move loop.
                 windowMoveVisualTimer.Stop();
                 windowMoveVisualTimer.Start();
             }
@@ -304,14 +305,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 ScheduleHotkeyRecovery();
             }
-            base.WndProc(ref message);
-            if (message.Msg == NativeMethods.WM_SIZE &&
-                message.WParam.ToInt32() == NativeMethods.SIZE_RESTORED &&
-                minimizedToTaskbar && separateScreenMode)
+            else if (message.Msg == WmSysCommand &&
+                (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize &&
+                separateScreenMode && !screenshotActive)
             {
-                minimizedToTaskbar = false;
-                ShowSeparateModeFloatingWindow();
+                // Handle system/taskbar minimization before Windows can restore
+                // a visible main surface that then has to switch to the overlay.
+                HideDeskFlow();
+                message.Result = IntPtr.Zero;
+                return;
             }
+            base.WndProc(ref message);
         }
 
         private async Task InitializeWebViewAsync()
@@ -481,6 +485,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
                     String.Equals(method, "clear_device_cache", StringComparison.Ordinal) ||
                     String.Equals(method, "open_monitor_frame", StringComparison.Ordinal) ||
+                    String.Equals(method, "open_submission_image", StringComparison.Ordinal) ||
                     String.Equals(method, "prepare_android_log_record_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "toggle_android_screen_power", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_android_monitor_ai_analysis", StringComparison.Ordinal) ||
@@ -676,7 +681,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
             if (screenshotActive) return;
             bool wasVisible = Visible;
-            minimizedToTaskbar = false;
             bool reconnectDevice = mainWindowShown && !Visible;
             mainWindowShown = true;
             NativeLog.Write("show main window");
@@ -986,8 +990,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void MinimizeDeskFlow()
         {
             if (screenshotActive || !Visible) return;
+            if (separateScreenMode)
+            {
+                HideDeskFlow();
+                return;
+            }
             autoHideOnDeactivate = false;
-            minimizedToTaskbar = true;
             TopMost = false;
             WindowState = FormWindowState.Minimized;
         }
@@ -1931,11 +1939,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (quitting) return;
             args.Cancel = true;
-            if (!screenshotActive)
-            {
-                StopAndroidScreenMirror("");
-                Hide();
-            }
+            HideDeskFlow();
         }
 
         internal void QuitApplication()

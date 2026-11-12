@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -34,7 +35,7 @@ namespace DeskFlow.Native
             "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
-            "submission_recording_radius_seconds",
+            "submission_recording_radius_seconds", "submission_echo",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -142,7 +143,8 @@ namespace DeskFlow.Native
                 case "submit_android_monitor_ai_analysis": return devices.SubmitMonitorAiAnalysis(
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
-                    DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken());
+                    DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken(),
+                    SubmissionEchoEnabled(config.Get()));
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
@@ -151,10 +153,12 @@ namespace DeskFlow.Native
                 case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
-                    DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken());
+                    DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
+                    SubmissionEchoEnabled(config.Get()));
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "clear_device_cache": return devices.ClearDeviceToolCache();
                 case "open_monitor_frame": return OpenMonitorFrame(StringArg(args, 0), DoubleArg(args, 1));
+                case "open_submission_image": return OpenSubmissionImage(StringArg(args, 0));
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
                 case "clear_clipboard_history": return clipboard.Clear();
@@ -216,6 +220,8 @@ namespace DeskFlow.Native
                 if (safe.ContainsKey(key)) safe[key] = JsonUtil.BoolValue(safe[key], false);
             if (safe.ContainsKey("separate_screen_mode"))
                 safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], true);
+            if (safe.ContainsKey("submission_echo"))
+                safe["submission_echo"] = JsonUtil.BoolValue(safe["submission_echo"], true);
 
             if (safe.ContainsKey("theme"))
             {
@@ -263,6 +269,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
+            value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
             List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(
                 value.TryGetValue("ai_prompt_templates", out rawTemplates) ? rawTemplates : null).ToList();
@@ -290,6 +297,12 @@ namespace DeskFlow.Native
             value["separate_screen_mode"] = value.TryGetValue("separate_screen_mode", out rawSeparateScreen) &&
                 JsonUtil.BoolValue(rawSeparateScreen, true);
             return value;
+        }
+
+        private static bool SubmissionEchoEnabled(Dictionary<string, object> value)
+        {
+            object raw;
+            return !value.TryGetValue("submission_echo", out raw) || raw == null || JsonUtil.BoolValue(raw, true);
         }
 
         private Dictionary<string, object> SetDebugVersion(string version)
@@ -509,6 +522,29 @@ namespace DeskFlow.Native
                 return Ok();
             }
             catch (Exception exception) { return Result(false, exception.Message); }
+        }
+
+        private Dictionary<string, object> OpenSubmissionImage(string requestedPath)
+        {
+            try
+            {
+                string path = Path.GetFullPath((requestedPath ?? "").Trim());
+                string extension = Path.GetExtension(path).ToLowerInvariant();
+                if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
+                    throw new InvalidOperationException("图片格式不受支持");
+                FileInfo file = new FileInfo(path);
+                if (!file.Exists) throw new FileNotFoundException("图片不存在", path);
+                if (file.Length == 0 || file.Length > 10L * 1024L * 1024L)
+                    throw new InvalidOperationException("图片大小异常");
+                using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (Image ignored = Image.FromStream(input, true, true)) { }
+                desktop.OpenTarget(path);
+                return new Dictionary<string, object> { { "ok", true }, { "path", path } };
+            }
+            catch (Exception exception)
+            {
+                return Result(false, "无法用系统图片查看器打开图片：" + exception.Message);
+            }
         }
 
         private Dictionary<string, object> OpenMonitorFrame(string dataUrl, double second)

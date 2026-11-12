@@ -43,14 +43,14 @@ internal static class MultipartSubmissionSmoke
         TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        string[] requestHeaders = new string[2];
-        string[] requestBodies = new string[2];
+        string[] requestHeaders = new string[3];
+        string[] requestBodies = new string[3];
         Exception serverError = null;
         Thread server = new Thread(delegate()
         {
             try
             {
-                for (int requestIndex = 0; requestIndex < 2; requestIndex++)
+                for (int requestIndex = 0; requestIndex < 3; requestIndex++)
                 {
                     using (TcpClient client = listener.AcceptTcpClient())
                     using (NetworkStream stream = client.GetStream())
@@ -60,9 +60,11 @@ internal static class MultipartSubmissionSmoke
                         int length = ContentLength(requestHeaders[requestIndex]);
                         byte[] body = ReadExactly(stream, length);
                         requestBodies[requestIndex] = Encoding.UTF8.GetString(body);
-                        string responseId = requestIndex == 0 ? "multipart-smoke" : "ai-multipart-smoke";
+                        string responseId = requestIndex == 0 ? "multipart-smoke" :
+                            requestIndex == 1 ? "ai-multipart-smoke" : "ai-echo-smoke";
+                        string responseStatus = requestIndex == 2 ? "awaiting_confirmation" : "queued";
                         byte[] responseBody = Encoding.UTF8.GetBytes(
-                            "{\"status\":\"queued\",\"submissionId\":\"" + responseId + "\"," +
+                            "{\"status\":\"" + responseStatus + "\",\"submissionId\":\"" + responseId + "\"," +
                             "\"attachments\":[{\"category\":\"log\"},{\"category\":\"screen_recording\"}," +
                             "{\"category\":\"screenshot\"}]}");
                         byte[] responseHeaders = Encoding.ASCII.GetBytes(
@@ -83,6 +85,30 @@ internal static class MultipartSubmissionSmoke
         {
             Assembly host = Assembly.LoadFrom(Path.GetFullPath(args[0]));
             Type routerType = host.GetType("DeskFlow.Native.ApiRouter", true);
+            MethodInfo resolveEcho = routerType.GetMethod("SubmissionEchoEnabled",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            if (!(bool)resolveEcho.Invoke(null, new object[] { new Dictionary<string, object>() }) ||
+                (bool)resolveEcho.Invoke(null, new object[] { new Dictionary<string, object> { { "submission_echo", false } } }))
+                throw new InvalidOperationException("Echo must default to true and retain explicit false");
+            HashSet<string> allowedConfig = (HashSet<string>)routerType.GetField("AllowedConfig",
+                BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            if (!allowedConfig.Contains("submission_echo"))
+                throw new InvalidOperationException("Echo setting is not allowed to persist");
+            Type configType = host.GetType("DeskFlow.Native.ConfigStore", true);
+            string defaultConfig = Path.Combine(work, "defaults.json");
+            File.WriteAllText(defaultConfig, "{\"submission_echo\":true}");
+            object configStore = Activator.CreateInstance(configType,
+                BindingFlags.Instance | BindingFlags.NonPublic, null,
+                new object[] { defaultConfig, Path.Combine(work, "config") }, null);
+            configType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(configStore,
+                new object[] { new Dictionary<string, object> { { "submission_echo", false } } });
+            object reloadedConfig = Activator.CreateInstance(configType,
+                BindingFlags.Instance | BindingFlags.NonPublic, null,
+                new object[] { defaultConfig, Path.Combine(work, "config") }, null);
+            IDictionary persisted = (IDictionary)configType.GetMethod("Get",
+                BindingFlags.Instance | BindingFlags.NonPublic).Invoke(reloadedConfig, null);
+            if ((bool)persisted["submission_echo"])
+                throw new InvalidOperationException("Disabled echo was not persisted across config reload");
             MethodInfo normalizeTemplates = routerType.GetMethod("NormalizeAiPromptTemplates",
                 BindingFlags.Static | BindingFlags.NonPublic);
             IList fallbackTemplates = (IList)normalizeTemplates.Invoke(null, new object[] { new object[0] });
@@ -90,7 +116,7 @@ internal static class MultipartSubmissionSmoke
                 throw new InvalidOperationException("Empty prompt templates did not restore the default");
             IDictionary fallbackTemplate = (IDictionary)fallbackTemplates[0];
             if (!String.Equals(Convert.ToString(fallbackTemplate["name"]), "Neewer Home", StringComparison.Ordinal) ||
-                Convert.ToString(fallbackTemplate["prompt"]).IndexOf("Neewer Home AI 集成测试", StringComparison.Ordinal) < 0)
+                Convert.ToString(fallbackTemplate["prompt"]).IndexOf("项目上下文使用规则", StringComparison.Ordinal) < 0)
                 throw new InvalidOperationException("The Neewer Home default prompt was not restored");
             ArrayList legacyTemplateInput = new ArrayList
             {
@@ -162,7 +188,7 @@ internal static class MultipartSubmissionSmoke
             }));
             IDictionary result = (IDictionary)post.Invoke(service, new object[]
             {
-                attachments, "multipart-smoke", "manual_review", "", "plain-token", manualPrompt
+                attachments, "multipart-smoke", "manual_review", "", "plain-token", manualPrompt, true
             });
             if (!Convert.ToBoolean(result["ok"]) || Convert.ToInt32(result["http_status"]) != 202)
                 throw new InvalidOperationException("Multipart submission response was not accepted");
@@ -213,7 +239,7 @@ internal static class MultipartSubmissionSmoke
 
             IDictionary aiResult = (IDictionary)post.Invoke(service, new object[]
             {
-                aiAttachments, "ai-multipart-smoke", "ai_one_click", "", "plain-token", aiPrompt
+                aiAttachments, "ai-multipart-smoke", "ai_one_click", "", "plain-token", aiPrompt, false
             });
             if (!Convert.ToBoolean(aiResult["ok"]) || Convert.ToInt32(aiResult["http_status"]) != 202)
                 throw new InvalidOperationException("AI multipart submission response was not accepted");
@@ -223,6 +249,18 @@ internal static class MultipartSubmissionSmoke
             if (!String.Equals(Convert.ToString(aiResult["analysis_endpoint"]), expectedEndpoint,
                 StringComparison.Ordinal))
                 throw new InvalidOperationException("AI submission did not retain its analysis endpoint");
+            if ((bool)aiResult["echo"])
+                throw new InvalidOperationException("Automatic submission lost its disabled echo mode");
+            if (!(bool)post.GetParameters()[6].DefaultValue)
+                throw new InvalidOperationException("Legacy callers must default to echo enabled");
+            IDictionary echoResult = (IDictionary)post.Invoke(service, new object[]
+            {
+                aiAttachments, "ai-echo-smoke", "ai_one_click", "", "plain-token", aiPrompt, true
+            });
+            if (!(bool)echoResult["echo"] || !(bool)echoResult["ok"] ||
+                Convert.ToString(echoResult["analysis_status"]) != "awaiting_confirmation" ||
+                Convert.ToString(echoResult["decisionStatus"]) != "awaiting_confirmation")
+                throw new InvalidOperationException("Echo response did not retain awaiting_confirmation");
 
             MethodInfo submissionResponse = serviceType.GetMethod("SubmissionResponse",
                 BindingFlags.Static | BindingFlags.NonPublic);
@@ -264,6 +302,13 @@ internal static class MultipartSubmissionSmoke
         if (serverError != null) throw new InvalidOperationException("Test server failed", serverError);
         string manualBody = requestBodies[0] ?? "";
         string aiBody = requestBodies[1] ?? "";
+        string echoBody = requestBodies[2] ?? "";
+        foreach (string body in requestBodies)
+            if (Count(body, "name=\"echo\"") + Count(body, "name=echo") != 1)
+                throw new InvalidOperationException("Echo field must be written exactly once");
+        if (!HasValue(manualBody, "echo", "true") || !HasValue(aiBody, "echo", "false") ||
+            !HasValue(echoBody, "echo", "true"))
+            throw new InvalidOperationException("Multipart echo did not use literal true/false");
         if (Count(manualBody, "name=\"files[]\"") != 5 ||
             Count(manualBody, "name=\"categories[]\"") != 5 ||
             Count(manualBody, "name=\"attachmentRoles[]\"") != 5 ||
@@ -333,6 +378,7 @@ internal static class MultipartSubmissionSmoke
         Console.WriteLine("SUBMISSION_FIELDS=prompt");
         Console.WriteLine("PROMPT_TEMPLATES=default+multiple");
         Console.WriteLine("HTTP_STATUS=202");
+        Console.WriteLine("ECHO=default_true,persisted_false,multipart_true_false,awaiting_confirmation");
         return 0;
     }
 
@@ -403,6 +449,15 @@ internal static class MultipartSubmissionSmoke
             offset += expected.Length;
         }
         return count;
+    }
+
+    private static bool HasValue(string body, string field, string value)
+    {
+        int start = body.IndexOf("name=\"" + field + "\"", StringComparison.Ordinal);
+        if (start < 0) start = body.IndexOf("name=" + field + "\r\n", StringComparison.Ordinal);
+        if (start < 0) return false;
+        int content = body.IndexOf("\r\n\r\n", start, StringComparison.Ordinal);
+        return content >= 0 && body.Substring(content + 4).StartsWith(value + "\r\n", StringComparison.Ordinal);
     }
 
     private static bool HasField(string body, string field)

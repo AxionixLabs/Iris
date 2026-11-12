@@ -25,6 +25,7 @@
     }
   ],
   "submission_recording_radius_seconds": 15,
+  "submission_echo": true,
   "font_app_title_size": 14,
   "font_app_title_bold": true,
   "font_feature_title_size": 25,

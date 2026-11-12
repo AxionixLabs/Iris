@@ -517,7 +517,7 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitAiAnalysis(string requestedSessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true)
         {
             string sessionPath;
             DateTime sessionStart;
@@ -546,14 +546,14 @@ namespace DeskFlow.Native
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, deviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
-                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData);
+                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo);
         }
 
         internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string targetSerial, string recordId,
             string activeLogPath, double defectSecond, int videoRadius, string promptTitle,
             string systemPrompt, string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
-            string zentaoToken)
+            string zentaoToken, bool echo = true)
         {
             CapturedLogRecord record = FindLogRecord(targetSerial, recordId, activeLogPath);
             if (record == null) return Result(false, "日志记录不存在或已被删除");
@@ -570,7 +570,7 @@ namespace DeskFlow.Native
                 processMap, outputDirectory, record.StartedAt, record.EndedAt, record.DeviceName,
                 record.Videos, false, defectSecond, videoRadius, submissionSource,
                 previousSubmissionId, zentaoToken, promptTitle, systemPrompt, additionalContext,
-                supplementalImages, annotatedScreenshotData);
+                supplementalImages, annotatedScreenshotData, echo);
         }
 
         private static string ResolveSubmissionSource(string additionalContext)
@@ -584,7 +584,7 @@ namespace DeskFlow.Native
             bool clearPending, double defectSecond, int videoRadius, string submissionSource,
             string previousSubmissionId, string zentaoToken, string promptTitle, string systemPrompt,
             string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData)
+            string annotatedScreenshotData, bool echo)
         {
             submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
             if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
@@ -716,7 +716,7 @@ namespace DeskFlow.Native
                     " files=" + String.Join(",", attachments.Select(item => item.Category + ":" + item.Role + ":" +
                         item.FileName + ":" + new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
-                    submissionSource, previousSubmissionId, zentaoToken, prompt);
+                    submissionSource, previousSubmissionId, zentaoToken, prompt, echo);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                 {
                     NativeLog.Write("submission rejected id=" + submissionId + " message=" +
@@ -2079,7 +2079,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
             string submissionId, string submissionSource, string previousSubmissionId,
-            string zentaoToken, string prompt)
+            string zentaoToken, string prompt, bool echo = true)
         {
             string endpoint = SubmissionEndpoint;
             try
@@ -2097,6 +2097,7 @@ namespace DeskFlow.Native
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("DeskFlow/1.0");
                     form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
                     form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
+                    form.Add(new StringContent(echo ? "true" : "false", Encoding.UTF8), "echo");
                     if (!String.IsNullOrWhiteSpace(previousSubmissionId))
                         form.Add(new StringContent(previousSubmissionId, Encoding.UTF8), "previousSubmissionId");
                     form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");
@@ -2119,6 +2120,9 @@ namespace DeskFlow.Native
                         string body = response.Content == null ? "" : response.Content.ReadAsStringAsync()
                             .GetAwaiter().GetResult();
                         Dictionary<string, object> result = SubmissionResponse(response.StatusCode, body, submissionId);
+                        // Keep the submitted mode even if the server omits it in
+                        // later responses; the client persists it with this task.
+                        result["echo"] = echo;
                         result["analysis_endpoint"] = endpoint;
                         return result;
                     }
@@ -2291,7 +2295,7 @@ namespace DeskFlow.Native
             string analysisStatus = parsed.TryGetValue("status", out rawStatus)
                 ? (Convert.ToString(rawStatus) ?? "").Trim().ToLowerInvariant() : "";
             if (analysisStatus == "processing") analysisStatus = "analyzing";
-            if (!new[] { "queued", "analyzing", "reanalyzing", "creating_bug", "analyzed", "expired", "failed" }
+            if (!new[] { "queued", "analyzing", "reanalyzing", "creating_bug", "awaiting_confirmation", "analyzed", "expired", "failed" }
                 .Contains(analysisStatus))
                 analysisStatus = code == (int)HttpStatusCode.Accepted ? "queued" : analysisStatus;
             if (String.IsNullOrWhiteSpace(analysisStatus) && !ok)
@@ -2300,6 +2304,7 @@ namespace DeskFlow.Native
                 analysisStatus == "analyzing" ? "日志分析中" :
                 analysisStatus == "reanalyzing" ? "正在根据补充说明重新分析" :
                 analysisStatus == "creating_bug" ? "分析完成，正在创建禅道 BUG" :
+                analysisStatus == "awaiting_confirmation" ? "分析完成，请确认是否提单" :
                 analysisStatus == "analyzed" ? "日志分析完成" :
                 analysisStatus == "expired" ? "禅道分析数据已过期" :
                 analysisStatus == "failed" ? "日志分析失败" : "日志已提交分析";
@@ -2311,6 +2316,7 @@ namespace DeskFlow.Native
             result["http_status"] = code;
             result["submission_id"] = submissionId;
             result["analysis_status"] = analysisStatus;
+            if (analysisStatus == "awaiting_confirmation") result["decisionStatus"] = "awaiting_confirmation";
             return result;
         }
 

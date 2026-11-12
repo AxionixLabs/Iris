@@ -60,7 +60,7 @@ try{
   }
   const setup=`(()=>{
     window.__notifications=[];window.__openedUrls=[];window.__lookups=[];window.__decisionRequests=[];
-    window.__decisionResolvers={};window.__lookupResolvers={};window.__pollPlans={};
+    window.__decisionResolvers={};window.__lookupResolvers={};window.__pollPlans={};window.__configSaves=[];
     window.__makeResponse=(id,revision=1,created=false)=>({ok:true,submissionId:id,status:'analyzed',analysisRevision:revision,
       decisionStatus:created?'created':'awaiting_confirmation',analysis:{title:id+' 第'+revision+'版',summary:'不应展示的摘要',
       steps:['步骤一','步骤二'],expectedResult:'预期结果正文',actualResult:'实际结果正文',assignedTo:'测试人员',confidence:.95},
@@ -72,7 +72,14 @@ try{
     window.__emit=response=>{responses[response.submissionId]=response;listeners.forEach(fn=>fn({data:{kind:'webview-dialog-result',dialog_type:'monitor-report',
       result:{feature:'AI 一键提单',session_path:response.submissionId,submission:response}}}))};
     const task={active:false,device:'',path:'',started_at:''};
-    const methods={get_config:async()=>null,get_update_state:async()=>({status:'idle'}),get_clipboard_history:async()=>[],
+    const methods={get_config:async()=>JSON.parse(localStorage.getItem('probe-config')||'null'),
+      save_config:async patch=>{
+        window.__configSaves.push(patch);
+        if(window.__failConfigSave)return {ok:false,message:'模拟配置保存失败'};
+        const config={...JSON.parse(localStorage.getItem('probe-config')||'{}'),...patch};
+        localStorage.setItem('probe-config',JSON.stringify(config));return {...config,ok:true}
+      },
+      get_update_state:async()=>({status:'idle'}),get_clipboard_history:async()=>[],
       check_zentao_session:async()=>({configured:false}),get_screenshot_history:async()=>[],
       get_android_devices:async()=>({ok:true,devices:[{serial:'probe-device',state:'device',model:'Pixel 9',manufacturer:'Google',brand:'google',connection:'USB'}]}),get_android_log_records:async()=>({ok:true,records:[]}),
       get_device_tool_state:async()=>({ok:true,adb_available:true,output_dir:'',log:task,recording:task,monitor:{...task,active:true,device:'probe-device',capture_healthy:true,pending:false}}),
@@ -139,7 +146,7 @@ try{
   assert.equal(await evaluate('window.__notifications.length'),3,'Opening an old result must not emit another notification')
   await click('[aria-label="关闭分析结果"]')
   const setRemark=async text=>evaluate(`(()=>{const input=document.querySelector('.submission-decision-remark textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
-  const stored=id=>`JSON.parse(localStorage.getItem('deskflow.submission-tasks.v1'))[${JSON.stringify(id)}]`
+  const stored=id=>`(JSON.parse(localStorage.getItem('deskflow.submission-tasks.v1')||'{}')[${JSON.stringify(id)}]||{response:{}})`
 
   // Hold an older request across the decision to reproduce stale-poll races.
   await evaluate(`window.__holdNextLookupId='reanalysis-test';window.__emit({ok:true,submissionId:'reanalysis-test',status:'queued'})`)
@@ -209,13 +216,80 @@ try{
   await send('Page.reload')
   await waitFor(`${stored('resume-test')}.response.analysisRevision===2&&${stored('resume-test')}.response.status==='analyzed'`,'Reanalysis did not resume after reload')
   assert.equal(await evaluate('window.__notifications.length'),1,'Reload repeated old notifications or missed the resumed result')
+
+  const openEchoSettings=async()=>{
+    await evaluate(`Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(x=>x.textContent.includes('设置')).click()`)
+    await waitFor(`!!document.querySelector('.settings-category-tabs')`,'Settings did not open')
+    await evaluate(`Array.from(document.querySelectorAll('.settings-category-tabs button')).find(x=>x.textContent==='提单配置').click()`)
+    await waitFor(`!!document.querySelector('[aria-label="提单回显"]')?.getClientRects().length`,'Echo switch is not visible in submission settings')
+    assert.ok(await evaluate(`!!document.querySelector('.ai-template-settings-group').getClientRects().length`),'Template settings were hidden by the new group')
+  }
+  const echoSwitch='[aria-label="提单回显"]'
+  await openEchoSettings()
+  assert.equal(await evaluate(`document.querySelector('${echoSwitch}').checked`),true,'Echo must default to enabled')
+  await click(echoSwitch)
+  await waitFor(`window.__configSaves.at(-1)?.submission_echo===false&&!document.querySelector('${echoSwitch}').disabled`,'Echo toggle did not save false')
+  await send('Page.reload')
+  await waitFor(`typeof window.openSubmissionFeedback==='function'`,'Reload did not mount')
+  await openEchoSettings()
+  assert.equal(await evaluate(`document.querySelector('${echoSwitch}').checked`),false,'Restart lost the disabled echo preference')
+  await evaluate(`window.__failConfigSave=true`)
+  await click(echoSwitch)
+  assert.equal(await evaluate(`document.querySelector('${echoSwitch}').checked`),false,'Failed echo save did not revert the switch')
+  await evaluate(`window.__failConfigSave=false`)
+  await evaluate(`Array.from(document.querySelectorAll('.settings-category-tabs button')).find(x=>x.textContent==='系统设置').click()`)
+  assert.equal(await evaluate(`document.querySelector('.submission-echo-settings-group').getClientRects().length`),0,'Echo switch leaked into system settings')
+  assert.ok(await evaluate(`Array.from(document.querySelectorAll('.settings-layout>.settings-group')).some(x=>x.getClientRects().length&&x.textContent.includes('开机时启动'))`),'System settings were hidden by the new group')
+  await evaluate(`Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(x=>x.textContent.includes('手机工具')).click()`)
+  await waitFor(`!!document.querySelector('.device-operation-list')`,'Device page did not open')
+  await evaluate(`window.openSubmissionFeedback('first')`)
+  await waitFor(`document.querySelector('#submission-decision-title')?.textContent==='first 第2版'`,'Changing the setting broke an earlier echo task')
+  assert.ok(await evaluate(`!document.querySelector('.submission-decision-dialog footer button:last-child').disabled`),'Old echo task lost confirmation controls')
+  await click('[aria-label="关闭分析结果"]')
+
+  const notificationsBeforeAuto=await evaluate('window.__notifications.length')
+  const decisionsBeforeAuto=await evaluate('window.__decisionRequests.length')
+  await evaluate(`window.__pollPlans['auto-no-echo']=[window.__makeResponse('auto-no-echo',1,true)];
+    window.__emit({ok:true,submissionId:'auto-no-echo',status:'queued',echo:false})`)
+  await waitFor(`${stored('auto-no-echo')}.response.outcome?.action==='create_bug'`,'Automatic submission did not finish polling')
+  assert.equal(await evaluate(`${stored('auto-no-echo')}.response.echo`),false,'Polling lost per-task echo=false')
+  assert.equal(await evaluate('window.__notifications.length'),notificationsBeforeAuto,'Automatic result emitted echo feedback')
+  assert.ok(await evaluate(`document.querySelector('.device-operation-latest').textContent.includes('BUG #42 已创建')`),'Automatic BUG result is missing from operations')
+  assert.equal(await evaluate(`document.querySelector('.device-operation-latest').classList.contains('has-submission-feedback')`),false,'Automatic result exposed a feedback entry')
+  await evaluate(`window.openSubmissionFeedback('auto-no-echo')`)
+  await delay(80)
+  assert.equal(await evaluate(`!!document.querySelector('.submission-decision-dialog')`),false,'Automatic task opened confirmation')
+  assert.equal(await evaluate('window.__decisionRequests.length'),decisionsBeforeAuto,'Automatic task called confirm')
+  await evaluate(`window.__emit({...window.__makeResponse('auto-notify'),echo:false,decisionStatus:undefined,
+    outcome:{action:'notify_dingtalk',reason:'自动流程未达到提单阈值'}})`)
+  assert.equal(await evaluate('window.__notifications.length'),notificationsBeforeAuto,'Automatic DingTalk result emitted echo feedback')
+  assert.ok(await evaluate(`document.querySelector('.device-operation-latest').textContent.includes('自动流程未达到提单阈值')`))
+
+  await evaluate(`window.__emit({...window.__makeResponse('echo-new-status'),echo:true,status:'awaiting_confirmation',decisionStatus:undefined})`)
+  await waitFor(`${stored('echo-new-status')}.response.status==='awaiting_confirmation'`,'New awaiting_confirmation status was not retained')
+  await delay(1200)
+  assert.equal(await evaluate(`window.__lookups.filter(x=>x[0]==='echo-new-status').length`),0,'Awaiting confirmation incorrectly continued polling')
+  await click('.device-operation-latest.has-submission-feedback')
+  assert.equal(await evaluate(`document.querySelector('.submission-decision-dialog footer button:last-child').disabled`),false,'New status did not enable confirmation')
+  await setRemark('新协议重新分析')
+  await click('.submission-decision-dialog footer button:first-child')
+  await evaluate(`window.__decisionResolvers['echo-new-status']({...window.__makeResponse('echo-new-status',2),status:'awaiting_confirmation',decisionStatus:undefined})`)
+  await waitFor(`${stored('echo-new-status')}.response.analysisRevision===2&&!${stored('echo-new-status')}.pendingDecision`,'Reanalysis did not complete at the new status')
+  await click('.device-operation-latest.has-submission-feedback')
+  await click('.submission-decision-dialog footer button:last-child')
+  await evaluate(`window.__decisionResolvers['echo-new-status']({ok:false,http_status:410,message:'analysis_expired'})`)
+  await waitFor(`${stored('echo-new-status')}.response.status==='expired'`,'Expired confirmation did not stop the flow')
+  assert.equal(await evaluate(`!!document.querySelector('.submission-decision-dialog')`),false,'Expired confirmation reopened the modal')
   assert.equal(exceptions.length,0,JSON.stringify(exceptions))
   console.log(JSON.stringify({result:'passed',checks:['cached results stay silent','pending results stay silent','poll deduplication',
     'latest and history row feedback','five result fields','dialog centered','BUG link propagation isolated','created result read-only',
     'notification ID routes to matching feedback','live revision refresh','new revision notification','lookup after operations cleared','evicted result fetch',
     'reanalysis closes before HTTP response','decisionStatus-only reanalysis','stale in-flight polls ignored','wait for newer revision',
     'confirmation closes before HTTP response','asynchronous BUG creation progress','request failure in operations','failed remark and idempotency key retained',
-    'synchronous result handling','reanalysis resumes after reload']}))
+    'synchronous result handling','reanalysis resumes after reload','echo defaults enabled','echo setting survives reload',
+    'failed save rolls back','settings categories stay isolated','old tasks retain their mode','echo=false polls to automatic outcome',
+    'automatic flow has no confirmation or echo notification','awaiting_confirmation stops polling',
+    'new status supports reanalysis and confirmation','expired confirmation handled']}))
 }catch(error){
   if(evaluate)try{console.error(JSON.stringify(await evaluate(`({text:document.body.innerText.slice(-1800),notifications:window.__notifications})`)))}catch{}
   throw error

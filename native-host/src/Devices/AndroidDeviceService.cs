@@ -417,11 +417,11 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true)
         {
             return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
                 systemPrompt, additionalContext, previousSubmissionId, supplementalImages,
-                annotatedScreenshotData, zentaoToken);
+                annotatedScreenshotData, zentaoToken, echo);
         }
 
         internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
@@ -456,11 +456,11 @@ namespace DeskFlow.Native
             double defectSecond, int videoRadius, string promptTitle, string systemPrompt,
             string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
-            string zentaoToken)
+            string zentaoToken, bool echo = true)
         {
             return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
                 videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
-                supplementalImages, annotatedScreenshotData, zentaoToken);
+                supplementalImages, annotatedScreenshotData, zentaoToken, echo);
         }
 
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,

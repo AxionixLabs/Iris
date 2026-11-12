@@ -4,10 +4,15 @@ export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','an
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
 export const submissionTaskStorageKey = 'deskflow.submission-tasks.v1'
 
+export const requiresSubmissionConfirmation = (response:SubmissionResponse):boolean =>
+  response.echo!==false && (response.status==='analyzed'||response.status==='awaiting_confirmation') &&
+  (response.status==='awaiting_confirmation'||response.decisionStatus==='awaiting_confirmation')
+
 // A ready analysis and a subsequently created BUG are separate feedback events.
 // Pending responses may retain an older analysis; they must not notify again.
 export const submissionFeedbackKey = (response:SubmissionResponse):string => {
-  if (response.status!=='analyzed' || !response.analysis || !response.submissionId) return ''
+  if (response.echo===false || !['analyzed','awaiting_confirmation'].includes(response.status) ||
+    !response.analysis || !response.submissionId) return ''
   return JSON.stringify([response.submissionId,response.analysisRevision||response.completedAt||'',
     response.decisionStatus||'',response.outcome?.action||'',
     response.outcome?.action==='create_bug'?response.outcome.bugId:'',response.analysis.title])
@@ -15,14 +20,15 @@ export const submissionFeedbackKey = (response:SubmissionResponse):string => {
 
 export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
   let status = String(raw?.analysis_status || raw?.status || 'queued').trim().toLowerCase() as SubmissionStatus
-  if (status!=='failed' && status!=='expired') {
+  if (status!=='failed' && status!=='expired' && status!=='awaiting_confirmation') {
     if (raw?.decisionStatus==='reanalyzing') status='reanalyzing'
     else if (raw?.decisionStatus==='creating_bug') status='creating_bug'
   }
   return {
     ...raw,
     submissionId:String(raw?.submissionId || raw?.submission_id || ''),
-    status:['queued','analyzing','reanalyzing','creating_bug','analyzed','expired','failed'].includes(status) ? status : 'queued',
+    status:['queued','analyzing','reanalyzing','creating_bug','awaiting_confirmation','analyzed','expired','failed'].includes(status) ? status : 'queued',
+    ...(status==='awaiting_confirmation'?{decisionStatus:'awaiting_confirmation'}:{}),
   }
 }
 
@@ -34,10 +40,12 @@ export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefine
     return {response:previous,pendingDecision,stale:true}
   const status = raw?.analysis_status||raw?.status ? incoming.status : previous?.status||incoming.status
   const response = normalizeSubmissionResponse({...previous,...raw,
-    submissionId:incoming.submissionId||previous?.submissionId||'',status,analysis_status:status})
+    submissionId:incoming.submissionId||previous?.submissionId||'',status,analysis_status:status,
+    // A setting change only affects new submissions, never an existing task.
+    echo:previous?.echo ?? raw?.echo})
   if (!pendingDecision) return {response,pendingDecision:undefined,stale:false}
   const finished = response.status==='failed' || response.status==='expired' || response.decisionStatus==='expired' ||
-    (response.status==='analyzed' && (pendingDecision.action==='reanalyze'
+    (['analyzed','awaiting_confirmation'].includes(response.status) && (pendingDecision.action==='reanalyze'
       ? Number(response.analysisRevision)>pendingDecision.analysisRevision && !!raw?.analysis
       : response.decisionStatus==='created'||response.outcome?.action==='create_bug'))
   if (finished) return {response,pendingDecision:undefined,stale:false}
@@ -88,7 +96,7 @@ export const submissionStatusLabel = (response:SubmissionResponse) => {
   if (response.status==='creating_bug') return '提单中'
   if (response.status==='expired') return '已过期'
   if (response.decisionStatus==='expired') return '已过期'
-  if (response.decisionStatus==='awaiting_confirmation') return '待确认'
+  if (requiresSubmissionConfirmation(response)) return '待确认'
   if (response.decisionStatus==='reanalyzing') return '重新分析中'
   if (response.decisionStatus==='created') return '已提单'
   if (response.status==='failed') return '失败'
