@@ -20,5 +20,9 @@ namespace DeskFlow.Native
         public IGlobalHotkeyService Hotkeys { get { return hotkeys; } }
         public IDeviceToolProvider DeviceTools { get { return deviceTools; } }
         public IProcessSupervisor CreateProcessSupervisor() { return new WindowsProcessSupervisor(); }
+        public IDesktopNotificationService CreateNotificationService()
+        {
+            return new WindowsDesktopNotificationService(paths.ExecutablePath);
+        }
     }
 }

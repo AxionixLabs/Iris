@@ -1583,7 +1583,9 @@ namespace DeskFlow.Native
             string ffmpeg = FindFfmpeg();
             if (ffmpeg.Length == 0) return false;
             CommandResult frame = Run(ffmpeg,
-                "-hide_banner -loglevel error -y -i " + Quote(sourcePath) + " -ss " + Number(offset) +
+                // Seek before opening the input so sparse recordings do not decode
+                // the entire segment from time zero for every defect frame.
+                "-hide_banner -loglevel error -y -ss " + Number(offset) + " -i " + Quote(sourcePath) +
                 " -map 0:v:0 -frames:v 1 " + Quote(destination), 60000);
             if (frame.ExitCode == 0 && File.Exists(destination) && new FileInfo(destination).Length > 128)
                 return true;
@@ -2508,40 +2510,48 @@ namespace DeskFlow.Native
 
         private string PreparePreviewVideo(string sourcePath)
         {
-            if (!IsUsableVideo(sourcePath) || HasFastStartMoov(sourcePath)) return sourcePath;
+            if (!IsUsableVideo(sourcePath)) return sourcePath;
             string ffmpeg = FindFfmpeg();
             if (String.IsNullOrWhiteSpace(ffmpeg)) return sourcePath;
-            string temporary = sourcePath + ".faststart.tmp.mp4";
+            string sourceFullPath = Path.GetFullPath(sourcePath);
+            string sourceDirectory = Path.GetDirectoryName(sourceFullPath);
+            if (String.IsNullOrWhiteSpace(sourceDirectory)) return sourcePath;
+            string previewDirectory = Path.Combine(sourceDirectory, "preview");
+            string previewPath = Path.Combine(previewDirectory,
+                Path.GetFileNameWithoutExtension(sourceFullPath) + ".mp4");
+            FileInfo sourceInfo = new FileInfo(sourceFullPath);
+            FileInfo previewInfo = new FileInfo(previewPath);
+            if (previewInfo.Exists && previewInfo.Length > 1024 &&
+                previewInfo.LastWriteTimeUtc >= sourceInfo.LastWriteTimeUtc &&
+                IsUsableVideo(previewPath))
+                return previewPath;
+
+            string temporary = previewPath + ".tmp." + Guid.NewGuid().ToString("N") + ".mp4";
             try
             {
+                Directory.CreateDirectory(previewDirectory);
                 TryDeleteFile(temporary);
                 CommandResult result = Run(ffmpeg,
-                    "-hide_banner -loglevel error -y -i " + Quote(sourcePath) +
-                    " -map 0:v:0 -an -c copy -movflags +faststart " + Quote(temporary), 120000);
+                    "-hide_banner -loglevel error -y -i " + Quote(sourceFullPath) +
+                    " -map 0:v:0 -an -c:v libx264 -preset ultrafast -crf 20" +
+                    " -force_key_frames " + Quote("expr:gte(t,n_forced*1)") +
+                    " -movflags +faststart " + Quote(temporary),
+                    180000);
                 if (result.ExitCode != 0 || !IsUsableVideo(temporary))
                 {
                     TryDeleteFile(temporary);
                     return sourcePath;
                 }
-                TryDeleteFile(sourcePath);
-                File.Move(temporary, sourcePath);
+                TryDeleteFile(previewPath);
+                File.Move(temporary, previewPath);
+                return previewPath;
             }
             catch (Exception exception)
             {
                 NativeLog.Write("prepare preview video failed: " + exception.Message);
                 TryDeleteFile(temporary);
             }
-            return sourcePath;
-        }
-
-        private static bool HasFastStartMoov(string path)
-        {
-            try
-            {
-                using (FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    return ContainsAscii(stream, "moov", 0, Math.Min(stream.Length, 4L * 1024 * 1024));
-            }
-            catch { return false; }
+            return IsUsableVideo(previewPath) ? previewPath : sourcePath;
         }
 
         private double ResolveMediaDurationSeconds(VideoSegment segment)
@@ -2635,11 +2645,17 @@ namespace DeskFlow.Native
 
         private static string ScrcpyRecordingArgs(string targetSerial, string localPath)
         {
+            // Screen recordings are variable frame rate and scrcpy emits very few
+            // keyframes by default, so seeking to a defect node had to decode from
+            // the start of the segment and the preview spun for seconds. Forcing a
+            // keyframe every second keeps seek latency low at the cost of slightly
+            // larger I-frames on otherwise static screens.
             return "--serial=" + Quote(targetSerial) +
                 " --no-audio --no-control --no-playback --window-title=" +
                 Quote("DeskFlow Monitor Recording") +
                 " --window-x=-10000 --window-y=-10000 --window-width=64 --window-height=64 --window-borderless" +
                 " --max-size=1280 --video-bit-rate=4M --max-fps=30 --time-limit=" + SegmentSeconds +
+                " --video-codec-options=i-frame-interval:int=1" +
                 " --record=" + Quote(localPath);
         }
 

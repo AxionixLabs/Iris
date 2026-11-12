@@ -39,7 +39,7 @@ namespace DeskFlow.Native
         private const int DwmRound = 2;
         private const int DwmBackdropNone = 1;
         private const int DwmBackdropTransient = 3;
-        private const int CompactAnimationDurationMs = 280;
+        private const int WindowAnimationDurationMs = 280;
         private const int DeviceMeshPreferredViewportWidth = 1280;
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
         // Submissions carry the defect frame to the server, so the local
@@ -89,12 +89,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly System.Windows.Forms.Timer backdropRefreshTimer;
         private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
         private readonly System.Windows.Forms.Timer windowMoveVisualTimer;
-        private System.Windows.Forms.Timer compactAnimationTimer;
+        private System.Windows.Forms.Timer windowAnimationTimer;
         private WindowTransitionForm windowTransitionForm;
         private readonly bool showOnReady;
         private readonly bool selfTest;
         private readonly bool packagedApplication;
         private NotifyIcon trayIcon;
+        private IDesktopNotificationService feedbackNotifications;
         private bool ready;
         private bool quitting;
         private bool screenshotActive;
@@ -105,20 +106,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private string activeView = "settings";
         private bool mainWindowShown;
         private bool fullScreen;
-        private bool compactMode;
         private bool separateScreenMode;
         private bool minimizedToTaskbar;
         private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
         private bool externalActivationRequested;
+        private bool startupActivationRequested;
         private double fullScreenScale = 1.0;
         private int backdropRefreshPasses;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
-        private Rectangle compactRestoreBounds;
-        private RectangleF compactRestoreScreenBounds;
         private Rectangle separateScreenRestoreBounds;
-        private double compactScreenAspect = 9.0 / 19.5;
 
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
@@ -273,6 +271,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            // Register global hotkeys as soon as the native window exists. WebView2
+            // can take a while to initialize, and a first-launch activation must
+            // not be lost while the page is still loading.
+            ReloadHotkeys();
             ApplyCurrentBackdrop();
         }
 
@@ -293,7 +295,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             else if (message.Msg == NativeMethods.WM_HOTKEY)
             {
                 int id = message.WParam.ToInt32();
-                if (id == HotkeyMain) ShowMainWindow();
+                if (id == HotkeyMain) RequestMainWindowActivation();
                 else if (id == HotkeyScreenshot) CaptureScreenshot(true);
                 else if (id == HotkeyClipboard) ShowClipboardWindow();
                 else if (id == HotkeyAiSubmission) ShowAiSubmissionWindow();
@@ -426,6 +428,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Dictionary<string, object> request = payload as Dictionary<string, object>;
             if (request == null) return;
             string kind = JsonUtil.StringValue(Get(request, "kind"), "");
+            if (kind == "webview-dialog-ready")
+            {
+                WebViewDialogForm dialog = FindWebViewDialog(source);
+                if (dialog != null) dialog.NotifyContentReady();
+                return;
+            }
             if (kind == "app-view")
             {
                 if (!String.IsNullOrWhiteSpace(dialogId)) return;
@@ -511,10 +519,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!String.IsNullOrWhiteSpace(existingId))
             {
                 WebViewDialogForm existing = webViewDialogs[existingId];
-                if (!existing.Visible) existing.Show(this);
-                existing.WindowState = FormWindowState.Normal;
-                existing.Activate();
-                existing.BringToFront();
+                existing.ShowAndActivate();
                 return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
             }
 
@@ -529,16 +534,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             webViewDialogContexts[id] = safeContext;
             webViewDialogParents[id] = parentId;
             webViewDialogResultSent.Remove(id);
-            Form parent = null;
-            if (!String.IsNullOrWhiteSpace(parentId))
-            {
-                WebViewDialogForm parentDialog;
-                if (webViewDialogs.TryGetValue(parentId, out parentDialog)) parent = parentDialog;
-            }
-            if (parent == null && Visible) parent = this;
-            if (parent == null) dialog.Show();
-            else dialog.Show(parent);
-            dialog.Activate();
+            // The parent ID routes results and closes child dialogs; it must
+            // not establish Win32 ownership, which pins dialogs above the main
+            // window even when the user activates that window.
+            dialog.ShowAndActivate();
             return new Dictionary<string, object> { { "ok", true }, { "dialog_id", id } };
         }
 
@@ -564,14 +563,26 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 CloseWebViewDialog(child.DialogId, new Dictionary<string, object> { { "action", "parent-closed" } });
             }
+            // Hide synchronously; waiting for another UI message lets a React
+            // unmount expose the native dark background in the meantime.
+            dialog.HideForBackgroundWork();
             PostWebViewDialogResult(dialog, result ?? new Dictionary<string, object>());
             try
             {
-                if (dialog.IsHandleCreated)
-                    dialog.BeginInvoke(new Action(dialog.CloseFromHost));
-                else dialog.CloseFromHost();
+                dialog.CloseFromHost();
             }
             catch { }
+            return new Dictionary<string, object> { { "ok", true } };
+        }
+
+        internal Dictionary<string, object> HideWebViewDialog(string id, Dictionary<string, object> progress)
+        {
+            WebViewDialogForm dialog;
+            if (String.IsNullOrWhiteSpace(id) || !webViewDialogs.TryGetValue(id, out dialog))
+                return new Dictionary<string, object> { { "ok", false }, { "message", "弹窗不存在" } };
+            dialog.HideForBackgroundWork();
+            if (progress != null && progress.Count > 0)
+                PostWebViewDialogResult(dialog, progress, false);
             return new Dictionary<string, object> { { "ok", true } };
         }
 
@@ -619,10 +630,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
-        private void PostWebViewDialogResult(WebViewDialogForm dialog, Dictionary<string, object> result)
+        private void PostWebViewDialogResult(WebViewDialogForm dialog, Dictionary<string, object> result, bool completed = true)
         {
             if (dialog == null || !webViewDialogs.ContainsKey(dialog.DialogId)) return;
-            webViewDialogResultSent.Add(dialog.DialogId);
+            if (completed) webViewDialogResultSent.Add(dialog.DialogId);
             string parentId = webViewDialogParents.ContainsKey(dialog.DialogId)
                 ? webViewDialogParents[dialog.DialogId] : "";
             CoreWebView2 target = browser.CoreWebView2;
@@ -635,7 +646,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (target == null) return;
             Dictionary<string, object> message = new Dictionary<string, object>
             {
-                { "kind", "webview-dialog-result" },
+                { "kind", completed ? "webview-dialog-result" : "webview-dialog-progress" },
                 { "dialog_id", dialog.DialogId },
                 { "dialog_type", dialog.DialogType },
                 { "result", result ?? new Dictionary<string, object>() },
@@ -653,7 +664,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal void ShowMainWindow()
         {
-            if (!ready || screenshotActive) return;
+            if (!ready)
+            {
+                // The global hotkey can fire while WebView2 is still starting.
+                // Keep the request until navigation has completed instead of
+                // silently dropping the first activation after a cold start.
+                externalActivationRequested = true;
+                startupActivationRequested = true;
+                NativeLog.Write("main window activation deferred; WebView2 not ready");
+                return;
+            }
+            if (screenshotActive) return;
             bool wasVisible = Visible;
             minimizedToTaskbar = false;
             bool reconnectDevice = mainWindowShown && !Visible;
@@ -677,8 +698,47 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void RequestMainWindowActivation()
         {
             if (quitting) return;
-            externalActivationRequested = true;
-            if (ready) ShowMainWindow();
+            if (!ready)
+            {
+                externalActivationRequested = true;
+                startupActivationRequested = true;
+                return;
+            }
+            ShowMainWindow();
+        }
+
+        internal object NotifySubmissionFeedback(string submissionId, string key, string title,
+            string message, string analysisEndpoint)
+        {
+            if (quitting || String.IsNullOrWhiteSpace(submissionId) || String.IsNullOrWhiteSpace(key))
+                return new Dictionary<string, object> { { "ok", false } };
+            if (feedbackNotifications == null) feedbackNotifications = platform.CreateNotificationService();
+            bool shown = feedbackNotifications.Show(key, title, message, delegate
+            {
+                try
+                {
+                    if (!IsDisposed && !quitting)
+                        BeginInvoke(new Action(delegate { OpenSubmissionFeedback(submissionId, analysisEndpoint); }));
+                }
+                catch (InvalidOperationException) { }
+            });
+            return new Dictionary<string, object> { { "ok", shown } };
+        }
+
+        private void OpenSubmissionFeedback(string submissionId, string analysisEndpoint)
+        {
+            if (quitting) return;
+            NativeLog.Write("feedback notification activated: " + submissionId);
+            if (screenshotActive)
+            {
+                CloseScreenshot(false);
+                Execute("window.restoreMain&&window.restoreMain();");
+            }
+            HideDeviceMesh();
+            ShowMainWindow();
+            Execute("(function(){var attempts=0;function open(){if(typeof window.openSubmissionFeedback==='function'){" +
+                "window.openSubmissionFeedback(" + serializer.Serialize(submissionId) + "," +
+                serializer.Serialize(analysisEndpoint) + ");return;}if(attempts++<100)setTimeout(open,50);}open();})();");
         }
 
         private void ShowAiSubmissionWindow()
@@ -693,19 +753,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 WebViewDialogForm existing = webViewDialogs.Values.FirstOrDefault(item =>
                     String.Equals(item.DialogType, dialogType, StringComparison.OrdinalIgnoreCase));
                 if (existing == null) continue;
-                if (!existing.Visible) existing.Show(this);
-                existing.WindowState = FormWindowState.Normal;
-                existing.Activate();
-                existing.BringToFront();
+                existing.ShowAndActivate();
                 return;
             }
-            bool restoreCompactView = Visible && compactMode;
-            if (restoreCompactView) ExitCompactMode();
             // The confirmation dialog is a separate top-level WebView2 window.
             // Keep the main window's current visibility instead of restoring it
             // when the hotkey is pressed from separate/hidden mode.
-            Execute((restoreCompactView ? "window.exitCompactMode&&window.exitCompactMode();" : "") +
-                "window.openAiSubmission&&window.openAiSubmission()");
+            Execute("window.openAiSubmission&&window.openAiSubmission()");
         }
 
         private async void ShowDeviceMeshAsync(Rectangle bounds)
@@ -974,79 +1028,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 (serial ?? ""));
         }
 
-        internal Dictionary<string, object> SetCompactMode(bool enabled, double screenAspect,
-            int screenX, int screenY, int screenWidth, int screenHeight)
-        {
-            if (screenshotActive)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "compact", compactMode }, { "message", "截图编辑器已打开" }
-                };
-            if (enabled && fullScreen)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "compact", compactMode }, { "message", "请先退出全屏模式" }
-                };
-            if (enabled && separateScreenMode)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "compact", compactMode }, { "message", "分离模式下不支持极简模式" }
-                };
-            if (compactAnimationTimer != null)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "compact", compactMode }, { "message", "窗口正在切换，请稍候" }
-                };
-
-            Rectangle target;
-            RectangleF sourceScreen = NormalizeTransitionFocus(
-                new RectangleF(screenX, screenY, screenWidth, screenHeight), ClientSize);
-            RectangleF targetScreen;
-            if (enabled)
-            {
-                if (!compactMode) compactRestoreBounds = Bounds;
-                compactMode = true;
-                if (!Double.IsNaN(screenAspect) && !Double.IsInfinity(screenAspect) && screenAspect > 0.1)
-                    compactScreenAspect = Math.Max(0.25, Math.Min(3.0, screenAspect));
-                target = CompactWindowBounds();
-                if (sourceScreen.Width > 1 && sourceScreen.Height > 1)
-                    compactRestoreScreenBounds = sourceScreen;
-                targetScreen = FitScreenBounds(target.Size, compactScreenAspect, 52);
-            }
-            else
-            {
-                compactMode = false;
-                target = NormalizeWindowBounds(compactRestoreBounds);
-                targetScreen = compactRestoreScreenBounds;
-            }
-
-            MinimumSize = Size.Empty;
-            WindowState = FormWindowState.Normal;
-            AnimateWindowBounds(target, delegate
-            {
-                if (!compactMode) MinimumSize = new Size(720, 520);
-                ApplyCurrentBackdrop();
-                NativeLog.Write("compact animation completed bounds=" + Bounds);
-            }, sourceScreen, targetScreen);
-            NativeLog.Write("compact=" + compactMode + " target=" + target + " aspect=" +
-                compactScreenAspect.ToString("0.###"));
-            return new Dictionary<string, object>
-            {
-                { "ok", true }, { "compact", compactMode }, { "width", target.Width }, { "height", target.Height },
-                { "duration", CompactAnimationDurationMs }
-            };
-        }
-
-        internal Dictionary<string, object> GetWindowModeState()
-        {
-            return new Dictionary<string, object>
-            {
-                { "ok", true }, { "compact", compactMode }, { "fullscreen", fullScreen },
-                { "separate_screen", separateScreenMode },
-                { "animating", compactAnimationTimer != null }, { "width", Width }, { "height", Height }
-            };
-        }
-
         internal Dictionary<string, object> SetSeparateScreenMode(bool enabled)
         {
             return SetSeparateScreenMode(enabled, 0, 0, 0, 0);
@@ -1061,17 +1042,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "ok", false }, { "separate_screen", separateScreenMode },
                     { "message", "截图编辑器已打开" }
                 };
+            if (!enabled)
+            {
+                startupActivationRequested = false;
+                externalActivationRequested = false;
+            }
             if (enabled == separateScreenMode)
                 return new Dictionary<string, object>
                 {
                     { "ok", true }, { "separate_screen", separateScreenMode },
                     { "width", Width }, { "height", Height }, { "duration", 0 }
-                };
-            if (enabled && compactMode)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "separate_screen", separateScreenMode },
-                    { "message", "请先退出极简模式" }
                 };
             if (fullScreen)
                 return new Dictionary<string, object>
@@ -1079,7 +1059,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "ok", false }, { "separate_screen", separateScreenMode },
                     { "message", "请先退出全屏模式" }
                 };
-            if (compactAnimationTimer != null)
+            if (windowAnimationTimer != null)
                 return new Dictionary<string, object>
                 {
                     { "ok", false }, { "separate_screen", separateScreenMode },
@@ -1108,10 +1088,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             WindowState = FormWindowState.Normal;
             if (enabled)
             {
+                bool preserveStartupActivation = startupActivationRequested;
                 Bounds = target;
                 MinimumSize = new Size(720, 520);
                 ApplyCurrentBackdrop();
                 HideDeskFlow();
+                if (preserveStartupActivation)
+                {
+                    startupActivationRequested = false;
+                    externalActivationRequested = false;
+                    ShowMainWindow();
+                }
                 NativeLog.Write("separate screen enabled without visible resize bounds=" + Bounds);
                 return new Dictionary<string, object>
                 {
@@ -1130,7 +1117,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
-                { "duration", CompactAnimationDurationMs }
+                { "duration", WindowAnimationDurationMs }
             };
         }
 
@@ -1145,17 +1132,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             };
         }
 
-        private void ExitCompactMode()
-        {
-            if (!compactMode) return;
-            StopCompactAnimation();
-            compactMode = false;
-            MinimumSize = Size.Empty;
-            WindowState = FormWindowState.Normal;
-            RestoreDeskFlowBounds(compactRestoreBounds);
-            MinimumSize = new Size(720, 520);
-        }
-
         private void AnimateWindowBounds(Rectangle target, Action completed)
         {
             AnimateWindowBounds(target, completed, RectangleF.Empty, RectangleF.Empty);
@@ -1164,7 +1140,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void AnimateWindowBounds(Rectangle target, Action completed,
             RectangleF sourceFocus, RectangleF targetFocus)
         {
-            StopCompactAnimation();
+            StopWindowAnimation();
             Rectangle start = Bounds;
             if (start == target || !Visible || WindowState == FormWindowState.Minimized)
             {
@@ -1185,11 +1161,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Opacity = 0;
             Bounds = target;
             Stopwatch clock = Stopwatch.StartNew();
-            compactAnimationTimer = new System.Windows.Forms.Timer();
-            compactAnimationTimer.Interval = 16;
-            compactAnimationTimer.Tick += delegate
+            windowAnimationTimer = new System.Windows.Forms.Timer();
+            windowAnimationTimer.Interval = 16;
+            windowAnimationTimer.Tick += delegate
             {
-                double progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / CompactAnimationDurationMs);
+                double progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / WindowAnimationDurationMs);
                 double eased = 1.0 - Math.Pow(1.0 - progress, 3.0);
                 int left = start.Left + (int)Math.Round((target.Left - start.Left) * eased);
                 int top = start.Top + (int)Math.Round((target.Top - start.Top) * eased);
@@ -1201,19 +1177,19 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (windowTransitionForm != null) windowTransitionForm.SetProgress(progress);
                 if (progress < 1.0) return;
                 Bounds = target;
-                StopCompactAnimation();
+                StopWindowAnimation();
                 if (completed != null) completed();
             };
-            compactAnimationTimer.Start();
+            windowAnimationTimer.Start();
         }
 
-        private void StopCompactAnimation()
+        private void StopWindowAnimation()
         {
-            if (compactAnimationTimer != null)
+            if (windowAnimationTimer != null)
             {
-                compactAnimationTimer.Stop();
-                compactAnimationTimer.Dispose();
-                compactAnimationTimer = null;
+                windowAnimationTimer.Stop();
+                windowAnimationTimer.Dispose();
+                windowAnimationTimer = null;
             }
             if (windowTransitionForm != null)
             {
@@ -1253,22 +1229,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return clipped.Width > 1 && clipped.Height > 1 ? clipped : RectangleF.Empty;
         }
 
-        private static RectangleF FitScreenBounds(Size windowSize, double aspect, int topInset)
-        {
-            float availableWidth = Math.Max(1, windowSize.Width);
-            float availableHeight = Math.Max(1, windowSize.Height - topInset);
-            double safeAspect = Math.Max(0.1, Math.Min(10.0, aspect));
-            float width = availableWidth;
-            float height = (float)(width / safeAspect);
-            if (height > availableHeight)
-            {
-                height = availableHeight;
-                width = (float)(height * safeAspect);
-            }
-            return new RectangleF((availableWidth - width) / 2f,
-                topInset + (availableHeight - height) / 2f, width, height);
-        }
-
         private static RectangleF ScaleScreenBounds(RectangleF source, Size sourceSize, Size targetSize)
         {
             if (source.Width <= 1 || source.Height <= 1 || sourceSize.Width <= 1 || sourceSize.Height <= 1)
@@ -1298,11 +1258,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal Dictionary<string, object> ToggleFullscreen()
         {
-            if (screenshotActive || compactMode)
+            if (screenshotActive)
                 return new Dictionary<string, object>
                 {
                     { "ok", false }, { "fullscreen", fullScreen },
-                    { "message", compactMode ? "请先退出极简模式" : "截图编辑器已打开" }
+                    { "message", "截图编辑器已打开" }
                 };
 
             if (!fullScreen)
@@ -1738,11 +1698,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Bounds = target;
                 return;
             }
-            if (compactMode)
-            {
-                PositionCompactWindow();
-                return;
-            }
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
             MinimumSize = new Size(720, 520);
             int width = Math.Min(area.Width, Math.Max(720,
@@ -1755,38 +1710,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 separateScreenRestoreBounds.Width >= 720 ? separateScreenRestoreBounds : normalBounds) : normalBounds;
         }
 
-        private void PositionCompactWindow()
-        {
-            Rectangle target = CompactWindowBounds();
-            MinimumSize = Size.Empty;
-            WindowState = FormWindowState.Normal;
-            Bounds = target;
-        }
-
-        private Rectangle CompactWindowBounds()
-        {
-            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            const int titleHeight = 52;
-            int width;
-            int height;
-            if (compactScreenAspect > 1.0)
-            {
-                width = Math.Max(520, Math.Min(960, area.Width - 32));
-                height = Math.Min(area.Height - 32,
-                    titleHeight + (int)Math.Round(width / compactScreenAspect));
-            }
-            else
-            {
-                height = Math.Max(560, Math.Min(940, area.Height - 32));
-                width = Math.Max(320, Math.Min(560,
-                    (int)Math.Round((height - titleHeight) * compactScreenAspect)));
-            }
-            width = Math.Min(area.Width, width);
-            height = Math.Min(area.Height, height);
-            return new Rectangle(area.Left + (area.Width - width) / 2,
-                area.Top + (area.Height - height) / 2, width, height);
-        }
-
         private Rectangle SeparateScreenWindowBounds(Rectangle source)
         {
             Rectangle normalized = NormalizeWindowBounds(source);
@@ -1797,11 +1720,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             int left = Math.Max(area.Left, Math.Min(centerX - width / 2, area.Right - width));
             int top = Math.Max(area.Top, Math.Min(normalized.Top, area.Bottom - height));
             return new Rectangle(left, top, width, height);
-        }
-
-        private void RestoreDeskFlowBounds(Rectangle source)
-        {
-            Bounds = NormalizeWindowBounds(source);
         }
 
         private Rectangle NormalizeWindowBounds(Rectangle source)
@@ -2027,7 +1945,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();
-            StopCompactAnimation();
+            StopWindowAnimation();
             deviceMeshDisposeTimer.Stop();
             windowMoveVisualTimer.Stop();
             windowMoveVisualTimer.Dispose();
@@ -2036,6 +1954,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 platform.Hotkeys.Unregister(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            if (feedbackNotifications != null)
+            {
+                feedbackNotifications.Dispose();
+                feedbackNotifications = null;
+            }
             if (trayIcon != null)
             {
                 trayIcon.Visible = false;

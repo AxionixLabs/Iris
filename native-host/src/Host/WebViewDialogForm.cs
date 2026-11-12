@@ -16,6 +16,9 @@ namespace DeskFlow.Native
         private readonly WebView2 browser;
         private bool initialized;
         private bool closing;
+        private bool navigationCompleted;
+        private bool contentReady;
+        private bool backgroundWork;
 
         internal WebViewDialogForm(MainForm ownerForm, CoreWebView2Environment webViewEnvironment,
             string frontendRoot, string script, string id, string type)
@@ -34,6 +37,7 @@ namespace DeskFlow.Native
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ShowInTaskbar = false;
+            TopMost = false;
             KeyPreview = true;
             BackColor = Color.FromArgb(16, 19, 30);
             MinimumSize = MinimumSizeFor(type);
@@ -50,9 +54,8 @@ namespace DeskFlow.Native
             browser.NavigationCompleted += delegate
             {
                 if (closing || IsDisposed) return;
-                Opacity = 1.0;
-                Activate();
-                NativeLog.Write("WebView dialog ready type=" + DialogType);
+                navigationCompleted = true;
+                RevealContent();
             };
             Controls.Add(browser);
             Shown += async delegate { await InitializeAsync(); };
@@ -63,6 +66,54 @@ namespace DeskFlow.Native
         internal string DialogId { get; private set; }
         internal string DialogType { get; private set; }
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
+
+        internal void NotifyContentReady()
+        {
+            if (closing || IsDisposed || backgroundWork) return;
+            contentReady = true;
+            RevealContent();
+        }
+
+        private void RevealContent()
+        {
+            if (!navigationCompleted || !contentReady || closing || backgroundWork || IsDisposed) return;
+            bool hadFocus = Form.ActiveForm == this;
+            Opacity = 1.0;
+            // React has mounted the dialog and applied its theme, not just
+            // loaded index.html. Respect focus changes made during that work.
+            if (hadFocus && Form.ActiveForm == this) browser.Focus();
+            NativeLog.Write("WebView dialog content ready type=" + DialogType);
+        }
+
+        internal void HideForBackgroundWork()
+        {
+            if (closing || IsDisposed) return;
+            backgroundWork = true;
+            HideSurface();
+        }
+
+        private void HideSurface()
+        {
+            // Remove the top-level surface before React clears its contents or
+            // WebView2 is disposed. Keep JS alive for the pending upload RPC.
+            bool wasVisible = Visible;
+            Hide();
+            browser.Visible = false;
+            if (wasVisible) try { NativeMethods.DwmFlush(); } catch { }
+        }
+
+        internal void ShowAndActivate()
+        {
+            if (closing || IsDisposed || backgroundWork) return;
+            // Keep workflow windows independent in the normal Z-order. Show()
+            // does not clear ownership left by an earlier Show(owner) call.
+            Owner = null;
+            TopMost = false;
+            if (!Visible) Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+            BringToFront();
+        }
 
         internal void BeginNativeDrag()
         {
@@ -76,19 +127,38 @@ namespace DeskFlow.Native
         {
             if (IsDisposed || String.IsNullOrWhiteSpace(type)) return;
             Point center = new Point(Left + Width / 2, Top + Height / 2);
-            MinimumSize = MinimumSizeFor(type);
-            ClientSize = SizeFor(type);
             Screen screen = Screen.FromControl(this);
             Rectangle area = screen.WorkingArea;
-            Left = Math.Max(area.Left, Math.Min(center.X - Width / 2, area.Right - Width));
-            Top = Math.Max(area.Top, Math.Min(center.Y - Height / 2, area.Bottom - Height));
+            Size size = SizeFor(type);
+            SuspendLayout();
+            try
+            {
+                MinimumSize = MinimumSizeFor(type);
+                Bounds = new Rectangle(
+                    Math.Max(area.Left, Math.Min(center.X - size.Width / 2, area.Right - size.Width)),
+                    Math.Max(area.Top, Math.Min(center.Y - size.Height / 2, area.Bottom - size.Height)), size.Width, size.Height);
+                browser.Bounds = ClientRectangle;
+            }
+            finally { ResumeLayout(true); }
             NativeLog.Write("WebView dialog resized type=" + type + " size=" + Width + "x" + Height);
         }
 
         internal void CloseFromHost()
         {
             if (closing || IsDisposed) return;
-            Close();
+            // Hide immediately so a dialog close never blocks the caller on
+            // WebView2 disposal; release the native surface on the next UI
+            // turn after the compositor has removed it from view.
+            closing = true;
+            HideSurface();
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (!IsDisposed) Close();
+                }));
+            }
+            catch { Close(); }
         }
 
         internal void ApplyNativeWindowChrome()
@@ -110,6 +180,7 @@ namespace DeskFlow.Native
             try
             {
                 await browser.EnsureCoreWebView2Async(environment);
+                if (closing || IsDisposed) return;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 browser.CoreWebView2.Settings.IsZoomControlEnabled = false;
@@ -117,6 +188,7 @@ namespace DeskFlow.Native
                 browser.CoreWebView2.WebMessageReceived += owner.OnDialogWebMessageReceived;
                 if (!String.IsNullOrWhiteSpace(bridgeScript))
                     await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(bridgeScript);
+                if (closing || IsDisposed) return;
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "deskflow.local", frontendDirectory, CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
@@ -129,7 +201,7 @@ namespace DeskFlow.Native
             }
             catch (Exception exception)
             {
-                Opacity = 1.0;
+                if (closing || IsDisposed) return;
                 owner.HandleWebViewDialogFailure(this, exception);
             }
         }

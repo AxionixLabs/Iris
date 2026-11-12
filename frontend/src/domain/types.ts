@@ -9,7 +9,7 @@ export type DeviceTask = { active:boolean; device:string; path:string; started_a
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
 export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
 export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
-export type DeviceOperation = { id:string; feature:string; message:string; time:string; path?:string; url?:string; linkLabel?:string; status:'success'|'error'|'info' }
+export type DeviceOperation = { id:string; feature:string; message:string; time:string; path?:string; url?:string; linkLabel?:string; submissionId?:string; analysisEndpoint?:string; status:'success'|'error'|'info' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
 export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
 export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
@@ -30,7 +30,7 @@ export type SubmissionOutcome =
   | { action:'notify_dingtalk'; reason:string; steps?:string[] }
 export type SubmissionAnalysis = {
   analysisType:'deterministic'|'ai'; title:string; summary:string; steps:string[]; confidence:number
-  actualResult?:string; expectedResult?:string; suspectedCause?:string
+  actualResult?:string; expectedResult?:string; suspectedCause?:string; assignedTo?:string
   applicationAttribution?:{packageName?:string;probability:number;reason:string}
   routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}
 }
@@ -46,7 +46,8 @@ export type SubmissionResponse = {
   submission_id?:string; analysis_status?:SubmissionStatus; path?:string; screenshot_path?:string; video_path?:string
   analysis_endpoint?:string
 }
-export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number }
+export type PendingSubmissionDecision = { action:'create_bug'|'reanalyze'; analysisRevision:number; requestId:string }
+export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number; pendingDecision?:PendingSubmissionDecision }
 export type SubmissionDraft = {
   recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
   templateId:string; systemPrompt:string; additionalContext:string

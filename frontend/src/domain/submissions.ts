@@ -1,16 +1,49 @@
-import type { SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
+import type { PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
 
 export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','reanalyzing','creating_bug'])
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
 export const submissionTaskStorageKey = 'deskflow.submission-tasks.v1'
 
+// A ready analysis and a subsequently created BUG are separate feedback events.
+// Pending responses may retain an older analysis; they must not notify again.
+export const submissionFeedbackKey = (response:SubmissionResponse):string => {
+  if (response.status!=='analyzed' || !response.analysis || !response.submissionId) return ''
+  return JSON.stringify([response.submissionId,response.analysisRevision||response.completedAt||'',
+    response.decisionStatus||'',response.outcome?.action||'',
+    response.outcome?.action==='create_bug'?response.outcome.bugId:'',response.analysis.title])
+}
+
 export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
-  const status = String(raw?.analysis_status || raw?.status || 'queued') as SubmissionStatus
+  let status = String(raw?.analysis_status || raw?.status || 'queued').trim().toLowerCase() as SubmissionStatus
+  if (status!=='failed' && status!=='expired') {
+    if (raw?.decisionStatus==='reanalyzing') status='reanalyzing'
+    else if (raw?.decisionStatus==='creating_bug') status='creating_bug'
+  }
   return {
     ...raw,
     submissionId:String(raw?.submissionId || raw?.submission_id || ''),
     status:['queued','analyzing','reanalyzing','creating_bug','analyzed','expired','failed'].includes(status) ? status : 'queued',
   }
+}
+
+export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefined,raw:any,
+  pendingDecision?:PendingSubmissionDecision) => {
+  const incoming = normalizeSubmissionResponse(raw)
+  if (previous && Number(incoming.analysisRevision)>0 &&
+    Number(incoming.analysisRevision)<Number(previous.analysisRevision))
+    return {response:previous,pendingDecision,stale:true}
+  const status = raw?.analysis_status||raw?.status ? incoming.status : previous?.status||incoming.status
+  const response = normalizeSubmissionResponse({...previous,...raw,
+    submissionId:incoming.submissionId||previous?.submissionId||'',status,analysis_status:status})
+  if (!pendingDecision) return {response,pendingDecision:undefined,stale:false}
+  const finished = response.status==='failed' || response.status==='expired' || response.decisionStatus==='expired' ||
+    (response.status==='analyzed' && (pendingDecision.action==='reanalyze'
+      ? Number(response.analysisRevision)>pendingDecision.analysisRevision && !!raw?.analysis
+      : response.decisionStatus==='created'||response.outcome?.action==='create_bug'))
+  if (finished) return {response,pendingDecision:undefined,stale:false}
+  const pendingStatus = pendingDecision.action==='reanalyze'?'reanalyzing':'creating_bug'
+  return {response:{...response,status:pendingStatus,analysis_status:pendingStatus,decisionStatus:pendingStatus} as SubmissionResponse,
+    pendingDecision,stale:false}
 }
 
 const loadRecord = <T>(key:string):Record<string,T> => {
@@ -20,7 +53,12 @@ const loadRecord = <T>(key:string):Record<string,T> => {
   } catch { return {} }
 }
 
-export const loadSubmissionTasks = () => loadRecord<SubmissionTask>(submissionTaskStorageKey)
+export const loadSubmissionTasks = () => Object.fromEntries(Object.entries(loadRecord<SubmissionTask>(submissionTaskStorageKey))
+  .filter(([,task])=>!!task?.response?.submissionId)
+  .map(([id,task])=>{
+    const {response,pendingDecision} = reconcileSubmissionResponse(undefined,task.response,task.pendingDecision)
+    return [id,{...task,response,pendingDecision}]
+  })) as Record<string,SubmissionTask>
 export const loadSubmissionDrafts = () => loadRecord<SubmissionDraft>(submissionDraftStorageKey)
 export const normalizedFilePath = (value:string) => String(value||'').replace(/\//g,'\\').replace(/\\+$/,'').toLocaleLowerCase('en-US')
 export const submissionDraftKey = (recordId:string,sessionPath:string) => recordId
