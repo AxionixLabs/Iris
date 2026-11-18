@@ -149,11 +149,16 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), IntArg(args, 3),
-                    StringArg(args, 4), zentao.GetAccessToken(), StringArg(args, 5));
+                    StringArg(args, 4), zentao.GetAccessToken(), StringArg(args, 5),
+                    NullableStringListArg(args, 6), NullableStringArg(args, 7), NullableStringArg(args, 8));
                 case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
+                    SubmissionEchoEnabled(config.Get()));
+                case "submit_screenshot_ai_analysis": return devices.SubmitScreenshotAiAnalysis(
+                    StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3),
+                    DictionaryListArg(args, 4), zentao.GetAccessToken(),
                     SubmissionEchoEnabled(config.Get()));
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "clear_device_cache": return devices.ClearDeviceToolCache();
@@ -619,6 +624,10 @@ namespace DeskFlow.Native
 
         private static object Arg(object[] args, int index) { return index < args.Length ? args[index] : null; }
         private static string StringArg(object[] args, int index) { return JsonUtil.StringValue(Arg(args, index), ""); }
+        private static string NullableStringArg(object[] args, int index)
+        {
+            return index < args.Length && args[index] != null ? JsonUtil.StringValue(args[index], "") : null;
+        }
         private static double DoubleArg(object[] args, int index) { return JsonUtil.DoubleValue(Arg(args, index), 0); }
         private static int IntArg(object[] args, int index) { return JsonUtil.IntValue(Arg(args, index), 0); }
         private static bool BoolArg(object[] args, int index) { return JsonUtil.BoolValue(Arg(args, index), false); }
@@ -628,6 +637,10 @@ namespace DeskFlow.Native
             IEnumerable values = Arg(args, index) as IEnumerable;
             if (values == null || Arg(args, index) is string) return new string[0];
             return values.Cast<object>().Select(value => JsonUtil.StringValue(value, "")).Where(value => value.Length > 0).ToArray();
+        }
+        private static IEnumerable<string> NullableStringListArg(object[] args, int index)
+        {
+            return index < args.Length && args[index] != null ? StringListArg(args, index) : null;
         }
         private static IEnumerable<Dictionary<string, object>> DictionaryListArg(object[] args, int index)
         {

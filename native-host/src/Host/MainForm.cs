@@ -49,7 +49,8 @@ namespace DeskFlow.Native
         private static readonly HashSet<string> SubmissionMethods = new HashSet<string>(StringComparer.Ordinal)
         {
             "submit_android_monitor_ai_analysis",
-            "submit_android_log_record_ai_analysis"
+            "submit_android_log_record_ai_analysis",
+            "submit_screenshot_ai_analysis"
         };
 
         private const string BridgeScript = @"(function(){
@@ -490,6 +491,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "toggle_android_screen_power", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_android_monitor_ai_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_android_log_record_ai_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "submit_screenshot_ai_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_monitor_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "confirm_android_monitor_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
@@ -907,7 +909,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 pendingScreenshot = screenshot.CapturePrimaryScreen();
                 screenshotActive = true;
                 ApplyScreenshotBackdrop();
-                Rectangle bounds = Screen.PrimaryScreen.Bounds;
+                Rectangle bounds = SystemInformation.VirtualScreen;
                 WindowState = FormWindowState.Normal;
                 Bounds = bounds;
                 TopMost = true;

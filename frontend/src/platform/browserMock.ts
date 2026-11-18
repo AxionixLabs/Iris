@@ -54,7 +54,7 @@ const initialConfig = {
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
   analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
-  current_version:'0.2.0', debug_version_editable:true,
+    current_version:'0.2.2', debug_version_editable:true,
   android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
   submission_recording_radius_seconds:15,
@@ -69,7 +69,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   const monitorStartedAt = Date.now() - 764_000
   let monitorActive = false
   let updateDownloadStartedAt = 0
-  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:'0.2.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
+  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:'0.2.2',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
   const currentUpdateState = () => {
     if (updateState.status==='downloading') {
       const progress = Math.min(100,Math.floor((Date.now()-updateDownloadStartedAt)/12))
@@ -133,12 +133,15 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
     async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
     async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },
-    async confirm_android_monitor_analysis(submissionId:string, action:'create_bug'|'reanalyze', _requestId:string, analysisRevision:number, remark='') {
+    async confirm_android_monitor_analysis(submissionId:string, action:'create_bug'|'reanalyze', _requestId:string, analysisRevision:number, remark='', _analysisEndpoint='', editedSteps:string[]|null=null, editedActualResult:string|null=null, editedExpectedResult:string|null=null) {
       await delay(180)
       return {
         ok:true, submissionId, submission_id:submissionId, status:'analyzed', analysis_status:'analyzed',
         decisionStatus:action==='create_bug'?'created':'awaiting_confirmation', analysisRevision:action==='create_bug'?analysisRevision:analysisRevision+1,
         analysis:{title:'演示分析结果',summary:remark||'演示模式分析结果',steps:['打开设备页','点击连接'],actualResult:'演示实际结果',expectedResult:'演示预期结果'},
+        ...(action==='create_bug' && editedSteps!==null ? {editedSteps:[...editedSteps]} : {}),
+        ...(action==='create_bug' && editedExpectedResult!==null ? {editedExpectedResult} : {}),
+        ...(action==='create_bug' && editedActualResult!==null ? {editedActualResult} : {}),
         ...(action==='create_bug'?{outcome:{action:'create_bug',title:'演示缺陷',bugId:4638,bugUrl:'https://zentao.example.test/bug-view-4638.html'}}:{}),
       }
     },

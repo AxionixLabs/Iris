@@ -7,7 +7,7 @@ export type AndroidDevice = { serial:string; state:string; manufacturer:string; 
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
-export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
+export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
 export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
 export type DeviceOperation = { id:string; feature:string; message:string; time:string; path?:string; url?:string; linkLabel?:string; submissionId?:string; analysisEndpoint?:string; status:'success'|'error'|'info' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
@@ -42,6 +42,7 @@ export type SubmissionResponse = {
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
   attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';fileName:string;mediaType:string;size:number;sha256:string}>
   receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
+  editedSteps?:string[]; editedExpectedResult?:string; editedActualResult?:string
   outcome?:SubmissionOutcome; failure?:{code?:string;message?:string;retryable?:boolean}
   error?:string; message?:string; http_status?:number
   submission_id?:string; analysis_status?:SubmissionStatus; path?:string; screenshot_path?:string; video_path?:string

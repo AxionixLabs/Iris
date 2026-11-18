@@ -573,6 +573,93 @@ namespace DeskFlow.Native
                 supplementalImages, annotatedScreenshotData, echo);
         }
 
+        internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,
+            string promptTitle, string systemPrompt, string additionalContext,
+            IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken,
+            bool echo = true)
+        {
+            string path = (screenshotPath ?? "").Trim();
+            try { path = Path.GetFullPath(path); }
+            catch { return Result(false, "截图路径无效"); }
+            if (path.Length == 0 || !File.Exists(path)) return Result(false, "截图不存在，请重新框选后再试");
+
+            promptTitle = (promptTitle ?? "").Trim();
+            if (promptTitle.Length == 0) return Result(false, "产品名称不能为空");
+            if (promptTitle.Length > 80) return Result(false, "提示词模板标题过长");
+            systemPrompt = (systemPrompt ?? "").Trim();
+            if (systemPrompt.Length == 0) return Result(false, "系统提示词不能为空");
+            if (systemPrompt.Length > 12000) return Result(false, "系统提示词过长");
+            additionalContext = (additionalContext ?? "").Trim();
+            if (additionalContext.Length > 4000) return Result(false, "补充说明不能超过 4000 个字符");
+            zentaoToken = (zentaoToken ?? "").Trim();
+            if (zentaoToken.Length == 0) return Result(false, "本地没有可用的禅道 Token，请重新登录后再提交");
+            if (zentaoToken.Length > 8192 || zentaoToken.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                return Result(false, "本地禅道 Token 格式无效，请重新登录后再提交");
+
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension != ".png" && extension != ".jpg" && extension != ".jpeg")
+                return Result(false, "截图只支持 PNG、JPG 或 JPEG");
+            try
+            {
+                using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (Image source = Image.FromStream(input, true, true))
+                {
+                    if (source.Width <= 0 || source.Height <= 0) return Result(false, "截图内容无效");
+                }
+            }
+            catch { return Result(false, "无法读取截图，请重新框选后再试"); }
+
+            string submissionSource = ResolveSubmissionSource(additionalContext);
+            string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-screenshot-" :
+                "deskflow-ai-screenshot-";
+            string submissionId = submissionPrefix + DateTime.Now.ToString("yyyyMMddHHmmssfff") + "-" +
+                Guid.NewGuid().ToString("N").Substring(0, 8);
+            List<SubmissionAttachment> attachments = new List<SubmissionAttachment>
+            {
+                new SubmissionAttachment
+                {
+                    Path = path,
+                    FileName = "defect_screenshot" + (extension == ".jpeg" ? ".jpg" : extension),
+                    Category = "screenshot",
+                    Role = "defect_screenshot",
+                    ContentType = extension == ".png" ? "image/png" : "image/jpeg"
+                }
+            };
+            string supplementalError = AddSupplementalImages(attachments, supplementalImages);
+            if (supplementalError.Length > 0) return Result(false, supplementalError);
+            string attachmentError = ValidateScreenshotSubmissionAttachments(attachments);
+            if (attachmentError.Length > 0) return Result(false, attachmentError);
+
+            try
+            {
+                string prompt = BuildAiPrompt(DateTime.Now, "截图提单", "Desktop", promptTitle,
+                    systemPrompt, additionalContext);
+                NativeLog.Write("submitting screenshot attachment id=" + submissionId + " source=" +
+                    submissionSource + " files=" + String.Join(",", attachments.Select(item =>
+                        item.Category + ":" + item.Role + ":" + item.FileName + ":" +
+                        new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
+                Dictionary<string, object> result = PostSubmission(attachments, submissionId,
+                    submissionSource, "", zentaoToken, prompt, echo);
+                if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                    return result;
+                result["path"] = "";
+                result["session_path"] = "";
+                result["log_path"] = "";
+                result["submission_id"] = submissionId;
+                result["submission_source"] = submissionSource;
+                result["screenshot_path"] = path;
+                result["screenshot_available"] = true;
+                result["reference_screenshot_path"] = "";
+                result["video_path"] = "";
+                result["video_available"] = false;
+                result["attachment_count"] = attachments.Count;
+                result["supplemental_image_count"] = attachments.Count(item =>
+                    item.Role == "expected_screenshot" || item.Role == "reference_image");
+                return result;
+            }
+            catch (Exception exception) { return Result(false, "提交截图分析失败：" + exception.Message); }
+        }
+
         private static string ResolveSubmissionSource(string additionalContext)
         {
             return String.IsNullOrWhiteSpace(additionalContext) ? "ai_one_click" : "manual_review";
@@ -2009,9 +2096,22 @@ namespace DeskFlow.Native
 
         private static string ValidateSubmissionAttachments(IList<SubmissionAttachment> attachments)
         {
-            if (attachments == null || attachments.Count == 0) return "提交内容至少需要包含一个日志文件";
+            return ValidateSubmissionAttachmentsCore(attachments, true);
+        }
+
+        private static string ValidateScreenshotSubmissionAttachments(IList<SubmissionAttachment> attachments)
+        {
+            return ValidateSubmissionAttachmentsCore(attachments, false);
+        }
+
+        private static string ValidateSubmissionAttachmentsCore(IList<SubmissionAttachment> attachments,
+            bool requireLog)
+        {
+            if (attachments == null || attachments.Count == 0)
+                return requireLog ? "提交内容至少需要包含一个日志文件" : "提交内容至少需要包含一个附件";
             if (attachments.Count > 10) return "提交附件不能超过 10 个";
-            if (!attachments.Any(item => item.Category == "log")) return "提交内容至少需要包含一个日志文件";
+            if (requireLog && !attachments.Any(item => item.Category == "log"))
+                return "提交内容至少需要包含一个日志文件";
             HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> categories = new HashSet<string>(new[]
             {
@@ -2186,7 +2286,8 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> ConfirmAnalysis(string submissionId, string action,
             string requestId, int analysisRevision, string remark, string zentaoToken,
-            string requestedEndpoint = "")
+            string requestedEndpoint = "", IEnumerable<string> editedSteps = null,
+            string editedActualResult = null, string editedExpectedResult = null)
         {
             submissionId = (submissionId ?? "").Trim();
             if (!Regex.IsMatch(submissionId, @"^[A-Za-z0-9._:-]{1,128}$"))
@@ -2207,6 +2308,30 @@ namespace DeskFlow.Native
                 return Result(false, "本地没有可用的禅道 Token，请重新登录后再提单");
             if (zentaoToken.Length > 8192 || zentaoToken.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
                 return Result(false, "本地禅道 Token 格式无效，请重新登录后再提单");
+
+            List<string> normalizedEditedSteps = null;
+            if (action == "create_bug" && editedSteps != null)
+            {
+                normalizedEditedSteps = editedSteps.Select(step => (step ?? "").Trim()).ToList();
+                if (normalizedEditedSteps.Count > 8)
+                    return Result(false, "操作步骤最多只能保留 8 项");
+                if (normalizedEditedSteps.Any(step => step.Length > 300))
+                    return Result(false, "每项操作步骤最多 300 个字符");
+            }
+            string normalizedEditedActualResult = null;
+            if (action == "create_bug" && editedActualResult != null)
+            {
+                normalizedEditedActualResult = editedActualResult;
+                if (normalizedEditedActualResult.Length > 800)
+                    return Result(false, "实际结果最多 800 个字符");
+            }
+            string normalizedEditedExpectedResult = null;
+            if (action == "create_bug" && editedExpectedResult != null)
+            {
+                normalizedEditedExpectedResult = editedExpectedResult;
+                if (normalizedEditedExpectedResult.Length > 800)
+                    return Result(false, "预期结果最多 800 个字符");
+            }
 
             string endpointRoot = SubmissionEndpoint;
             requestedEndpoint = (requestedEndpoint ?? "").Trim();
@@ -2232,7 +2357,13 @@ namespace DeskFlow.Native
                         { "requestId", requestId },
                         { "analysisRevision", analysisRevision }
                     };
-                    if (action == "create_bug") payload["token"] = zentaoToken;
+                    if (action == "create_bug")
+                    {
+                        payload["token"] = zentaoToken;
+                        if (normalizedEditedSteps != null) payload["editedSteps"] = normalizedEditedSteps;
+                        if (normalizedEditedActualResult != null) payload["editedActualResult"] = normalizedEditedActualResult;
+                        if (normalizedEditedExpectedResult != null) payload["editedExpectedResult"] = normalizedEditedExpectedResult;
+                    }
                     else payload["remark"] = remark;
                     string json = JsonUtil.CreateSerializer().Serialize(payload);
                     using (StringContent content = new StringContent(json, Encoding.UTF8, "application/json"))

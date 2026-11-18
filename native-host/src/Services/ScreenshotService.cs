@@ -52,7 +52,7 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> CapturePrimaryScreen()
         {
-            Rectangle bounds = Screen.PrimaryScreen.Bounds;
+            Rectangle bounds = SystemInformation.VirtualScreen;
             using (Bitmap image = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb))
             {
                 using (Graphics graphics = Graphics.FromImage(image))
@@ -61,7 +61,8 @@ namespace DeskFlow.Native
                 {
                     { "ok", true }, { "data", ToDataUrl(image) },
                     { "left", bounds.Left }, { "top", bounds.Top },
-                    { "width", bounds.Width }, { "height", bounds.Height }
+                    { "width", bounds.Width }, { "height", bounds.Height },
+                    { "screen_count", Screen.AllScreens.Length }
                 };
             }
         }
