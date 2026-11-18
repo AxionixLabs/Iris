@@ -164,6 +164,8 @@ body.screenshot-active{background:#0b0e16}
 .screenshot-overlay .screenshot-history-panel{left:0;border-radius:14px}
 .clipboard-search{width:min(100%,560px);margin-inline:auto}
 .app-shell.clipboard-popup .clipboard-search{width:min(100%,440px);justify-self:center}
+.app-shell .clipboard-search:focus-within{box-shadow:none!important}
+.app-shell .clipboard-search input,.app-shell .clipboard-search input:focus{border:0!important;box-shadow:none!important;outline:0!important;background:transparent!important}
 .clipboard-search-clear{width:var(--df-button-size-compact);height:var(--df-button-size-compact);display:grid;place-items:center;flex:0 0 var(--df-button-size-compact);padding:0;border:0;border-radius:var(--df-button-radius);background:transparent;color:#8e9abb;cursor:pointer}
 .clipboard-search-clear:hover:not(:disabled){background:#2a3150;color:#edf1ff}
 .clipboard-search-clear:disabled{opacity:.35;cursor:default}
@@ -1183,6 +1185,9 @@ html.native-host .app-shell.window-layout-transition .device-screen-status{-webk
 .settings-page .settings-category>svg{width:24px;height:24px;padding:4px;border-radius:6px}
 .settings-page .settings-category>div{display:block}
 .settings-page .settings-category span{display:none}
+.settings-feature-icon{width:24px!important;height:24px!important;padding:4px!important;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 24px;border-radius:6px;background:color-mix(in srgb,var(--df-accent) 14%,var(--df-ui-control));color:var(--df-ui-accent-text);box-shadow:0 1px 0 rgba(255,255,255,.035) inset}
+.setting-title-with-icon{display:inline-flex;align-items:center;gap:8px;min-height:24px}
+.setting-title-with-icon>svg.settings-feature-icon{flex:0 0 24px;color:var(--df-ui-accent-text)}
 .zentao-category-toggle{cursor:pointer;user-select:none}
 .zentao-category-toggle:focus-visible{outline:2px solid var(--df-accent);outline-offset:2px;border-radius:6px}
 .settings-page .settings-category .zentao-collapse-indicator{width:16px;height:16px;display:grid;place-items:center;flex:0 0 auto;color:var(--df-ui-text);pointer-events:none}
@@ -1236,6 +1241,19 @@ html.native-host .app-shell.theme-light:not(.dialog-shell) .topbar,
 html.native-host .app-shell.theme-light:not(.dialog-shell) .sidebar,
 html.native-host .app-shell.theme-light:not(.dialog-shell)>footer{
   background:rgb(235 239 245 / var(--df-glass-shell-alpha,.6))!important;
+}
+
+/* Clipboard history uses the same panel alpha as the full-screen screenshot
+   history sidebar. Keep the popup's content transparent so the shell forms one
+   consistent translucent surface instead of stacking two different alphas. */
+html.native-host .app-shell.clipboard-popup{
+  background:rgb(20 27 42 / .62)!important;
+}
+html.native-host .app-shell.clipboard-popup .main{
+  background:transparent!important;
+}
+html.native-host .app-shell.theme-light.clipboard-popup{
+  background:rgb(247 250 255 / .72)!important;
 }
 
 /* Pause animation time during the native move loop while retaining the same

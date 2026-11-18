@@ -141,6 +141,8 @@ export default function App() {
   const [environmentStatus, setEnvironmentStatus] = useState<EnvironmentStatus>({ok:true,winget_available:false,tools:[]})
   const [cacheClearDialog, setCacheClearDialog] = useState(false)
   const [cacheClearBusy, setCacheClearBusy] = useState(false)
+  const [clipboardClearDialog, setClipboardClearDialog] = useState(false)
+  const [clipboardClearBusy, setClipboardClearBusy] = useState(false)
   const [toast, setToast] = useState('')
   const [toastKind, setToastKind] = useState<'default'|'error'>('default')
   const [shot, setShot] = useState('')
@@ -174,6 +176,9 @@ export default function App() {
   const screenshotClosingRef = useRef(false)
   const clipSearchRef = useRef<HTMLInputElement>(null)
   const clipGridRef = useRef<HTMLDivElement>(null)
+  const clipQueryRef = useRef('')
+  const clipRequestRef = useRef(0)
+  const clipSearchTimerRef = useRef<number | null>(null)
   const textEditorRef = useRef<HTMLTextAreaElement>(null)
   const screenCanvasRef = useRef<HTMLCanvasElement>(null)
   const screenKeyboardRef = useRef<HTMLTextAreaElement>(null)
@@ -531,6 +536,12 @@ export default function App() {
     return () => document.body.classList.remove('clipboard-popup-active')
   }, [clipboardPopup])
   useEffect(() => {
+    clipQueryRef.current = clipQuery
+  }, [clipQuery])
+  useEffect(() => () => {
+    if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
+  }, [])
+  useEffect(() => {
     if (!deviceMenuOpen && !monitorTemplateMenuOpen) return
     const closeMenu = (event:PointerEvent) => {
       if (!deviceSelectRef.current?.contains(event.target as Node)) setDeviceMenuOpen(false)
@@ -643,8 +654,9 @@ export default function App() {
     window.openClipboard = () => {
       setClipboardPopup(true)
       setClipQuery('')
+      clipQueryRef.current = ''
       setTab('clipboard')
-      void refreshClips()
+      void refreshClips('')
       resetClipboardScroll()
       window.requestAnimationFrame(() => {
         resetClipboardScroll()
@@ -1530,7 +1542,42 @@ export default function App() {
     })
     return () => { active = false }
   }, [tab, settingsSection])
-  const refreshClips = async (q='') => { const r=await call('get_clipboard_history',q); if(r) setClips(r) }
+  const refreshClips = async (q=clipQueryRef.current) => {
+    const requestId = ++clipRequestRef.current
+    const r = await call('get_clipboard_history',q)
+    if (requestId === clipRequestRef.current && Array.isArray(r)) setClips(r)
+  }
+  const scheduleClipSearch = (query:string) => {
+    if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
+    clipSearchTimerRef.current = window.setTimeout(() => {
+      clipSearchTimerRef.current = null
+      void refreshClips(query)
+    }, 180)
+  }
+  const clearClipboardHistory = async () => {
+    if (clipboardClearBusy) return
+    setClipboardClearBusy(true)
+    try {
+      const result = await call('clear_clipboard_history')
+      if (result?.ok) {
+        setClips([])
+        setClipboardClearDialog(false)
+        showToast('剪贴板历史已清空')
+      } else if (result?.message) showToast(result.message, 'error')
+    } finally {
+      setClipboardClearBusy(false)
+    }
+  }
+  useEffect(() => {
+    if (tab !== 'clipboard') return
+    const webview = window.chrome?.webview
+    if (!webview) return
+    const handleMessage = (event:MessageEvent) => {
+      if (event.data?.kind === 'clipboard-updated') void refreshClips(clipQueryRef.current)
+    }
+    webview.addEventListener('message',handleMessage)
+    return () => webview.removeEventListener('message',handleMessage)
+  }, [tab,clipboardPopup])
   const refreshScreenshotHistory = async () => {
     setScreenshotHistoryLoading(true)
     const r = await call('get_screenshot_history')
@@ -3316,6 +3363,9 @@ export default function App() {
     '--df-accent-foreground': activeThemeAccent.foreground,
   } as React.CSSProperties
   const styleVariables = {...fontVariables, ...panelVariables, '--df-window-scale':String(windowScale)} as React.CSSProperties
+  const submissionDialogBug = submissionDecisionDialog?.response.outcome?.action === 'create_bug'
+    ? submissionDecisionDialog.response.outcome
+    : null
   const selectionView = activeSelection && imageSize.width ? {left:canvasFrame.left+activeSelection.x*canvasFrame.width/imageSize.width,top:canvasFrame.top+activeSelection.y*canvasFrame.height/imageSize.height,width:activeSelection.w*canvasFrame.width/imageSize.width,height:activeSelection.h*canvasFrame.height/imageSize.height} : null
   const annotationMode = mode !== 'select'
   const toolbarHeight = annotationMode ? 166 : 114
@@ -3421,8 +3471,8 @@ export default function App() {
       </aside>
       <main className="main">
         {tab==='clipboard'&&<section className="view clipboard-view">
-          <div className="clipboard-heading"><div><div className="eyebrow">CLIPBOARD SPACE</div><h1>剪贴板</h1><p className="subheading">最近复制的文本与图片</p></div><div className="clipboard-summary"><span>{filteredClips.length} 条记录</span><button className="bare-btn" title="清空历史" onClick={()=>call('clear_clipboard_history').then(()=>{setClips([]);showToast('历史已清空')})}><Trash2 size={16}/></button></div></div>
-          <div className="searchbox clipboard-search"><Search size={18}/><input ref={clipSearchRef} value={clipQuery} onChange={e=>{setClipQuery(e.target.value);refreshClips(e.target.value)}} placeholder="搜索文本或图片尺寸…"/><button className="clipboard-search-clear" type="button" title="清空搜索" aria-label="清空搜索" disabled={!clipQuery} onClick={()=>{setClipQuery('');void refreshClips('')}}><X size={16}/></button></div>
+          <div className="clipboard-heading"><div><div className="eyebrow">CLIPBOARD SPACE</div><h1>剪贴板</h1><p className="subheading">最近复制的文本与图片</p></div><div className="clipboard-summary"><span>{filteredClips.length} 条记录</span><button className="bare-btn" title="清空历史" onClick={()=>setClipboardClearDialog(true)}><Trash2 size={16}/></button></div></div>
+          <div className="searchbox clipboard-search"><Search size={18}/><input ref={clipSearchRef} value={clipQuery} onChange={e=>{const value=e.target.value;setClipQuery(value);clipQueryRef.current=value;scheduleClipSearch(value)}} placeholder="搜索文本或图片尺寸…"/><button className="clipboard-search-clear" type="button" title="清空搜索" aria-label="清空搜索" disabled={!clipQuery} onClick={()=>{setClipQuery('');clipQueryRef.current='';void refreshClips('')}}><X size={16}/></button></div>
           <div className="clipboard-list-head"><span>最近复制</span><span className="muted">点击记录即可复制</span></div>
           <div ref={clipGridRef} className="clip-grid" onWheel={handleClipWheel}>
             {filteredClips.map(c => c.type === 'image' ? (
@@ -3430,7 +3480,7 @@ export default function App() {
                 onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') }}
                 onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') } }}>
                 <div className="clip-card-meta image-clip-category"><span><small className="clip-category">图片</small></span></div>
-                <div className="clip-preview">{c.image_data ? <img src={c.image_data} alt="剪贴板图片"/> : <ImageIcon size={25}/>}</div>
+                <div className="clip-preview">{(c.image_url || c.image_data) ? <img src={c.image_url || c.image_data} loading="lazy" decoding="async" alt="剪贴板图片"/> : <ImageIcon size={25}/>}</div>
                 <div className="clip-card-meta image-clip-description"><span><small className="clip-description image-resolution">{c.width} × {c.height}</small><small className="clip-description image-time">{c.time}</small></span></div>
                 <button className="clip-copy-float" type="button" title="复制图片" aria-label="复制图片" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') }}><Copy size={14}/></button>
               </div>
@@ -3558,13 +3608,13 @@ export default function App() {
             <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
             <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
-            <section className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`}><div className="settings-category zentao-category-toggle" role="button" tabIndex={0} title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded(value=>!value)} onKeyDown={event=>{if(event.key!=='Enter'&&event.key!==' ')return;event.preventDefault();setZentaoConfigExpanded(value=>!value)}}><Globe2 size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<span className="zentao-collapse-indicator" aria-hidden="true">{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form>}</section>
-            <section className="settings-group recording-attachment-settings-group"><div className="setting-row"><div><b className="setting-title-with-icon"><Video size={16}/>录屏范围</b></div><div className="theme-switch" role="group" aria-label="录屏保留范围">{submissionRecordingRadiusOptions.map(seconds=><button type="button" key={seconds} className={normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)===seconds?'theme-option active':'theme-option'} onClick={()=>void saveConfig({submission_recording_radius_seconds:seconds})}>{seconds} 秒</button>)}</div></div></section>
+            <section className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`}><div className="settings-category zentao-category-toggle" role="button" tabIndex={0} title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded(value=>!value)} onKeyDown={event=>{if(event.key!=='Enter'&&event.key!==' ')return;event.preventDefault();setZentaoConfigExpanded(value=>!value)}}><Globe2 className="settings-feature-icon" size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<span className="zentao-collapse-indicator" aria-hidden="true">{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form>}</section>
+            <section className="settings-group recording-attachment-settings-group"><div className="setting-row"><div><b className="setting-title-with-icon"><Video className="settings-feature-icon" size={16}/>录屏范围</b></div><div className="theme-switch" role="group" aria-label="录屏保留范围">{submissionRecordingRadiusOptions.map(seconds=><button type="button" key={seconds} className={normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)===seconds?'theme-option active':'theme-option'} onClick={()=>void saveConfig({submission_recording_radius_seconds:seconds})}>{seconds} 秒</button>)}</div></div></section>
             <section className="settings-group submission-echo-settings-group">
-              <label className="setting-row"><div><b className="setting-title-with-icon"><Eye size={16}/>提单回显</b></div><input type="checkbox" role="switch" aria-label="提单回显" checked={config.submission_echo!==false} disabled={submissionEchoBusy} onChange={event=>void changeSubmissionEcho(event.target.checked)}/></label>
+              <label className="setting-row"><div><b className="setting-title-with-icon"><Eye className="settings-feature-icon" size={16}/>提单回显</b></div><input type="checkbox" role="switch" aria-label="提单回显" checked={config.submission_echo!==false} disabled={submissionEchoBusy} onChange={event=>void changeSubmissionEcho(event.target.checked)}/></label>
             </section>
             <section className="settings-group ai-template-settings-group">
-              <div className="settings-category"><Sparkles size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>
+              <div className="settings-category"><Sparkles className="settings-feature-icon" size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>
               <div className="ai-template-manager">
                 <div className="ai-template-list-panel">
                   <div className="ai-template-list-heading"><span>模板列表</span><button type="button" title="新增提示词模板" aria-label="新增提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length>=20} onClick={()=>void addAiPromptTemplate()}><Plus size={15}/></button></div>
@@ -3636,7 +3686,7 @@ export default function App() {
           </div>
           <div className="submission-decision-field submission-decision-remark"><span>补充说明（重新分析时必填）</span><textarea value={submissionDecisionRemark} maxLength={4000} rows={4} disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onChange={event=>setSubmissionDecisionRemark(event.target.value)} placeholder="补充复现条件、实际表现或优先级"/></div>
         </div>
-        <footer><div>{requiresSubmissionConfirmation(submissionDecisionDialog.response)&&<button type="button" className="tool" disabled={!!submissionDecisionBusy} onClick={()=>void confirmSubmissionDecision('reanalyze')}>{submissionDecisionBusy==='reanalyze'?<LoaderCircle className="spinning" size={14}/>:<RotateCcw size={14}/>}重新分析</button>}<button type="button" className="primary" disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onClick={()=>void confirmSubmissionDecision('create_bug')}>{submissionDecisionBusy==='create_bug'?<LoaderCircle className="spinning" size={14}/>:<Check size={14}/>}确认提单</button></div></footer>
+        <footer><div>{requiresSubmissionConfirmation(submissionDecisionDialog.response)&&<button type="button" className="tool" disabled={!!submissionDecisionBusy} onClick={()=>void confirmSubmissionDecision('reanalyze')}>{submissionDecisionBusy==='reanalyze'?<LoaderCircle className="spinning" size={14}/>:<RotateCcw size={14}/>}重新分析</button>}{submissionDialogBug?<button type="button" className="primary" disabled={!!submissionDecisionBusy||!submissionDialogBug.bugUrl} title="打开禅道对应的缺陷单" onClick={()=>void call('open_url',submissionDialogBug.bugUrl)}><ArrowUpRight size={14}/>缺陷详情</button>:<button type="button" className="primary" disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onClick={()=>void confirmSubmissionDecision('create_bug')}>{submissionDecisionBusy==='create_bug'?<LoaderCircle className="spinning" size={14}/>:<Check size={14}/>}确认提单</button>}</div></footer>
       </section>
     </div>, document.body)}
     {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop${dialogMode?' monitor-dialog-window-backdrop':''}`} role="presentation">
@@ -3727,6 +3777,13 @@ export default function App() {
         <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="cache-clear-dialog-title">清空设备缓存</h2><p>将删除本机设备工具目录中的日志、录屏和监听数据。</p></div><button type="button" title="关闭" aria-label="关闭清空设备缓存" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}><X size={17}/></button></header>
         <div className="cache-clear-dialog-body"><b>删除位置</b><code>Documents\DeskFlow\DeviceTools</code><span>配置、截图历史、WebView 数据和应用文件不会受到影响。</span></div>
         <footer><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}>取消</button><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>void clearDeviceCache()}>{cacheClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
+      </section>
+    </div>}
+    {clipboardClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!clipboardClearBusy)setClipboardClearDialog(false)}}>
+      <section className="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="clipboard-clear-dialog-title">
+        <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="clipboard-clear-dialog-title">清空剪贴板历史</h2><p>将删除本地保存的所有文本与图片记录，且无法恢复。</p></div><button type="button" title="关闭" aria-label="关闭清空剪贴板历史" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}><X size={17}/></button></header>
+        <div className="cache-clear-dialog-body"><b>清理范围</b><code>剪贴板文本与图片历史</code><span>应用配置、截图历史和设备缓存不会受到影响。</span></div>
+        <footer><button type="button" className="tool" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}>取消</button><button type="button" className="tool danger-action" disabled={clipboardClearBusy} onClick={()=>void clearClipboardHistory()}>{clipboardClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
       </section>
     </div>}
     {environmentDialog&&<div className="environment-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>

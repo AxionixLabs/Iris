@@ -27,6 +27,12 @@ namespace DeskFlow.Native
         [DllImport("user32.dll")]
         internal static extern uint GetClipboardSequenceNumber();
 
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
         [DllImport("user32.dll")]
         internal static extern bool ReleaseCapture();
 

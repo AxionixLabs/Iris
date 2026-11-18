@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
@@ -18,8 +19,11 @@ namespace DeskFlow.Native
         private readonly JavaScriptSerializer serializer = JsonUtil.CreateSerializer();
         private readonly string storePath;
         private readonly string imageDirectory;
+        private readonly object saveGate = new object();
         private List<Dictionary<string, object>> items;
         private uint lastSequence;
+        private bool savePending;
+        private bool saveRunning;
 
         internal ClipboardService(ConfigStore configStore)
         {
@@ -30,6 +34,8 @@ namespace DeskFlow.Native
             items = LoadItems();
             lastSequence = NativeMethods.GetClipboardSequenceNumber();
         }
+
+        internal string ImageDirectory { get { return imageDirectory; } }
 
         private int Limit
         {
@@ -44,10 +50,10 @@ namespace DeskFlow.Native
             }
         }
 
-        internal void Poll()
+        internal bool Poll()
         {
             uint sequence = NativeMethods.GetClipboardSequenceNumber();
-            if (sequence == 0 || sequence == lastSequence) return;
+            if (sequence == 0 || sequence == lastSequence) return false;
             lastSequence = sequence;
             try
             {
@@ -55,15 +61,16 @@ namespace DeskFlow.Native
                 {
                     using (Image clipboardImage = Clipboard.GetImage())
                     {
-                        if (clipboardImage != null) AddImage(new Bitmap(clipboardImage));
+                        return clipboardImage != null && AddImage(new Bitmap(clipboardImage));
                     }
                 }
                 else if (Clipboard.ContainsText())
                 {
-                    AddText(Clipboard.GetText());
+                    return AddText(Clipboard.GetText());
                 }
             }
             catch { }
+            return false;
         }
 
         internal object Search(string query)
@@ -123,10 +130,10 @@ namespace DeskFlow.Native
             return new Dictionary<string, object> { { "ok", true } };
         }
 
-        private void AddText(string text)
+        private bool AddText(string text)
         {
-            text = (text ?? "").Trim();
-            if (text.Length == 0) return;
+            text = text ?? "";
+            if (String.IsNullOrWhiteSpace(text)) return false;
             if (text.Length > 20000) text = text.Substring(0, 20000);
             lock (gate)
             {
@@ -140,10 +147,12 @@ namespace DeskFlow.Native
                 });
                 TrimAndSave();
             }
+            return true;
         }
 
-        private void AddImage(Bitmap image)
+        private bool AddImage(Bitmap image)
         {
+            bool added = false;
             try
             {
                 string signature = ImageSignature(image);
@@ -171,12 +180,14 @@ namespace DeskFlow.Native
                         { "height", image.Height }, { "time", DateTime.Now.ToString("HH:mm:ss") }
                     });
                     TrimAndSave();
+                    added = true;
                 }
             }
             finally
             {
                 image.Dispose();
             }
+            return added;
         }
 
         private Dictionary<string, object> PublicItem(Dictionary<string, object> item)
@@ -186,7 +197,12 @@ namespace DeskFlow.Native
                 if (pair.Key != "image_path" && pair.Key != "preview_path" && pair.Key != "image_signature")
                     result[pair.Key] = pair.Value;
             if (Value(item, "type", "text") == "image")
-                result["image_data"] = DataUrl(Value(item, "preview_path", ""));
+            {
+                string previewPath = Value(item, "preview_path", "");
+                if (File.Exists(previewPath))
+                    result["image_url"] = "https://deskflow-clipboard.local/" +
+                        Uri.EscapeDataString(Path.GetFileName(previewPath));
+            }
             return result;
         }
 
@@ -214,8 +230,60 @@ namespace DeskFlow.Native
 
         private void Save()
         {
-            try { File.WriteAllText(storePath, serializer.Serialize(items)); }
-            catch { }
+            lock (saveGate)
+            {
+                savePending = true;
+                if (saveRunning) return;
+                saveRunning = true;
+            }
+            ThreadPool.QueueUserWorkItem(delegate { SaveLoop(); });
+        }
+
+        private void SaveLoop()
+        {
+            try
+            {
+                while (true)
+                {
+                    lock (saveGate)
+                    {
+                        if (!savePending)
+                        {
+                            saveRunning = false;
+                            return;
+                        }
+                        savePending = false;
+                    }
+
+                    List<Dictionary<string, object>> snapshot;
+                    lock (gate)
+                        snapshot = items.Select(item => new Dictionary<string, object>(item)).ToList();
+
+                    string temporary = storePath + ".tmp";
+                    try
+                    {
+                        File.WriteAllText(temporary, serializer.Serialize(snapshot), Encoding.UTF8);
+                        if (File.Exists(storePath))
+                        {
+                            try { File.Replace(temporary, storePath, null); }
+                            catch
+                            {
+                                File.Copy(temporary, storePath, true);
+                                File.Delete(temporary);
+                            }
+                        }
+                        else File.Move(temporary, storePath);
+                    }
+                    catch
+                    {
+                        try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+                    }
+                }
+            }
+            catch
+            {
+                lock (saveGate) saveRunning = false;
+            }
         }
 
         private static string Value(Dictionary<string, object> item, string key, string fallback)
@@ -232,12 +300,6 @@ namespace DeskFlow.Native
                 try { if (path.Length > 0 && File.Exists(path)) File.Delete(path); }
                 catch { }
             }
-        }
-
-        private static string DataUrl(string path)
-        {
-            try { return "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(path)); }
-            catch { return ""; }
         }
 
         private static string ImageSignature(Image image)

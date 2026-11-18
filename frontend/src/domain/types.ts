@@ -1,4 +1,4 @@
-export type Clip = { id:string; type?:'text'|'image'; text:string; time:string; image_data?:string; width?:number; height?:number }
+export type Clip = { id:string; type?:'text'|'image'; text:string; time:string; image_data?:string; image_url?:string; width?:number; height?:number }
 export type Point = { x:number; y:number }
 export type Selection = { x:number; y:number; w:number; h:number }
 export type Annotation = { type:'pen'|'arrow'|'rect'|'text'; x:number; y:number; w:number; h:number; color:string; width?:number; fontSize?:number; text?:string; points?:Point[] }

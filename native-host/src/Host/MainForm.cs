@@ -28,6 +28,7 @@ namespace DeskFlow.Native
         private const int DefaultMainWindowWidth = 1325;
         private const int DefaultMainWindowHeight = 979;
         private const int WmPowerBroadcast = 0x0218;
+        private const int WmClipboardUpdate = 0x031D;
         private const int PowerResumeAutomatic = 0x0012;
         private const int WmEnterSizeMove = 0x0231;
         private const int WmExitSizeMove = 0x0232;
@@ -101,6 +102,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private IDesktopNotificationService feedbackNotifications;
         private bool ready;
         private bool quitting;
+        private bool clipboardListenerRegistered;
         private bool screenshotActive;
         private bool suspendAutoHide;
         private bool autoHideOnDeactivate;
@@ -168,7 +170,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
             clipboardTimer = new System.Windows.Forms.Timer();
             clipboardTimer.Interval = 650;
-            clipboardTimer.Tick += delegate { if (!screenshotActive) clipboard.Poll(); };
+            clipboardTimer.Tick += delegate { PollClipboard(); };
 
             // React applies the new theme after the save RPC returns. Reapply the
             // native backdrop on the following composed frame so WebView2 cannot
@@ -273,11 +275,23 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            try { clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle); }
+            catch { clipboardListenerRegistered = false; }
             // Register global hotkeys as soon as the native window exists. WebView2
             // can take a while to initialize, and a first-launch activation must
             // not be lost while the page is still loading.
             ReloadHotkeys();
             ApplyCurrentBackdrop();
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (clipboardListenerRegistered)
+            {
+                try { NativeMethods.RemoveClipboardFormatListener(Handle); } catch { }
+                clipboardListenerRegistered = false;
+            }
+            base.OnHandleDestroyed(e);
         }
 
         protected override void WndProc(ref Message message)
@@ -305,6 +319,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             else if (message.Msg == WmPowerBroadcast && message.WParam.ToInt32() == PowerResumeAutomatic)
             {
                 ScheduleHotkeyRecovery();
+            }
+            else if (message.Msg == WmClipboardUpdate)
+            {
+                PollClipboard();
+                message.Result = IntPtr.Zero;
+                return;
             }
             else if (message.Msg == WmSysCommand &&
                 (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize &&
@@ -356,6 +376,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "deskflow-device.local",
                     devices.OutputDirectory,
+                    CoreWebView2HostResourceAccessKind.Allow
+                );
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "deskflow-clipboard.local",
+                    clipboard.ImageDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
                 browser.Source = new Uri("https://deskflow.local/index.html");
@@ -1877,6 +1902,23 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!ready || browser.CoreWebView2 == null) return;
             try { browser.CoreWebView2.ExecuteScriptAsync(script); }
+            catch { }
+        }
+
+        private void PollClipboard()
+        {
+            if (screenshotActive || quitting) return;
+            try
+            {
+                if (clipboard.Poll()) PostClipboardChangedMessage();
+            }
+            catch { }
+        }
+
+        private void PostClipboardChangedMessage()
+        {
+            if (!ready || browser.CoreWebView2 == null || quitting) return;
+            try { browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"clipboard-updated\"}"); }
             catch { }
         }
 
