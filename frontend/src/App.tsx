@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { Search, Clipboard, Camera, Copy, ClipboardCopy, Trash2, Eraser, Save, Image as ImageIcon, PencilLine, Square, Type, Check, Command, Moon, Sun, Scan, RotateCcw, Undo2, Redo2, X, Minus, Maximize2, Minimize2, History as HistoryIcon, ChevronLeft, ChevronRight, ChevronDown, ArrowUpRight, FolderOpen, Smartphone, RefreshCw, Terminal, Video, CircleAlert, Monitor, HardDrive, Settings2, Radio, Bug, Globe2, Eye, EyeOff, ShieldCheck, LoaderCircle, PackageSearch, FileText, Sparkles, Plus, Power, Network, Download, Rocket } from 'lucide-react'
+import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from 'lucide-react'
 import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
@@ -20,6 +20,17 @@ import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatP
 import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
+import {GlobalLiquidGlassBackdrop, LiquidGlassSurfaceLayer} from './components/visual/LiquidGlassLayers'
+import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
+import {AppHeader} from './components/layout/AppHeader'
+import {AppSidebar} from './components/layout/AppSidebar'
+import {ClipboardView} from './components/views/ClipboardView'
+import {SettingsView} from './components/views/SettingsView'
+import {SystemDialogs} from './components/dialogs/SystemDialogs'
+import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
+import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
+import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
+import {MonitorDialog} from './components/dialogs/MonitorDialog'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   const reader = new FileReader()
   reader.onload = () => typeof reader.result==='string' ? resolve(reader.result) : reject(new Error('无法读取粘贴图片'))
@@ -47,14 +58,17 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
-type NativeDialogMode = ''|'monitor-confirm'|'monitor-report'
+type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'
+
 export default function App() {
   const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
+  const clipboardDialog = dialogMode === 'clipboard'
+  const screenshotDialog = dialogMode === 'screenshot'
   const dialogId = dialogParams.get('dialogId') || ''
   const [dialogConfigReady, setDialogConfigReady] = useState(!dialogMode)
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
-  const [tab, setTab] = useState<AppTab>(initialMainView.tab)
+  const [tab, setTab] = useState<AppTab>(clipboardDialog ? 'clipboard' : initialMainView.tab)
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
   const [windowFullscreen, setWindowFullscreen] = useState(false)
   const [windowScale, setWindowScale] = useState(1)
@@ -63,7 +77,7 @@ export default function App() {
   const [submissionEchoBusy, setSubmissionEchoBusy] = useState(false)
   const windowLayoutTransitionRef = useRef(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialMainView.settingsSection)
-  const [clipboardPopup, setClipboardPopup] = useState(false)
+  const [clipboardPopup, setClipboardPopup] = useState(clipboardDialog)
   const [hotkeyEditing, setHotkeyEditing] = useState<HotkeyFieldKey|null>(null)
   const [hotkeyDraft, setHotkeyDraft] = useState('')
   const hotkeyOriginalRef = useRef('')
@@ -147,11 +161,14 @@ export default function App() {
   const [toastKind, setToastKind] = useState<'default'|'error'>('default')
   const [shot, setShot] = useState('')
   const [screenshotActive, setScreenshotActive] = useState(false)
+  const [screenshotCaptureId, setScreenshotCaptureId] = useState('')
+  const [screenshotPaintedCaptureId, setScreenshotPaintedCaptureId] = useState('')
   const [imageSize, setImageSize] = useState({width:0,height:0})
   const [viewport, setViewport] = useState({width:window.innerWidth,height:window.innerHeight})
   const [canvasFrame, setCanvasFrame] = useState({left:0,top:0,width:window.innerWidth,height:window.innerHeight})
   const [selection, setSelection] = useState<Selection|null>(null)
   const [selectionDraft, setSelectionDraft] = useState<Selection|null>(null)
+  const [hoverSelection, setHoverSelection] = useState<Selection|null>(null)
   const [screenshotHistory, setScreenshotHistory] = useState<ScreenshotHistoryItem[]>([])
   const [screenshotHistoryId, setScreenshotHistoryId] = useState('')
   const [screenshotHistoryLoading, setScreenshotHistoryLoading] = useState(false)
@@ -172,6 +189,13 @@ export default function App() {
   const annotationUndoRef = useRef<Annotation[][]>([])
   const annotationRedoRef = useRef<Annotation[][]>([])
   const interactionRef = useRef<EditorInteraction|null>(null)
+  const selectionRef = useRef<Selection|null>(null)
+  const modeRef = useRef<'select'|'pen'|'arrow'|'rect'|'text'>('select')
+  const pointerDownAutoSelectionRef = useRef<Selection|null>(null)
+  const pointerMovedRef = useRef(false)
+  const hoverLookupTimerRef = useRef<number|null>(null)
+  const hoverLookupBusyRef = useRef(false)
+  const hoverPointRef = useRef<Point|null>(null)
   const screenshotActiveRef = useRef(false)
   const screenshotClosingRef = useRef(false)
   const clipSearchRef = useRef<HTMLInputElement>(null)
@@ -542,6 +566,31 @@ export default function App() {
     if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
   }, [])
   useEffect(() => {
+    if (!screenshotDialog || !dialogConfigReady) return
+    // Preload the renderer while its native window is hidden. The host starts
+    // each capture explicitly after the desktop image is available.
+    window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId})
+  }, [screenshotDialog, dialogConfigReady])
+  useEffect(() => {
+    if (!screenshotDialog || !screenshotActive || !screenshotCaptureId ||
+        screenshotPaintedCaptureId !== screenshotCaptureId) return
+    let secondFrame = 0
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => {
+        window.chrome?.webview?.postMessage({
+          kind:'screenshot-frame-ready',dialog_id:dialogId,capture_id:screenshotCaptureId,
+        })
+        // Loading history can serialize many thumbnails. Let the current
+        // screenshot become visible before starting that work.
+        void refreshScreenshotHistory()
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(firstFrame)
+      window.cancelAnimationFrame(secondFrame)
+    }
+  }, [screenshotDialog,screenshotActive,screenshotCaptureId,screenshotPaintedCaptureId])
+  useEffect(() => {
     if (!deviceMenuOpen && !monitorTemplateMenuOpen) return
     const closeMenu = (event:PointerEvent) => {
       if (!deviceSelectRef.current?.contains(event.target as Node)) setDeviceMenuOpen(false)
@@ -563,13 +612,16 @@ export default function App() {
     let secondFrame = 0
     firstFrame = window.requestAnimationFrame(() => {
       resetClipboardScroll()
-      secondFrame = window.requestAnimationFrame(resetClipboardScroll)
+      secondFrame = window.requestAnimationFrame(() => {
+        resetClipboardScroll()
+        if (clipboardDialog) clipSearchRef.current?.focus()
+      })
     })
     return () => {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  }, [clipboardPopup])
+  }, [clipboardPopup,clipboardDialog])
   useEffect(() => {
     document.body.classList.toggle('theme-light', config.theme === 'light')
     return () => document.body.classList.remove('theme-light')
@@ -611,6 +663,7 @@ export default function App() {
     window.restoreMain = () => {
       document.body.classList.remove('screenshot-active', 'screenshot-closing')
       setScreenshotActive(false)
+      setHoverSelection(null)
       setClipboardPopup(false)
       setTab(previousMainTabRef.current)
     }
@@ -625,16 +678,21 @@ export default function App() {
           return
         }
         setClipboardPopup(false)
+        setScreenshotCaptureId(String(capture?.capture_id || ''))
+        setScreenshotPaintedCaptureId('')
+        if (capture?.width && capture?.height)
+          setImageSize({width:capture.width,height:capture.height})
         setShot(data)
         replaceAnnotations([])
         setDraft(null)
         setSelection(null)
         setSelectionDraft(null)
+        setHoverSelection(null)
         setMode('select')
         setScreenshotHistoryId(typeof capture === 'string' ? '' : capture?.history_id || '')
         setScreenshotActive(true)
         setTab('screenshot')
-        void refreshScreenshotHistory()
+        if (!screenshotDialog) void refreshScreenshotHistory()
       }
       if (url) activate({data:url, history_id:path})
       else void (async () => {
@@ -678,6 +736,7 @@ export default function App() {
         }
       } catch {}
       if (active) setDialogConfigReady(true)
+      if (screenshotDialog) return
       if (active) await refreshUpdateState(a)
       try {
         const history = await a.get_clipboard_history('')
@@ -709,6 +768,18 @@ export default function App() {
     screenshotActiveRef.current = screenshotActive
     document.body.classList.toggle('screenshot-active', screenshotActive)
     return () => document.body.classList.remove('screenshot-active')
+  }, [screenshotActive])
+  useEffect(() => {
+    if (screenshotActive) return
+    if (hoverLookupTimerRef.current !== null) {
+      window.clearTimeout(hoverLookupTimerRef.current)
+      hoverLookupTimerRef.current = null
+    }
+    hoverPointRef.current = null
+    hoverLookupBusyRef.current = false
+    interactionRef.current = null
+    pointerDownAutoSelectionRef.current = null
+    pointerMovedRef.current = false
   }, [screenshotActive])
   useEffect(() => {
     if (!screenshotActive) return
@@ -877,6 +948,8 @@ export default function App() {
         ctx.restore()
       }
       if (!activeSelection && draft) drawAnnotation(ctx, draft)
+      if (screenshotActive && screenshotCaptureId)
+        setScreenshotPaintedCaptureId(screenshotCaptureId)
     }
     if (imageSourceRef.current !== shot || !imageRef.current) {
       const image = new Image()
@@ -890,11 +963,18 @@ export default function App() {
           window.requestAnimationFrame(updateCanvasFrame)
         }
       }
+      image.onerror = () => {
+        if (imageSourceRef.current !== shot) return
+        window.chrome?.webview?.postMessage({
+          kind:'screenshot-frame-failed',dialog_id:dialogId,capture_id:screenshotCaptureId,
+        })
+        setScreenshotActive(false)
+      }
       image.src = shot
     } else {
       render()
     }
-  }, [shot, annotations, draft, selection, selectionDraft, imageSize])
+  }, [shot, annotations, draft, selection, selectionDraft, imageSize, screenshotActive, screenshotCaptureId])
   const filteredClips = useMemo(()=>clips.filter(c=>{
     const query = clipQuery.toLowerCase().trim()
     if (!query) return true
@@ -1074,7 +1154,22 @@ export default function App() {
     return false
   }
   useEffect(() => {
-    if (!dialogMode || !dialogConfigReady || !monitorDialog || !monitorSession) return
+    if (!dialogMode || !dialogConfigReady || !dialogId) return
+    if (clipboardDialog) {
+      let frame = 0
+      const firstFrame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          if (document.querySelector('.app-shell.clipboard-popup'))
+            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
+        })
+      })
+      return () => {
+        window.cancelAnimationFrame(firstFrame)
+        window.cancelAnimationFrame(frame)
+      }
+    }
+    if (screenshotDialog) return
+    if (!monitorDialog || !monitorSession) return
     let secondFrame = 0
     const firstFrame = window.requestAnimationFrame(()=>{
       secondFrame = window.requestAnimationFrame(()=>{
@@ -1086,7 +1181,7 @@ export default function App() {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  },[dialogMode,dialogId,dialogConfigReady,monitorDialog,!!monitorSession])
+  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,dialogConfigReady,monitorDialog,!!monitorSession])
   const beginDialogDrag = () => {
     if (!dialogMode || !dialogId) return
     if (window.chrome?.webview) {
@@ -1573,7 +1668,11 @@ export default function App() {
     const webview = window.chrome?.webview
     if (!webview) return
     const handleMessage = (event:MessageEvent) => {
-      if (event.data?.kind === 'clipboard-updated') void refreshClips(clipQueryRef.current)
+      const message = event.data || {}
+      if (message.kind === 'clipboard-updated') void refreshClips(clipQueryRef.current)
+      if (message.kind === 'config-updated' && message.config && typeof message.config === 'object') {
+        setConfig(current => ({...current, ...message.config}))
+      }
     }
     webview.addEventListener('message',handleMessage)
     return () => webview.removeEventListener('message',handleMessage)
@@ -2849,11 +2948,44 @@ export default function App() {
     e.preventDefault()
     grid.scrollLeft += delta
   }
-  const activeSelection = selectionDraft || selection
+  selectionRef.current = selection
+  modeRef.current = mode
+  const activeSelection = selectionDraft || selection || (mode === 'select' ? hoverSelection : null)
   const canvasPoint = (e:React.PointerEvent<HTMLCanvasElement>):Point => {
     const c=canvasRef.current!
     const r=c.getBoundingClientRect()
     return {x:Math.max(0,Math.min(c.width,(e.clientX-r.left)*c.width/r.width)),y:Math.max(0,Math.min(c.height,(e.clientY-r.top)*c.height/r.height))}
+  }
+  const scheduleHoverLookup = (point:Point) => {
+    hoverPointRef.current = point
+    if (hoverLookupBusyRef.current || hoverLookupTimerRef.current !== null) return
+    hoverLookupTimerRef.current = window.setTimeout(async () => {
+      hoverLookupTimerRef.current = null
+      const query = hoverPointRef.current
+      if (!query || !screenshotActiveRef.current || selectionRef.current || interactionRef.current || modeRef.current !== 'select') return
+      const nativeApi = api()
+      if (!hasApiMethod(nativeApi, 'get_screenshot_target_window')) return
+      hoverLookupBusyRef.current = true
+      try {
+        const result = await nativeApi.get_screenshot_target_window(
+          Math.round(query.x), Math.round(query.y))
+        const latest = hoverPointRef.current
+        const stale = !latest || Math.abs(latest.x - query.x) > 2 || Math.abs(latest.y - query.y) > 2
+        if (!stale && screenshotActiveRef.current && !selectionRef.current &&
+            !interactionRef.current && modeRef.current === 'select') {
+          const next = result?.ok && Number(result.width) >= 8 && Number(result.height) >= 8
+            ? {x:Number(result.x)||0,y:Number(result.y)||0,w:Number(result.width)||0,h:Number(result.height)||0}
+            : null
+          setHoverSelection(next)
+        }
+      } catch {}
+      finally {
+        hoverLookupBusyRef.current = false
+        const latest = hoverPointRef.current
+        if (latest && (Math.abs(latest.x - query.x) > 2 || Math.abs(latest.y - query.y) > 2))
+          scheduleHoverLookup(latest)
+      }
+    }, 45)
   }
   const normalizeSelection = (a:Point,b:Point):Selection => ({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)})
   const selectionContains = (box:Selection,p:Point) => p.x>=box.x&&p.x<=box.x+box.w&&p.y>=box.y&&p.y<=box.y+box.h
@@ -2903,8 +3035,11 @@ export default function App() {
         // A completed selection stays active until the user explicitly chooses "重选".
         return
       }
+      const autoSelection = hoverSelection && selectionContains(hoverSelection,p) ? hoverSelection : null
+      pointerDownAutoSelectionRef.current = autoSelection
+      pointerMovedRef.current = false
       interactionRef.current={kind:'select',origin:p,selection:null}
-      setSelectionDraft({x:p.x,y:p.y,w:0,h:0})
+      setSelectionDraft(autoSelection || {x:p.x,y:p.y,w:0,h:0})
       replaceAnnotations([])
       return
     }
@@ -2923,9 +3058,24 @@ export default function App() {
   }
   const pointerMove = (e:React.PointerEvent<HTMLCanvasElement>) => {
     const interaction=interactionRef.current
-    if(!interaction) return
     const rawPoint=canvasPoint(e)
+    if(!interaction) {
+      if(mode==='select'&&!selection) scheduleHoverLookup(rawPoint)
+      return
+    }
     const p=interaction.selection&&interaction.kind==='draw' ? {x:Math.max(interaction.selection.x,Math.min(interaction.selection.x+interaction.selection.w,rawPoint.x)),y:Math.max(interaction.selection.y,Math.min(interaction.selection.y+interaction.selection.h,rawPoint.y))} : rawPoint
+    if(interaction.kind==='select'&&!interaction.selection) {
+      const moved = Math.abs(p.x-interaction.origin.x)>=4 || Math.abs(p.y-interaction.origin.y)>=4
+      if (moved) {
+        pointerMovedRef.current = true
+        pointerDownAutoSelectionRef.current = null
+        setHoverSelection(null)
+        setSelectionDraft(updateSelectionFromInteraction(interaction,p))
+      } else if (pointerDownAutoSelectionRef.current) {
+        setSelectionDraft(pointerDownAutoSelectionRef.current)
+      }
+      return
+    }
     if(interaction.kind==='select'||interaction.kind==='move'||interaction.kind==='resize') { setSelectionDraft(updateSelectionFromInteraction(interaction,p)); return }
     if(interaction.kind!=='draw') return
     const current=draft
@@ -2938,9 +3088,18 @@ export default function App() {
     if(!interaction) return
     const p=canvasPoint(e)
     if(interaction.kind==='select'||interaction.kind==='move'||interaction.kind==='resize') {
-      const next=updateSelectionFromInteraction(interaction,p)
+      const next = interaction.kind === 'select' && !interaction.selection &&
+          pointerDownAutoSelectionRef.current && !pointerMovedRef.current
+        ? pointerDownAutoSelectionRef.current
+        : updateSelectionFromInteraction(interaction,p)
       if(next.w>=4&&next.h>=4) setSelection(next)
-      setSelectionDraft(null); setMode('select'); interactionRef.current=null; return
+      setSelectionDraft(null)
+      setHoverSelection(null)
+      setMode('select')
+      pointerDownAutoSelectionRef.current = null
+      pointerMovedRef.current = false
+      interactionRef.current=null
+      return
     }
     if(interaction.kind==='draw'&&draft) {
       if((draft.type==='pen'&&(draft.points||[]).length>1)||((draft.type==='rect'||draft.type==='arrow')&&(Math.abs(draft.w)>=4||Math.abs(draft.h)>=4))) updateAnnotations(items=>[...items,draft])
@@ -2976,6 +3135,7 @@ export default function App() {
       setScreenshotActive(false)
       setSelection(null)
       setSelectionDraft(null)
+      setHoverSelection(null)
       setDraft(null)
       setTextEditorPoint(null)
       textInputRef.current = ''
@@ -2984,7 +3144,7 @@ export default function App() {
       document.body.classList.remove('screenshot-closing')
     }
   }
-  const takeShot = async () => { if(screenshotActionBusy)return; const r=await call('take_screenshot'); if(r?.ok){setShot(r.data||'');setImageSize({width:r.width||0,height:r.height||0});setScreenshotHistoryId(r.history_id||'');replaceAnnotations([]);setSelection(null);setSelectionDraft(null);setMode('select');setScreenshotActive(true);setTab('screenshot');void refreshScreenshotHistory()} else if(r?.message) showToast(r.message) }
+  const takeShot = async () => { if(screenshotActionBusy)return; const r=await call('take_screenshot'); if(r?.ok&&r.dialog_id)return; if(r?.ok){setShot(r.data||'');setImageSize({width:r.width||0,height:r.height||0});setScreenshotHistoryId(r.history_id||'');replaceAnnotations([]);setSelection(null);setSelectionDraft(null);setMode('select');setScreenshotActive(true);setTab('screenshot');void refreshScreenshotHistory()} else if(r?.message) showToast(r.message) }
   const saveShot = async () => {
     if (screenshotActionBusy) return
     const currentAnnotations=editorAnnotations()
@@ -3377,8 +3537,11 @@ export default function App() {
   const toolbarLeft = selectionView ? Math.max(toolbarMinCenter,Math.min(toolbarMaxCenter,(selectionView.left+selectionView.width/2))) : canvasFrame.left + canvasFrame.width/2
   const resetSelection = () => {
     interactionRef.current = null
+    pointerDownAutoSelectionRef.current = null
+    pointerMovedRef.current = false
     setSelection(null)
     setSelectionDraft(null)
+    setHoverSelection(null)
     setDraft(null)
     replaceAnnotations([])
     setTextEditorPoint(null)
@@ -3392,109 +3555,24 @@ export default function App() {
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
   return <>
-    {screenshotActive&&<div className={`screenshot-overlay theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-      <div className="screenshot-editor-stage"><canvas ref={canvasRef} className="screenshot-canvas" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}/></div>
-      <aside className={`screenshot-history-panel${screenshotHistoryCollapsed?' collapsed':''}`} onPointerDown={e=>e.stopPropagation()}>
-        {screenshotHistoryCollapsed?<button className="screenshot-history-expand" title="展开截图历史" aria-label="展开截图历史" onClick={()=>setScreenshotHistoryCollapsed(false)}><HistoryIcon size={17}/><ChevronRight size={14}/></button>:<>
-          <div className="screenshot-history-heading"><div><HistoryIcon size={16}/><div><b>截图历史</b><span>选择原图重新标注</span></div></div><div className="screenshot-history-actions"><em>{screenshotHistory.length}</em><button title="收起截图历史" aria-label="收起截图历史" onClick={()=>setScreenshotHistoryCollapsed(true)}><ChevronLeft size={15}/></button></div></div>
-          <div className="screenshot-history-list">
-            {screenshotHistoryLoading&&<div className="screenshot-history-empty">正在读取历史…</div>}
-            {!screenshotHistoryLoading&&!screenshotHistory.length&&<div className="screenshot-history-empty"><ImageIcon size={22}/><span>还没有截图历史</span></div>}
-            {!screenshotHistoryLoading&&screenshotHistory.map(item=>{const preview=item.annotated_preview_data||item.original_preview_data;return <div key={item.id} className={`screenshot-history-item${screenshotHistoryId===item.id?' active':''}`} role="button" tabIndex={0} title="打开原图并重新标注" onClick={()=>void openScreenshotHistory(item)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();void openScreenshotHistory(item)}}}><div className="screenshot-history-thumb">{preview?<img src={preview} alt="截图历史预览"/>:<ImageIcon size={22}/>}</div><div className="screenshot-history-copy"><b>{item.time}</b><span>{item.width} × {item.height}</span></div><button className="screenshot-history-delete" title="删除截图历史" aria-label="删除截图历史" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void deleteScreenshotHistory(item)}}><X size={13}/></button></div>})}
-          </div>
-        </>}
-      </aside>
-      {!selectionView&&<div className="screenshot-hint">拖动鼠标框选区域 · Esc 取消</div>}
-      {selectionView&&<div className="screenshot-selection" style={{left:selectionView.left,top:selectionView.top,width:selectionView.width,height:selectionView.height}}>{Object.entries(handlePositions(activeSelection!)).map(([name])=><i key={name} className={`selection-handle handle-${name}`}/>)}</div>}
-      {selectionView&&<div className="screenshot-toolbar-stack" style={{left:toolbarLeft,top:toolbarTop}} onPointerDown={e=>e.stopPropagation()}>
-        <div className="screenshot-toolbar-main-row">
-          <div className="screenshot-toolbar-float">
-            <button className={mode==='select'?'active':''} title="调整选区" onClick={()=>toolbarAction('select')}><Scan size={17}/><span>调整</span></button>
-            <button title="重新框选" onClick={resetSelection}><RotateCcw size={17}/><span>重选</span></button>
-            <button className={mode==='pen'?'active':''} title="画笔标注" disabled={!selection} onClick={()=>toolbarAction('pen')}><PencilLine size={17}/><span>画笔</span></button>
-            <button className={mode==='arrow'?'active':''} title="箭头标注" disabled={!selection} onClick={()=>toolbarAction('arrow')}><ArrowUpRight size={17}/><span>箭头</span></button>
-            <button className={mode==='rect'?'active':''} title="矩形标注" disabled={!selection} onClick={()=>toolbarAction('rect')}><Square size={17}/><span>矩形</span></button>
-            <button className={mode==='text'?'active':''} title="文字标注" disabled={!selection} onClick={()=>toolbarAction('text')}><Type size={17}/><span>文字</span></button>
-            <button title="清除标注" disabled={!selection||!annotations.length||!!screenshotActionBusy} onClick={()=>updateAnnotations([])}><Eraser size={17}/><span>清除</span></button>
-            <button title="撤销标注" disabled={!annotationUndoRef.current.length||!!screenshotActionBusy} onClick={undoAnnotations}><Undo2 size={17}/><span>撤销</span></button>
-            <button title="重做标注" disabled={!annotationRedoRef.current.length||!!screenshotActionBusy} onClick={redoAnnotations}><Redo2 size={17}/><span>重做</span></button>
-            <button className="save" title="保存到本地" disabled={!selection||!!screenshotActionBusy} onClick={saveShot}>{screenshotActionBusy==='save'?<LoaderCircle className="spinning" size={17}/>:<Save size={17}/>}<span>保存</span></button>
-            <button title="直接复制" disabled={!selection||!!screenshotActionBusy} onClick={copyShot}>{screenshotActionBusy==='copy'?<LoaderCircle className="spinning" size={17}/>:<ClipboardCopy size={17}/>}<span>复制</span></button>
-            <button className="cancel" type="button" title="取消截图" disabled={!!screenshotActionBusy} onPointerDown={handleCancelScreenshot}><X size={18}/><span>取消</span></button>
-          </div>
-          <button className="screenshot-quick-submit" type="button" title="带入当前框选截图并打开 AI 一键提单" aria-label="一键提单" disabled={monitorBusy||!!screenshotActionBusy} onClick={()=>void requestScreenshotAiSubmission()}>{screenshotActionBusy==='submit'?<LoaderCircle className="spinning" size={16}/>:<Sparkles size={16}/>}<span>一键提单</span></button>
-        </div>
-        {annotationMode&&<div className="screenshot-annotation-subtoolbar">
-          <div className="screenshot-color-palette" aria-label="标注颜色">{annotationColors.map(color=><button key={color} type="button" className={ink===color?'selected':''} title={color} aria-label={`选择颜色 ${color}`} style={{'--swatch':color} as React.CSSProperties} onClick={()=>setInk(color)} />)}</div>
-          {mode==='text'
-            ? <label className="screenshot-width-control"><span>字号</span><input type="range" min="12" max="96" step="1" value={textFontSize} style={rangeProgressStyle(textFontSize,12,96)} onChange={e=>setTextFontSize(Number(e.target.value))}/><output>{textFontSize}px</output></label>
-            : <label className="screenshot-width-control"><span>粗细</span><input type="range" min="1" max="12" step="1" value={strokeWidth} style={rangeProgressStyle(strokeWidth,1,12)} onChange={e=>setStrokeWidth(Number(e.target.value))}/><output>{strokeWidth}</output></label>}
-        </div>}
-      </div>}
-      {textEditorView&&<textarea ref={textEditorRef} rows={1} wrap="soft" className="screenshot-inline-text" value={textInput} onChange={e=>{textInputRef.current=e.target.value;setTextInput(e.target.value)}} onCompositionEnd={e=>{textInputRef.current=e.currentTarget.value;setTextInput(e.currentTarget.value)}} onKeyDown={e=>{if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();commitTextAnnotation()}else if(e.key==='Escape'){e.preventDefault();textInputRef.current='';setTextEditorPoint(null);setTextInput('')}}} onPointerDown={e=>e.stopPropagation()} style={{left:textEditorView.left,top:textEditorView.top,width:textEditorWidth,fontSize:textEditorFontSize,color:ink}} />}
-      {toast&&<div className={`screenshot-toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
-    </div>}
-    {!dialogMode&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    <header className="topbar native-drag-region"><div className="brand-mark"><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></div><div className="brand-copy"><b>DeskFlow</b><span>桌面效率工具箱</span></div><div className="drag-hint"> 轻量 · 快捷 </div>{zentaoConnection.visible&&<div className={`zentao-account-status ${zentaoConnection.status}`} title={zentaoConnection.message} aria-live="polite"><span className="zentao-account-name">{zentaoConnection.username}</span><span className="zentao-account-state"><i/>{zentaoConnection.status==='online'?'在线':zentaoConnection.status==='reconnecting'?'重连中':'已过期'}</span></div>}{zentaoConnection.visible&&zentaoConnection.status==='online'&&<button className={`topbar-submission-records${submissionRecordsOpen?' active':''}`} type="button" title="查看所有提单记录" aria-label="提单记录" onClick={()=>setSubmissionRecordsOpen(open=>!open)}>提单记录</button>}<div className="window-actions"><button className="icon-btn" type="button" title="最小化" aria-label="最小化" onClick={()=>void call('minimize_window')}><Minus size={17}/></button><button className="icon-btn" type="button" title={windowFullscreen?'退出全屏':'全屏'} aria-label={windowFullscreen?'退出全屏':'全屏'} onClick={()=>void toggleWindowFullscreen()}>{windowFullscreen?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</button><button className="icon-btn window-close" type="button" title="关闭" aria-label="关闭" onClick={()=>void call('close_window')}><X size={17}/></button></div></header>
-    {zentaoConnection.visible&&zentaoConnection.status==='online'&&submissionRecordsOpen&&createPortal(<div className={`device-log-dialog-backdrop themed-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setSubmissionRecordsOpen(false)}}>
-      <section className="device-log-record-panel device-log-record-dialog submission-records-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-records-dialog-title" onMouseDown={event=>event.stopPropagation()}>
-        <div className="device-log-record-heading submission-records-heading">
-          <span><FileText size={17}/><b id="submission-records-dialog-title">提单记录</b><small>所有已发起的 AI 分析和禅道提单 · {submissionHistory.length} 条</small></span>
-          <button type="button" className="device-log-close" title="关闭提单记录" aria-label="关闭提单记录" onClick={()=>setSubmissionRecordsOpen(false)}><X size={16}/></button>
-        </div>
-        <div className="device-log-record-list submission-records-list">
-          {!submissionHistory.length&&<div className="submission-records-empty"><b>还没有提单记录</b><span>完成一次 AI 一键提单后，记录会显示在这里。</span></div>}
-          {submissionHistory.map(task=>{
-            const response=task.response
-            const canOpen=response.echo!==false
-            const source=task.sessionPath?'设备提单':'截图提单'
-            const title=response.analysis?.title||task.feature||'AI 一键提单'
-            const time=response.receivedAt||response.startedAt||new Date(task.updatedAt).toLocaleString('zh-CN',{hour12:false})
-            const outcome=response.outcome?.action==='create_bug'?`BUG #${response.outcome.bugId}`:submissionStatusLabel(response)
-            const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
-            const open=()=>{if(!canOpen)return;submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false);void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
-            return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
-              <div className="submission-record-copy"><div><b>{title}</b><em>{source}</em><em className={`status-${response.status}`}>{outcome}</em></div><p>{response.analysis?.summary||response.message||'等待分析服务处理'}</p><small>{time} · {response.submissionId}</small></div>
-              {bugOutcome&&<button type="button" className="submission-record-link" title="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></button>}
-            </article>
-          })}
-        </div>
-      </section>
-    </div>, document.body)}
+    {screenshotActive&&<ScreenshotEditor model={{
+      activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
+      screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
+      openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop,
+      mode, toolbarAction, resetSelection, annotationColors, ink, setInk, textFontSize, setTextFontSize, rangeProgressStyle, strokeWidth, setStrokeWidth, screenshotActionBusy,
+      updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations, redoAnnotations, saveShot, copyShot, handleCancelScreenshot,
+      requestScreenshotAiSubmission, monitorBusy, annotationMode, textEditorView, textEditorRef, textInput, setTextInput, textInputRef,
+      commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
+    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell global-liquid-glass-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    <GlobalLiquidGlassBackdrop light={activeTheme==='light'} accent={activeThemeAccent.color} />
+    <LiquidGlassSurfaceLayer light={activeTheme==='light'} accent={activeThemeAccent.color} />
+
+    <AppHeader model={{zentaoConnection, submissionRecordsOpen, setSubmissionRecordsOpen, call, windowFullscreen, toggleWindowFullscreen}} />
+    <SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, call, activeTheme, activeThemeAccent, styleVariables}} />
     <div className="body">
-      <aside className="sidebar">
-        <nav className="settings-nav-list sidebar-primary-nav" aria-label="主功能">
-          <button className={`nav settings-nav-item${tab==='device'?' active':''}`} onClick={()=>{setClipboardPopup(false);setTab('device')}}><Smartphone size={16}/><span>手机工具</span></button>
-          <button className={`nav settings-nav-item${tab==='devicemesh'?' active':''}`} onClick={()=>{setClipboardPopup(false);setTab('devicemesh')}}><Network size={16}/><span>DeviceMesh</span></button>
-          <button className={`nav settings-nav-item${tab==='settings'?' active':''}`} onClick={openSettings}><Settings2 size={16}/><span>设置</span></button>
-        </nav>
-      </aside>
+      <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings}} />
       <main className="main">
-        {tab==='clipboard'&&<section className="view clipboard-view">
-          <div className="clipboard-heading"><div><div className="eyebrow">CLIPBOARD SPACE</div><h1>剪贴板</h1><p className="subheading">最近复制的文本与图片</p></div><div className="clipboard-summary"><span>{filteredClips.length} 条记录</span><button className="bare-btn" title="清空历史" onClick={()=>setClipboardClearDialog(true)}><Trash2 size={16}/></button></div></div>
-          <div className="searchbox clipboard-search"><Search size={18}/><input ref={clipSearchRef} value={clipQuery} onChange={e=>{const value=e.target.value;setClipQuery(value);clipQueryRef.current=value;scheduleClipSearch(value)}} placeholder="搜索文本或图片尺寸…"/><button className="clipboard-search-clear" type="button" title="清空搜索" aria-label="清空搜索" disabled={!clipQuery} onClick={()=>{setClipQuery('');clipQueryRef.current='';void refreshClips('')}}><X size={16}/></button></div>
-          <div className="clipboard-list-head"><span>最近复制</span><span className="muted">点击记录即可复制</span></div>
-          <div ref={clipGridRef} className="clip-grid" onWheel={handleClipWheel}>
-            {filteredClips.map(c => c.type === 'image' ? (
-              <div className="clip-card image-clip" key={c.id} role="button" tabIndex={0}
-                onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') }}
-                onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') } }}>
-                <div className="clip-card-meta image-clip-category"><span><small className="clip-category">图片</small></span></div>
-                <div className="clip-preview">{(c.image_url || c.image_data) ? <img src={c.image_url || c.image_data} loading="lazy" decoding="async" alt="剪贴板图片"/> : <ImageIcon size={25}/>}</div>
-                <div className="clip-card-meta image-clip-description"><span><small className="clip-description image-resolution">{c.width} × {c.height}</small><small className="clip-description image-time">{c.time}</small></span></div>
-                <button className="clip-copy-float" type="button" title="复制图片" aria-label="复制图片" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') }}><Copy size={14}/></button>
-              </div>
-            ) : (
-              <div className="clip-card text-clip" key={c.id} role="button" tabIndex={0}
-                onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '已复制') }}
-                onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '已复制') } }}>
-                <div className="clip-card-meta"><span><small className="clip-category">文本</small><b>{c.text || '空文本'}</b><small className="clip-description">{c.time}</small></span></div>
-                <button className="clip-copy-float" type="button" title="复制文本" aria-label="复制文本" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '已复制') }}><Copy size={14}/></button>
-              </div>
-            ))}
-          </div>
-          {!filteredClips.length&&<div className="empty"><Clipboard size={28}/><b>还没有匹配的记录</b><span>复制文本或图片后，它会出现在这里。</span></div>}
-        </section>}
+        {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
         {tab==='screenshot'&&<section className="view screenshot-view"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><button className="primary" onClick={takeShot}><Camera size={16}/>立即截图</button></section>}
         {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"/>}
         {tab==='device'&&<section className="view device-tools-page">
@@ -3591,234 +3669,26 @@ export default function App() {
               </section>
             </div>
             </>}
-            </div>
+          </div>
           </div>
         </section>}
-        {tab==='settings'&&<section className={`view settings-page settings-section-${settingsSection}`}>
-          <div className="eyebrow">设置</div>
-          <nav className="settings-category-tabs" aria-label="设置分类">
-            <button type="button" className={settingsSection==='appearance'?'active':''} onClick={()=>setSettingsSection('appearance')}><Moon size={15}/><span>外观与字体</span></button>
-            <button type="button" className={settingsSection==='hotkeys'?'active':''} onClick={()=>setSettingsSection('hotkeys')}><Command size={15}/><span>快捷与截图</span></button>
-            <button type="button" className={settingsSection==='zentao'?'active':''} onClick={()=>setSettingsSection('zentao')}><Sparkles size={15}/><span>提单配置</span></button>
-            <button type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Settings2 size={15}/><span>系统设置</span></button>
-          </nav>
-          {settingsSection==='appearance'&&config.debug_version_editable&&<section className="settings-group separate-screen-setting-group"><label className="setting-row"><div><b>分离模式</b><span>主页面隐藏实时屏幕，并为当前设备单独打开 scrcpy</span></div><input type="checkbox" checked={!!config.separate_screen_mode} disabled={separateScreenBusy} onChange={event=>void changeSeparateScreenMode(event.target.checked)}/></label></section>}
-          <div className={`settings-layout settings-section-${settingsSection}`}>
-            <section className="settings-group"><div className="settings-category"><Moon size={16}/><div><b>外观</b><span>{config.debug_version_editable?'主题、主题色、透明度与历史栏布局':'主题与主题色'}</span></div></div><label className="setting-row"><div><b>主题</b><span>切换后立即应用</span></div><div className="theme-switch" role="group" aria-label="主题"><button type="button" className={config.theme==='dark'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button><button type="button" className={config.theme==='light'?'theme-option active':'theme-option'} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button></div></label><div className="setting-row"><div><b>主题色</b><span>{activeThemeAccent.name} · {activeThemeAccent.color}</span></div><div className="theme-accent-picker" role="radiogroup" aria-label="主题色">{themeAccents.map(item=><button type="button" role="radio" aria-checked={activeThemeAccent.color===item.color} className={activeThemeAccent.color===item.color?'active':''} key={item.color} title={`${item.name} ${item.color}`} aria-label={`${item.name} ${item.color}`} style={{'--theme-accent-swatch':item.color} as React.CSSProperties} onClick={()=>saveConfig({theme_accent:item.color})}><span aria-hidden="true"/></button>)}</div></div>{config.debug_version_editable&&<><label className="setting-row"><div><b>毛玻璃透明度</b><span>调整毛玻璃前景面板的着色强度</span></div><div className="range-control"><input type="range" min="0" max="100" step="1" value={Math.round((config.window_opacity ?? 0) * 100)} style={rangeProgressStyle(Math.round((config.window_opacity??0)*100),0,100)} onChange={e=>saveConfig({window_opacity:Number(e.target.value)/100})}/><output>{Math.round((config.window_opacity ?? 0) * 100)}%</output></div></label><label className="setting-row"><div><b>剪贴板历史栏宽度</b><span>调整快捷弹出页的显示宽度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.clipboard_history_width)} style={rangeProgressStyle(clampPanelPercent(config.clipboard_history_width),60,100)} onChange={e=>updatePanelPercent('clipboard_history_width',Number(e.target.value))}/><output>{clampPanelPercent(config.clipboard_history_width)}%</output></div></label><label className="setting-row"><div><b>截图历史栏高度</b><span>调整截图标注时历史栏的屏幕高度</span></div><div className="range-control"><input type="range" min="60" max="100" step="1" value={clampPanelPercent(config.screenshot_history_height)} style={rangeProgressStyle(clampPanelPercent(config.screenshot_history_height),60,100)} onChange={e=>updatePanelPercent('screenshot_history_height',Number(e.target.value))}/><output>{clampPanelPercent(config.screenshot_history_height)}%</output></div></label></>}</section>
-            <section className="settings-group font-settings-group"><div className="settings-category"><Type size={16}/><div><b>字体</b><span>统一应用内文字层级，修改后立即生效</span></div></div><div className="setting-row font-setting-row"><div><b>应用标题</b><span>品牌名称与应用标识</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_app_title_size} onChange={e=>updateFontSetting('font_app_title_size',Math.max(8,Math.min(48,Number(e.target.value)||14)))}/><label><input type="checkbox" checked={!!config.font_app_title_bold} onChange={e=>updateFontSetting('font_app_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能标题</b><span>页面和功能区标题</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_title_size} onChange={e=>updateFontSetting('font_feature_title_size',Math.max(8,Math.min(48,Number(e.target.value)||25)))}/><label><input type="checkbox" checked={!!config.font_feature_title_bold} onChange={e=>updateFontSetting('font_feature_title_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>功能正文</b><span>按钮、记录和设置项文字</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_feature_body_size} onChange={e=>updateFontSetting('font_feature_body_size',Math.max(8,Math.min(48,Number(e.target.value)||12)))}/><label><input type="checkbox" checked={!!config.font_feature_body_bold} onChange={e=>updateFontSetting('font_feature_body_bold',e.target.checked)}/><span>加粗</span></label></div></div><div className="setting-row font-setting-row"><div><b>描述文本</b><span>辅助说明、状态和提示信息</span></div><div className="font-setting-control"><input type="number" min="8" max="48" value={config.font_description_size} onChange={e=>updateFontSetting('font_description_size',Math.max(8,Math.min(48,Number(e.target.value)||10)))}/><label><input type="checkbox" checked={!!config.font_description_bold} onChange={e=>updateFontSetting('font_description_bold',e.target.checked)}/><span>加粗</span></label></div></div></section>
-            <section className="settings-group"><div className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
-            <section className="settings-group"><div className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><button type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</button></div></div></section>
-            <section className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`}><div className="settings-category zentao-category-toggle" role="button" tabIndex={0} title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded(value=>!value)} onKeyDown={event=>{if(event.key!=='Enter'&&event.key!==' ')return;event.preventDefault();setZentaoConfigExpanded(value=>!value)}}><Globe2 className="settings-feature-icon" size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<span className="zentao-collapse-indicator" aria-hidden="true">{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><button type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible(value=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><button type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</button><button type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</button></div></div></form>}</section>
-            <section className="settings-group recording-attachment-settings-group"><div className="setting-row"><div><b className="setting-title-with-icon"><Video className="settings-feature-icon" size={16}/>录屏范围</b></div><div className="theme-switch" role="group" aria-label="录屏保留范围">{submissionRecordingRadiusOptions.map(seconds=><button type="button" key={seconds} className={normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)===seconds?'theme-option active':'theme-option'} onClick={()=>void saveConfig({submission_recording_radius_seconds:seconds})}>{seconds} 秒</button>)}</div></div></section>
-            <section className="settings-group submission-echo-settings-group">
-              <label className="setting-row"><div><b className="setting-title-with-icon"><Eye className="settings-feature-icon" size={16}/>提单回显</b></div><input type="checkbox" role="switch" aria-label="提单回显" checked={config.submission_echo!==false} disabled={submissionEchoBusy} onChange={event=>void changeSubmissionEcho(event.target.checked)}/></label>
-            </section>
-            <section className="settings-group ai-template-settings-group">
-              <div className="settings-category"><Sparkles className="settings-feature-icon" size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>
-              <div className="ai-template-manager">
-                <div className="ai-template-list-panel">
-                  <div className="ai-template-list-heading"><span>模板列表</span><button type="button" title="新增提示词模板" aria-label="新增提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length>=20} onClick={()=>void addAiPromptTemplate()}><Plus size={15}/></button></div>
-                  <div className="ai-template-list">{aiPromptTemplates.map(template=><button type="button" key={template.id} className={template.id===aiTemplateEditorId?'active':''} onClick={()=>selectAiTemplateEditor(template)}><Sparkles size={14}/><span>{template.name}</span></button>)}</div>
-                </div>
-                <div className="ai-template-editor">
-                  <label><span>模板名称</span><input type="text" maxLength={80} disabled={aiTemplateBusy} value={aiTemplateDraftName} onChange={event=>setAiTemplateDraftName(event.target.value)}/></label>
-                  <label><span>系统提示词</span><textarea maxLength={12000} disabled={aiTemplateBusy} value={aiTemplateDraftPrompt} onChange={event=>setAiTemplateDraftPrompt(event.target.value)} rows={10}/></label>
-                  <div className="ai-template-editor-footer"><span>至少保留一个模板，最多 20 个</span><div><button type="button" className="tool danger-action" title="删除提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length<=1} onClick={()=>void deleteAiPromptTemplate()}><Trash2 size={15}/><span>删除</span></button><button type="button" className="primary" title="保存提示词模板修改" disabled={aiTemplateBusy||!aiTemplateDraftName.trim()||!aiTemplateDraftPrompt.trim()} onClick={()=>void saveAiPromptTemplate()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}<span>保存修改</span></button></div></div>
-                </div>
-              </div>
-            </section>
-            <section className="settings-group"><div className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.debug_version_editable?'后台运行、环境切换与历史容量':'后台运行与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{config.debug_version_editable&&<div className="setting-row analysis-endpoint-row"><div><b>环境切换</b><span>切换本地调试与线上服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="运行环境"><button type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={formatEndpointHost(config.analysis_endpoint)}>{formatEndpointHost(config.analysis_endpoint)}</code></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试版本号</b><span>修改后用于验证应用更新的版本比较逻辑</span></div><div className="debug-version-control"><input className="text-field" type="text" maxLength={32} value={debugVersionDraft} onChange={event=>setDebugVersionDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void saveDebugVersion()}}/><button type="button" className="primary" disabled={!debugVersionDraft.trim()||debugVersionDraft.trim()===config.current_version} onClick={()=>void saveDebugVersion()}><Check size={15}/>应用</button></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试模式</b><span>关闭后隐藏调试配置</span></div><button type="button" className="tool" onClick={()=>void disableDebugMode()}><Power size={15}/>关闭调试模式</button></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><button type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</button></div>{config.debug_version_editable&&<label className="setting-row clipboard-history-limit-setting"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label>}<div className="setting-row device-cache-setting"><div><b>设备缓存</b><span>清空 Documents\DeskFlow\DeviceTools 中的日志、录屏及监听数据</span></div><button type="button" className="tool danger-action" onClick={()=>setCacheClearDialog(true)}><Trash2 size={15}/>清空缓存</button></div></section>
-          </div>
-          <div className="about-card"><button type="button" className="brand-mark about-debug-unlock" aria-label="DeskFlow" onClick={()=>{if(config.debug_version_editable)return;const now=Date.now();const clicks=[...debugUnlockClicksRef.current.filter(value=>now-value<3000),now];debugUnlockClicksRef.current=clicks;if(clicks.length<5)return;debugUnlockClicksRef.current=[];void call('enable_debug_mode').then(result=>{if(!result?.ok){showToast(result?.message||'无法开启调试模式');return}setConfig(previous=>({...previous,...result,debug_version_editable:true}));showToast('调试模式已开启')})}}><img src="./DeskFlow.ico" alt="" aria-hidden="true"/></button><div><b>DeskFlow</b><span className="about-version">版本：{config.current_version}</span></div><button type="button" className="about-update-button tool" title={updateState.status==='downloading'?`${updateState.progress}% · ${formatFileSize(updateState.bytes_received)} / ${formatFileSize(updateState.total_bytes)}`:updateState.message} disabled={updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'} onClick={()=>void runUpdateAction()}>{updateState.status==='checking'||updateState.status==='downloading'||updateState.status==='applying'?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}<span>{updateState.status==='checking'?'检查中':'检查更新'}</span></button></div>
-        </section>}
+
+                    {tab==='settings'&&<SettingsView model={{settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef}} />}
+
        </main>
        </div>
        <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
     </div>}
-    <div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    {logRecordsDialog&&createPortal(<div className={`device-log-dialog-backdrop themed-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!logRecordsBusy)setLogRecordsDialog(false)}}>
-      <section className="device-log-record-panel device-log-record-dialog" role="dialog" aria-modal="true" aria-labelledby="device-log-dialog-title">
-        <div className="device-log-record-heading">
-          <label className="device-log-select-all" title="选择全部可操作记录"><input type="checkbox" aria-label="选择全部日志" checked={allLogRecordsSelected} disabled={!selectableLogRecords.length||!!logRecordsBusy} onChange={event=>toggleAllLogRecords(event.target.checked)}/><span aria-hidden="true"><Check size={11}/></span></label>
-          <span><FileText size={17}/><b id="device-log-dialog-title">日志记录</b><small>{selectedDevice?.model||selectedDeviceSerial} · {deviceLogRecords.length} 条</small></span>
-          <button type="button" className="device-log-delete" title="删除已选择的日志" aria-label="删除已选择的日志" disabled={!selectedLogRecordIds.length||!!logRecordsBusy} onClick={()=>void deleteSelectedLogRecords()}>{logRecordsBusy==='delete'?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}</button>
-          <button type="button" className="device-log-close" title="关闭" aria-label="关闭日志记录" disabled={!!logRecordsBusy} onClick={()=>setLogRecordsDialog(false)}><X size={16}/></button>
-        </div>
-        <div className="device-log-record-list">
-          {logRecordsLoading?<div className="device-operation-empty"><LoaderCircle className="spinning" size={18}/>正在读取日志记录</div>:deviceLogRecords.length?deviceLogRecords.map(record=>{
-            const application = record.application&&record.application!=='all'
-              ? androidLogApps.find(item=>item.package===record.application)?.name||record.application
-              : '全部日志'
-            const submissionTask = submissionTaskByRecordId[record.id]
-            const submission = submissionTask?.response
-            const bugOutcome = submission?.outcome?.action==='create_bug' ? submission.outcome : null
-            const noTicketOutcome = submission?.outcome?.action==='notify_dingtalk' ? submission.outcome : null
-            const awaitingConfirmation = !!submission&&requiresSubmissionConfirmation(submission)
-            const recordTitle = record.kind==='monitor'?'手机监听':application
-            return <div className={`device-log-record-item${record.active?' active':''}`} key={record.id}>
-              <label className="device-log-record-check" title={record.active?'当前日志不可选择':'选择日志'}><input type="checkbox" aria-label={`选择${recordTitle}`} checked={selectedLogRecordIds.includes(record.id)} disabled={record.active||!!logRecordsBusy} onChange={event=>toggleLogRecord(record.id,event.target.checked)}/><span aria-hidden="true"><Check size={11}/></span></label>
-              <div className="device-log-record-copy">
-                <span>{noTicketOutcome?<button type="button" className="device-log-title-button" title="查看未提单原因" onClick={()=>setNoTicketDetail({recordId:record.id,title:recordTitle,startedAt:record.started_at,response:submission})}><span>{recordTitle}</span><ChevronRight size={12}/></button>:<b>{recordTitle}</b>}{record.active&&<em>进行中</em>}{submission&&<em className={`analysis-status ${submission.status}`}>{submissionStatusLabel(submission)}</em>}{record.has_video&&<Video size={13}/>}</span>
-                <small title={record.path}>{record.started_at} · {formatElapsed(record.duration_seconds)} · {formatFileSize(record.size_bytes)}</small>
-                {submission&&<small className={`device-log-analysis-result ${submission.status}`}>{bugOutcome?<button type="button" title={bugOutcome.bugUrl} onClick={()=>void call('open_url',bugOutcome.bugUrl)}>BUG #{bugOutcome.bugId} · {bugOutcome.title}<ArrowUpRight size={11}/></button>:awaitingConfirmation?<button type="button" title="查看分析结果并确认提单" onClick={()=>openSubmissionDecision(record,submission)}>查看分析结果并确认提单<ArrowUpRight size={11}/></button>:submission.outcome?.action==='notify_dingtalk'?submission.outcome.reason:submission.status==='failed'?(submission.failure?.message||submission.error||submission.message||'分析失败'):submission.status==='expired'?'禅道分析数据已过期，请重新发起提单':submission.status==='creating_bug'?'分析完成，正在创建禅道 BUG':submission.status==='analyzing'||submission.status==='reanalyzing'?'AI 正在分析日志':'等待分析服务处理'}</small>}
-              </div>
-              <button type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)}>{logRecordsBusy==='prepare'?<LoaderCircle className="spinning" size={13}/>:<Sparkles size={13}/>}<span>AI 一键提单</span></button>
-            </div>
-          }):<div className="device-operation-empty">当前设备还没有日志记录</div>}
-        </div>
-      </section>
-    </div>, document.body)}
-    {logRecordsDialog&&noTicketDetail&&noTicketDetail.response.outcome?.action==='notify_dingtalk'&&createPortal(<div className={`device-log-reason-backdrop themed-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setNoTicketDetail(null)}}>
-      <section className="device-log-reason-dialog" role="dialog" aria-modal="true" aria-labelledby="device-log-reason-title">
-        <header><div><span><Bug size={15}/>未自动提单</span><h2 id="device-log-reason-title">{noTicketDetail.title}</h2><small>{noTicketDetail.startedAt}</small></div><button type="button" className="device-log-close" title="关闭" aria-label="关闭未提单原因" onClick={()=>setNoTicketDetail(null)}><X size={16}/></button></header>
-        <div className="device-log-reason-content"><span>接口返回原因</span><p>{noTicketDetail.response.outcome.reason||noTicketDetail.response.analysis?.routing?.reason||'接口未返回具体原因'}</p>{Array.isArray(noTicketDetail.response.outcome.steps)&&noTicketDetail.response.outcome.steps.length>0&&<div className="device-log-reason-steps"><span>识别到的操作步骤</span><ol>{noTicketDetail.response.outcome.steps.map((step,index)=><li key={`${noTicketDetail.recordId}-${index}`}>{step}</li>)}</ol></div>}</div>
-        <footer><small title={noTicketDetail.response.submissionId}>{noTicketDetail.response.submissionId}</small><button type="button" className="primary" onClick={()=>setNoTicketDetail(null)}>知道了</button></footer>
-      </section>
-    </div>, document.body)}
-    {submissionDecisionDialog&&createPortal(<div className={`submission-decision-backdrop themed-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!submissionDecisionBusy)closeSubmissionDecision()}}>
-      <section className="submission-decision-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-decision-title">
-        <header><div><span><Sparkles size={15}/>缺陷标题</span><h2 id="submission-decision-title">{submissionDecisionDialog.response.analysis?.title||'接口未返回缺陷标题'}</h2></div><button type="button" className="device-log-close" title="关闭" aria-label="关闭分析结果" disabled={!!submissionDecisionBusy} onClick={closeSubmissionDecision}><X size={16}/></button></header>
-        <div className="submission-decision-content">
-          <div className="submission-decision-facts">
-            <div className="submission-decision-field submission-decision-steps-field"><div className="submission-decision-field-title"><span>操作步骤</span><small>指派给：{submissionDecisionDialog.response.analysis?.assignedTo?.trim()||'未指派'}</small></div><textarea className="submission-decision-steps-input" value={submissionDecisionSteps.join('\n')} maxLength={2470} rows={7} disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onChange={event=>setSubmissionDecisionSteps(event.target.value.replace(/\r/g,'').split('\n'))} placeholder="每行填写一项操作步骤" aria-label="操作步骤"/><small className="submission-decision-steps-hint">每项最多 300 个字符</small></div>
-            <div className="submission-decision-field"><span>预期结果</span><textarea value={submissionDecisionExpectedResult} maxLength={800} rows={4} disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onChange={event=>setSubmissionDecisionExpectedResult(event.target.value)} placeholder="接口未返回预期结果" aria-label="预期结果"/></div>
-            <div className="submission-decision-field submission-decision-edit-field"><span>实际结果</span><textarea value={submissionDecisionActualResult} maxLength={800} rows={4} disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onChange={event=>setSubmissionDecisionActualResult(event.target.value)} placeholder="接口未返回实际结果"/><small>{submissionDecisionActualResult.length}/800</small></div>
-          </div>
-          <div className="submission-decision-field submission-decision-remark"><span>补充说明（重新分析时必填）</span><textarea value={submissionDecisionRemark} maxLength={4000} rows={4} disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onChange={event=>setSubmissionDecisionRemark(event.target.value)} placeholder="补充复现条件、实际表现或优先级"/></div>
-        </div>
-        <footer><div>{requiresSubmissionConfirmation(submissionDecisionDialog.response)&&<button type="button" className="tool" disabled={!!submissionDecisionBusy} onClick={()=>void confirmSubmissionDecision('reanalyze')}>{submissionDecisionBusy==='reanalyze'?<LoaderCircle className="spinning" size={14}/>:<RotateCcw size={14}/>}重新分析</button>}{submissionDialogBug?<button type="button" className="primary" disabled={!!submissionDecisionBusy||!submissionDialogBug.bugUrl} title="打开禅道对应的缺陷单" onClick={()=>void call('open_url',submissionDialogBug.bugUrl)}><ArrowUpRight size={14}/>缺陷详情</button>:<button type="button" className="primary" disabled={!!submissionDecisionBusy||!requiresSubmissionConfirmation(submissionDecisionDialog.response)} onClick={()=>void confirmSubmissionDecision('create_bug')}>{submissionDecisionBusy==='create_bug'?<LoaderCircle className="spinning" size={14}/>:<Check size={14}/>}确认提单</button>}</div></footer>
-      </section>
-    </div>, document.body)}
-    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop${dialogMode?' monitor-dialog-window-backdrop':''}`} role="presentation">
-      <section className={`monitor-dialog${monitorDialog==='ai-report'?' monitor-dialog-report':''}${dialogMode?' monitor-dialog-window':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
-        {dialogMode&&<header className="monitor-window-titlebar dialog-drag-region" onMouseDown={event=>{if(event.button===0)beginDialogDrag()}}>
-          <div><span>{monitorDialog==='confirm'?<Bug size={16}/>:<Sparkles size={16}/>}</span><b id="monitor-dialog-title">{monitorDialog==='confirm'?'本次监听是否发现 Bug？':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</b></div>
-          <button type="button" title="关闭窗口" aria-label="关闭窗口" disabled={!!monitorBusy} onMouseDown={event=>event.stopPropagation()} onClick={()=>void (monitorDialog==='confirm'?closeNativeDialog({action:'closed'}):cancelPhoneMonitorAiReport())}><X size={17}/></button>
-        </header>}
-        {monitorDialog==='confirm'?<>
-          {!dialogMode&&<><div className="monitor-dialog-icon"><Bug size={22}/></div><div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">本次监听是否发现 Bug？</h2><p>选择“是”后保留当前数据并进入提单，选择“否”将继续当前采集。</p></div></>}
-          <div className={dialogMode?'monitor-dialog-window-body':''}>
-            <label className="monitor-cleanup-option"><input type="checkbox" checked={monitorDeleteUnusedLogs} disabled={monitorBusy} onChange={event=>setMonitorDeleteUnusedLogs(event.target.checked)}/><span>删除之前日志并重新录制</span></label>
-            <div className="monitor-dialog-actions"><button type="button" className={monitorDeleteUnusedLogs?'tool danger-action':'tool'} disabled={monitorBusy} onClick={()=>void finishPhoneMonitorWithoutBug()}>否</button><button type="button" className="primary" disabled={monitorBusy} onClick={()=>void confirmPhoneMonitorBug()}>是</button></div>
-          </div>
-        </>:<>
-          {!dialogMode&&<><div className="monitor-dialog-icon"><Sparkles size={22}/></div><div className="monitor-dialog-heading"><h2 id="monitor-dialog-title">{monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</h2><p>{monitorPreparingReport?'正在停止录屏并整理提单数据，其他内容可以先填写。':monitorSession.screenshot_only?'当前框选截图已作为实际结果带入，可直接补充预期结果和说明。':'缺陷节点截图、实际结果和预期结果图片将与日志、录屏一并提交。'}</p></div></>}
-          <div className="monitor-report-layout" style={{'--monitor-preview-width':`${monitorPreviewWidth}px`} as CSSProperties}>
-            <div className={`monitor-preview-panel${monitorSession.screenshot_only?' screenshot-preview-panel':''}`}>
-              {monitorSession.screenshot_only?<>
-                <div className="monitor-preview-heading"><span><ImageIcon size={15}/>截图预览</span></div>
-                <div className={`monitor-preview-stage screenshot-preview-stage${monitorScreenshotPreview&&!monitorBusy?' clickable':''}`}
-                  role={monitorScreenshotPreview&&!monitorBusy?'button':undefined}
-                  tabIndex={monitorScreenshotPreview&&!monitorBusy?0:undefined}
-                  title={monitorScreenshotPreview&&!monitorBusy?'点击用系统图片查看器查看当前截图':undefined}
-                  onClick={()=>{if(monitorScreenshotPreview&&!monitorBusy)void openSupplementalImagePreview(monitorScreenshotPreview)}}
-                  onKeyDown={event=>{if(monitorScreenshotPreview&&!monitorBusy&&(event.key==='Enter'||event.key===' ')){event.preventDefault();void openSupplementalImagePreview(monitorScreenshotPreview)}}}>
-                  {monitorScreenshotPreview?.preview_data?<img src={monitorScreenshotPreview.preview_data} alt="当前提单截图"/>:<div className="monitor-preview-empty"><ImageIcon size={25}/><span>截图预览不可用</span></div>}
-                </div>
-              </>:<>
-                <div className="monitor-preview-heading"><span><Video size={15}/>录屏预览</span></div>
-                <div className={`monitor-preview-stage${!monitorPreparingReport&&monitorPreviewSegment?' clickable':''}`} role={!monitorPreparingReport&&monitorPreviewSegment?'button':undefined} tabIndex={!monitorPreparingReport&&monitorPreviewSegment?0:undefined} title={!monitorPreparingReport&&monitorPreviewSegment?'点击用系统图片查看器查看当前帧':undefined} onClick={()=>{if(!monitorPreparingReport)void openMonitorFrameInViewer()}} onKeyDown={event=>{if(!monitorPreparingReport&&monitorPreviewSegment&&(event.key==='Enter'||event.key===' ')){event.preventDefault();void openMonitorFrameInViewer()}}}>
-                  {monitorPreparingReport?<div className="monitor-preview-empty"><LoaderCircle className="spinning" size={25}/><span>正在停止录屏并整理预览</span></div>:monitorPreviewSegment?<>
-                    {monitorPreviewMounted&&<video key={monitorPreviewSegment.url} ref={monitorPreviewRef} src={monitorPreviewSegment.url} crossOrigin="anonymous" muted playsInline preload="metadata" onLoadStart={monitorFrames.onLoadStart} onLoadedMetadata={event=>{updateMonitorPreviewWidth(event.currentTarget);monitorFrames.queueSeek(event.currentTarget)}} onSeeked={event=>monitorFrames.onSeeked(event.currentTarget)} onLoadedData={event=>{updateMonitorPreviewWidth(event.currentTarget);monitorFrames.queueSeek(event.currentTarget)}} onError={monitorFrames.onError}/>}
-                    {monitorPreviewState!=='ready'&&monitorPreviewState!=='error'&&<div className="monitor-preview-overlay"><LoaderCircle className="spinning" size={20}/><span>{monitorPreviewMounted?'正在定位画面':'正在准备录屏预览'}</span></div>}
-                    {monitorPreviewState==='error'&&<div className="monitor-preview-overlay error"><Video size={20}/><span>录屏预览加载失败</span></div>}
-                  </>:<div className="monitor-preview-empty"><Video size={25}/><span>本次监听没有可用录屏</span></div>}
-                </div>
-              </>}
-            </div>
-            <div className="monitor-report-fields monitor-submission-fields monitor-ai-fields">
-              <div className="monitor-form-field"><span>提示词模板</span><div ref={monitorTemplateSelectRef} className={`monitor-template-select${monitorTemplateMenuOpen?' open':''}`}>
-                <button type="button" className="monitor-template-trigger" aria-haspopup="listbox" aria-expanded={monitorTemplateMenuOpen} aria-controls="monitor-template-menu" onClick={()=>setMonitorTemplateMenuOpen(open=>!open)} onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();setMonitorTemplateMenuOpen(true)}else if(event.key==='Escape'){event.preventDefault();setMonitorTemplateMenuOpen(false)}}}><span>{monitorAiTemplate?.name||'请选择提示词模板'}</span><ChevronDown size={15}/></button>
-                {monitorTemplateMenuOpen&&<div id="monitor-template-menu" className="monitor-template-menu" role="listbox" aria-label="提示词模板">{aiPromptTemplates.map(template=><button type="button" role="option" aria-selected={template.id===monitorAiTemplate?.id} className={template.id===monitorAiTemplate?.id?'selected':''} key={template.id} onClick={()=>{setMonitorAiTemplateId(template.id);setMonitorSystemPromptDraft(template.prompt);monitorRestoredSystemPromptRef.current=null;rememberLastAiTemplate(template.id);setMonitorTemplateMenuOpen(false)}}><span>{template.name}</span>{template.id===monitorAiTemplate?.id&&<Check size={14}/>}</button>)}</div>}
-              </div></div>
-              <div className="monitor-form-field monitor-system-prompt-field"><div className="monitor-form-field-heading"><span>系统提示词</span><button type="button" className="monitor-prompt-save" disabled={monitorBusy||aiTemplateBusy||!monitorSystemPromptDraft.trim()||monitorSystemPromptDraft.trim()===(monitorAiTemplate?.prompt||'').trim()} onClick={()=>void saveMonitorSystemPrompt()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={13}/>:<Save size={13}/>}<span>保存</span></button></div><textarea className="monitor-ai-prompt" value={monitorSystemPromptDraft} onChange={event=>setMonitorSystemPromptDraft(event.target.value)} maxLength={12000} rows={5}/></div>
-              <div className="monitor-composer">
-                <label className="monitor-composer-input"><span>补充说明</span><textarea className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} onPaste={event=>void pasteMonitorSupplementalImages(event)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
-                <div className="monitor-composer-media">
-                  <div className="monitor-composer-image-group" role="group" aria-label="预期结果，可粘贴图片" tabIndex={monitorBusy?-1:0} onPaste={event=>void pasteMonitorSupplementalImages(event,'expected_screenshot')}>
-                    <div className="monitor-composer-image-heading"><span>预期结果</span><small>{monitorExpectedImages.length} 张</small></div>
-                    <div className="monitor-composer-attachments" aria-label={`预期结果图片，已添加 ${monitorExpectedImages.length} 张，全部图片最多 5 张`}>
-                      {monitorExpectedImages.map(item=><div key={item.path} className="monitor-composer-image" title={`${item.name} · ${item.width} × ${item.height}`}><button type="button" className="monitor-composer-image-preview" aria-label={`预览 ${item.name}`} onClick={()=>void openSupplementalImagePreview(item)}>{item.preview_data?<img src={item.preview_data} alt={item.name}/>:<ImageIcon size={18}/>}</button><button type="button" className="monitor-supplemental-remove" title="移除图片" aria-label={`移除 ${item.name}`} disabled={monitorBusy} onClick={()=>setMonitorSupplementalImages(current=>current.filter(image=>image.path!==item.path))}><X size={11}/></button></div>)}
-                      {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加预期结果图片" aria-label="添加预期结果图片" disabled={monitorBusy||monitorImagePasting} onClick={()=>void chooseMonitorSupplementalImages('expected_screenshot')}>{monitorImagePasting?<LoaderCircle className="spinning" size={16}/>:<Plus size={17}/>}</button>}
-                    </div>
-                  </div>
-                  <div className="monitor-composer-image-group" role="group" aria-label="实际结果，可粘贴图片" tabIndex={monitorBusy?-1:0} onPaste={event=>void pasteMonitorSupplementalImages(event,'defect_screenshot')}>
-                    <div className="monitor-composer-image-heading"><span>实际结果</span><small>{monitorActualImages.length+(monitorPreviewSegment?1:0)} 张</small></div>
-                    <div className="monitor-composer-attachments" aria-label={`实际结果图片，包含缺陷节点默认帧和 ${monitorActualImages.length} 张补充图片`}>
-                      {currentMonitorDefectFrame?<div className="monitor-composer-image monitor-defect-frame" title={`缺陷节点 +${formatPreciseElapsed(currentMonitorDefectFrame.second)} · ${currentMonitorDefectFrame.width} × ${currentMonitorDefectFrame.height}`}><button type="button" className="monitor-composer-image-preview" aria-label="预览缺陷节点实际结果" onClick={()=>void openMonitorFrameInViewer()}><MonitorSnapshotCanvas snapshot={currentMonitorDefectFrame} thumbnail/></button></div>:monitorPreviewSegment?<div className="monitor-composer-image monitor-defect-frame pending" title={monitorFrames.snapshotError||"正在生成缺陷节点实际结果"}>{monitorFrames.snapshotError?<CircleAlert size={16}/>:<LoaderCircle className="spinning" size={16}/>}</div>:null}
-                      {monitorActualImages.map(item=><div key={item.path} className="monitor-composer-image" title={`${item.name} · ${item.width} × ${item.height}`}><button type="button" className="monitor-composer-image-preview" aria-label={`预览 ${item.name}`} onClick={()=>void openSupplementalImagePreview(item)}>{item.preview_data?<img src={item.preview_data} alt={item.name}/>:<ImageIcon size={18}/>}</button><button type="button" className="monitor-supplemental-remove" title="移除图片" aria-label={`移除 ${item.name}`} disabled={monitorBusy} onClick={()=>setMonitorSupplementalImages(current=>current.filter(image=>image.path!==item.path))}><X size={11}/></button></div>)}
-                      {monitorSupplementalImages.length<5&&<button type="button" className="monitor-composer-add" title="添加实际结果图片" aria-label="添加实际结果图片" disabled={monitorBusy||monitorImagePasting} onClick={()=>void chooseMonitorSupplementalImages('defect_screenshot')}>{monitorImagePasting?<LoaderCircle className="spinning" size={16}/>:<Plus size={17}/>}</button>}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              {!monitorSession.screenshot_only&&<div className="monitor-timeline-field">
-                <div><span>缺陷发生节点</span><output>+{formatPreciseElapsed(monitorDefectSecond)}</output></div>
-                <input type="range" min="0" max={monitorTimelineMax} step="0.1" disabled={monitorBusy||monitorPreparingReport}
-                  value={Math.min(monitorDefectSecond,monitorTimelineMax)} style={rangeProgressStyle(Math.min(monitorDefectSecond,monitorTimelineMax),0,monitorTimelineMax)}
-                  onPointerDown={event=>{beginMonitorTimelineInteraction();event.currentTarget.setPointerCapture(event.pointerId)}}
-                  onPointerUp={event=>setMonitorTimelinePosition(Number(event.currentTarget.value))}
-                  onPointerCancel={event=>setMonitorTimelinePosition(Number(event.currentTarget.value))}
-                  onLostPointerCapture={event=>{if(monitorTimelineInteractingRef.current)setMonitorTimelinePosition(Number(event.currentTarget.value))}}
-                  onChange={event=>updateMonitorTimelinePreview(Number(event.currentTarget.value))}
-                  onKeyDown={event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key))beginMonitorTimelineInteraction()}}
-                  onKeyUp={event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key))setMonitorTimelinePosition(Number(event.currentTarget.value))}}
-                  onBlur={event=>{if(monitorTimelineInteractingRef.current)setMonitorTimelinePosition(Number(event.currentTarget.value))}}/>
-                <div className="monitor-timeline-labels"><span>开始</span><span>{formatPreciseElapsed(monitorTimelineMax)}</span></div>
-              </div>}
-            </div>
-          </div>
-          <div className="monitor-dialog-actions"><button type="button" className="tool" disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</button><button type="button" className="primary" disabled={monitorBusy||!monitorAiTemplate||!monitorSystemPromptDraft.trim()} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorPreparingReport?'正在整理':monitorBusy?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</button></div>
-        </>}
-      </section>
-    </div>}
-    {cacheClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!cacheClearBusy)setCacheClearDialog(false)}}>
-      <section className="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-clear-dialog-title">
-        <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="cache-clear-dialog-title">清空设备缓存</h2><p>将删除本机设备工具目录中的日志、录屏和监听数据。</p></div><button type="button" title="关闭" aria-label="关闭清空设备缓存" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}><X size={17}/></button></header>
-        <div className="cache-clear-dialog-body"><b>删除位置</b><code>Documents\DeskFlow\DeviceTools</code><span>配置、截图历史、WebView 数据和应用文件不会受到影响。</span></div>
-        <footer><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}>取消</button><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>void clearDeviceCache()}>{cacheClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
-      </section>
-    </div>}
-    {clipboardClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!clipboardClearBusy)setClipboardClearDialog(false)}}>
-      <section className="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="clipboard-clear-dialog-title">
-        <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="clipboard-clear-dialog-title">清空剪贴板历史</h2><p>将删除本地保存的所有文本与图片记录，且无法恢复。</p></div><button type="button" title="关闭" aria-label="关闭清空剪贴板历史" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}><X size={17}/></button></header>
-        <div className="cache-clear-dialog-body"><b>清理范围</b><code>剪贴板文本与图片历史</code><span>应用配置、截图历史和设备缓存不会受到影响。</span></div>
-        <footer><button type="button" className="tool" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}>取消</button><button type="button" className="tool danger-action" disabled={clipboardClearBusy} onClick={()=>void clearClipboardHistory()}>{clipboardClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
-      </section>
-    </div>}
-    {environmentDialog&&<div className="environment-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
-      <section className="environment-dialog" role="dialog" aria-modal="true" aria-labelledby="environment-dialog-title">
-        <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><button type="button" title="关闭" aria-label="关闭环境检测" onClick={()=>setEnvironmentDialog(false)}><X size={17}/></button></header>
-        <div className="environment-tool-list">
-          {!environmentStatus.tools.length?<div className="environment-loading">{environmentLoading?<><LoaderCircle className="spinning" size={20}/>正在检测环境</>:<><CircleAlert size={20}/>环境检测不可用</>}</div>:environmentStatus.tools.map(tool=><div className="environment-tool-item" key={tool.key}>
-            <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'?<Smartphone size={18}/>:<Video size={18}/>}</span>
-            <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
-            <em className={tool.available?'available':'missing'}>{tool.available?'已安装':'缺失'}</em>
-            {!tool.available&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
-          </div>)}
-        </div>
-        <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><button type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()}>{environmentLoading?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}重新检测</button><button type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</button></div></footer>
-      </section>
-    </div>}
-    {updateDialog&&<div className="update-dialog-backdrop" role="presentation">
-      <section className="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
-        <header>
-          <span className="update-dialog-icon">{updateDialog==='available'?<Download size={21}/>:<ShieldCheck size={21}/>}</span>
-          <div><h2 id="update-dialog-title">{updateDialog==='available'?'发现新版本':'更新包已下载'}</h2><p>{updateDialog==='available'?'确认后将在后台下载，不影响当前操作':'完整性校验和包结构验证均已通过'}</p></div>
-        </header>
-        <div className="update-dialog-body">
-          <div className="update-version-flow"><span><small>当前版本</small><b>{updateState.current_version}</b></span><i><ArrowUpRight size={15}/></i><span><small>可用版本</small><strong>{updateState.available_version}</strong></span><em><HardDrive size={13}/>{updateState.total_bytes>0?formatFileSize(updateState.total_bytes):'大小未知'}</em></div>
-          {updateDialog==='available'?<div className="update-release-notes"><b>更新内容</b>{updateState.release_notes.length?<ul>{updateState.release_notes.map((note,index)=><li key={`${index}-${note}`}>{note}</li>)}</ul>:<p>服务端未提供更新说明</p>}</div>:<div className="update-verification"><ShieldCheck size={17}/><div><b>更新包完整</b><span>版本、SHA-256 和必要文件均验证成功</span></div></div>}
-        </div>
-        {updateDialog==='ready'&&<div className="update-restart-warning"><CircleAlert size={16}/><span>立即更新会重启当前应用，可能导致正在抓取的日志丢失。建议先结束当前采集任务。</span></div>}
-        <footer>{updateDialog==='available'?<><button type="button" className="tool" disabled={updateDialogBusy} onClick={()=>setUpdateDialog(null)}>否</button><button type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void confirmUpdateDownload()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Download size={15}/>}是</button></>:<><button type="button" className="tool" disabled={updateDialogBusy} onClick={()=>void deferPreparedUpdate()}>等一会</button><button type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void applyPreparedUpdate()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Rocket size={15}/>}立即更新</button></>}</footer>
-      </section>
-    </div>}
+    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision}} />
+    {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
+    <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
+    <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><button type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></button>
     </div>}
     {toast&&<div className={`toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
     <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
-    </div>
+    </div>}
   </>
 }

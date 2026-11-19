@@ -1,0 +1,52 @@
+import { type CSSProperties } from 'react'
+import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from 'lucide-react'
+
+type SystemDialogsModel = Record<string, any>
+
+export function SystemDialogs({model}:{model:SystemDialogsModel}) {
+  const { cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate } = model as any
+  return <>
+    {cacheClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!cacheClearBusy)setCacheClearDialog(false)}}>
+      <section className="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-clear-dialog-title">
+        <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="cache-clear-dialog-title">清空设备缓存</h2><p>将删除本机设备工具目录中的日志、录屏和监听数据。</p></div><button type="button" title="关闭" aria-label="关闭清空设备缓存" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}><X size={17}/></button></header>
+        <div className="cache-clear-dialog-body"><b>删除位置</b><code>Documents\DeskFlow\DeviceTools</code><span>配置、截图历史、WebView 数据和应用文件不会受到影响。</span></div>
+        <footer><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}>取消</button><button type="button" className="tool" disabled={cacheClearBusy} onClick={()=>void clearDeviceCache()}>{cacheClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
+      </section>
+    </div>}
+    {clipboardClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!clipboardClearBusy)setClipboardClearDialog(false)}}>
+      <section className="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="clipboard-clear-dialog-title">
+        <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="clipboard-clear-dialog-title">清空剪贴板历史</h2><p>将删除本地保存的所有文本与图片记录，且无法恢复。</p></div><button type="button" title="关闭" aria-label="关闭清空剪贴板历史" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}><X size={17}/></button></header>
+        <div className="cache-clear-dialog-body"><b>清理范围</b><code>剪贴板文本与图片历史</code><span>应用配置、截图历史和设备缓存不会受到影响。</span></div>
+        <footer><button type="button" className="tool" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}>取消</button><button type="button" className="tool danger-action" disabled={clipboardClearBusy} onClick={()=>void clearClipboardHistory()}>{clipboardClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
+      </section>
+    </div>}
+    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root liquid-glass-dialog-root embedded-liquid-glass-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
+      <section className="environment-dialog" role="dialog" aria-modal="true" aria-labelledby="environment-dialog-title">
+        <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><button type="button" title="关闭" aria-label="关闭环境检测" onClick={()=>setEnvironmentDialog(false)}><X size={17}/></button></header>
+        <div className="environment-tool-list">
+          {!environmentStatus.tools.length?<div className="environment-loading">{environmentLoading?<><LoaderCircle className="spinning" size={20}/>正在检测环境</>:<><CircleAlert size={20}/>环境检测不可用</>}</div>:environmentStatus.tools.map((tool:any)=><div className="environment-tool-item" key={tool.key}>
+            <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'?<Smartphone size={18}/>:<Video size={18}/>}</span>
+            <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
+            <em className={tool.available?'available':'missing'}>{tool.available?'已安装':'缺失'}</em>
+            {!tool.available&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
+          </div>)}
+        </div>
+        <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><button type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()}>{environmentLoading?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}重新检测</button><button type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</button></div></footer>
+      </section>
+    </div>}
+    {updateDialog&&<div className="update-dialog-backdrop" role="presentation">
+      <section className="update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
+        <header>
+          <span className="update-dialog-icon">{updateDialog==='available'?<Download size={21}/>:<ShieldCheck size={21}/>}</span>
+          <div><h2 id="update-dialog-title">{updateDialog==='available'?'发现新版本':'更新包已下载'}</h2><p>{updateDialog==='available'?'确认后将在后台下载，不影响当前操作':'完整性校验和包结构验证均已通过'}</p></div>
+        </header>
+        <div className="update-dialog-body">
+          <div className="update-version-flow"><span><small>当前版本</small><b>{updateState.current_version}</b></span><i><ArrowUpRight size={15}/></i><span><small>可用版本</small><strong>{updateState.available_version}</strong></span><em><HardDrive size={13}/>{updateState.total_bytes>0?formatFileSize(updateState.total_bytes):'大小未知'}</em></div>
+          {updateDialog==='available'?<div className="update-release-notes"><b>更新内容</b>{updateState.release_notes.length?<ul>{updateState.release_notes.map((note:any,index:number)=><li key={`${index}-${note}`}>{note}</li>)}</ul>:<p>服务端未提供更新说明</p>}</div>:<div className="update-verification"><ShieldCheck size={17}/><div><b>更新包完整</b><span>版本、SHA-256 和必要文件均验证成功</span></div></div>}
+        </div>
+        {updateDialog==='ready'&&<div className="update-restart-warning"><CircleAlert size={16}/><span>立即更新会重启当前应用，可能导致正在抓取的日志丢失。建议先结束当前采集任务。</span></div>}
+        <footer>{updateDialog==='available'?<><button type="button" className="tool" disabled={updateDialogBusy} onClick={()=>setUpdateDialog(null)}>否</button><button type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void confirmUpdateDownload()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Download size={15}/>}是</button></>:<><button type="button" className="tool" disabled={updateDialogBusy} onClick={()=>void deferPreparedUpdate()}>等一会</button><button type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void applyPreparedUpdate()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Rocket size={15}/>}立即更新</button></>}</footer>
+      </section>
+    </div>}
+  </>
+}

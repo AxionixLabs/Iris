@@ -172,6 +172,8 @@ namespace DeskFlow.Native
                 case "get_screenshot_history": return screenshot.GetHistory();
                 case "get_screenshot_history_item": return screenshot.GetHistoryItem(StringArg(args, 0));
                 case "delete_screenshot_history": return screenshot.DeleteHistory(StringArg(args, 0));
+                case "get_screenshot_target_window": return form.GetScreenshotTargetWindow(
+                    IntArg(args, 0), IntArg(args, 1));
                 case "close_screenshot": return form.CloseScreenshot(BoolArg(args, 0));
                 case "save_screenshot": return screenshot.SaveImageData(StringArg(args, 0));
                 case "copy_screenshot": return CopyScreenshot(args);

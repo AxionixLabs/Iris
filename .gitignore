@@ -16,6 +16,7 @@ native-host/tests/*.exe
 .runtime/
 .tmp/
 *.log
+.playwright-mcp/
 
 # IDE and editor metadata
 .idea/

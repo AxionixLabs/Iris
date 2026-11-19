@@ -19,6 +19,10 @@ namespace DeskFlow.Native
         private bool navigationCompleted;
         private bool contentReady;
         private bool backgroundWork;
+        private Task initializationTask;
+        private bool screenshotPageReady;
+        private bool screenshotRequested;
+        private string screenshotRequestId = "";
 
         internal WebViewDialogForm(MainForm ownerForm, CoreWebView2Environment webViewEnvironment,
             string frontendRoot, string script, string id, string type)
@@ -35,16 +39,27 @@ namespace DeskFlow.Native
 
             Text = "DeskFlow";
             FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterScreen;
+            StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
+                String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
+                ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
             ShowInTaskbar = false;
-            TopMost = false;
+            TopMost = IsClipboardWindow;
             KeyPreview = true;
             BackColor = Color.FromArgb(16, 19, 30);
             MinimumSize = MinimumSizeFor(type);
-            ClientSize = SizeFor(type);
-            // Do not expose the uninitialized WebView2 surface as a black flash.
-            // The form becomes visible after the first navigation completes.
-            Opacity = 0.0;
+            if (IsClipboardWindow)
+                Bounds = owner.GetClipboardWindowBounds();
+            else if (IsScreenshotWindow)
+                Bounds = owner.GetScreenshotWindowBounds();
+            else
+                ClientSize = SizeFor(type);
+            // Normal dialogs stay transparent until their first render. The
+            // fullscreen screenshot surface keeps an opaque native window for
+            // its whole lifetime and uses DWM cloaking while it is prepared.
+            // Toggling Form.Opacity would switch WS_EX_LAYERED on reveal and
+            // make DWM recompose the entire desktop, which is visible as a
+            // one-frame flash when the hotkey is pressed.
+            Opacity = IsScreenshotWindow ? 1.0 : 0.0;
 
             browser = new WebView2
             {
@@ -58,7 +73,19 @@ namespace DeskFlow.Native
                 RevealContent();
             };
             Controls.Add(browser);
-            Shown += async delegate { await InitializeAsync(); };
+            Shown += async delegate { await PreloadAsync(); };
+            Deactivate += delegate
+            {
+                if (!IsClipboardWindow || closing || backgroundWork) return;
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (!closing && !IsDisposed && Form.ActiveForm != this) Hide();
+                    }));
+                }
+                catch { }
+            };
             FormClosing += delegate { closing = true; };
             FormClosed += delegate { owner.OnWebViewDialogClosed(this); };
         }
@@ -66,10 +93,74 @@ namespace DeskFlow.Native
         internal string DialogId { get; private set; }
         internal string DialogType { get; private set; }
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
+        private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
+        private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams value = base.CreateParams;
+                if (IsScreenshotWindow && String.IsNullOrEmpty(screenshotRequestId))
+                    value.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE during preload
+                return value;
+            }
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return IsScreenshotWindow && !contentReady; }
+        }
 
         internal void NotifyContentReady()
         {
             if (closing || IsDisposed || backgroundWork) return;
+            if (IsScreenshotWindow) return;
+            contentReady = true;
+            RevealContent();
+        }
+
+        internal Task PreloadAsync()
+        {
+            if (initializationTask == null)
+            {
+                // A hidden HWND is enough to initialize WebView2. Do not show
+                // or activate the fullscreen surface while warming it up.
+                IntPtr handle = Handle;
+                initializationTask = InitializeAsync();
+            }
+            return initializationTask;
+        }
+
+        internal void PrepareScreenshot(string requestId)
+        {
+            screenshotRequestId = requestId;
+            screenshotRequested = true;
+            contentReady = false;
+            SetScreenshotCloaked(true);
+            ShowAndActivate();
+            RequestScreenshotFrame();
+        }
+
+        internal void NotifyScreenshotPageReady()
+        {
+            if (!IsScreenshotWindow || closing || IsDisposed) return;
+            screenshotPageReady = true;
+            NativeLog.Write("screenshot renderer preloaded");
+            RequestScreenshotFrame();
+        }
+
+        private void RequestScreenshotFrame()
+        {
+            if (!screenshotPageReady || !screenshotRequested || closing || IsDisposed) return;
+            screenshotRequested = false;
+            ExecuteScript("window.openScreenshot&&window.openScreenshot();");
+        }
+
+        internal void NotifyScreenshotFrameReady(string requestId)
+        {
+            if (!IsScreenshotWindow || closing || IsDisposed || !Visible ||
+                String.IsNullOrEmpty(screenshotRequestId) || screenshotRequestId != requestId) return;
             contentReady = true;
             RevealContent();
         }
@@ -77,12 +168,27 @@ namespace DeskFlow.Native
         private void RevealContent()
         {
             if (!navigationCompleted || !contentReady || closing || backgroundWork || IsDisposed) return;
-            bool hadFocus = Form.ActiveForm == this;
-            Opacity = 1.0;
-            // React has mounted the dialog and applied its theme, not just
-            // loaded index.html. Respect focus changes made during that work.
-            if (hadFocus && Form.ActiveForm == this) browser.Focus();
+            if (IsScreenshotWindow)
+            {
+                // The first visible frame is already painted in WebView2.
+                // Uncloak before activating so DWM presents that frame in the
+                // same composition pass instead of revealing an old surface.
+                SetScreenshotCloaked(false);
+                try { NativeMethods.DwmFlush(); } catch { }
+                RemoveScreenshotNoActivateStyle();
+                ShowAndActivate();
+                browser.Focus();
+            }
+            else
+            {
+                bool hadFocus = Form.ActiveForm == this;
+                Opacity = 1.0;
+                // React has mounted the dialog and applied its theme, not just
+                // loaded index.html. Respect focus changes made during that work.
+                if (hadFocus && Form.ActiveForm == this) browser.Focus();
+            }
             NativeLog.Write("WebView dialog content ready type=" + DialogType);
+            if (IsScreenshotWindow) owner.OnScreenshotFrameShown(screenshotRequestId);
         }
 
         internal void HideForBackgroundWork()
@@ -90,6 +196,19 @@ namespace DeskFlow.Native
             if (closing || IsDisposed) return;
             backgroundWork = true;
             HideSurface();
+        }
+
+        internal void HideForUserSwitch()
+        {
+            if (closing || IsDisposed) return;
+            Hide();
+            if (IsScreenshotWindow)
+            {
+                SetScreenshotCloaked(true);
+                contentReady = false;
+                screenshotRequested = false;
+                screenshotRequestId = "";
+            }
         }
 
         private void HideSurface()
@@ -108,11 +227,34 @@ namespace DeskFlow.Native
             // Keep workflow windows independent in the normal Z-order. Show()
             // does not clear ownership left by an earlier Show(owner) call.
             Owner = null;
-            TopMost = false;
+            TopMost = IsClipboardWindow || IsScreenshotWindow;
+            if (IsClipboardWindow) Bounds = owner.GetClipboardWindowBounds();
+            else if (IsScreenshotWindow) Bounds = owner.GetScreenshotWindowBounds();
             if (!Visible) Show();
             WindowState = FormWindowState.Normal;
+            if (IsScreenshotWindow && !contentReady) return;
             Activate();
             BringToFront();
+        }
+
+        private void RemoveScreenshotNoActivateStyle()
+        {
+            if (!IsScreenshotWindow || !IsHandleCreated) return;
+            int style = NativeMethods.GetWindowLong(Handle, NativeMethods.GWL_EXSTYLE);
+            if ((style & 0x08000000) == 0) return;
+            NativeMethods.SetWindowLong(Handle, NativeMethods.GWL_EXSTYLE, style & ~0x08000000);
+        }
+
+        private void SetScreenshotCloaked(bool cloaked)
+        {
+            if (!IsScreenshotWindow || !IsHandleCreated) return;
+            try
+            {
+                int value = cloaked ? 1 : 0;
+                NativeMethods.DwmSetWindowAttribute(
+                    Handle, NativeMethods.DWMWA_CLOAK, ref value, sizeof(int));
+            }
+            catch { }
         }
 
         internal void BeginNativeDrag()
@@ -121,6 +263,13 @@ namespace DeskFlow.Native
             NativeMethods.ReleaseCapture();
             NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN,
                 new IntPtr(NativeMethods.HTCAPTION), IntPtr.Zero);
+        }
+
+        internal void ExecuteScript(string script)
+        {
+            if (closing || IsDisposed || browser.CoreWebView2 == null || String.IsNullOrWhiteSpace(script)) return;
+            try { browser.ExecuteScriptAsync(script); }
+            catch { }
         }
 
         internal void ResizeForType(string type)
@@ -167,7 +316,7 @@ namespace DeskFlow.Native
             try
             {
                 int dark = 1;
-                int round = 2;
+                int round = IsScreenshotWindow ? 1 : 2;
                 NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
                 NativeMethods.DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
             }
@@ -194,6 +343,9 @@ namespace DeskFlow.Native
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "deskflow-device.local", owner.DialogDeviceOutputDirectory,
                     CoreWebView2HostResourceAccessKind.Allow);
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "deskflow-clipboard.local", owner.DialogClipboardImageDirectory,
+                    CoreWebView2HostResourceAccessKind.Allow);
                 browser.Source = new Uri("https://deskflow.local/index.html?dialog=" +
                     Uri.EscapeDataString(DialogType) + "&dialogId=" + Uri.EscapeDataString(DialogId));
                 initialized = true;
@@ -210,6 +362,7 @@ namespace DeskFlow.Native
         {
             base.OnHandleCreated(eventArgs);
             ApplyNativeWindowChrome();
+            if (IsScreenshotWindow) SetScreenshotCloaked(true);
         }
 
         protected override void Dispose(bool disposing)

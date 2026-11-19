@@ -145,6 +145,10 @@ namespace DeskFlow.Native
         }
         internal bool DialogDevToolsEnabled { get { return false; } }
         internal string DialogDeviceOutputDirectory { get { return outputDirectory; } }
+        internal string DialogClipboardImageDirectory { get { return outputDirectory; } }
+        internal Rectangle GetClipboardWindowBounds() { return new Rectangle(0, 600, 900, 360); }
+        internal Rectangle GetScreenshotWindowBounds() { return SystemInformation.VirtualScreen; }
+        internal void OnScreenshotFrameShown(string captureId) { }
         internal void OnDialogWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
         {
             string message = args.TryGetWebMessageAsString();

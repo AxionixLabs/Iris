@@ -39,7 +39,7 @@ namespace DeskFlow.Native
         private const int ReferenceScreenshotWidth = 240;
         private const int ReferenceScreenshotHeight = 533;
         internal const string LocalSubmissionEndpoint = "http://127.0.0.1:8011/submissions";
-        internal const string OnlineSubmissionEndpoint = "http://192.168.2.82:8000/submissions";
+        internal const string OnlineSubmissionEndpoint = "http://192.168.2.82/submissions";
         private const int HttpPreviewCharacters = 256;
         private const int BluetoothHeadBytes = 16;
         private const int BluetoothTailBytes = 8;

@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace DeskFlow.Native
 {
@@ -12,6 +13,10 @@ namespace DeskFlow.Native
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
         internal const int HTCAPTION = 2;
         internal const int SW_HIDE = 0;
+        internal const int GWL_EXSTYLE = -20;
+        internal const int WS_EX_TOOLWINDOW = 0x00000080;
+        internal const int DWMWA_CLOAK = 13;
+        internal const int DWMWA_CLOAKED = 14;
         internal const uint MOD_ALT = 0x0001;
         internal const uint MOD_CONTROL = 0x0002;
         internal const uint MOD_SHIFT = 0x0004;
@@ -49,6 +54,30 @@ namespace DeskFlow.Native
         internal static extern bool IsChild(IntPtr parent, IntPtr child);
 
         [DllImport("user32.dll")]
+        internal static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        internal static extern bool IsWindowVisible(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        internal static extern bool IsIconic(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        internal static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+        [DllImport("user32.dll")]
+        internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        internal static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
+
+        [DllImport("user32.dll")]
+        internal static extern int GetWindowLong(IntPtr hwnd, int index);
+
+        [DllImport("user32.dll")]
+        internal static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+
+        [DllImport("user32.dll")]
         internal static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
@@ -59,6 +88,9 @@ namespace DeskFlow.Native
 
         [DllImport("dwmapi.dll")]
         internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
 
         [DllImport("dwmapi.dll")]
         internal static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
@@ -106,5 +138,16 @@ namespace DeskFlow.Native
             internal int Top;
             internal int Bottom;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NativeRect
+        {
+            internal int Left;
+            internal int Top;
+            internal int Right;
+            internal int Bottom;
+        }
+
+        internal delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     }
 }
