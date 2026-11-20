@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
@@ -107,6 +108,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool suspendAutoHide;
         private bool autoHideOnDeactivate;
         private Dictionary<string, object> pendingScreenshot;
+        private Stopwatch screenshotStartupTimer;
         private DateTime focusGraceUntil = DateTime.MinValue;
         private string activeView = "settings";
         private bool mainWindowShown;
@@ -124,6 +126,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
+        internal string DialogClipboardImageDirectory { get { return clipboard.ImageDirectory; } }
 
         internal MainForm(bool showAfterLoad, bool runSelfTest, bool isPackagedApplication)
             : this(showAfterLoad, runSelfTest, isPackagedApplication, new WindowsPlatformServices())
@@ -346,14 +349,23 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 NativeLog.Write("initializing WebView2");
                 string userData = platform.Paths.WebViewDataDirectory;
                 Directory.CreateDirectory(userData);
-                CoreWebView2EnvironmentOptions environmentOptions = null;
+                // Edge 157 enables Fluent Overlay Scrollbars by default. Its
+                // native arrow buttons are painted outside the page and cannot
+                // be removed with ::-webkit-scrollbar-button CSS. Use the
+                // classic WebView2 scrollbar implementation so the page-level
+                // scrollbar rules apply consistently to every scroll surface.
+                CoreWebView2EnvironmentOptions environmentOptions = new CoreWebView2EnvironmentOptions();
+                List<string> browserArguments = new List<string>
+                {
+                    "--disable-features=msEdgeFluentOverlayScrollbar"
+                };
                 int debugPort;
                 if (Int32.TryParse(Environment.GetEnvironmentVariable("DESKFLOW_WEBVIEW_DEBUG_PORT"), out debugPort) &&
                     debugPort > 0 && debugPort <= UInt16.MaxValue)
                 {
-                    environmentOptions = new CoreWebView2EnvironmentOptions();
-                    environmentOptions.AdditionalBrowserArguments = "--remote-debugging-port=" + debugPort;
+                    browserArguments.Add("--remote-debugging-port=" + debugPort);
                 }
+                environmentOptions.AdditionalBrowserArguments = String.Join(" ", browserArguments.ToArray());
                 webViewEnvironment = await CoreWebView2Environment.CreateAsync(null, userData, environmentOptions);
                 await browser.EnsureCoreWebView2Async(webViewEnvironment);
                 browser.DefaultBackgroundColor = Color.Transparent;
@@ -417,6 +429,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.deskflowNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
             else if (showOnReady || externalActivationRequested) ShowMainWindow();
+            if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
         }
 
         private async void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -458,6 +471,30 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Dictionary<string, object> request = payload as Dictionary<string, object>;
             if (request == null) return;
             string kind = JsonUtil.StringValue(Get(request, "kind"), "");
+            if (kind == "screenshot-renderer-ready")
+            {
+                WebViewDialogForm dialog = FindWebViewDialog(source);
+                if (dialog != null) dialog.NotifyScreenshotPageReady();
+                return;
+            }
+            if (kind == "screenshot-frame-ready")
+            {
+                WebViewDialogForm dialog = FindWebViewDialog(source);
+                if (dialog != null) dialog.NotifyScreenshotFrameReady(
+                    JsonUtil.StringValue(Get(request, "capture_id"), ""));
+                return;
+            }
+            if (kind == "screenshot-frame-failed")
+            {
+                if (screenshotActive && pendingScreenshot != null &&
+                    JsonUtil.StringValue(Get(request, "capture_id"), "") ==
+                    JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""))
+                {
+                    NativeLog.Write("screenshot frame failed to decode");
+                    CloseScreenshot(true);
+                }
+                return;
+            }
             if (kind == "webview-dialog-ready")
             {
                 WebViewDialogForm dialog = FindWebViewDialog(source);
@@ -524,6 +561,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 response["result"] = runInBackground
                     ? await Task.Run(() => router.Invoke(method, callArgs))
                     : router.Invoke(method, callArgs);
+                Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
+                if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
+                    PostClipboardConfigChanged(savedConfig);
                 if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
                     router.ClearMonitorFrames();
             }
@@ -543,6 +583,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return new Dictionary<string, object> { { "ok", false }, { "message", "弹窗类型不能为空" } };
             if (webViewEnvironment == null || String.IsNullOrWhiteSpace(frontendDirectory))
                 return new Dictionary<string, object> { { "ok", false }, { "message", "WebView2 尚未完成初始化" } };
+            if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase) && pendingScreenshot == null)
+                return new Dictionary<string, object> { { "ok", false }, { "message", "没有待编辑的截图" } };
 
             string existingId = webViewDialogs.Values
                 .Where(item => String.Equals(item.DialogType, type, StringComparison.OrdinalIgnoreCase))
@@ -551,10 +593,21 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!String.IsNullOrWhiteSpace(existingId))
             {
                 WebViewDialogForm existing = webViewDialogs[existingId];
-                existing.ShowAndActivate();
+                if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
+                    existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
+                else existing.ShowAndActivate();
                 return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
             }
 
+            WebViewDialogForm dialog = CreateWebViewDialog(type, context);
+            if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
+                dialog.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
+            else dialog.ShowAndActivate();
+            return new Dictionary<string, object> { { "ok", true }, { "dialog_id", dialog.DialogId } };
+        }
+
+        private WebViewDialogForm CreateWebViewDialog(string type, Dictionary<string, object> context)
+        {
             string id = Guid.NewGuid().ToString("N");
             Dictionary<string, object> safeContext = context ?? new Dictionary<string, object>();
             object parentValue;
@@ -569,8 +622,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             // The parent ID routes results and closes child dialogs; it must
             // not establish Win32 ownership, which pins dialogs above the main
             // window even when the user activates that window.
-            dialog.ShowAndActivate();
-            return new Dictionary<string, object> { { "ok", true }, { "dialog_id", id } };
+            return dialog;
+        }
+
+        private async void PreloadScreenshotWindow()
+        {
+            if (quitting || webViewEnvironment == null || String.IsNullOrEmpty(frontendDirectory)) return;
+            try
+            {
+                WebViewDialogForm dialog = webViewDialogs.Values.FirstOrDefault(item =>
+                    String.Equals(item.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase));
+                if (dialog == null) dialog = CreateWebViewDialog("screenshot", null);
+                await dialog.PreloadAsync();
+            }
+            catch (Exception exception) { NativeLog.Write("screenshot preload failed: " + exception.Message); }
         }
 
         internal Dictionary<string, object> GetWebViewDialogContext(string id)
@@ -641,6 +706,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void HandleWebViewDialogFailure(WebViewDialogForm dialog, Exception exception)
         {
             NativeLog.Write("WebView dialog failed: " + exception);
+            if (String.Equals(dialog.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase))
+                CloseScreenshot(true);
             PostWebViewDialogResult(dialog, new Dictionary<string, object>
             {
                 { "action", "error" }, { "message", exception.Message }
@@ -707,6 +774,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             if (screenshotActive) return;
+            HideClipboardWindows();
             bool wasVisible = Visible;
             bool reconnectDevice = mainWindowShown && !Visible;
             mainWindowShown = true;
@@ -776,6 +844,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!ready || screenshotActive) return;
             NativeLog.Write("show AI submission window");
+            HideClipboardWindows();
             // The report window is intentionally independent from the hidden
             // main WebView. Reusing it keeps an unfinished submission intact
             // when the AI hotkey is pressed again.
@@ -889,11 +958,28 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!ready || screenshotActive) return;
             NativeLog.Write("show clipboard window");
-            autoHideOnDeactivate = true;
-            WindowState = FormWindowState.Normal;
             StopAndroidScreenMirror("");
-            PositionClipboardWindow();
-            ShowView("window.openClipboard&&window.openClipboard()", true, true);
+            // Clipboard history has its own native WebView2 surface. Hide the
+            // main surface while it is open, but keep the main window bounds
+            // untouched so the foreground hotkey can restore it independently.
+            if (Visible) Hide();
+            OpenWebViewDialog("clipboard", new Dictionary<string, object>());
+        }
+
+        private void HideClipboardWindows()
+        {
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values
+                .Where(item => String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase))
+                .ToArray())
+                dialog.HideForUserSwitch();
+        }
+
+        private void HideScreenshotWindows()
+        {
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values
+                .Where(item => String.Equals(item.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase))
+                .ToArray())
+                dialog.HideForUserSwitch();
         }
 
         private void ShowView(string script, bool activate, bool keepTopMost)
@@ -924,44 +1010,39 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return new Dictionary<string, object> { { "ok", false }, { "message", "截图编辑器已打开" } };
             try
             {
+                screenshotStartupTimer = Stopwatch.StartNew();
                 NativeLog.Write("capture screenshot");
-                StopAndroidScreenMirror("");
-                separateOverlayWasVisibleBeforeScreenshot = separateModeFloatingWindow.SuspendForScreenshot();
-                Opacity = 0;
-                Hide();
-                Application.DoEvents();
-                System.Threading.Thread.Sleep(90);
-                pendingScreenshot = screenshot.CapturePrimaryScreen();
                 screenshotActive = true;
-                ApplyScreenshotBackdrop();
-                Rectangle bounds = SystemInformation.VirtualScreen;
-                WindowState = FormWindowState.Normal;
-                Bounds = bounds;
-                TopMost = true;
-                Opacity = 0;
-                Show();
-                if (notify) Execute("window.openScreenshot&&window.openScreenshot()");
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
-                System.Windows.Forms.Timer reveal = new System.Windows.Forms.Timer();
-                reveal.Interval = 90;
-                reveal.Tick += delegate
+                HideClipboardWindows();
+                separateOverlayWasVisibleBeforeScreenshot = separateModeFloatingWindow.SuspendForScreenshot();
+                Hide();
+                // Wait for the desktop compositor to remove hidden surfaces,
+                // without a fixed sleep or changing the main window's alpha.
+                NativeMethods.DwmFlush();
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
-                    reveal.Stop();
-                    reveal.Dispose();
-                    if (!screenshotActive) return;
-                    Opacity = 1.0;
-                    ActivateWindow(true);
-                };
-                reveal.Start();
-                return pendingScreenshot;
+                    try { devices.StopMirror(""); }
+                    catch (Exception exception) { NativeLog.Write("screenshot mirror stop failed: " + exception.Message); }
+                });
+                pendingScreenshot = screenshot.CapturePrimaryScreen();
+                pendingScreenshot["capture_id"] = Guid.NewGuid().ToString("N");
+                NativeLog.Write("screenshot captured elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
+                Dictionary<string, object> dialog = OpenWebViewDialog(
+                    "screenshot", new Dictionary<string, object>());
+                if (!JsonUtil.BoolValue(Get(dialog, "ok"), false))
+                    throw new InvalidOperationException(JsonUtil.StringValue(Get(dialog, "message"), "无法打开截图窗口"));
+                // The screenshot WebView fetches the image once. Sending the
+                // same multi-megabyte payload to the main WebView wastes time.
+                return new Dictionary<string, object> { { "ok", true }, { "dialog_id", Get(dialog, "dialog_id") } };
             }
             catch (Exception exception)
             {
                 NativeLog.Write("capture screenshot failed: " + exception);
                 screenshotActive = false;
                 pendingScreenshot = null;
+                HideScreenshotWindows();
                 Hide();
-                ApplyCurrentBackdrop();
+                if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
                 separateModeFloatingWindow.ResumeAfterScreenshot(
                     separateOverlayWasVisibleBeforeScreenshot, this);
                 separateOverlayWasVisibleBeforeScreenshot = false;
@@ -974,17 +1055,92 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return pendingScreenshot;
         }
 
+        internal void OnScreenshotFrameShown(string captureId)
+        {
+            if (!screenshotActive || pendingScreenshot == null || screenshotStartupTimer == null ||
+                !screenshotStartupTimer.IsRunning ||
+                JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), "") != captureId) return;
+            screenshotStartupTimer.Stop();
+            NativeLog.Write("screenshot shown elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
+        }
+
+        internal Dictionary<string, object> GetScreenshotTargetWindow(int imageX, int imageY)
+        {
+            Rectangle screen = SystemInformation.VirtualScreen;
+            Point point = new Point(
+                Math.Max(screen.Left, Math.Min(screen.Right - 1, screen.Left + imageX)),
+                Math.Max(screen.Top, Math.Min(screen.Bottom - 1, screen.Top + imageY)));
+            int currentProcessId = Process.GetCurrentProcess().Id;
+            IntPtr target = IntPtr.Zero;
+            NativeMethods.EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (hwnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
+                    return true;
+                uint processId;
+                NativeMethods.GetWindowThreadProcessId(hwnd, out processId);
+                if (processId == (uint)currentProcessId)
+                    return true;
+                if ((NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) &
+                    NativeMethods.WS_EX_TOOLWINDOW) != 0)
+                    return true;
+                if (IsShellWindow(hwnd))
+                    return true;
+                NativeMethods.NativeRect nativeRect;
+                if (!NativeMethods.GetWindowRect(hwnd, out nativeRect))
+                    return true;
+                Rectangle bounds = Rectangle.FromLTRB(
+                    nativeRect.Left, nativeRect.Top, nativeRect.Right, nativeRect.Bottom);
+                if (bounds.Width < 8 || bounds.Height < 8 || !bounds.Contains(point))
+                    return true;
+                target = hwnd;
+                return false;
+            };
+            NativeMethods.EnumWindows(callback, IntPtr.Zero);
+            if (target == IntPtr.Zero)
+                return new Dictionary<string, object> { { "ok", false } };
+
+            NativeMethods.NativeRect targetRect;
+            if (!NativeMethods.GetWindowRect(target, out targetRect))
+                return new Dictionary<string, object> { { "ok", false } };
+            Rectangle clipped = Rectangle.FromLTRB(
+                Math.Max(screen.Left, targetRect.Left),
+                Math.Max(screen.Top, targetRect.Top),
+                Math.Min(screen.Right, targetRect.Right),
+                Math.Min(screen.Bottom, targetRect.Bottom));
+            if (clipped.Width < 8 || clipped.Height < 8)
+                return new Dictionary<string, object> { { "ok", false } };
+            StringBuilder className = new StringBuilder(128);
+            NativeMethods.GetClassName(target, className, className.Capacity);
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "x", clipped.Left - screen.Left },
+                { "y", clipped.Top - screen.Top },
+                { "width", clipped.Width },
+                { "height", clipped.Height },
+                { "class_name", className.ToString() }
+            };
+        }
+
+        private static bool IsShellWindow(IntPtr hwnd)
+        {
+            StringBuilder className = new StringBuilder(128);
+            NativeMethods.GetClassName(hwnd, className, className.Capacity);
+            string value = className.ToString();
+            return String.Equals(value, "Progman", StringComparison.Ordinal) ||
+                String.Equals(value, "WorkerW", StringComparison.Ordinal) ||
+                String.Equals(value, "Shell_TrayWnd", StringComparison.Ordinal) ||
+                String.Equals(value, "Shell_SecondaryTrayWnd", StringComparison.Ordinal);
+        }
+
         internal Dictionary<string, object> CloseScreenshot(bool force)
         {
             if (!screenshotActive) return new Dictionary<string, object> { { "ok", true } };
-            Opacity = 1.0;
+            HideScreenshotWindows();
             Hide();
-            Application.DoEvents();
             screenshotActive = false;
             pendingScreenshot = null;
-            PositionMainWindow();
-            ApplyCurrentBackdrop();
-            Opacity = 1.0;
+            if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
             separateModeFloatingWindow.ResumeAfterScreenshot(
                 separateOverlayWasVisibleBeforeScreenshot, this);
             separateOverlayWasVisibleBeforeScreenshot = false;
@@ -1815,15 +1971,25 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             NativeLog.Write("main window size migrated to " + DefaultMainWindowWidth + "x" + DefaultMainWindowHeight);
         }
 
-        private void PositionClipboardWindow()
+        internal Rectangle GetClipboardWindowBounds()
         {
-            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            MinimumSize = Size.Empty;
+            Screen screen = Screen.FromPoint(Cursor.Position);
+            Rectangle area = screen.WorkingArea;
+            Rectangle screenBounds = screen.Bounds;
             int percent = Math.Max(60, Math.Min(100, JsonUtil.IntValue(ConfigValue("clipboard_history_width"), 100)));
             int width = Math.Min(area.Width, Math.Max(720, area.Width * percent / 100));
             int height = Math.Min(area.Height, Math.Max(260, area.Height / 4));
-            Bounds = new Rectangle(area.Left + (area.Width - width) / 2, area.Bottom - height, width, height);
-            NativeLog.Write("clipboard bounds=" + Bounds + " workArea=" + area);
+            // Use the physical monitor bottom so the popup is flush with the
+            // screen edge instead of stopping at the taskbar working area.
+            int bottom = screenBounds.Bottom;
+            Rectangle bounds = new Rectangle(area.Left + (area.Width - width) / 2, bottom - height, width, height);
+            NativeLog.Write("clipboard bounds=" + bounds + " workArea=" + area);
+            return bounds;
+        }
+
+        internal Rectangle GetScreenshotWindowBounds()
+        {
+            return SystemInformation.VirtualScreen;
         }
 
         private void ActivateWindow(bool keepTopMost)
@@ -1920,6 +2086,39 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!ready || browser.CoreWebView2 == null || quitting) return;
             try { browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"clipboard-updated\"}"); }
             catch { }
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values
+                .Where(item => String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase))
+                .ToArray())
+            {
+                try
+                {
+                    if (dialog.CoreWebView != null)
+                        dialog.CoreWebView.PostWebMessageAsJson("{\"kind\":\"clipboard-updated\"}");
+                }
+                catch { }
+            }
+        }
+
+        private void PostClipboardConfigChanged(Dictionary<string, object> configValue)
+        {
+            if (configValue == null || quitting) return;
+            string message = serializer.Serialize(new Dictionary<string, object>
+            {
+                { "kind", "config-updated" },
+                { "config", configValue }
+            });
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values
+                .Where(item => String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(item.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase))
+                .ToArray())
+            {
+                try
+                {
+                    if (dialog.CoreWebView != null)
+                        dialog.CoreWebView.PostWebMessageAsJson(message);
+                }
+                catch { }
+            }
         }
 
         private void OnWindowDeactivated(object sender, EventArgs args)

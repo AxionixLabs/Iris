@@ -1,0 +1,53 @@
+import { createPortal } from 'react-dom'
+import { ArrowUpRight, FileText, X } from 'lucide-react'
+import { submissionStatusLabel } from '../../domain/submissions'
+
+type SubmissionRecordsDialogModel = Record<string, any>
+
+const submissionRecordTimestamp = (task:any) => {
+  const response=task?.response||{}
+  const source=response.receivedAt||response.startedAt||response.completedAt
+  const parsed=source ? Date.parse(String(source)) : Number.NaN
+  return Number.isFinite(parsed) ? parsed : Number(task?.updatedAt)||0
+}
+
+const formatSubmissionRecordTime = (task:any) => {
+  const timestamp=submissionRecordTimestamp(task)
+  if (!timestamp) return '--'
+  const date=new Date(timestamp)
+  const pad=(value:number)=>String(value).padStart(2,'0')
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogModel}) {
+  const { submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, call, activeTheme, activeThemeAccent, styleVariables } = model as any
+  if (!submissionRecordsOpen) return null
+  const sortedSubmissionHistory=[...submissionHistory].sort((left:any,right:any)=>submissionRecordTimestamp(right)-submissionRecordTimestamp(left))
+  return createPortal(
+<div className={`device-log-dialog-backdrop themed-dialog-root liquid-glass-dialog-root embedded-liquid-glass-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setSubmissionRecordsOpen(false)}}>
+      <section className="device-log-record-panel device-log-record-dialog submission-records-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-records-dialog-title" onMouseDown={event=>event.stopPropagation()}>
+        <div className="device-log-record-heading submission-records-heading">
+          <span className="submission-records-heading-main"><i className="submission-records-heading-icon"><FileText size={17}/></i><span><b id="submission-records-dialog-title">提单记录</b><small>AI 分析与禅道提交历史</small></span><em className="submission-records-count">{submissionHistory.length}</em></span>
+          <button type="button" className="device-log-close" title="关闭提单记录" aria-label="关闭提单记录" onClick={()=>setSubmissionRecordsOpen(false)}><X size={16}/></button>
+        </div>
+        <div className="device-log-record-list submission-records-list">
+          {!submissionHistory.length&&<div className="submission-records-empty"><b>还没有提单记录</b><span>完成一次 AI 一键提单后，记录会显示在这里。</span></div>}
+          {sortedSubmissionHistory.map((task:any)=>{
+            const response=task.response
+            const canOpen=response.echo!==false
+            const source=task.sessionPath?'设备提单':'截图提单'
+            const title=response.analysis?.title||task.feature||'AI 一键提单'
+            const time=formatSubmissionRecordTime(task)
+            const outcome=response.outcome?.action==='create_bug'?`BUG #${response.outcome.bugId}`:submissionStatusLabel(response)
+            const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
+            const open=()=>{if(!canOpen)return;submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false);void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
+            return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
+              <i className={`submission-record-status-mark status-${response.status}`} aria-hidden="true" />
+              <div className="submission-record-copy"><div className="submission-record-title-row"><b title={title}>{title}</b><em className="submission-record-source">{source}</em></div><div className="submission-record-meta"><em className={`submission-record-status status-${response.status}`}>{outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small></div></div>
+              {bugOutcome&&<button type="button" className="submission-record-link" title="打开禅道 Bug" aria-label="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></button>}
+            </article>
+          })}
+        </div>
+      </section>
+    </div>, document.body)
+}

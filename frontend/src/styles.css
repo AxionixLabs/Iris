@@ -26,7 +26,8 @@
 .theme-transition-from-dark{background:#10131e}
 @keyframes deskflow-theme-reveal{from{--df-theme-reveal-radius:0px}to{--df-theme-reveal-radius:150vmax}}
 @media(prefers-reduced-motion:reduce){.theme-transition-layer{animation:none}}
-*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#3c486b #151a29}*::-webkit-scrollbar{width:10px;height:10px}*::-webkit-scrollbar-track{background:#151a29}*::-webkit-scrollbar-thumb{background:#3c486b;border:3px solid #151a29;border-radius:8px}*::-webkit-scrollbar-thumb:hover{background:#6878c8}*::-webkit-scrollbar-corner{background:#151a29}body{margin:0;min-width:720px;min-height:0;background:#10131e}body.clipboard-popup-active{overflow:hidden}button,input,select{font:inherit}button{cursor:pointer;color:inherit}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#3c486b #151a29}*::-webkit-scrollbar{width:10px;height:10px}*::-webkit-scrollbar-button,*::-webkit-scrollbar-button:single-button{display:none;width:0;height:0;background:transparent}*::-webkit-scrollbar-track{background:#151a29}*::-webkit-scrollbar-thumb{background:#3c486b;border:3px solid #151a29;border-radius:8px}*::-webkit-scrollbar-thumb:hover{background:#6878c8}*::-webkit-scrollbar-corner{background:#151a29}body{margin:0;min-width:720px;min-height:0;background:#10131e}body.clipboard-popup-active{overflow:hidden}button,input,select{font:inherit}button{cursor:pointer;color:inherit}
+html *::-webkit-scrollbar-button:single-button:vertical:decrement,html *::-webkit-scrollbar-button:single-button:vertical:increment,html *::-webkit-scrollbar-button:single-button:horizontal:decrement,html *::-webkit-scrollbar-button:single-button:horizontal:increment,html *::-webkit-scrollbar-button:start:decrement,html *::-webkit-scrollbar-button:end:increment{display:none!important;width:0!important;height:0!important;min-width:0!important;min-height:0!important;border:0!important;background:transparent!important;background-image:none!important}
 .app-shell{height:100vh;min-height:0;display:flex;flex-direction:column;background:radial-gradient(ellipse at 78% 5%,rgba(77,94,177,.15),transparent 38%),#10131e;border:1px solid #2b3040;border-radius:16px;overflow:hidden}.app-shell.window-fullscreen{width:calc(100vw / var(--df-window-scale));height:calc(100vh / var(--df-window-scale));border:0;border-radius:0;zoom:var(--df-window-scale)}.app-shell.clipboard-popup .topbar{display:none}.app-shell.clipboard-popup .drag-hint,.app-shell.clipboard-popup .sidebar,.app-shell.clipboard-popup footer{display:none}.app-shell.clipboard-popup .main{overflow:hidden}.app-shell.clipboard-popup .clipboard-view{height:100vh;padding:10px 18px;max-width:none;display:grid;grid-template-columns:130px minmax(280px,1fr) auto;grid-template-rows:39px 20px minmax(0,1fr);column-gap:12px;row-gap:7px}.app-shell.clipboard-popup .clipboard-heading{display:contents}.app-shell.clipboard-popup .clipboard-heading>div:first-child{grid-column:1;grid-row:1;display:flex;align-items:center}.app-shell.clipboard-popup .clipboard-heading .eyebrow,.app-shell.clipboard-popup .clipboard-heading .subheading{display:none}.app-shell.clipboard-popup .clipboard-heading h1{font-size:18px;margin:0}.app-shell.clipboard-popup .clipboard-summary{grid-column:3;grid-row:1;align-self:center}.app-shell.clipboard-popup .clipboard-search{grid-column:2;grid-row:1;height:39px}.app-shell.clipboard-popup .clipboard-list-head{grid-column:1/-1;grid-row:2;margin:0 2px}.app-shell.clipboard-popup .clip-grid{grid-column:1/-1;grid-row:3;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:7px;max-height:none;min-height:0}.app-shell.clipboard-popup .clip-card{min-height:66px;padding:8px}.app-shell.clipboard-popup .image-clip{min-height:0}.app-shell.clipboard-popup .clip-preview{height:68px}
 .app-shell.clipboard-popup .clip-grid{display:flex;align-items:stretch;overflow-x:auto;overflow-y:hidden;padding-right:0;scrollbar-width:none}.app-shell.clipboard-popup .clip-grid::-webkit-scrollbar:vertical{width:0}.app-shell.clipboard-popup .clip-grid::-webkit-scrollbar:horizontal{height:0}.app-shell.clipboard-popup .clip-card{flex:0 0 215px;min-width:0}
 .topbar{height:66px;flex-shrink:0;display:flex;align-items:center;padding:0 22px;gap:12px;border-bottom:1px solid #272c3b;background:rgba(19,23,36,.9);-webkit-app-region:drag}
@@ -37,7 +38,7 @@
 .zentao-account-status{max-width:260px;height:32px;display:flex;align-items:center;gap:10px;padding:0 4px;-webkit-app-region:no-drag}.zentao-account-name{min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c7cee0;font-size:11px;font-weight:600}.zentao-account-state{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:10px}.zentao-account-status.online .zentao-account-state{color:#59c98e}.zentao-account-status.expired .zentao-account-state{color:#ef858d}.zentao-account-status.reconnecting .zentao-account-state{color:#e7ad58}.zentao-account-state i{width:6px;height:6px;border-radius:50%;background:currentColor}.zentao-account-status.reconnecting .zentao-account-state i{animation:zentao-status-pulse 1s ease-in-out infinite}.app-shell.theme-light .zentao-account-name{color:#40516a}@keyframes zentao-status-pulse{50%{opacity:.28}}
 .body{display:flex;min-height:0;flex:1}.sidebar{width:185px;flex-shrink:0;padding:24px 13px 14px;border-right:1px solid #272c3b;background:rgba(18,22,34,.7);display:flex;flex-direction:column}.side-label{font-size:10px;letter-spacing:1.4px;color:#67728d;font-weight:700;margin:0 11px 10px}.nav{height:var(--df-button-size-nav);display:flex;align-items:center;gap:11px;border:1px solid transparent;border-radius:var(--df-button-radius);padding:0 var(--df-button-padding-inline);background:transparent;color:#8f99b2;font-size:12px;text-align:left;margin-bottom:5px}.nav svg{color:#7c87a4}.nav:hover{background:#22283a;color:#e9edff}.nav.active{background:linear-gradient(90deg,#303857,#252b40);border-color:#3b4567;color:#e9ecff}.nav.active svg{color:#9ba6ff}.side-bottom{margin-top:auto}.hotkey-card{margin:24px 4px 4px;padding:12px 10px;background:#1a2030;border:1px solid #2a3249;border-radius:10px;font-size:10px;color:#8994ae;line-height:1.6}.hotkey-card kbd{display:block;margin-top:8px;color:#c5ccf4;font-size:10px}
 .status-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#67d6a1;margin-right:7px;box-shadow:0 0 8px #67d6a14d}
-.main{flex:1;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--df-accent) 48%,#3a455f) transparent}.main::-webkit-scrollbar{width:8px;height:8px}.main::-webkit-scrollbar-track{background:transparent;margin:7px 2px}.main::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--df-accent) 48%,#3a455f);border:2px solid transparent;background-clip:padding-box;border-radius:999px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--df-accent) 22%,transparent)}.main::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--df-accent) 72%,#6c7895);background-clip:padding-box}.main::-webkit-scrollbar-corner{background:transparent}.view{padding:38px 42px 26px;max-width:930px;margin:0 auto}.eyebrow{font-size:9px;letter-spacing:2px;color:#8995ff;font-weight:700;margin-bottom:10px}h1{font-size:25px;letter-spacing:-.6px;margin:0;font-weight:650}.subheading{font-size:12px;color:#8b95ad;margin:10px 0 25px}.searchbox{height:49px;display:flex;align-items:center;gap:12px;padding:0 15px;background:#191f30;border:1px solid #353d58;border-radius:11px;color:#929db9;box-shadow:0 8px 24px #00000014}.searchbox:focus-within{border-color:#7785ff;box-shadow:0 0 0 3px #7180ff18}.searchbox input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#f2f4ff;font-size:12px}.searchbox input::placeholder{color:#66718c}.searchbox kbd,kbd{font-family:inherit;background:#292f44;border:1px solid #3b435c;color:#9ca7c6;padding:3px 6px;border-radius:5px;font-size:9px}
+.main{flex:1;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--df-accent) 48%,#3a455f) transparent}.main::-webkit-scrollbar{width:8px;height:8px}.main::-webkit-scrollbar-button,.main::-webkit-scrollbar-button:single-button,.main::-webkit-scrollbar-button:vertical:decrement,.main::-webkit-scrollbar-button:vertical:increment,.main::-webkit-scrollbar-button:horizontal:decrement,.main::-webkit-scrollbar-button:horizontal:increment{display:none!important;width:0!important;height:0!important;border:0!important;background:transparent!important;background-image:none!important}.main::-webkit-scrollbar-track{background:transparent;margin:7px 2px}.main::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--df-accent) 48%,#3a455f);border:2px solid transparent;background-clip:padding-box;border-radius:999px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--df-accent) 22%,transparent)}.main::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--df-accent) 72%,#6c7895);background-clip:padding-box}.main::-webkit-scrollbar-corner{background:transparent}.view{padding:38px 42px 26px;max-width:930px;margin:0 auto}.eyebrow{font-size:9px;letter-spacing:2px;color:#8995ff;font-weight:700;margin-bottom:10px}h1{font-size:25px;letter-spacing:-.6px;margin:0;font-weight:650}.subheading{font-size:12px;color:#8b95ad;margin:10px 0 25px}.searchbox{height:49px;display:flex;align-items:center;gap:12px;padding:0 15px;background:#191f30;border:1px solid #353d58;border-radius:11px;color:#929db9;box-shadow:0 8px 24px #00000014}.searchbox:focus-within{border-color:#7785ff;box-shadow:0 0 0 3px #7180ff18}.searchbox input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#f2f4ff;font-size:12px}.searchbox input::placeholder{color:#66718c}.searchbox kbd,kbd{font-family:inherit;background:#292f44;border:1px solid #3b435c;color:#9ca7c6;padding:3px 6px;border-radius:5px;font-size:9px}
 .main:has(>.settings-page){overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable both-edges}.main:has(>.settings-page)>.settings-page{width:100%;min-width:0}
 .section-row{display:flex;justify-content:space-between;align-items:center;margin:25px 2px 10px;font-size:11px;color:#b7bfd5;font-weight:600}.muted{font-size:10px;color:#68738c;font-weight:400}.result-list{display:flex;flex-direction:column;gap:6px}.result{width:100%;height:59px;display:flex;align-items:center;gap:12px;padding:0 12px;border:1px solid #292f42;border-radius:10px;background:#171c2a;text-align:left;transition:.15s}.result:hover{border-color:#4d5882;background:#20263a;transform:translateY(-1px)}.result-icon{width:35px;height:35px;display:grid;place-items:center;border-radius:9px;background:#292f47;color:#a3adff}.result-icon.web{background:#1c3540;color:#6dd6d4}.result-icon.folder{background:#3b3025;color:#e8b977}.result-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}.result-copy b{font-size:11px;font-weight:600}.result-copy span{font-size:10px;color:#727d98;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.result-go{color:#5d6884;opacity:0}.result:hover .result-go{opacity:1}
 .tip{margin-top:22px;display:flex;gap:9px;align-items:flex-start;padding:12px 14px;background:#1a2030;border-radius:9px;color:#7f8aa6;font-size:10px;line-height:1.7}.tip-icon{color:#a1aaff}
@@ -191,6 +192,60 @@ body.screenshot-active{background:#0b0e16}
 .app-shell.theme-light .hotkey-capture-actions button{border-color:#c7d3e4;color:#6f809b}
 .app-shell.theme-light .hotkey-capture-actions button:hover{border-color:#8da7d7;background:#e4ebf7;color:#3e5e96}
 @media(max-width:760px){.setting-row>.hotkey-capture{min-width:0}.hotkey-capture-input{width:180px}}
+
+/* Sidebar navigation: only the active item carries a surface and frame. */
+.app-shell .sidebar-primary-nav .settings-nav-item:not(.active),
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:not(.active){
+  border-color:transparent!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:#fff!important;
+}
+.app-shell .sidebar-primary-nav .settings-nav-item:not(.active) svg,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:not(.active) svg,
+.app-shell .sidebar-primary-nav .settings-nav-item.active,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item.active,
+.app-shell .sidebar-primary-nav .settings-nav-item.active svg,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item.active svg{
+  color:#fff!important;
+}
+.app-shell .sidebar-primary-nav .settings-nav-item:not(.active):hover,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:not(.active):hover{
+  border-color:transparent!important;
+  background:transparent!important;
+}
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:not(.active),
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item.active,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:not(.active) svg,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item.active svg{
+  color:#182235!important;
+}
+
+/* Sidebar navigation stays transparent in every state; selection is shown by
+   its border/accent marker and text/icon color. */
+.app-shell .sidebar-primary-nav .settings-nav-item,
+.app-shell .sidebar-primary-nav .settings-nav-item:hover,
+.app-shell .sidebar-primary-nav .settings-nav-item.active,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:hover,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item.active{
+  background:transparent!important;
+}
+
+/* The global glass-button treatment must not reintroduce a surface on the
+   primary sidebar navigation. */
+.app-shell .sidebar-primary-nav .settings-nav-item,
+.app-shell .sidebar-primary-nav .settings-nav-item:hover,
+.app-shell .sidebar-primary-nav .settings-nav-item.active,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item:hover,
+.app-shell.theme-light .sidebar-primary-nav .settings-nav-item.active{
+  background:transparent!important;
+  background-image:none!important;
+  box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;
+  backdrop-filter:none!important;
+}
 .screenshot-path-control{display:flex!important;flex-direction:row!important;align-items:center;gap:8px!important;min-width:0;width:min(100%,520px)}
 .screenshot-path-control .path-field{width:auto;min-width:0;flex:1;max-width:none;color:#aeb8d0;cursor:default}
 .screenshot-path-button{flex:0 0 auto;white-space:nowrap}
@@ -332,6 +387,74 @@ html.native-host .app-shell.theme-light .device-alert{background:rgba(255,242,24
 .device-select{position:relative;min-width:0}.device-select-trigger{width:100%;min-width:0;height:var(--df-button-size-default);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 var(--df-button-padding-inline);border:1px solid #343c55;border-radius:var(--df-button-radius);background:#22283a;color:#dce2f4;outline:0;text-align:left;font-size:var(--df-feature-body-size)}.device-select-trigger span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.device-select-trigger svg{flex:0 0 auto;transition:transform .15s}.device-select.open .device-select-trigger{border-color:#7785ff}.device-select.open .device-select-trigger svg{transform:rotate(180deg)}.device-select-menu{position:absolute;z-index:20;top:calc(100% + 5px);left:0;width:max(100%,230px);padding:5px;border:1px solid #3a435e;border-radius:8px;background:#1b2131;box-shadow:0 12px 30px rgba(0,0,0,.34)}.device-select-menu>button{width:100%;min-width:0;display:flex;align-items:center;gap:9px;padding:8px 9px;border:0;border-radius:6px;background:transparent;color:#cfd5e8;text-align:left}.device-select-menu>button:hover,.device-select-menu>button.selected{background:#293149;color:#f3f5ff}.device-select-menu>button>span{min-width:0;display:flex;flex:1;flex-direction:column;gap:2px}.device-select-menu b,.device-select-menu small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.device-select-menu b{font-size:var(--df-feature-body-size);font-weight:var(--df-feature-body-weight)}.device-select-menu small{color:#77839e;font-size:var(--df-description-size);font-weight:var(--df-description-weight)}.device-select-menu>button>svg{color:#75d7a5;flex:0 0 auto}.device-select-menu>button>i{width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:#e9747d}.device-select-menu>button>i.online{background:#58cf93}
 .app-shell.theme-light .device-select-trigger{border-color:#ccd6e4;background:#f0f3f8;color:#40516a}.app-shell.theme-light .device-select-trigger:hover:not(:disabled){border-color:#aebed8;background:#e8eef7}.app-shell.theme-light .device-select.open .device-select-trigger{border-color:#6687cf;box-shadow:0 0 0 3px rgba(102,135,207,.12)}.app-shell.theme-light .device-select-menu{border-color:#cbd6e5;background:#fbfcfd;box-shadow:0 12px 30px rgba(53,72,104,.18)}.app-shell.theme-light .device-select-menu>button{color:#40516a}.app-shell.theme-light .device-select-menu small{color:#7b899d}.app-shell.theme-light .device-select-menu>button:hover,.app-shell.theme-light .device-select-menu>button.selected{background:#e5ecf7;color:#294d80}
 .app-shell.theme-light .device-screen-panel,.app-shell.theme-light .device-screen-native,.app-shell.theme-light .device-screen-viewport{background:transparent}.app-shell.theme-light .device-screen-placeholder b{color:#40516a}.app-shell.theme-light .device-screen-power{border-color:rgba(103,125,167,.3);background:rgba(248,250,253,.78);color:#46679f;box-shadow:0 3px 10px rgba(39,55,84,.14)}.app-shell.theme-light .device-screen-power:hover:not(:disabled){border-color:#8ca5d2;background:rgba(232,238,248,.96);color:#294f89}
+
+/* Global material layer. The WebGL canvas supplies a live warped texture behind the existing WebView2 Acrylic surfaces. */
+.global-liquid-glass-canvas{display:none}
+html.native-host .global-liquid-glass-shell{position:relative;isolation:isolate;background:rgba(16,19,30,.42)}
+html.native-host .global-liquid-glass-canvas{position:absolute;inset:0;z-index:0;width:100%;height:100%;display:block;pointer-events:none;opacity:.72;mix-blend-mode:normal}
+html.native-host .global-liquid-glass-shell>.topbar,
+html.native-host .global-liquid-glass-shell>.body,
+html.native-host .global-liquid-glass-shell>footer{position:relative;z-index:2}
+html.native-host .global-liquid-glass-shell .main{background:rgba(16,19,30,.28)}
+html.native-host .global-liquid-glass-shell .topbar,
+html.native-host .global-liquid-glass-shell .sidebar,
+html.native-host .global-liquid-glass-shell footer,
+html.native-host .global-liquid-glass-shell .settings-category-tabs,
+html.native-host .global-liquid-glass-shell .settings-group,
+html.native-host .global-liquid-glass-shell .about-card,
+html.native-host .global-liquid-glass-shell .searchbox,
+html.native-host .global-liquid-glass-shell .clip-card,
+html.native-host .global-liquid-glass-shell .result,
+html.native-host .global-liquid-glass-shell .tip,
+html.native-host .global-liquid-glass-shell .hotkey-card,
+html.native-host .global-liquid-glass-shell .device-selector-bar,
+html.native-host .global-liquid-glass-shell .device-info-grid>div,
+html.native-host .global-liquid-glass-shell .device-action-panel,
+html.native-host .global-liquid-glass-shell .device-operation-panel{
+  -webkit-backdrop-filter:blur(30px) saturate(158%);
+  backdrop-filter:blur(30px) saturate(158%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.13),inset 0 -18px 36px rgba(10,12,32,.08)
+}
+html.native-host .global-liquid-glass-shell .topbar{background:rgba(19,23,36,.28)}
+html.native-host .global-liquid-glass-shell .sidebar{background:rgba(18,22,34,.24)}
+html.native-host .global-liquid-glass-shell footer{background:rgba(20,24,38,.24)}
+html.native-host .global-liquid-glass-shell .settings-category-tabs,
+html.native-host .global-liquid-glass-shell .settings-group,
+html.native-host .global-liquid-glass-shell .about-card,
+html.native-host .global-liquid-glass-shell .searchbox,
+html.native-host .global-liquid-glass-shell .clip-card,
+html.native-host .global-liquid-glass-shell .result,
+html.native-host .global-liquid-glass-shell .tip,
+html.native-host .global-liquid-glass-shell .hotkey-card,
+html.native-host .global-liquid-glass-shell .device-selector-bar,
+html.native-host .global-liquid-glass-shell .device-info-grid>div,
+html.native-host .global-liquid-glass-shell .device-action-panel,
+html.native-host .global-liquid-glass-shell .device-operation-panel{background:rgba(20,25,37,.28)}
+html.native-host .global-liquid-glass-shell .topbar:after,
+html.native-host .global-liquid-glass-shell .sidebar:after,
+html.native-host .global-liquid-glass-shell footer:after,
+html.native-host .global-liquid-glass-shell .settings-group:after,
+html.native-host .global-liquid-glass-shell .clip-card:after,
+html.native-host .global-liquid-glass-shell .device-action-panel:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:.24;background:linear-gradient(122deg,rgba(255,255,255,.42),transparent 24%,transparent 68%,rgba(137,169,255,.22));mix-blend-mode:screen}
+html.native-host .global-liquid-glass-shell.theme-light{background:rgba(243,245,248,.46)}
+html.native-host .global-liquid-glass-shell.theme-light .main{background:rgba(243,245,248,.24)}
+html.native-host .global-liquid-glass-shell.theme-light .topbar{background:rgba(249,250,252,.34)}
+html.native-host .global-liquid-glass-shell.theme-light .sidebar{background:rgba(232,236,243,.28)}
+html.native-host .global-liquid-glass-shell.theme-light footer{background:rgba(235,239,245,.28)}
+html.native-host .global-liquid-glass-shell.theme-light .settings-category-tabs,
+html.native-host .global-liquid-glass-shell.theme-light .settings-group,
+html.native-host .global-liquid-glass-shell.theme-light .about-card,
+html.native-host .global-liquid-glass-shell.theme-light .searchbox,
+html.native-host .global-liquid-glass-shell.theme-light .clip-card,
+html.native-host .global-liquid-glass-shell.theme-light .result,
+html.native-host .global-liquid-glass-shell.theme-light .tip,
+html.native-host .global-liquid-glass-shell.theme-light .hotkey-card,
+html.native-host .global-liquid-glass-shell.theme-light .device-selector-bar,
+html.native-host .global-liquid-glass-shell.theme-light .device-info-grid>div,
+html.native-host .global-liquid-glass-shell.theme-light .device-action-panel,
+html.native-host .global-liquid-glass-shell.theme-light .device-operation-panel{background:rgba(251,252,253,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),inset 0 -18px 36px rgba(109,139,193,.05)}
+html.native-host body.screenshot-active .global-liquid-glass-canvas,html.native-host body.screenshot-closing .global-liquid-glass-canvas{display:none}
+
 .app-shell .device-screen-placeholder.error svg,.app-shell .device-screen-placeholder.error b,
 .app-shell.theme-light .device-screen-placeholder.error svg,.app-shell.theme-light .device-screen-placeholder.error b{color:var(--df-ui-accent-text)}
 .app-shell .device-screen-placeholder svg,.app-shell.theme-light .device-screen-placeholder svg,
@@ -393,10 +516,10 @@ html.native-host .app-shell .device-screen-panel,html.native-host .app-shell.the
 .theme-accent-picker{display:flex!important;flex-direction:row!important;align-items:center;gap:12px!important}.theme-accent-picker button{width:var(--df-button-size-icon);height:var(--df-button-size-icon);display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent}.theme-accent-picker button>span{width:20px;height:20px;display:block;border-radius:50%;background:var(--theme-accent-swatch);box-shadow:0 0 0 1px rgba(255,255,255,.2),0 2px 7px rgba(0,0,0,.25);transition:transform .14s,box-shadow .14s}.theme-accent-picker button:hover>span{transform:scale(1.12)}.theme-accent-picker button.active>span{transform:scale(1.06);box-shadow:0 0 0 2px #171c2a,0 0 0 4px var(--theme-accent-swatch),0 3px 9px rgba(0,0,0,.32)}.theme-accent-picker button:focus-visible{outline:2px solid var(--df-accent);outline-offset:2px}.app-shell.theme-light .theme-accent-picker button>span{box-shadow:0 0 0 1px rgba(31,42,58,.18),0 2px 7px rgba(43,59,83,.16)}.app-shell.theme-light .theme-accent-picker button.active>span{box-shadow:0 0 0 2px #fbfcfd,0 0 0 4px var(--theme-accent-swatch),0 3px 9px rgba(43,59,83,.2)}
 .app-shell,.screenshot-overlay,.themed-dialog-root{--df-accent-soft:color-mix(in srgb,var(--df-accent) 18%,transparent);--df-accent-muted:color-mix(in srgb,var(--df-accent) 38%,transparent);--df-accent-border:color-mix(in srgb,var(--df-accent) 62%,#30384e);--df-accent-hover:color-mix(in srgb,var(--df-accent) 84%,white)}
 .app-shell{background:radial-gradient(ellipse at 78% 5%,color-mix(in srgb,var(--df-accent) 14%,transparent),transparent 38%),#10131e}.brand-mark{background:linear-gradient(145deg,var(--df-accent-hover),var(--df-accent));box-shadow:0 5px 18px color-mix(in srgb,var(--df-accent) 28%,transparent)}.nav.active{background:linear-gradient(90deg,color-mix(in srgb,var(--df-accent) 23%,#202638),color-mix(in srgb,var(--df-accent) 10%,#252b40));border-color:var(--df-accent-border)}.nav.active svg,.eyebrow,.settings-category>svg,.settings-category-tabs button.active svg,.device-selector-copy>svg,.device-action-label>span,.device-action-heading>span,.device-info-grid svg,.device-log-record-heading>span>svg,.device-operation-heading svg{color:var(--df-accent-hover)}.primary{border-color:var(--df-accent);background:var(--df-accent);color:var(--df-accent-foreground)}.primary:hover{border-color:var(--df-accent-hover);background:var(--df-accent-hover);color:var(--df-accent-foreground)}.tool:hover,.tool.active{border-color:var(--df-accent-border);background:var(--df-accent-soft);color:var(--df-accent-hover)}.searchbox:focus-within,.ai-template-editor input:focus,.ai-template-editor textarea:focus,.device-select.open .device-select-trigger{border-color:var(--df-accent);box-shadow:0 0 0 3px var(--df-accent-soft)}.setting-row input[type=checkbox],.range-control input[type=range],.screenshot-width-control input{accent-color:var(--df-accent)}.theme-option.active,.settings-category-tabs button.active,.ai-template-list>button.active{border-color:var(--df-accent-border);background:var(--df-accent-soft);color:var(--df-accent-hover)}.theme-option.active{box-shadow:0 1px 3px rgba(0,0,0,.2)}.ai-template-list-heading button{background:var(--df-accent-soft);color:var(--df-accent-hover)}.version-pill{border-color:var(--df-accent-border);color:var(--df-accent-hover)!important}.hotkey-capture.is-editing .hotkey-capture-input{border-color:var(--df-accent);box-shadow:0 0 0 2px var(--df-accent-soft)}.device-action-panel.active{border-color:var(--df-accent-border)}.device-log-analyze:hover:not(:disabled),.device-log-title-button:hover,.device-operation-link:hover{border-color:var(--df-accent-border);color:var(--df-accent-hover)}
-.app-shell.theme-light{background:radial-gradient(ellipse at 78% 5%,color-mix(in srgb,var(--df-accent) 11%,transparent),transparent 38%),#f3f5f8}.app-shell.theme-light .brand-mark{background:linear-gradient(145deg,var(--df-accent-hover),var(--df-accent));box-shadow:0 5px 18px color-mix(in srgb,var(--df-accent) 22%,transparent)}.app-shell.theme-light .nav.active,.app-shell.theme-light .settings-nav-item.active{background:linear-gradient(90deg,color-mix(in srgb,var(--df-accent) 18%,white),color-mix(in srgb,var(--df-accent) 8%,#edf1f7));border-color:color-mix(in srgb,var(--df-accent) 36%,#d8dee8);color:color-mix(in srgb,var(--df-accent) 72%,#26364d)}.app-shell.theme-light .nav.active svg,.app-shell.theme-light .settings-nav-item.active svg,.app-shell.theme-light .eyebrow,.app-shell.theme-light .settings-category>svg,.app-shell.theme-light .settings-category-tabs button.active svg,.app-shell.theme-light .device-selector-copy>svg,.app-shell.theme-light .device-action-label>span,.app-shell.theme-light .device-info-grid svg{color:color-mix(in srgb,var(--df-accent) 82%,#31465f)}.app-shell.theme-light .primary{border-color:var(--df-accent);background:var(--df-accent);color:var(--df-accent-foreground)}.app-shell.theme-light .primary:hover{border-color:color-mix(in srgb,var(--df-accent) 82%,#4a3329);background:color-mix(in srgb,var(--df-accent) 88%,#4a3329);color:var(--df-accent-foreground)}.app-shell.theme-light .tool:hover,.app-shell.theme-light .tool.active{border-color:color-mix(in srgb,var(--df-accent) 48%,#ccd5e3);background:color-mix(in srgb,var(--df-accent) 13%,#f7f9fc);color:color-mix(in srgb,var(--df-accent) 76%,#30445f)}.app-shell.theme-light .theme-option.active,.app-shell.theme-light .settings-category-tabs button.active,.app-shell.theme-light .ai-template-list>button.active{border-color:color-mix(in srgb,var(--df-accent) 40%,#ccd5e3);background:color-mix(in srgb,var(--df-accent) 14%,white);color:color-mix(in srgb,var(--df-accent) 72%,#30445f)}.app-shell.theme-light .setting-row input[type=checkbox],.app-shell.theme-light .range-control input[type=range]{accent-color:var(--df-accent)}
-.screenshot-selection{border-color:var(--df-accent)}.screenshot-toolbar-float button:hover,.screenshot-toolbar-float button.active{background:var(--df-accent-soft);color:var(--df-accent-hover)}.screenshot-history-item.active{border-color:var(--df-accent);background:var(--df-accent-soft)}.screenshot-overlay.theme-light .screenshot-toolbar-float button:hover,.screenshot-overlay.theme-light .screenshot-toolbar-float button.active{background:color-mix(in srgb,var(--df-accent) 15%,white);color:color-mix(in srgb,var(--df-accent) 76%,#30445f)}.screenshot-overlay.theme-light .screenshot-history-item.active{border-color:var(--df-accent);background:color-mix(in srgb,var(--df-accent) 13%,white)}
+.app-shell.theme-light{background:radial-gradient(ellipse at 78% 5%,color-mix(in srgb,var(--df-accent) 11%,transparent),transparent 38%),#f3f5f8}.app-shell.theme-light .brand-mark{background:linear-gradient(145deg,var(--df-accent-hover),var(--df-accent));box-shadow:0 5px 18px color-mix(in srgb,var(--df-accent) 22%,transparent)}.app-shell.theme-light .nav.active,.app-shell.theme-light .settings-nav-item.active{background:linear-gradient(90deg,color-mix(in srgb,var(--df-accent) 18%,white),color-mix(in srgb,var(--df-accent) 8%,#edf1f7));border-color:color-mix(in srgb,var(--df-accent) 36%,#d8dee8);color:var(--df-accent)}.app-shell.theme-light .nav.active svg,.app-shell.theme-light .settings-nav-item.active svg,.app-shell.theme-light .eyebrow,.app-shell.theme-light .settings-category>svg,.app-shell.theme-light .settings-category-tabs button.active svg,.app-shell.theme-light .device-selector-copy>svg,.app-shell.theme-light .device-action-label>span,.app-shell.theme-light .device-info-grid svg{color:var(--df-accent)}.app-shell.theme-light .primary{border-color:var(--df-accent);background:var(--df-accent);color:var(--df-accent-foreground)}.app-shell.theme-light .primary:hover{border-color:color-mix(in srgb,var(--df-accent) 82%,#4a3329);background:color-mix(in srgb,var(--df-accent) 88%,#4a3329);color:var(--df-accent-foreground)}.app-shell.theme-light .tool:hover,.app-shell.theme-light .tool.active{border-color:color-mix(in srgb,var(--df-accent) 48%,#ccd5e3);background:color-mix(in srgb,var(--df-accent) 13%,#f7f9fc);color:var(--df-accent)}.app-shell.theme-light .theme-option.active,.app-shell.theme-light .settings-category-tabs button.active,.app-shell.theme-light .ai-template-list>button.active{border-color:color-mix(in srgb,var(--df-accent) 40%,#ccd5e3);background:color-mix(in srgb,var(--df-accent) 14%,white);color:var(--df-accent)}.app-shell.theme-light .setting-row input[type=checkbox],.app-shell.theme-light .range-control input[type=range]{accent-color:var(--df-accent)}
+.screenshot-selection{border-color:var(--df-accent)}.screenshot-toolbar-float button:hover,.screenshot-toolbar-float button.active{background:var(--df-accent-soft);color:var(--df-accent-hover)}.screenshot-history-item.active{border-color:var(--df-accent);background:var(--df-accent-soft)}.screenshot-overlay.theme-light .screenshot-toolbar-float button:hover,.screenshot-overlay.theme-light .screenshot-toolbar-float button.active{background:color-mix(in srgb,var(--df-accent) 15%,white);color:var(--df-accent)}.screenshot-overlay.theme-light .screenshot-history-item.active{border-color:var(--df-accent);background:color-mix(in srgb,var(--df-accent) 13%,white)}
 
-.range-control input[type=range],.screenshot-width-control input[type=range],.monitor-timeline-field input[type=range]{--df-range-progress:0%;-webkit-appearance:none;appearance:none;height:18px;padding:0;border:0;outline:0;background:transparent;cursor:pointer}.range-control input[type=range]::-webkit-slider-runnable-track,.screenshot-width-control input[type=range]::-webkit-slider-runnable-track,.monitor-timeline-field input[type=range]::-webkit-slider-runnable-track{height:5px;border:0;border-radius:999px;background:linear-gradient(90deg,var(--df-accent) 0 var(--df-range-progress),color-mix(in srgb,var(--df-accent) 30%,transparent) var(--df-range-progress) 100%)}.range-control input[type=range]::-webkit-slider-thumb,.screenshot-width-control input[type=range]::-webkit-slider-thumb,.monitor-timeline-field input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:15px;height:15px;margin-top:-5px;border:2px solid color-mix(in srgb,var(--df-accent) 76%,transparent);border-radius:50%;background:var(--df-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--df-accent) 18%,transparent)}.range-control input[type=range]:hover::-webkit-slider-thumb,.screenshot-width-control input[type=range]:hover::-webkit-slider-thumb,.monitor-timeline-field input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 0 5px color-mix(in srgb,var(--df-accent) 24%,transparent)}.range-control input[type=range]:focus-visible::-webkit-slider-thumb,.screenshot-width-control input[type=range]:focus-visible::-webkit-slider-thumb,.monitor-timeline-field input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 5px color-mix(in srgb,var(--df-accent) 32%,transparent)}.range-control output,.screenshot-width-control output,.monitor-timeline-field output{color:var(--df-accent-hover)}.app-shell.theme-light .range-control output,.screenshot-overlay.theme-light .screenshot-width-control output,.app-shell.theme-light .monitor-timeline-field output{color:color-mix(in srgb,var(--df-accent) 78%,#4e5559)}
+.range-control input[type=range],.screenshot-width-control input[type=range],.monitor-timeline-field input[type=range]{--df-range-progress:0%;-webkit-appearance:none;appearance:none;height:18px;padding:0;border:0;outline:0;background:transparent;cursor:pointer}.range-control input[type=range]::-webkit-slider-runnable-track,.screenshot-width-control input[type=range]::-webkit-slider-runnable-track,.monitor-timeline-field input[type=range]::-webkit-slider-runnable-track{height:5px;border:0;border-radius:999px;background:linear-gradient(90deg,var(--df-accent) 0 var(--df-range-progress),color-mix(in srgb,var(--df-accent) 30%,transparent) var(--df-range-progress) 100%)}.range-control input[type=range]::-webkit-slider-thumb,.screenshot-width-control input[type=range]::-webkit-slider-thumb,.monitor-timeline-field input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:15px;height:15px;margin-top:-5px;border:2px solid color-mix(in srgb,var(--df-accent) 76%,transparent);border-radius:50%;background:var(--df-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--df-accent) 18%,transparent)}.range-control input[type=range]:hover::-webkit-slider-thumb,.screenshot-width-control input[type=range]:hover::-webkit-slider-thumb,.monitor-timeline-field input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 0 5px color-mix(in srgb,var(--df-accent) 24%,transparent)}.range-control input[type=range]:focus-visible::-webkit-slider-thumb,.screenshot-width-control input[type=range]:focus-visible::-webkit-slider-thumb,.monitor-timeline-field input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 5px color-mix(in srgb,var(--df-accent) 32%,transparent)}.range-control output,.screenshot-width-control output,.monitor-timeline-field output{color:var(--df-accent-hover)}.app-shell.theme-light .range-control output,.screenshot-overlay.theme-light .screenshot-width-control output,.app-shell.theme-light .monitor-timeline-field output{color:var(--df-accent)}
 .monitor-dialog-backdrop{position:fixed;z-index:300;inset:0;display:grid;place-items:center;padding:24px;background:rgba(7,9,15,.66)}
 .monitor-dialog{width:min(480px,calc(100vw - 40px));padding:22px;border:1px solid #3a435c;border-radius:8px;background:#171c2a;box-shadow:0 24px 70px rgba(0,0,0,.48)}
 .monitor-dialog-report{width:min(1120px,calc(100vw - 32px));height:min(900px,calc(100vh - 32px));max-height:calc(100vh - 32px);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden}
@@ -535,8 +658,8 @@ footer{border-top-color:var(--df-line)}
 }
 .device-select-menu>button.selected,.monitor-assignee-menu>button.selected{box-shadow:inset 2px 0 0 var(--df-accent)}
 
-.app-shell :is(input:not([type=range]):not([type=checkbox]),textarea:not(.monitor-ai-supplement),select):focus,
-.app-shell :is(input:not([type=range]):not([type=checkbox]),textarea:not(.monitor-ai-supplement),select):focus-visible{
+.app-shell :is(input:not([type=range]):not([type=checkbox]):not(.clipboard-search-input),textarea:not(.monitor-ai-supplement),select):focus,
+.app-shell :is(input:not([type=range]):not([type=checkbox]):not(.clipboard-search-input),textarea:not(.monitor-ai-supplement),select):focus-visible{
   border-color:var(--df-accent)!important;
   box-shadow:0 0 0 3px var(--df-accent-soft)!important;
   outline:0;
@@ -580,13 +703,13 @@ html.native-host .app-shell.theme-light .device-operation-panel{
 .app-shell.theme-light .brand-copy b{color:color-mix(in srgb,var(--df-accent) 10%,#243249)}
 .app-shell.theme-light .nav:hover{background:color-mix(in srgb,var(--df-accent) 8%,#e7ebf2)}
 .app-shell.theme-light .nav.active{box-shadow:0 5px 14px rgba(47,61,88,.05),0 1px 0 rgba(255,255,255,.8) inset}
-.app-shell.theme-light .settings-category>svg,.app-shell.theme-light .device-action-heading>span,.app-shell.theme-light .device-info-grid svg,.app-shell.theme-light .monitor-dialog-icon{background:color-mix(in srgb,var(--df-accent) 12%,#edf1f7);color:color-mix(in srgb,var(--df-accent) 78%,#30445f)}
-.app-shell.theme-light .device-operation-link,.app-shell.theme-light .device-log-analysis-result button,.app-shell.theme-light .device-log-title-button{color:color-mix(in srgb,var(--df-accent) 76%,#30445f)}
+.app-shell.theme-light .settings-category>svg,.app-shell.theme-light .device-action-heading>span,.app-shell.theme-light .device-info-grid svg,.app-shell.theme-light .monitor-dialog-icon{background:color-mix(in srgb,var(--df-accent) 12%,#edf1f7);color:var(--df-accent)}
+.app-shell.theme-light .device-operation-link,.app-shell.theme-light .device-log-analysis-result button,.app-shell.theme-light .device-log-title-button{color:var(--df-accent)}
 .app-shell.theme-light .device-log-select-all input:checked+span,.app-shell.theme-light .device-log-record-check input:checked+span{border-color:var(--df-accent);background:var(--df-accent);box-shadow:inset 0 0 0 2px #fff}
 .app-shell.theme-light .monitor-upload-option input:checked+i{background:var(--df-accent)}
-.app-shell.theme-light .clip-type-icon{background:color-mix(in srgb,var(--df-accent) 12%,#edf1f7);color:color-mix(in srgb,var(--df-accent) 76%,#30445f)}
+.app-shell.theme-light .clip-type-icon{background:color-mix(in srgb,var(--df-accent) 12%,#edf1f7);color:var(--df-accent)}
 .app-shell.theme-light .clip-card:hover,.app-shell.theme-light .result:hover{background:color-mix(in srgb,var(--df-accent) 5%,#fbfcfd);border-color:var(--df-line-strong);box-shadow:0 10px 24px color-mix(in srgb,var(--df-accent) 8%,rgba(47,61,88,.12))}
-.app-shell.theme-light .version-pill,.app-shell.theme-light kbd{border-color:color-mix(in srgb,var(--df-accent) 28%,#d7deea);background:color-mix(in srgb,var(--df-accent) 7%,#edf1f7);color:color-mix(in srgb,var(--df-accent) 74%,#53647d)!important}
+.app-shell.theme-light .version-pill,.app-shell.theme-light kbd{border-color:color-mix(in srgb,var(--df-accent) 28%,#d7deea);background:color-mix(in srgb,var(--df-accent) 7%,#edf1f7);color:var(--df-accent)!important}
 
 /* Acrylic already provides depth. Avoid stacking large CSS shadows on it. */
 html.native-host .app-shell .settings-group,
@@ -636,21 +759,21 @@ html.native-host .app-shell.theme-light .device-log-record-panel{
 .app-shell.theme-light .device-refresh{
   border-color:color-mix(in srgb,var(--df-accent) 34%,#ccd6e4);
   background:color-mix(in srgb,var(--df-accent) 9%,#f0f3f8);
-  color:color-mix(in srgb,var(--df-accent) 76%,#30445f);
+  color:var(--df-accent);
 }
 .app-shell.theme-light .device-page-actions .device-log-record-button:hover:not(:disabled),
 .app-shell.theme-light .device-page-actions .device-folder-button:hover:not(:disabled),
 .app-shell.theme-light .device-refresh:hover:not(:disabled){
   border-color:color-mix(in srgb,var(--df-accent) 48%,#ccd6e4);
   background:color-mix(in srgb,var(--df-accent) 14%,#f7f9fc);
-  color:color-mix(in srgb,var(--df-accent) 78%,#30445f);
+  color:var(--df-accent);
 }
 .app-shell.theme-light .device-operation-panel{border-color:color-mix(in srgb,var(--df-accent) 16%,#d8e0eb)}
 .app-shell.theme-light .device-operation-heading{
   border-bottom-color:color-mix(in srgb,var(--df-accent) 16%,#e0e6ef);
   background:color-mix(in srgb,var(--df-accent) 6%,transparent);
 }
-.app-shell.theme-light .device-operation-heading b{color:color-mix(in srgb,var(--df-accent) 78%,#30445f)}
+.app-shell.theme-light .device-operation-heading b{color:var(--df-accent)}
 
 /* Light and dark themes share one interaction model; only neutral colors vary. */
 .app-shell,.screenshot-overlay,.themed-dialog-root{
@@ -673,13 +796,14 @@ html.native-host .app-shell.theme-light .device-log-record-panel{
   --df-ui-text:#53647d;
   --df-ui-strong:#30445f;
   --df-ui-hover-shadow:rgba(47,61,88,.12);
+  --df-ui-accent-text:var(--df-accent);
 }
 
 /* Keep pumpkin-yellow accent labels readable on light surfaces. */
 .app-shell.theme-light[data-theme-accent="#F2A900"],
 .screenshot-overlay.theme-light[data-theme-accent="#F2A900"],
 .themed-dialog-root.theme-light[data-theme-accent="#F2A900"]{
-  --df-ui-accent-text:#805700;
+  --df-ui-accent-text:var(--df-accent);
 }
 
 .app-shell .device-page-actions .device-log-record-button,
@@ -1389,6 +1513,7 @@ html.native-host.native-window-moving .app-shell *{
 .topbar-submission-records:hover,.topbar-submission-records.active{border-color:transparent;background:transparent;color:var(--df-accent-hover);text-decoration:underline;text-underline-offset:3px}
 .submission-records-dialog .submission-records-heading{grid-template-columns:minmax(0,1fr) var(--df-button-size-compact);padding-right:12px}.submission-records-list{min-height:0;padding:8px;overflow-y:auto}.submission-records-empty{min-height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--df-ui-text);text-align:center}.submission-records-empty svg{color:var(--df-ui-accent-text)}.submission-records-empty b{color:var(--df-ui-strong);font-size:var(--df-feature-body-size)}.submission-records-empty span{font-size:var(--df-description-size)}
 .submission-record-item{min-height:68px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:9px;padding:9px 10px;border:1px solid transparent;border-radius:8px}.submission-record-item.clickable{cursor:pointer}.submission-record-item.clickable:hover,.submission-record-item.clickable:focus-visible{border-color:var(--df-line-strong);background:var(--df-ui-accent-hover-bg);outline:0}.submission-record-copy{min-width:0;display:flex;flex-direction:column;gap:4px}.submission-record-copy>div{min-width:0;display:flex;align-items:center;gap:6px}.submission-record-copy b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--df-ui-strong);font-size:var(--df-feature-body-size)}.submission-record-copy em{flex:0 0 auto;padding:2px 5px;border-radius:4px;background:var(--df-ui-control);color:var(--df-ui-text);font-size:9px;font-style:normal}.submission-record-copy em.status-awaiting_confirmation,.submission-record-copy em.status-analyzed{background:color-mix(in srgb,#59c98e 14%,transparent);color:#59c98e}.submission-record-copy em.status-failed,.submission-record-copy em.status-expired{background:color-mix(in srgb,#e9747d 14%,transparent);color:#e9747d}.submission-record-copy em.status-reanalyzing,.submission-record-copy em.status-creating_bug,.submission-record-copy em.status-analyzing,.submission-record-copy em.status-queued{background:var(--df-accent-soft);color:var(--df-ui-accent-text)}.submission-record-copy p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--df-ui-text);font-size:var(--df-description-size)}.submission-record-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--df-ui-text) 75%,transparent);font-size:9px;font-variant-numeric:tabular-nums}.submission-record-link{width:var(--df-button-size-compact);height:var(--df-button-size-compact);display:grid;place-items:center;padding:0;border:0;border-radius:var(--df-button-radius);background:transparent;color:var(--df-ui-accent-text);cursor:pointer}.submission-record-link:hover{background:var(--df-ui-accent-hover-bg);color:var(--df-accent-hover)}
+.submission-records-dialog .submission-records-heading{padding:0 14px 0 16px}.submission-records-heading-main{min-width:0!important;display:flex!important;align-items:center;gap:10px!important}.submission-records-heading-icon{width:30px;height:30px;display:grid;place-items:center;flex:0 0 30px;border:1px solid var(--df-ui-accent-border);border-radius:9px;background:var(--df-accent-soft);color:var(--df-ui-accent-text)}.submission-records-heading-icon svg{color:inherit!important}.submission-records-heading-main>span{min-width:0;display:flex!important;flex-direction:column;align-items:flex-start!important;gap:1px!important}.submission-records-heading-main b{line-height:1.2}.submission-records-heading-main small{margin:0!important;line-height:1.25}.submission-records-count{min-width:24px;height:22px;display:grid;place-items:center;margin-left:auto;padding:0 7px;border:1px solid var(--df-ui-accent-border);border-radius:999px;background:var(--df-accent-soft);color:var(--df-ui-accent-text);font-size:11px;font-style:normal;font-variant-numeric:tabular-nums}.submission-records-list{display:flex;flex-direction:column;gap:8px;padding:14px 12px 16px}.submission-record-item{position:relative;min-height:72px;grid-template-columns:4px minmax(0,1fr) auto;gap:11px;padding:12px 11px 11px 10px;border:1px solid color-mix(in srgb,var(--df-line-strong) 58%,transparent);border-radius:11px;background:color-mix(in srgb,var(--df-ui-control) 58%,transparent);box-shadow:0 5px 16px rgba(0,0,0,.08);transition:border-color .16s,background .16s,transform .16s,box-shadow .16s}.submission-record-item.clickable:hover,.submission-record-item.clickable:focus-visible{border-color:var(--df-ui-accent-border);background:color-mix(in srgb,var(--df-ui-accent-hover-bg) 78%,transparent);box-shadow:0 8px 20px rgba(0,0,0,.14);outline:0;transform:translateY(-1px)}.submission-record-status-mark{width:4px;height:30px;align-self:center;border-radius:999px;background:var(--df-ui-accent-text);opacity:.9}.submission-record-status-mark.status-awaiting_confirmation,.submission-record-status-mark.status-analyzed{background:#59c98e}.submission-record-status-mark.status-failed,.submission-record-status-mark.status-expired{background:#e9747d}.submission-record-status-mark.status-reanalyzing,.submission-record-status-mark.status-creating_bug,.submission-record-status-mark.status-analyzing,.submission-record-status-mark.status-queued{background:var(--df-accent)}.submission-record-title-row{min-width:0;display:flex;align-items:center;gap:8px}.submission-record-title-row b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--df-ui-strong);font-size:calc(var(--df-feature-body-size) + 1px);font-weight:700}.submission-record-source{flex:0 0 auto;padding:4px 9px;border:1px solid var(--df-line-strong);border-radius:999px;background:transparent;color:var(--df-ui-muted);font-size:10px;font-style:normal;font-weight:600;line-height:1.1}.submission-record-meta{min-width:0;display:flex!important;align-items:center;gap:8px!important}.submission-record-meta .submission-record-status{flex:0 0 auto;padding:3px 7px;border-radius:999px;font-size:9px;font-style:normal;line-height:1}.submission-record-meta small{min-width:0;color:var(--df-ui-muted);font-size:10px}.submission-record-link{align-self:center;border:1px solid transparent}.submission-record-link:hover{transform:translateX(1px)}.liquid-glass-dialog-root.theme-light .submission-record-item{background:rgba(255,255,255,.34);border-color:rgba(110,132,168,.24);box-shadow:0 5px 16px rgba(42,58,89,.08)}.liquid-glass-dialog-root.theme-light .submission-record-item.clickable:hover,.liquid-glass-dialog-root.theme-light .submission-record-item.clickable:focus-visible{background:rgba(220,230,244,.72);border-color:rgba(91,121,177,.38);box-shadow:0 8px 20px rgba(42,58,89,.14)}.liquid-glass-dialog-root.theme-light .submission-record-source{border-color:rgba(110,132,168,.3)}
 
 /* Keep analysis fields visually consistent: the label sits on the border and the content fills the field. */
 .submission-decision-facts>div.submission-decision-field{position:relative;box-sizing:border-box;padding:18px 12px 12px;border:1px solid var(--df-ui-accent-border);border-radius:7px;background:var(--df-dialog-control)}
@@ -1410,3 +1535,469 @@ html.native-host.native-window-moving .app-shell *{
 .submission-decision-field-title>small,.submission-decision-edit-field>small{color:var(--df-ui-text)!important;opacity:1}.submission-decision-field textarea{color:var(--df-ui-text)}
 /* Disabled analysis fields remain readable and use the same text tone as editable fields. */
 .submission-decision-field textarea:disabled{opacity:1;color:var(--df-ui-text)}.submission-decision-field-title>small,.submission-decision-edit-field>small,.submission-decision-steps-hint{color:var(--df-ui-text)!important;opacity:1}
+
+/* Keep every Zentao echo field on the same glass surface. The expected-result
+   textarea is transparent; the older step, actual-result and remark rules
+   incorrectly painted their own opaque inner surfaces. */
+.themed-dialog-root .submission-decision-dialog :is(
+  .submission-decision-facts>div.submission-decision-field,
+  .submission-decision-remark.submission-decision-field
+){
+  background:rgba(9,15,29,.22)!important;
+}
+.themed-dialog-root.theme-light .submission-decision-dialog :is(
+  .submission-decision-facts>div.submission-decision-field,
+  .submission-decision-remark.submission-decision-field
+){background:rgba(255,255,255,.28)!important}
+.themed-dialog-root .submission-decision-dialog :is(
+  .submission-decision-field-title>span,
+  .submission-decision-field-title>small,
+  .submission-decision-field>span,
+  .submission-decision-remark.submission-decision-field>span
+){
+  background:var(--df-dialog-control)!important;
+}
+.themed-dialog-root .submission-decision-dialog :is(
+  .submission-decision-field textarea,
+  .submission-decision-remark.submission-decision-field textarea
+){
+  background:transparent!important;
+  color:var(--df-ui-text);
+}
+/* Give every echo-field title a themed chip surface so the label and the
+   surrounding glass panel read as one component. This also covers the
+   assignee text rendered as the title's <small> element. */
+.themed-dialog-root .submission-decision-dialog :is(
+  .submission-decision-field-title>span,
+  .submission-decision-field-title>small,
+  .submission-decision-field>span,
+  .submission-decision-remark.submission-decision-field>span
+){
+  box-sizing:border-box;
+  display:inline-flex;
+  align-items:center;
+  min-height:22px;
+  padding:1px 8px!important;
+  border:1px solid var(--df-ui-accent-border);
+  border-radius:6px;
+  background:var(--df-ui-accent-bg)!important;
+  color:var(--df-ui-accent-text)!important;
+  line-height:18px;
+}
+.app-shell .clipboard-search:focus-within,.app-shell.theme-light .clipboard-search:focus-within{border-color:var(--df-ui-border)!important;box-shadow:none!important}
+.app-shell.clipboard-popup .clipboard-view{padding-bottom:8px!important}
+html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
+
+/* GPU surface layer sits above the content and emits only a low-alpha
+   per-control rim, leaving text and media readable beneath it. */
+.global-liquid-glass-shell>.liquid-surface-gpu-canvas{
+  position:absolute;
+  inset:0;
+  z-index:3;
+  display:block;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  opacity:.86;
+}
+html.native-host body.screenshot-active .liquid-surface-gpu-canvas,
+html.native-host body.screenshot-closing .liquid-surface-gpu-canvas{display:none}
+
+/* Screenshot controls use the captured canvas as their real backdrop. Keep
+   the image untouched and apply the liquid material only to the controls. */
+.screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar){
+  isolation:isolate;
+  overflow:hidden;
+  border-color:rgba(177,203,255,.42)!important;
+  background:linear-gradient(135deg,rgba(34,47,76,.72),rgba(19,27,45,.54) 58%,rgba(63,46,96,.52))!important;
+  -webkit-backdrop-filter:blur(24px) saturate(154%);
+  backdrop-filter:blur(24px) saturate(154%);
+  box-shadow:0 18px 46px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.2),inset 0 -20px 44px rgba(76,99,174,.14)!important;
+}
+.screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar)::before{
+  content:"";
+  position:absolute;
+  z-index:0;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  background:linear-gradient(118deg,rgba(255,255,255,.2),transparent 25%,transparent 67%,rgba(126,178,255,.16));
+}
+.screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar)::after{
+  content:"";
+  position:absolute;
+  z-index:3;
+  inset:0;
+  border:1px solid rgba(255,255,255,.16);
+  border-radius:inherit;
+  pointer-events:none;
+}
+.screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar)>*{position:relative;z-index:1}
+.screenshot-overlay .screenshot-history-panel{border-radius:16px}
+.screenshot-overlay .screenshot-toolbar-float{border-radius:13px}
+.screenshot-overlay .screenshot-annotation-subtoolbar{border-radius:11px}
+.screenshot-overlay :is(.screenshot-hint,.screenshot-toast,.screenshot-inline-text){
+  border-color:rgba(177,203,255,.42)!important;
+  background:linear-gradient(135deg,rgba(34,47,76,.74),rgba(19,27,45,.58) 58%,rgba(63,46,96,.54))!important;
+  -webkit-backdrop-filter:blur(20px) saturate(145%);
+  backdrop-filter:blur(20px) saturate(145%);
+  box-shadow:0 14px 34px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.18),inset 0 -14px 28px rgba(76,99,174,.12)!important;
+}
+.screenshot-overlay .screenshot-hint{border-radius:10px}
+.screenshot-overlay .screenshot-toast{border-radius:11px}
+.screenshot-overlay .screenshot-inline-text{border-radius:8px}
+.screenshot-overlay .screenshot-selection{border-color:#a7c1ff;box-shadow:0 0 0 9999px rgba(7,10,17,.02),0 0 0 1px rgba(255,255,255,.82),0 0 18px rgba(122,171,255,.42)}
+.screenshot-overlay .selection-handle{border-color:#243456;background:linear-gradient(145deg,#dce7ff,#9fb9ff);box-shadow:0 0 0 1px rgba(255,255,255,.8),0 3px 12px rgba(0,0,0,.28)}
+.screenshot-overlay.theme-light :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar){
+  border-color:rgba(101,128,181,.42)!important;
+  background:linear-gradient(135deg,rgba(253,255,255,.76),rgba(231,241,252,.56) 58%,rgba(245,237,255,.58))!important;
+  box-shadow:0 18px 46px rgba(42,62,96,.2),inset 0 1px 0 rgba(255,255,255,.86),inset 0 -20px 44px rgba(112,141,195,.08)!important;
+}
+.screenshot-overlay.theme-light :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar)::before{background:linear-gradient(118deg,rgba(255,255,255,.72),transparent 28%,transparent 67%,rgba(118,151,218,.13))}
+.screenshot-overlay.theme-light :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar)::after{border-color:rgba(255,255,255,.64)}
+.screenshot-overlay.theme-light :is(.screenshot-hint,.screenshot-toast,.screenshot-inline-text){
+  border-color:rgba(101,128,181,.42)!important;
+  background:linear-gradient(135deg,rgba(253,255,255,.8),rgba(231,241,252,.62) 58%,rgba(245,237,255,.64))!important;
+  box-shadow:0 14px 34px rgba(42,62,96,.18),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -14px 28px rgba(112,141,195,.06)!important;
+}
+.screenshot-overlay.theme-light .screenshot-selection{border-color:#6f93d2;box-shadow:0 0 0 9999px rgba(38,55,82,.02),0 0 0 1px rgba(255,255,255,.9),0 0 18px rgba(102,141,211,.38)}
+.screenshot-overlay.theme-light .selection-handle{border-color:#5c76a5;background:linear-gradient(145deg,#fff,#bcd0f4);box-shadow:0 0 0 1px rgba(255,255,255,.9),0 3px 12px rgba(42,62,96,.2)}
+
+/* Dialog glass pass: detached and portaled workflow windows share the same
+   moving material as the main shell before per-control GPU composition. */
+.liquid-glass-dialog-root{
+  position:fixed;
+  inset:0;
+  isolation:isolate;
+  overflow:hidden;
+  background:rgba(7,11,20,.46)!important;
+  -webkit-backdrop-filter:blur(18px) saturate(138%);
+  backdrop-filter:blur(18px) saturate(138%);
+}
+.liquid-glass-dialog-root.theme-light{
+  background:rgba(42,56,80,.28)!important;
+}
+.liquid-glass-dialog-root>.global-liquid-glass-canvas{
+  position:absolute;
+  inset:0;
+  z-index:0;
+  display:block;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  opacity:.52;
+}
+.liquid-glass-dialog-root> :not(.global-liquid-glass-canvas){position:relative;z-index:2}
+.liquid-glass-dialog-root :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog){
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--df-accent) 34%,rgba(212,225,255,.34))!important;
+  border-radius:16px;
+  background:linear-gradient(138deg,rgba(42,53,82,.72),rgba(17,23,39,.64) 56%,rgba(29,22,54,.66))!important;
+  -webkit-backdrop-filter:blur(28px) saturate(154%);
+  backdrop-filter:blur(28px) saturate(154%);
+  box-shadow:0 28px 90px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.2),inset 0 -24px 54px rgba(62,87,156,.12)!important;
+}
+.liquid-glass-dialog-root.theme-light :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog){
+  border-color:color-mix(in srgb,var(--df-accent) 32%,rgba(101,125,164,.4))!important;
+  background:linear-gradient(138deg,rgba(250,253,255,.72),rgba(234,241,250,.58) 56%,rgba(237,232,250,.62))!important;
+  box-shadow:0 28px 90px rgba(42,58,89,.26),inset 0 1px 0 rgba(255,255,255,.82),inset 0 -24px 54px rgba(112,141,195,.08)!important;
+}
+.liquid-glass-dialog-root :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog)::before{
+  content:"";
+  position:absolute;
+  z-index:0;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  background:linear-gradient(118deg,rgba(255,255,255,.18),transparent 24%,transparent 65%,color-mix(in srgb,var(--df-accent) 19%,transparent));
+  opacity:.72;
+}
+.liquid-glass-dialog-root :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog)::after{
+  content:"";
+  position:absolute;
+  z-index:3;
+  inset:0;
+  border:1px solid rgba(255,255,255,.16);
+  border-radius:inherit;
+  pointer-events:none;
+}
+.liquid-glass-dialog-root :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog)>*{position:relative;z-index:1}
+.liquid-glass-dialog-root.theme-light :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog)::before{background:linear-gradient(118deg,rgba(255,255,255,.62),transparent 27%,transparent 66%,color-mix(in srgb,var(--df-accent) 13%,transparent));opacity:.8}
+.liquid-glass-dialog-root.theme-light :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog)::after{border-color:rgba(255,255,255,.62)}
+.liquid-glass-dialog-root :is(.device-log-record-heading,.submission-records-heading,.device-log-reason-dialog>header,.submission-decision-dialog>header,.environment-dialog>header,.monitor-window-titlebar){
+  background:linear-gradient(110deg,rgba(255,255,255,.09),rgba(255,255,255,.015))!important;
+  border-color:rgba(205,220,255,.18)!important;
+}
+.liquid-glass-dialog-root.theme-light :is(.device-log-record-heading,.submission-records-heading,.device-log-reason-dialog>header,.submission-decision-dialog>header,.environment-dialog>header,.monitor-window-titlebar){
+  background:linear-gradient(110deg,rgba(255,255,255,.64),rgba(255,255,255,.18))!important;
+  border-color:rgba(113,137,177,.24)!important;
+}
+.liquid-glass-dialog-root :is(.device-log-reason-dialog>footer,.submission-decision-dialog>footer,.monitor-dialog-actions,.environment-dialog>footer){
+  background:linear-gradient(110deg,rgba(13,19,33,.28),rgba(77,94,143,.14))!important;
+  border-color:rgba(205,220,255,.17)!important;
+}
+.liquid-glass-dialog-root.theme-light :is(.device-log-reason-dialog>footer,.submission-decision-dialog>footer,.monitor-dialog-actions,.environment-dialog>footer){
+  background:linear-gradient(110deg,rgba(255,255,255,.44),rgba(209,222,242,.28))!important;
+  border-color:rgba(113,137,177,.22)!important;
+}
+.liquid-glass-dialog-root :is(.environment-tool-item,.submission-decision-facts>div,.submission-decision-remark,.monitor-preview-panel,.monitor-report-fields,.monitor-composer,.monitor-timeline-field){
+  background:rgba(9,15,29,.22)!important;
+  border-color:rgba(190,207,247,.18)!important;
+  -webkit-backdrop-filter:blur(16px) saturate(135%);
+  backdrop-filter:blur(16px) saturate(135%);
+}
+.liquid-glass-dialog-root.theme-light :is(.environment-tool-item,.submission-decision-facts>div,.submission-decision-remark,.monitor-preview-panel,.monitor-report-fields,.monitor-composer,.monitor-timeline-field){
+  background:rgba(255,255,255,.28)!important;
+  border-color:rgba(113,137,177,.2)!important;
+}
+.liquid-glass-dialog-root :is(.monitor-dialog-icon,.environment-tool-icon){
+  background:color-mix(in srgb,var(--df-accent) 18%,rgba(255,255,255,.08));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 8px 22px rgba(0,0,0,.16);
+}
+.liquid-glass-dialog-root.theme-light :is(.monitor-dialog-icon,.environment-tool-icon){box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 8px 22px rgba(42,58,89,.12)}
+
+/* Embedded dialogs stay translucent over the live application. Their
+   backdrop is the real page, so a second full-screen shader would hide it. */
+.embedded-liquid-glass-dialog-root{
+  background:rgba(7,11,20,.18)!important;
+  -webkit-backdrop-filter:blur(12px) saturate(124%);
+  backdrop-filter:blur(12px) saturate(124%);
+}
+.embedded-liquid-glass-dialog-root.theme-light{background:rgba(42,56,80,.12)!important}
+.embedded-liquid-glass-dialog-root :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog){
+  background:linear-gradient(138deg,rgba(42,53,82,.48),rgba(17,23,39,.34) 56%,rgba(29,22,54,.38))!important;
+  -webkit-backdrop-filter:blur(26px) saturate(154%);
+  backdrop-filter:blur(26px) saturate(154%);
+  box-shadow:0 28px 90px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.2),inset 0 -24px 54px rgba(62,87,156,.1)!important;
+}
+.embedded-liquid-glass-dialog-root.theme-light :is(.monitor-dialog,.device-log-record-panel,.device-log-reason-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog){
+  background:linear-gradient(138deg,rgba(250,253,255,.52),rgba(234,241,250,.38) 56%,rgba(237,232,250,.42))!important;
+  box-shadow:0 28px 90px rgba(42,58,89,.2),inset 0 1px 0 rgba(255,255,255,.82),inset 0 -24px 54px rgba(112,141,195,.07)!important;
+}
+.embedded-liquid-glass-dialog-root :is(.device-log-record-heading,.submission-records-heading,.device-log-reason-dialog>header,.submission-decision-dialog>header,.environment-dialog>header,.monitor-window-titlebar){background:linear-gradient(110deg,rgba(255,255,255,.07),rgba(255,255,255,.01))!important}
+.embedded-liquid-glass-dialog-root.theme-light :is(.device-log-record-heading,.submission-records-heading,.device-log-reason-dialog>header,.submission-decision-dialog>header,.environment-dialog>header,.monitor-window-titlebar){background:linear-gradient(110deg,rgba(255,255,255,.5),rgba(255,255,255,.1))!important}
+.embedded-liquid-glass-dialog-root :is(.device-log-reason-dialog>footer,.submission-decision-dialog>footer,.monitor-dialog-actions,.environment-dialog>footer){background:linear-gradient(110deg,rgba(13,19,33,.18),rgba(77,94,143,.08))!important}
+.embedded-liquid-glass-dialog-root.theme-light :is(.device-log-reason-dialog>footer,.submission-decision-dialog>footer,.monitor-dialog-actions,.environment-dialog>footer){background:linear-gradient(110deg,rgba(255,255,255,.34),rgba(209,222,242,.16))!important}
+.screenshot-selection.auto{border-style:dashed;border-color:#b8c9ff;box-shadow:0 0 0 9999px rgba(7,10,17,.02),0 0 0 1px rgba(255,255,255,.58)}
+.screenshot-overlay.theme-light .screenshot-selection.auto{border-color:#7193cf;box-shadow:0 0 0 9999px rgba(235,241,250,.12),0 0 0 1px rgba(255,255,255,.76)}
+
+/* Liquid glass button system.
+   The same material is shared by the main shell, portaled dialogs and the
+   full-screen screenshot editor. Component rules below keep their own size,
+   layout and semantic color while this layer supplies the glass surface. */
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button{
+  border-color:color-mix(in srgb,var(--df-accent) 34%,rgba(190,207,247,.28))!important;
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.18),rgba(255,255,255,.05) 46%,rgba(255,255,255,.11)),
+    color-mix(in srgb,var(--df-accent) 9%,transparent)!important;
+  -webkit-backdrop-filter:blur(14px) saturate(145%);
+  backdrop-filter:blur(14px) saturate(145%);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset 0 -1px 0 rgba(3,8,20,.16),
+    0 5px 16px rgba(4,9,22,.12);
+  transition:background .16s ease,border-color .16s ease,box-shadow .16s ease,color .16s ease;
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay).theme-light button{
+  border-color:color-mix(in srgb,var(--df-accent) 31%,rgba(108,133,176,.28))!important;
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.62),rgba(255,255,255,.26) 46%,rgba(255,255,255,.48)),
+    color-mix(in srgb,var(--df-accent) 8%,transparent)!important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.78),
+    inset 0 -1px 0 rgba(69,92,137,.10),
+    0 5px 16px rgba(42,58,89,.10);
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button:hover:not(:disabled){
+  border-color:color-mix(in srgb,var(--df-accent) 62%,rgba(190,207,247,.36))!important;
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.25),rgba(255,255,255,.08) 46%,rgba(255,255,255,.16)),
+    color-mix(in srgb,var(--df-accent) 18%,transparent)!important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.3),
+    inset 0 -1px 0 rgba(3,8,20,.12),
+    0 8px 22px rgba(4,9,22,.18);
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay).theme-light button:hover:not(:disabled){
+  border-color:color-mix(in srgb,var(--df-accent) 54%,rgba(108,133,176,.28))!important;
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.78),rgba(255,255,255,.38) 46%,rgba(255,255,255,.62)),
+    color-mix(in srgb,var(--df-accent) 13%,transparent)!important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.9),
+    inset 0 -1px 0 rgba(69,92,137,.08),
+    0 8px 22px rgba(42,58,89,.14);
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button:focus-visible{
+  outline:2px solid color-mix(in srgb,var(--df-accent) 74%,white);
+  outline-offset:2px;
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button:disabled{
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+}
+
+/* Semantic layers: primary actions are brighter, while destructive actions
+   remain visibly distinct without leaving the glass material. */
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button.primary{
+  border-color:color-mix(in srgb,var(--df-accent) 78%,white 12%)!important;
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.25),rgba(255,255,255,.05) 48%,rgba(255,255,255,.18)),
+    color-mix(in srgb,var(--df-accent) 78%,transparent)!important;
+  color:var(--df-accent-foreground)!important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.34),
+    inset 0 -1px 0 rgba(17,22,45,.2),
+    0 8px 24px color-mix(in srgb,var(--df-accent) 22%,transparent);
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button.primary:hover:not(:disabled){
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.34),rgba(255,255,255,.1) 48%,rgba(255,255,255,.24)),
+    color-mix(in srgb,var(--df-accent) 88%,transparent)!important;
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button.danger-action,
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button.window-close:hover:not(:disabled),
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button[class*="delete"]:hover:not(:disabled),
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) button[class*="clear"]:hover:not(:disabled){
+  border-color:rgba(231,113,126,.54)!important;
+  background:
+    linear-gradient(122deg,rgba(255,255,255,.16),rgba(255,255,255,.04) 46%,rgba(255,255,255,.1)),
+    rgba(188,61,78,.34)!important;
+  color:#ffecef!important;
+}
+
+/* Menus and icon-only controls use a quieter glass sheet so they do not
+   compete with primary actions. */
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+  .device-select-menu>button,
+  .monitor-assignee-menu>button,
+  .monitor-template-menu>button,
+  .settings-category-tabs button,
+  .theme-option,
+  .ai-template-list>button,
+  .screenshot-toolbar-float button,
+  .screenshot-history-actions button,
+  .screenshot-history-expand,
+  .device-operation-history-tail>button,
+  .submission-record-link,
+  .monitor-composer-image-preview,
+  .monitor-supplemental-remove
+){
+  background:rgba(255,255,255,.035)!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 3px 10px rgba(4,9,22,.08);
+}
+:where(.app-shell,.themed-dialog-root,.screenshot-overlay).theme-light :is(
+  .device-select-menu>button,
+  .monitor-assignee-menu>button,
+  .monitor-template-menu>button,
+  .settings-category-tabs button,
+  .theme-option,
+  .ai-template-list>button,
+  .screenshot-toolbar-float button,
+  .screenshot-history-actions button,
+  .screenshot-history-expand,
+  .device-operation-history-tail>button,
+  .submission-record-link,
+  .monitor-composer-image-preview,
+  .monitor-supplemental-remove
+){
+  background:rgba(255,255,255,.24)!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 3px 10px rgba(42,58,89,.07);
+}
+
+/* Color swatches are controls, but their color itself carries the meaning. */
+:where(.screenshot-overlay) .screenshot-color-palette button{
+  border:2px solid transparent!important;
+  border-radius:50%!important;
+  background:var(--swatch)!important;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:0 0 0 1px rgba(255,255,255,.28),0 2px 6px rgba(4,9,22,.18)!important;
+}
+:where(.screenshot-overlay) .screenshot-color-palette button.selected{
+  border-color:#fff!important;
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--df-accent) 84%,white),0 0 0 3px rgba(255,255,255,.34)!important;
+}
+
+/* Keep transparent image preview surfaces and the footer feedback trigger
+   from gaining a visible box around their content. */
+:where(.app-shell,.themed-dialog-root) button.monitor-composer-image-preview,
+:where(.app-shell) button.app-footer-feedback-trigger{
+  border-color:transparent!important;
+  background:transparent!important;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:none;
+}
+:where(.app-shell) .app-footer-feedback-popover>button{
+  border-color:transparent!important;
+  background-color:transparent!important;
+  background-image:linear-gradient(105deg,
+    color-mix(in srgb,var(--df-accent) 70%,#1d2430) 0%,
+    color-mix(in srgb,var(--df-accent) 82%,#111723) 38%,
+    color-mix(in srgb,var(--df-accent) 72%,#fff) 47%,
+    color-mix(in srgb,var(--df-accent) 30%,#fff) 52%,
+    color-mix(in srgb,var(--df-accent) 82%,#fff) 57%,
+    color-mix(in srgb,var(--df-accent) 84%,#111723) 66%,
+    color-mix(in srgb,var(--df-accent) 70%,#1d2430) 100%)!important;
+  background-size:260% 100%!important;
+  background-position:150% 50%!important;
+  -webkit-background-clip:text!important;
+  background-clip:text!important;
+  color:transparent!important;
+  box-shadow:none!important;
+}
+:where(.app-shell) .app-footer-feedback-popover>button:hover:not(:disabled){
+  border-color:color-mix(in srgb,var(--df-accent) 30%,transparent)!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 3px 10px rgba(4,9,22,.08)!important;
+}
+
+/* The title-bar record link is intentionally text-only. */
+:where(.app-shell) button.topbar-submission-records,
+:where(.app-shell) button.topbar-submission-records:hover:not(:disabled),
+:where(.app-shell) button.topbar-submission-records.active{
+  border-color:transparent!important;
+  background:transparent!important;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:none!important;
+  text-decoration:none!important;
+  text-underline-offset:0;
+}
+:where(.app-shell) button.topbar-submission-records{
+  color:var(--df-ui-accent-text)!important;
+}
+:where(.app-shell) button.topbar-submission-records:hover:not(:disabled),
+:where(.app-shell) button.topbar-submission-records.active:hover:not(:disabled){
+  color:transparent!important;
+  background-color:transparent!important;
+  background-image:linear-gradient(105deg,
+    color-mix(in srgb,var(--df-accent) 66%,var(--df-ui-strong)) 0%,
+    color-mix(in srgb,var(--df-accent) 84%,var(--df-ui-strong)) 36%,
+    color-mix(in srgb,var(--df-accent) 100%,white) 48%,
+    color-mix(in srgb,var(--df-accent) 48%,white) 53%,
+    color-mix(in srgb,var(--df-accent) 86%,var(--df-ui-strong)) 62%,
+    color-mix(in srgb,var(--df-accent) 66%,var(--df-ui-strong)) 100%)!important;
+  background-size:260% 100%!important;
+  background-position:150% 50%!important;
+  -webkit-background-clip:text!important;
+  background-clip:text!important;
+  animation:topbar-submission-sweep .9s ease-out both;
+}
+@keyframes topbar-submission-sweep{
+  from{background-position:150% 50%}
+  to{background-position:-50% 50%}
+}
+
+/* Window controls keep their existing 30px hit area, but use circular glass
+   surfaces and slightly smaller glyphs for a lighter title bar. */
+:where(.app-shell) .window-actions .icon-btn{
+  width:var(--df-button-size-icon)!important;
+  height:var(--df-button-size-icon)!important;
+  border-radius:50%!important;
+}
+:where(.app-shell) .window-actions .icon-btn svg{
+  width:14px;
+  height:14px;
+}

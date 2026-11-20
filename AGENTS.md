@@ -1,0 +1,145 @@
+# DeskFlow 协作与界面规范
+
+本文档适用于仓库根目录下的前端、原生宿主和文档改动。开始任务前先阅读本文件；如果已有未提交修改，先确认修改范围再继续，不能为了完成当前任务回滚或覆盖已有工作。
+
+## 项目边界
+
+DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
+
+- `frontend/`：页面、组件、主题、交互状态和原生桥调用。
+- `frontend/src/app/`：启动状态、主题定义和跨页面配置。
+- `frontend/src/domain/`：业务类型、提单状态、草稿和领域规则。
+- `frontend/src/platform/`：`window.deskflowNative.api` 的类型声明与调用入口。
+- `frontend/src/shared/`：不依赖页面的格式化和通用纯函数。
+- `frontend/src/components/`：布局、页面、截图、弹窗和视觉层组件。
+- `frontend/src/App.tsx`：页面编排、跨页面状态、原生事件和业务动作。新增展示区域应优先拆到 `components/`，不要继续把大型 JSX 直接堆进 `App.tsx`。
+- `native-host/src/Host/`：窗口生命周期、WebView2 和 RPC 路由。
+- `native-host/src/Devices/`：ADB、scrcpy、日志、录屏和设备控制。
+- `native-host/src/Services/`：剪贴板、截图、快捷启动和禅道服务。
+- `native-host/src/Platform/`、`Infrastructure/`、`Interop/`：平台契约、Windows 实现、存储、日志和 Win32 调用。
+- `docs/`：架构和发布文档；`frontend/dist/`、`native-host/bin/`、`dist/` 是构建产物，不手工编辑。
+
+前端不能直接访问文件系统、Windows API、ADB 或 scrcpy。新增平台能力时先扩展 `frontend/src/platform/nativeApi.ts` 和原生 RPC，再由页面调用。
+
+## 主题色应用规范
+
+### 唯一来源和传递链路
+
+主题色的定义集中在 `frontend/src/app/config.ts` 的 `themeAccents`。`App.tsx` 根据保存的主题设置得到 `activeThemeAccent`，同时计算 `styleVariables`，并在应用根节点设置：
+
+- `theme-dark` 或 `theme-light` 类名；
+- `data-theme-accent` 属性；
+- `--df-accent`、`--df-accent-foreground` 等 CSS 变量。
+
+页面根节点、截图覆盖层和弹窗根节点都要沿用这条链路。新增弹窗或独立窗口时，必须接收当前主题和 `styleVariables`，不要另起一套颜色状态。
+
+### 变量使用规则
+
+优先使用 `frontend/src/styles.css` 已有的语义变量：
+
+- 品牌和交互强调：`--df-accent`、`--df-accent-hover`、`--df-accent-soft`、`--df-accent-border`、`--df-accent-bg`、`--df-accent-foreground`。
+- 控件和界面语义：`--df-ui-accent-text`、`--df-ui-accent-border`、`--df-ui-accent-hover-bg`、`--df-ui-surface`、`--df-ui-text`、`--df-ui-muted`、`--df-ui-strong`。
+- 尺寸和字体：沿用 `--df-button-size-*`、`--df-button-radius`、`--df-button-padding-inline`、`--df-button-gap` 以及现有字体变量。
+
+组件 CSS 不得为某一个主题色硬编码橙色、紫色等强调色。需要的新语义颜色应先在主题变量区域补齐，再让组件消费变量。成功、警告、错误、离线等状态可以使用固定的语义色，但要同时提供暗色和亮色可读性。
+
+强调色应覆盖完整状态：默认、悬停、按下/选中、键盘焦点、禁用和错误状态。按钮文字必须使用 `--df-accent-foreground` 或对应语义文字变量，不能假设所有主题色上都适合白字。
+
+### 暗色和亮色要求
+
+- 暗色主题以深色表面和高对比文字为基础，强调色用于选中项、主按钮、焦点环和关键图标。
+- 亮色主题必须显式检查文字、图标、边框和焦点环的对比度；不要只把暗色背景替换成白色。
+- 亮色主题下侧边栏未选中项和选中项的文字、图标使用深色；暗色主题下使用浅色。未选中导航项默认透明，只有选中项拥有背景和边框；悬停只提供轻量反馈，不得让所有导航项长期带框。
+- 搜索框、输入框、下拉菜单、弹窗、截图浮层和剪贴板独立窗口都要验证亮暗主题。独立窗口不能因为没有继承 `app-shell` 而退回默认黑色或白色。
+- 不要用全局 `!important` 解决主题问题。若因现有级联顺序必须覆盖，使用带主题根节点的最小选择器，并把规则放在相关主题规则之后，同时说明原因。
+
+### 修改主题时的检查
+
+1. 从 `themeAccents` 和变量传递链路开始检查，不在组件里复制主题状态。
+2. 在暗色和亮色下分别切换至少一个浅色强调色和深色强调色。
+3. 检查侧边栏选中/未选中、主按钮、输入框焦点、卡片悬停、弹窗按钮和禁用态。
+4. 检查截图、剪贴板、提单记录等独立窗口是否继续使用同一主题色。
+5. 检查浏览器重载和窗口重新拉起后主题仍从配置恢复。
+
+## 页面布局规范
+
+### 基础骨架
+
+主页面沿用现有结构：
+
+```text
+.app-shell
+├─ .topbar
+├─ .body
+│  ├─ .sidebar
+│  └─ .main
+│     └─ .view / 页面组件
+└─ footer
+```
+
+- `.app-shell` 负责窗口边界、主题背景和整体高度；不要在页面组件中重新设置 `100vw/100vh` 覆盖窗口缩放。
+- `.body` 和 `.main` 使用现有的 `flex`、`min-width: 0`、`min-height: 0` 约束，避免内容把侧边栏或窗口撑开。
+- 一个面板只保留一个主要滚动容器。新增列表前先确认滚动归属，不要同时让父层和子层垂直滚动。
+- 页面内容使用现有 `.view` 的最大宽度、内边距和居中规则；需要全宽时为具体页面增加作用域类，不要修改所有页面的 `.view`。
+- 顶部标题栏、侧边栏和底部状态栏的几何尺寸是公共布局，页面功能调整不能随意改变它们的高度、定位和层级。
+
+### 页面和组件
+
+- 页面级内容放入 `components/views/`，公共顶部和侧边栏放入 `components/layout/`，弹窗放入 `components/dialogs/`，截图编辑放入 `components/screenshot/`。
+- 组件接收明确的 `model` 或 props；不要通过查询 DOM 读取业务状态，也不要在组件内重复保存主题、窗口模式或提单状态。
+- 列表/卡片通常按“标题 + 辅助信息/状态 + 末端操作”组织，长标题使用截断，操作按钮保持固定可点击区域，键盘焦点必须可见。
+- 弹窗标题、内容和底部操作区应有清晰分隔；弹窗需保持居中、最大高度和内部滚动，不能用不透明的全屏层无意遮住主页面内容。
+- 已有弹窗或独立窗口的实现优先复用当前 portal、根节点和主题参数；修改一个弹窗的布局时同步检查提单记录、环境检测、日志和截图相关弹窗。
+
+### 独立窗口和特殊模式
+
+剪贴板历史、全屏截图、分离模式和提单弹窗可能使用不同的窗口尺寸或根类。它们不是普通主页面的缩小版：
+
+- 修改 `.app-shell`、`.body`、`.main`、`.view`、`.topbar` 等公共选择器前，必须检查 `clipboard-popup`、`window-fullscreen`、`separate-screen-mode` 和 `dialog-window` 的覆盖规则。
+- 独立窗口的底部间距、屏幕边缘间隙、最大高度和滚动方向要用窗口实际尺寸验证，不用主页面的固定高度猜测。
+- 全屏截图的工具栏、框选层和图片查看器属于覆盖层，必须保持点击区域、层级和主题对比度，不能被主页面滚动或弹窗遮住。
+- 页面缩放使用应用现有的 `--df-window-scale` 和窗口模式，不要在单个组件中引入第二套缩放计算。
+
+### 响应式和滚动条
+
+- 保留现有媒体查询和 WebView2 可用宽度；窄窗口下先压缩间距、允许文本换行或调整网格，再考虑隐藏内容。
+- 固定宽度只用于确实需要稳定尺寸的工具栏、按钮或弹窗，页面主体使用 `minmax`、`flex` 和 `max-width`。
+- 隐藏滚动条箭头时只覆盖 `::-webkit-scrollbar-button` 等按钮伪元素，不要误删滚动轨道和拖动滑块；修改后需在主页面、设置页、剪贴板和弹窗分别滚动验证。
+- 不要通过 `overflow:hidden` 掩盖布局溢出。确认内容可达、键盘焦点可滚动后再限制溢出。
+
+## 修改流程与验证
+
+前端改动后至少执行：
+
+```powershell
+cd frontend
+npm.cmd run typecheck
+npm.cmd run build
+cd ..
+git diff --check
+```
+
+需要让原生宿主加载最新前端时，再执行：
+
+```powershell
+cd native-host
+.\build.ps1 -SkipFrontend -Version 0.2.2
+```
+
+从源码完整构建时使用 `.\build.ps1`；发布包才使用 `.\package.ps1 -ReleaseNotes "..."`。前端构建失败时不要继续用旧的 `dist` 判断界面已经生效。
+
+每次界面改动至少验证：
+
+- 暗色/亮色和两种对比明显的主题色；
+- 选中/未选中、悬停、焦点、禁用状态；
+- 正常主窗口、剪贴板窗口、全屏截图窗口和涉及的弹窗；
+- 窄窗口、内容较长、滚动和窗口重新拉起；
+- 如果涉及原生窗口或快捷键，完成一次宿主重启后的冒烟检查。
+
+提交前检查 `git diff` 和 `git status`，只提交本次任务需要的源文件和文档，不提交构建产物、临时截图、运行日志或本地配置。
+
+## 协作约定
+
+- 先定位现有状态来源和 CSS 级联，再修改；不要用重复规则盲目覆盖问题。
+- 保留用户已有的未提交代码，发现冲突时缩小改动范围并在最终说明。
+- 业务行为变更和视觉调整分开描述；最终说明改了什么、为什么改、执行了哪些验证，以及仍存在的限制。
