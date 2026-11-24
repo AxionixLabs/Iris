@@ -254,3 +254,18 @@ AI 默认模板在以下位置重复出现：
 证据：行为探针截图在独立工作树的 `artifacts/submission-timeout/`，基线记录、调度配置及后续日志保存在源目录 `.runtime/nightly-20261125/`。本次未覆盖真实手机插拔、真实禅道缺陷创建和安装包发布；这些不被标记为通过。
 
 下一步：锁定已验证快照并在 2026-11-25 00:00 创建 MR，成功后才进入第 1 项。之后每一项按本节表格记录测试结果与未覆盖范围。
+
+### 2026-11-24：阶段 0，调度与提交保护检查
+
+调整方向：确认午夜动作使用已验证快照，且未来时刻之前不会推送。源工作区仍在 `main`；提交分支为 `codex/midnight-local-changes-20261125`，后续优化分支为 `codex/hardcoded-optimization-20261125`。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 两份调度脚本的 PowerShell AST 语法解析 | 通过，无解析错误 |
+| 暂存快照 `git diff --cached --check` | 修复新文档的尾随空格及多余 EOF 空行后通过 |
+| 发布脚本 `-Plan <plan.json> -DryRun` | 退出码 0；验证 commit、分支、工作树清洁状态、远程和基线结果，无推送/创建 MR/启动优化 |
+| `git push --dry-run origin codex/midnight-local-changes-20261125:codex/midnight-local-changes-20261125` | 退出码 0；令牌可推送；随后 `ls-remote` 确认远程分支尚不存在 |
+| 提前执行保护（使用独立 guard-check 计划） | 预期退出码 1，错误为 `Publication time has not arrived`；未执行远程操作，检查通过 |
+| `Get-ScheduledTask` / `Get-ScheduledTaskInfo` | 状态 `Ready`，下次运行 `2026-11-25T00:00:00+08:00`，当前用户交互会话、睡眠唤醒和可用时补跑已启用 |
+
+计划文件：`.runtime/nightly-20261125/plan.json`；任务配置：同目录 `scheduled-task.xml`；提前执行检查证据：同目录 `guard-check/`。发布及优化尚未执行，实际状态以 `result.json` 和后续文档记录为准。
