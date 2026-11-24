@@ -75,7 +75,7 @@ namespace DeskFlow.Native
             Hide();
         }
 
-        internal void ShowFromTaskbar(Form anchor)
+        internal void ShowFromTray(Form anchor)
         {
             if (!modeEnabled) return;
             hiddenByUser = false;
@@ -84,6 +84,13 @@ namespace DeskFlow.Native
             BringToFront();
             RestartAutoHideTimer();
             Invalidate();
+        }
+
+        internal void Dismiss()
+        {
+            hiddenByUser = true;
+            autoHideTimer.Stop();
+            Hide();
         }
 
         internal void UpdateDevice(string name, string durationText, string accentColor)
@@ -212,9 +219,7 @@ namespace DeskFlow.Native
         {
             if (args.Button == MouseButtons.Left && CloseBounds().Contains(args.Location))
             {
-                hiddenByUser = true;
-                autoHideTimer.Stop();
-                Hide();
+                Dismiss();
             }
             else if (args.Button == MouseButtons.Left && DetailBounds().Contains(args.Location) && showDetails != null)
             {
@@ -285,7 +290,10 @@ namespace DeskFlow.Native
 
         private void PositionNearTopRight(Form anchor)
         {
-            Rectangle area = anchor != null ? Screen.FromControl(anchor).WorkingArea : Screen.PrimaryScreen.WorkingArea;
+            Screen screen = anchor == null ? Screen.PrimaryScreen :
+                anchor.WindowState == FormWindowState.Minimized
+                    ? Screen.FromRectangle(anchor.RestoreBounds) : Screen.FromControl(anchor);
+            Rectangle area = screen.WorkingArea;
             Location = new Point(area.Right - Width - 24, area.Bottom - Height - 24);
         }
 

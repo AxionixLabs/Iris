@@ -23,6 +23,8 @@ import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
 import {DisplayModeProvider} from './components/visual/DisplayMode'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {submissionActivityTime} from './domain/submissions'
+import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWait'
+import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
 import {GlobalLiquidGlassBackdrop, LiquidGlassSurfaceLayer} from './components/visual/LiquidGlassLayers'
 import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
 import {AppHeader} from './components/layout/AppHeader'
@@ -32,6 +34,7 @@ import {SettingsView} from './components/views/SettingsView'
 import {SystemDialogs} from './components/dialogs/SystemDialogs'
 import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
+import {SubmissionRefreshButton} from './components/submissions/SubmissionRefreshButton'
 import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
 import {MonitorDialog} from './components/dialogs/MonitorDialog'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
@@ -45,7 +48,7 @@ const formatEndpointHost = (value:string) => {
   catch { return String(value||'').replace(/^https?:\/\//i,'').split('/')[0] }
 }
 const deviceOperationStatusLabel = (status:DeviceOperation['status']) =>
-  status === 'success' ? '已完成' : status === 'error' ? '失败' : '进行中'
+  status === 'success' ? '已完成' : status === 'error' ? '失败' : status === 'warning' ? '等待确认' : '进行中'
 const androidDeviceStateLabel:Record<AndroidDevice['state'],string> = {
   disconnected:'未连接', unauthorized:'未授权', connecting:'正在连接', device:'已连接', offline:'设备离线', error:'设备异常',
 }
@@ -99,6 +102,7 @@ export default function App() {
   const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,stopping:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
   const [deviceOperations, setDeviceOperations] = useState<DeviceOperation[]>([])
   const [submissionTasks, setSubmissionTasks] = useState<Record<string,SubmissionTask>>(loadSubmissionTasks)
+  const [submissionRefreshBusy,setSubmissionRefreshBusy] = useState<Set<string>>(()=>new Set())
   const [submissionRecordsOpen, setSubmissionRecordsOpen] = useState(false)
   const [submissionDrafts, setSubmissionDrafts] = useState<Record<string,SubmissionDraft>>(loadSubmissionDrafts)
   const [deviceLogRecords, setDeviceLogRecords] = useState<DeviceLogRecord[]>([])
@@ -240,6 +244,7 @@ export default function App() {
   const monitorOperationRef = useRef<{id:string;path:string}|null>(null)
   const zentaoSessionRequestRef = useRef(0)
   const submissionPollsRef = useRef(new Map<string,object>())
+  const submissionQueryCountsRef = useRef(new Map<string,number>())
   const submissionTasksRef = useRef(submissionTasks)
   const notifiedSubmissionFeedbackRef = useRef<Set<string>|null>(null)
   const submissionFeedbackOpenRequestRef = useRef(0)
@@ -479,7 +484,7 @@ export default function App() {
     if (response.status === 'expired' || response.decisionStatus === 'expired')
       return {message:'禅道分析数据已过期，请重新发起提单',status:'error' as const,path:sessionPath}
     if (response.status === 'failed')
-      return {message:response.error || response.message || '日志分析失败',status:'error' as const,path:sessionPath}
+      return {message:response.failure?.message || response.error || response.message || '日志分析失败',status:'error' as const,path:sessionPath}
     if (response.outcome?.action === 'create_bug')
       return {
         message:`BUG #${response.outcome.bugId} 已创建 · ${response.outcome.title || response.analysis?.title || '查看详情'}`,
@@ -493,8 +498,23 @@ export default function App() {
       return {message:response.analysis?.title?`分析完成，请确认提单 · ${response.analysis.title}`:'分析完成，请确认是否提单',status:'info' as const,path:sessionPath}
     return {message:response.analysis?.title?`分析完成 · ${response.analysis.title}`:'日志分析完成',status:'success' as const,path:sessionPath}
   }
+  const presentSubmissionTask = (task:SubmissionTask) => {
+    const response = task.response
+    const view = submissionWaitView(task)
+    const presentation = submissionPresentation(response,task.sessionPath)
+    const waitingNotice = view && view.kind!=='waiting'
+    const time = new Date(task.updatedAt)
+    upsertDeviceOperation({id:task.operationId,feature:task.feature,
+      message:waitingNotice ? view.message : presentation.message,
+      status:waitingNotice ? 'warning' : presentation.status,
+      statusLabel:view?.label || (response.status==='failed'?submissionStatusLabel(response):undefined),
+      path:presentation.path,url:presentation.url,linkLabel:presentation.linkLabel,
+      submissionId:response.echo!==false&&response.analysis?response.submissionId:undefined,
+      refreshSubmissionId:view?response.submissionId:undefined,analysisEndpoint:response.analysis_endpoint,
+      time:time.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:task.updatedAt})
+  }
   const updateSubmissionTask = (raw:any, feature:string, sessionPath:string,
-    pendingDecision?:PendingSubmissionDecision|null) => {
+    pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string}) => {
     const submissionId = normalizeSubmissionResponse(raw).submissionId
     if (!submissionId) return normalizeSubmissionResponse(raw)
     const previous = submissionTasksRef.current[submissionId]
@@ -503,26 +523,19 @@ export default function App() {
     if (reconciled.stale) return reconciled.response
     const response = reconciled.response
     const operationId = `submission:${response.submissionId}`
-    const presentation = submissionPresentation(response,sessionPath)
     const updatedAt = submissionActivityTime(previous,response,feature,sessionPath)
-    const now = new Date(updatedAt)
-    upsertDeviceOperation({
-      id:operationId,
-      feature,
-      message:presentation.message,
-      status:presentation.status,
-      path:presentation.path,
-      url:presentation.url,
-      linkLabel:presentation.linkLabel,
-      submissionId:response.echo!==false&&response.analysis?response.submissionId:undefined,
-      analysisEndpoint:response.analysis_endpoint,
-      time:now.toLocaleTimeString('zh-CN',{hour12:false}),
-      timestamp:updatedAt,
-    })
-    const entries = Object.entries({...submissionTasksRef.current,[response.submissionId]:{
+    const task:SubmissionTask = {
       response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt,
       pendingDecision:reconciled.pendingDecision,
-    }}).sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
+    }
+    const serverPhase = normalizeSubmissionResponse(raw).status
+    const serverDeadlineAt = serverPhase==='queued' ? raw?.queueDeadlineAt
+      : serverPhase==='creating_bug' ? raw?.creationDeadlineAt : raw?.runDeadlineAt
+    task.clientWait = reconcileSubmissionWait(previous,task,Date.now(),{...observation,
+      serverNow:observation?.serverNow??raw?.serverNow,serverPhase,serverDeadlineAt:serverDeadlineAt||null})
+    presentSubmissionTask(task)
+    const entries = Object.entries({...submissionTasksRef.current,[response.submissionId]:task})
+      .sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
     submissionTasksRef.current = Object.fromEntries(entries)
     setSubmissionTasks(submissionTasksRef.current)
     return response
@@ -1418,7 +1431,7 @@ export default function App() {
       }
       const feedbackKey = submissionFeedbackKey(normalizeSubmissionResponse(result))
       if (feedbackKey) notifiedSubmissionFeedbackRef.current!.add(feedbackKey)
-      response = updateSubmissionTask(result,task?.feature||'AI 一键提单',task?.sessionPath||'')
+      response = updateSubmissionTask(result,task?.feature||'AI 一键提单',task?.sessionPath||'',undefined,{checked:true,serverNow:result.serverNow})
     }
     if (response?.echo===false) return
     if (!response?.analysis) {
@@ -1523,8 +1536,9 @@ export default function App() {
     const sessionPath = response.path||submissionTasksRef.current[response.submissionId]?.sessionPath||''
     const pendingStatus = action==='reanalyze'?'reanalyzing':'creating_bug'
     updateSubmissionTask({...response,status:pendingStatus,analysis_status:pendingStatus,
-      decisionStatus:pendingStatus,outcome:undefined},current.title,sessionPath,
-      {action,analysisRevision,requestId})
+      decisionStatus:pendingStatus,outcome:undefined,serverNow:undefined,runDeadlineAt:undefined,
+      creationDeadlineAt:undefined,phaseStartedAt:undefined,startedAt:undefined},current.title,sessionPath,
+      {action,analysisRevision,requestId,startedAt:Date.now()})
     const reportFailure = (message:string,latest:SubmissionResponse=response) => {
       const restored = updateSubmissionTask(latest,current.title,sessionPath,null)
       upsertDeviceOperation({
@@ -2144,27 +2158,6 @@ export default function App() {
     void syncExternalScrcpy()
     return () => { cancelled=true }
   },[dialogMode,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
-  useEffect(() => {
-    // Detached WebView dialogs have no live device-state polling. They must
-    // never overwrite the separate-mode floating status with their initial
-    // inactive snapshot; the main window is the single overlay owner.
-    if (dialogMode || !config.separate_screen_mode) return
-    let cancelled=false
-    void (async()=>{
-      const nativeApi=await waitForApi(1200)
-      if(cancelled||!hasApiMethod(nativeApi,'update_separate_screen_overlay'))return
-      const connected=!!selectedDevice&&deviceReady
-      const overlayDeviceName=connected&&selectedDevice
-        ? [selectedDevice.manufacturer,selectedDevice.model].filter(value=>String(value||'').trim()).join(' ')||selectedDeviceName
-        : '等待设备连接'
-      const active=connected&&monitorState.active&&monitorState.device===selectedDeviceSerial
-      const status=connected?(active?'正在抓取':'等待开始抓取'):'未连接设备'
-      try { await nativeApi.update_separate_screen_overlay(active&&monitorState.device?monitorState.device:selectedDeviceSerial,
-        overlayDeviceName,status,config.theme_accent||'#DE7622') } catch {}
-    })()
-    return()=>{cancelled=true}
-  },[config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,selectedDevice?.manufacturer,
-    selectedDevice?.model,deviceReady,monitorState.active,monitorState.device,config.theme_accent])
   useEffect(() => {
     if (tab !== 'device') return
     const canvas = screenCanvasRef.current
@@ -2894,40 +2887,64 @@ export default function App() {
     if (submissionPollsRef.current.has(submissionId)) return
     const poll = {}
     submissionPollsRef.current.set(submissionId,poll)
+    const current = () => submissionPollsRef.current.get(submissionId)===poll
+    const syncFailed = (message:string) => {
+      const task = submissionTasksRef.current[submissionId]
+      if (!task) return
+      const clientWait = task.clientWait||reconcileSubmissionWait(undefined,task)
+      if (!clientWait) return
+      const next = {...task,clientWait:{...clientWait,syncError:message}}
+      submissionTasksRef.current = {...submissionTasksRef.current,[submissionId]:next}
+      setSubmissionTasks(submissionTasksRef.current)
+      presentSubmissionTask(next)
+    }
     try {
-      for (let attempt=0;attempt<120;attempt++) {
-        const delay = attempt<15 ? 1000 : attempt<60 ? 2000 : 5000
-        await new Promise(resolve=>window.setTimeout(resolve,delay))
-        if (submissionPollsRef.current.get(submissionId)!==poll) return
-        const result = await call('get_android_monitor_analysis', submissionId, analysisEndpoint)
-        if (submissionPollsRef.current.get(submissionId)!==poll) return
-        if (!result?.ok) {
-          const statusCode = Number(result?.http_status)
-          if (statusCode===404 || statusCode===410 || (statusCode>=400 && statusCode<500)) {
-            const failure = updateSubmissionTask({
-              ...result,submissionId,
-              status:statusCode===410?'expired':'failed',
-              analysis_status:statusCode===410?'expired':'failed',
-              error:statusCode===404?'分析任务不存在或已过期':result?.failure?.message||result?.message||'日志分析失败',
-            },feature,sessionPath)
-            setSubmissionNotice(submissionPresentation(failure,sessionPath).message)
-            return
+      await runSubmissionPolling({current,task:()=>submissionTasksRef.current[submissionId],
+        changed:()=>{
+          const task = submissionTasksRef.current[submissionId]
+          if (task) presentSubmissionTask(task)
+        },sleep:ms=>new Promise(resolve=>window.setTimeout(resolve,ms)),
+        query:async()=>{
+          const counts = submissionQueryCountsRef.current
+          counts.set(submissionId,(counts.get(submissionId)||0)+1)
+          setSubmissionRefreshBusy(new Set(counts.keys()))
+          try {
+            const result = await withSubmissionQueryTimeout(()=>call('get_android_monitor_analysis',submissionId,analysisEndpoint))
+            if (!current()) return
+            if (!result?.ok) {
+              const statusCode = Number(result?.http_status)
+              if (statusCode===404 || statusCode===410) {
+                const failure = updateSubmissionTask({...result,submissionId,
+                  status:statusCode===410?'expired':'failed',analysis_status:statusCode===410?'expired':'failed',
+                  error:statusCode===404?'分析任务不存在或已过期':result?.failure?.message||result?.message||'日志分析失败',
+                },feature,sessionPath,undefined,{checked:true,serverNow:result?.serverNow})
+                setSubmissionNotice(submissionPresentation(failure,sessionPath).message)
+              } else syncFailed(String(result?.message||'暂时无法查询分析状态'))
+              return
+            }
+            const response = updateSubmissionTask(result,feature,sessionPath,undefined,{checked:true,serverNow:result.serverNow})
+            if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
+          } catch (error) {
+            if (current()) syncFailed(error instanceof Error?error.message:'暂时无法查询分析状态')
+          } finally {
+            const remaining = (counts.get(submissionId)||1)-1
+            if (remaining>0) counts.set(submissionId,remaining)
+            else counts.delete(submissionId)
+            setSubmissionRefreshBusy(new Set(counts.keys()))
           }
-          continue
-        }
-        const response = updateSubmissionTask(result,feature,sessionPath)
-        if (!pendingSubmissionStatuses.has(response.status)) {
-          if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
-          return
-        }
-      }
-      upsertDeviceOperation({
-        id:`submission:${submissionId}`,feature,message:'分析仍在后台运行，可在日志记录中继续查看',
-        status:'info',path:sessionPath,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
+        },
       })
     } finally {
       if (submissionPollsRef.current.get(submissionId)===poll) submissionPollsRef.current.delete(submissionId)
     }
+  }
+  const refreshSubmissionTask = (submissionId:string) => {
+    const task = submissionTasksRef.current[submissionId]
+    if (!task || submissionQueryCountsRef.current.has(submissionId)) return
+    // Replace a sleeping poll; its token prevents a delayed response from
+    // overwriting this explicit refresh or a later user decision.
+    submissionPollsRef.current.delete(submissionId)
+    void pollPhoneMonitorAnalysis(submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
   }
   useEffect(() => {
     if (dialogMode) return
@@ -2936,7 +2953,7 @@ export default function App() {
     Object.values(submissionTasks).forEach(task => {
       if (!task?.response?.submissionId) return
       if (!pendingSubmissionStatuses.has(task.response.status)) return
-      updateSubmissionTask(task.response,task.feature,task.sessionPath)
+      presentSubmissionTask(task)
       void pollPhoneMonitorAnalysis(task.response.submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
     })
   },[])
@@ -3599,7 +3616,7 @@ export default function App() {
     <LiquidGlassSurfaceLayer light={activeTheme==='light'} accent={activeThemeAccent.color} />
 
     <AppHeader model={{zentaoConnection, submissionRecordsOpen, setSubmissionRecordsOpen, call, windowFullscreen, toggleWindowFullscreen}} />
-    <SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, call, activeTheme, activeThemeAccent, styleVariables}} />
+    <SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables}} />
     <div className="body">
       <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings}} />
       <main className="main">
@@ -3685,7 +3702,7 @@ export default function App() {
                     ? <div className={`device-operation-item device-operation-latest ${item.status}${hasFeedback?' has-submission-feedback':''}`} key={item.id} title={hasFeedback?'点击查看禅道回显':undefined} {...feedbackProps}>
                         <i className="device-operation-latest-status" aria-hidden="true"/>
                         <div className="device-operation-latest-copy">
-                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{deviceOperationStatusLabel(item.status)}</em></span><time>{item.time}</time></span>
+                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{item.statusLabel||deviceOperationStatusLabel(item.status)}</em></span><span className="device-operation-latest-actions">{item.refreshSubmissionId&&<SubmissionRefreshButton compact submissionId={item.refreshSubmissionId} busy={submissionRefreshBusy.has(item.refreshSubmissionId)} onRefresh={refreshSubmissionTask}/>}<time>{item.time}</time></span></span>
                           <p>{item.message}</p>
                           {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>位置：{item.path}</small>}
                         </div>
@@ -3693,7 +3710,7 @@ export default function App() {
                     : <div className={`device-operation-item device-operation-history ${item.status}${hasFeedback?' has-submission-feedback':''}`} key={item.id} aria-label={`${item.feature}，${item.message}，${item.time}`} title={hasFeedback?`${item.message} · 点击查看禅道回显`:item.message} {...feedbackProps}>
                         <i aria-hidden="true"/>
                         <div className="device-operation-history-copy"><b>{item.feature}</b><em>{item.message}</em></div>
-                        <span className="device-operation-history-tail">{item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
+                        <span className="device-operation-history-tail">{item.refreshSubmissionId&&<SubmissionRefreshButton compact submissionId={item.refreshSubmissionId} busy={submissionRefreshBusy.has(item.refreshSubmissionId)} onRefresh={refreshSubmissionTask}/>} {item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
                       </div>
                   }) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
                 </div>
@@ -3711,7 +3728,7 @@ export default function App() {
        <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
     </div>}
     {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision}} />
+    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy}} />
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
     <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
     <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />

@@ -62,6 +62,8 @@ namespace DeskFlow.Native
         private bool recordingUsesScrcpy;
         private IntPtr recordingWindowHandle = IntPtr.Zero;
         private StringBuilder recordingDiagnostics = new StringBuilder();
+        private bool recordingStopRequested;
+        private bool recordingInterruptionNotified;
         private ScrcpyStreamSession mirrorSession;
         private ExternalScrcpySession externalScrcpySession;
         private readonly IProcessSupervisor childProcesses;
@@ -80,6 +82,7 @@ namespace DeskFlow.Native
         private int disposed;
 
         internal event Action<string, bool> ExternalScrcpyExited;
+        internal event Action<Dictionary<string, object>> RecordingInterrupted;
         internal event Action<Dictionary<string, object>> DevicesChanged;
         internal event Action DeviceTasksChanged;
 
@@ -238,12 +241,23 @@ namespace DeskFlow.Native
             if (currentLogSerial.Length > 0 && !deviceManager.Current.IsOnline(currentLogSerial)) StopLog();
             if (currentRecordingSerial.Length > 0 && !deviceManager.Current.IsOnline(currentRecordingSerial))
             {
-                if (scrcpyRecording) StopRecording();
-                else lock (gate)
+                if (scrcpyRecording)
                 {
-                    // An adb screenrecord file is still on the phone. Stop the
-                    // local transport, retain its path, and allow saving on reconnect.
-                    try { if (recordingProcess != null && !HasExited(recordingProcess)) recordingProcess.Kill(); } catch { }
+                    Dictionary<string, object> stopped = StopRecording();
+                    if (!JsonUtil.BoolValue(stopped.ContainsKey("ok") ? stopped["ok"] : null, false))
+                        NotifyRecordingInterrupted(currentRecordingSerial, "录屏已中断",
+                            Value(stopped, "message", "设备已断开，录屏未能完成封装"), false);
+                }
+                else
+                {
+                    lock (gate)
+                    {
+                        // An adb screenrecord file is still on the phone. Stop the
+                        // local transport, retain its path, and allow saving on reconnect.
+                        try { if (recordingProcess != null && !HasExited(recordingProcess)) recordingProcess.Kill(); } catch { }
+                    }
+                    NotifyRecordingInterrupted(currentRecordingSerial, "录屏已中断",
+                        "设备已断开，重新连接后可以保留已录制视频", true);
                 }
             }
             Dictionary<string, object> monitor = phoneMonitor.GetState();
@@ -1064,6 +1078,7 @@ namespace DeskFlow.Native
                         if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
                     };
                     if (!process.Start()) throw new InvalidOperationException("adb 录屏进程启动失败");
+                    process.Exited += delegate { OnRecordingProcessExited(process); };
                     TrackChildProcess(process);
                     recordingProcess = process;
                     recordingSerial = serial;
@@ -1072,6 +1087,8 @@ namespace DeskFlow.Native
                     recordingStartedAt = DateTime.Now;
                     recordingUsesScrcpy = useScrcpy;
                     recordingDiagnostics = diagnostics;
+                    recordingStopRequested = false;
+                    recordingInterruptionNotified = false;
                     process.BeginOutputReadLine();
                     process.BeginErrorReadLine();
                     if (useScrcpy)
@@ -1082,7 +1099,10 @@ namespace DeskFlow.Native
                         if (HasExited(process))
                         {
                             string detail = Diagnostics(diagnostics);
+                            recordingStopRequested = true;
                             ClearRecordingState(false, "");
+                            QueueRecordingInterrupted(serial, "录屏启动失败",
+                                detail.Length > 0 ? detail : "录屏进程启动后立即退出", false);
                             return Result(false, detail.Length > 0 ? detail : "scrcpy 录屏启动失败");
                         }
                     }
@@ -1090,7 +1110,9 @@ namespace DeskFlow.Native
                 }
                 catch (Exception exception)
                 {
+                    recordingStopRequested = true;
                     ClearRecordingState(false, "");
+                    QueueRecordingInterrupted(serial, "录屏启动失败", exception.Message, false);
                     return Result(false, exception.Message);
                 }
             }
@@ -1098,7 +1120,28 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopRecording()
         {
-            lock (deviceLifecycleGate) return StopRecordingCore();
+            string serial;
+            lock (gate) serial = recordingSerial;
+            Dictionary<string, object> result;
+            lock (deviceLifecycleGate) result = StopRecordingCore();
+            if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                NotifyRecordingInterrupted(
+                    serial, "录屏保存失败", Value(result, "message", "录屏未能保存"), false);
+            return result;
+        }
+
+        internal Dictionary<string, object> RestartRecording(string serial)
+        {
+            lock (deviceLifecycleGate)
+            {
+                string current;
+                lock (gate) current = recordingSerial;
+                if (!String.IsNullOrWhiteSpace(current) &&
+                    !String.Equals(current, serial, StringComparison.OrdinalIgnoreCase))
+                    return Result(false, "另一台设备仍有录屏任务待处理");
+                if (current.Length > 0) lock (gate) ClearRecordingState(false, "");
+                return StartRecordingCore(serial);
+            }
         }
 
         private Dictionary<string, object> StopRecordingCore()
@@ -1114,6 +1157,7 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (recordingSerial.Length == 0) return Result(false, "当前没有录屏任务");
+                recordingStopRequested = true;
                 serial = recordingSerial;
                 remotePath = recordingRemotePath;
                 localPath = recordingLocalPath;
@@ -1450,8 +1494,55 @@ namespace DeskFlow.Native
             recordingUsesScrcpy = false;
             recordingWindowHandle = IntPtr.Zero;
             recordingDiagnostics = new StringBuilder();
+            recordingStopRequested = false;
+            recordingInterruptionNotified = false;
             if (keepLastPath) lastRecordingPath = path;
             try { if (process != null) process.Dispose(); } catch { }
+        }
+
+        private void OnRecordingProcessExited(Process process)
+        {
+            string serial;
+            string detail;
+            lock (gate)
+            {
+                if (!ReferenceEquals(recordingProcess, process) || recordingStopRequested ||
+                    String.IsNullOrWhiteSpace(recordingSerial)) return;
+                serial = recordingSerial;
+                detail = Diagnostics(recordingDiagnostics);
+            }
+            NotifyRecordingInterrupted(serial, "录屏已中断",
+                detail.Length > 0 ? detail : "录屏进程意外退出，可选择重新开始录屏", true);
+        }
+
+        private void NotifyRecordingInterrupted(string serial, string title, string message, bool canSave)
+        {
+            Action<Dictionary<string, object>> handler;
+            lock (gate)
+            {
+                if (String.IsNullOrWhiteSpace(serial) || recordingInterruptionNotified) return;
+                recordingInterruptionNotified = true;
+                handler = RecordingInterrupted;
+            }
+            if (handler == null) return;
+            Dictionary<string, object> state = new Dictionary<string, object>
+            {
+                { "serial", serial }, { "title", title ?? "录屏已中断" },
+                { "message", message ?? "录屏任务异常结束" }, { "can_save", canSave }
+            };
+            foreach (Action<Dictionary<string, object>> subscriber in handler.GetInvocationList())
+            {
+                try { subscriber(state); }
+                catch (Exception exception) { NativeLog.Write("recording interruption subscriber failed: " + exception.Message); }
+            }
+        }
+
+        private void QueueRecordingInterrupted(string serial, string title, string message, bool canSave)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                NotifyRecordingInterrupted(serial, title, message, canSave);
+            });
         }
 
         private static IntPtr WaitForMainWindow(Process process, int timeout)
@@ -1629,7 +1720,16 @@ namespace DeskFlow.Native
         private static string Quote(string value) { return "\"" + (value ?? "").Replace("\"", "\\\"") + "\""; }
         private static bool HasExited(Process process) { try { return process.HasExited; } catch { return true; } }
         private static string SafePart(string value) { return Regex.Replace(value ?? "device", @"[^A-Za-z0-9._-]", "_"); }
-        private static string Value(Dictionary<string, object> source, string key) { object value; return source.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : ""; }
+        private static string Value(Dictionary<string, object> source, string key)
+        {
+            object value;
+            return source != null && source.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : "";
+        }
+        private static string Value(Dictionary<string, object> source, string key, string fallback)
+        {
+            string value = Value(source, key);
+            return value.Length > 0 ? value : (fallback ?? "");
+        }
         private static string Property(Dictionary<string, string> source, string key) { string value; return source.TryGetValue(key, out value) ? value : ""; }
         private static string First(params string[] values) { return values.FirstOrDefault(value => !String.IsNullOrWhiteSpace(value)) ?? ""; }
         private static string MatchValue(string source, string pattern) { Match match = Regex.Match(source ?? "", pattern); return match.Success ? match.Groups[1].Value : ""; }

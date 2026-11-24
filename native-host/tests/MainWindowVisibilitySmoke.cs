@@ -50,41 +50,73 @@ internal static class MainWindowVisibilitySmoke
                 Set(form, "separateScreenMode", true);
                 try
                 {
-                    form.Show();
-                    form.MinimizeDeskFlow();
-                    Require(!form.Visible && form.WindowState == FormWindowState.Normal,
-                        "Separated minimize left a minimized taskbar window to restore");
-                    form.Show();
-                    form.HideDeskFlow();
-                    Require(!form.Visible && form.WindowState == FormWindowState.Normal,
-                        "Separated close and minimize have different window states");
-
-                    form.Show();
-                    Message minimize = Message.Create(form.Handle, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
-                    typeof(MainForm).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)
-                        .Invoke(form, new object[] { minimize });
-                    Require(!form.Visible && form.WindowState == FormWindowState.Normal,
-                        "System minimize bypassed separated hide behavior");
-
-                    overlay.EnableMode(form);
-                    overlay.Hide();
                     Set(form, "ready", true);
-                    Invoke(form, "ShowTaskbarWindow");
-                    Require(!form.Visible && overlay.Visible && form.WindowState == FormWindowState.Normal,
-                        "Taskbar activation restored the main window instead of the overlay");
-                    overlay.Hide();
-                    Set(form, "ready", false);
+                    form.ShowInTaskbar = true;
                     form.Show();
+                    int windowStyle = NativeMethods.GetWindowLong(form.Handle, -16);
+                    Require((windowStyle & 0x000A0000) == 0x000A0000,
+                        "Borderless main window lacks taskbar minimize/system-menu styles");
+                    Invoke(form, "SetupTray");
+                    form.MinimizeDeskFlow();
+                    Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle) &&
+                        form.WindowState == FormWindowState.Minimized && !overlay.Visible,
+                        "Separate-mode minimize removed the main taskbar window or revived the legacy overlay");
+
+                    SendSystemCommand(form, 0xF120);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !NativeMethods.IsIconic(form.Handle),
+                        "Taskbar restore failed in separate mode");
+                    SendSystemCommand(form, 0xF020);
+                    Require(form.Visible && form.WindowState == FormWindowState.Minimized && NativeMethods.IsIconic(form.Handle),
+                        "Taskbar minimize hid the main window instead of minimizing it");
+
+                    ClickTray(form, MouseButtons.Right);
+                    Require(!overlay.Visible, "Right-clicking the tray revived the legacy overlay");
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible,
+                        "Tray click did not restore the main window for native notifications");
+
+                    SendSystemCommand(form, 0xF120);
+                    System.Drawing.Rectangle detailsBounds = form.Bounds;
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible &&
+                        form.Bounds == detailsBounds,
+                        "Opening the details window changed the existing main window");
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible &&
+                        form.Bounds == detailsBounds,
+                        "Repeated tray click changed the open details window");
+
+                    form.HideDeskFlow();
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && !overlay.Visible,
+                        "Tray click did not restore a hidden main window in separate mode");
+                    ((NotifyIcon)Field("trayIcon").GetValue(form)).ContextMenuStrip.Items[0].PerformClick();
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal,
+                        "Open DeskFlow tray menu item did not open the main page");
+
+                    Set(form, "screenshotActive", true);
+                    ClickTray(form, MouseButtons.Left);
+                    SendSystemCommand(form, 0xF020);
+                    Require(!overlay.Visible && form.Visible && form.WindowState == FormWindowState.Normal,
+                        "Tray click or minimize interrupted an active screenshot");
+                    Set(form, "screenshotActive", false);
                     form.Close();
                     Require(!form.Visible && !form.IsDisposed && form.WindowState == FormWindowState.Normal,
-                        "Native close bypassed the shared hide path");
+                        "Native close no longer hides the main window");
 
                     Set(form, "separateScreenMode", false);
-                    form.Show();
-                    form.MinimizeDeskFlow();
+                    overlay.DisableMode();
+                    form.ShowMainWindow();
+                    SendSystemCommand(form, 0xF020);
                     Require(form.Visible && form.WindowState == FormWindowState.Minimized,
                         "Standard mode no longer minimizes to the taskbar");
-                    Console.WriteLine("PASS=separated minimize/close/system minimize hide without minimization; taskbar opens only overlay; standard mode minimizes normally");
+                    SendSystemCommand(form, 0xF120);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible,
+                        "Taskbar restore opened the overlay in standard mode");
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal,
+                        "Tray click unexpectedly minimized the application in standard mode");
+                    Console.WriteLine("PASS=taskbar minimizes/restores main page; tray restores the main page; legacy floating overlay stays hidden; screenshot protected");
                     return 0;
                 }
                 finally { form.QuitApplication(); }
@@ -116,7 +148,7 @@ internal static class MainWindowVisibilitySmoke
                 bool expectedMain = activation.Length > 0 || (show && !separated);
                 Require(form.Visible == expectedMain, name + ": wrong startup surface");
                 Require(mainReveals == (expectedMain ? 1 : 0), name + ": main window flashed during startup");
-                Require(overlay.Visible == separated, name + ": wrong floating window visibility");
+                Require(!overlay.Visible, name + ": legacy floating window must stay hidden");
                 Require((bool)Field("separateScreenMode").GetValue(form) == separated,
                     name + ": native layout did not restore the saved mode");
                 Require(form.WindowState == FormWindowState.Normal, name + ": startup minimized the main window");
@@ -188,7 +220,7 @@ internal static class MainWindowVisibilitySmoke
                     bool expectedMain = !separated || earlyActivation;
                     Require(form.Visible == expectedMain && mainReveals == (expectedMain ? 1 : 0),
                         name + ": navigation or React config flashed/re-hid the main window (reveals=" + mainReveals + ")");
-                    Require(overlayReveals == (separated ? 1 : 0), name + ": React briefly enabled the wrong mode");
+                    Require(overlayReveals == 0, name + ": React briefly enabled the legacy floating window");
                     Require((bool)Field("separateScreenMode").GetValue(form) == separated,
                         name + ": wrong mode after React synchronization");
                     WebView2 browser = (WebView2)Field("browser").GetValue(form);
@@ -202,8 +234,24 @@ internal static class MainWindowVisibilitySmoke
                         await Task.Delay(150);
                         Require(form.Visible && form.Opacity > 0, name + ": main activation failed after separate startup");
                     }
+                    System.Drawing.Rectangle restoredBounds = form.Bounds;
+                    form.MinimizeDeskFlow();
+                    await Task.Delay(80);
+                    Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle),
+                        name + ": WebView main window disappeared from the taskbar on minimize");
+                    SendSystemCommand(form, 0xF120);
+                    await Task.Delay(150);
+                    Require(form.Visible && !NativeMethods.IsIconic(form.Handle) && form.Bounds == restoredBounds,
+                        name + ": WebView main window did not restore its previous bounds");
+                    if (separated)
+                    {
+                        form.HideDeskFlow();
+                        ClickTray(form, MouseButtons.Left);
+                        Require(form.Visible && !overlay.Visible && form.Bounds == restoredBounds,
+                            name + ": tray did not restore the main window for native notifications");
+                    }
                     Console.WriteLine("PASS real-webview=" + name + " startup_main_reveals=" +
-                        (expectedMain ? 1 : 0) + " floating_reveals=" + overlayReveals + " activation_ok=True");
+                        (expectedMain ? 1 : 0) + " activation_ok=True taskbar_minimize_restore=True tray_show_only=True");
                     result = 0;
                     form.QuitApplication();
                 }
@@ -221,6 +269,15 @@ internal static class MainWindowVisibilitySmoke
     }
 
     private static FieldInfo Field(string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+    private static void SendSystemCommand(MainForm form, int command)
+    {
+        NativeMethods.SendMessage(form.Handle, 0x0112, new IntPtr(command), IntPtr.Zero);
+    }
+    private static void ClickTray(MainForm form, MouseButtons button)
+    {
+        typeof(NotifyIcon).GetMethod("OnMouseClick", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(Field("trayIcon").GetValue(form), new object[] { new MouseEventArgs(button, 1, 0, 0, 0) });
+    }
     private static void Set(MainForm form, string name, object value) { Field(name).SetValue(form, value); }
     private static void Invoke(MainForm form, string name) { typeof(MainForm).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(form, null); }
     private static void Require(bool valid, string message) { if (!valid) throw new InvalidOperationException(message); }

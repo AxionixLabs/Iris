@@ -128,8 +128,6 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1));
                 case "get_external_scrcpy_state": return devices.GetExternalScrcpyState();
                 case "stop_external_scrcpy": return devices.StopExternalScrcpy();
-                case "update_separate_screen_overlay": return form.UpdateSeparateScreenOverlay(
-                    StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3));
                 case "toggle_android_screen_power": return devices.ToggleMirrorPower(StringArg(args, 0));
                 case "start_android_log": return devices.StartLog(StringArg(args, 0), StringArg(args, 1));
                 case "stop_android_log": return devices.StopLog();
