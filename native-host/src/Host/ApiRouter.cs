@@ -32,7 +32,7 @@ namespace DeskFlow.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "theme", "theme_accent", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds", "submission_echo",
@@ -67,6 +67,7 @@ namespace DeskFlow.Native
             zentao = new ZentaoConfigService(configStore.UserDirectory);
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
             config.RemoveKeys("debug_mode_unlocked");
+            ConfigureAutomaticMonitor(config.Get());
         }
 
         internal object Invoke(string method, object[] args)
@@ -235,6 +236,12 @@ namespace DeskFlow.Native
                 string theme = JsonUtil.StringValue(safe["theme"], "dark").ToLowerInvariant();
                 if (theme != "dark" && theme != "light") safe.Remove("theme"); else safe["theme"] = theme;
             }
+            if (safe.ContainsKey("visual_mode"))
+            {
+                string mode = JsonUtil.StringValue(safe["visual_mode"], "normal").Trim().ToLowerInvariant();
+                if (mode != "normal" && mode != "liquid-glass") safe.Remove("visual_mode");
+                else safe["visual_mode"] = mode;
+            }
             if (safe.ContainsKey("theme_accent"))
             {
                 string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
@@ -267,6 +274,8 @@ namespace DeskFlow.Native
             }
 
             Dictionary<string, object> next = config.Update(safe);
+            if (safe.ContainsKey("android_log_apps")) ConfigureAutomaticMonitor(next);
+            if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
             if (safe.ContainsKey("hotkey") || safe.ContainsKey("ai_submission_hotkey") ||
                 safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
@@ -276,6 +285,10 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
+            object rawVisualMode;
+            value["visual_mode"] = value.TryGetValue("visual_mode", out rawVisualMode) &&
+                String.Equals(JsonUtil.StringValue(rawVisualMode, "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase)
+                ? "liquid-glass" : "normal";
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
             List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(
@@ -345,6 +358,14 @@ namespace DeskFlow.Native
             return new Dictionary<string, object> { { "ok", true }, { "window_opacity", value } };
         }
 
+        private void ConfigureAutomaticMonitor(Dictionary<string, object> settings)
+        {
+            object raw;
+            settings.TryGetValue("android_log_apps", out raw);
+            devices.ConfigureAutomaticMonitor(NormalizeLogApps(raw)
+                .Select(item => JsonUtil.StringValue(item["package"], "")));
+        }
+
         private Dictionary<string, object> GetAndroidLogApps(string serial)
         {
             Dictionary<string, object> current = config.Get();
@@ -393,6 +414,7 @@ namespace DeskFlow.Native
             }
             detected["apps"] = applications.ToArray();
             detected["source"] = "device";
+            devices.ConfigureAutomaticMonitor(applications.Select(item => JsonUtil.StringValue(item["package"], "")));
             return detected;
         }
 

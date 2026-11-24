@@ -28,7 +28,7 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
             <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'?<Smartphone size={18}/>:<Video size={18}/>}</span>
             <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
             <em className={tool.available?'available':'missing'}>{tool.available?'已安装':'缺失'}</em>
-            {!tool.available&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
+            {!tool.available&&tool.key!=='adb'&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
           </div>)}
         </div>
         <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><button type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()}>{environmentLoading?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}重新检测</button><button type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</button></div></footer>

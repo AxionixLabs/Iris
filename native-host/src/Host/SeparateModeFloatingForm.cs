@@ -159,7 +159,7 @@ namespace DeskFlow.Native
             }
 
             Rectangle detail = DetailBounds();
-            Color detailColor = detailHovered ? Lighten(accent, 42) : Color.FromArgb(235, 237, 242);
+            Color detailColor = detailHovered ? Color.White : Color.FromArgb(235, 237, 242);
             TextRenderer.DrawText(graphics, "查看详情 >", detailFont, detail, detailColor,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
                 TextFormatFlags.SingleLine);

@@ -20,6 +20,9 @@ import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatP
 import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
+import {DisplayModeProvider} from './components/visual/DisplayMode'
+import {mergeDeviceOperation} from './domain/deviceOperations'
+import {submissionActivityTime} from './domain/submissions'
 import {GlobalLiquidGlassBackdrop, LiquidGlassSurfaceLayer} from './components/visual/LiquidGlassLayers'
 import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
 import {AppHeader} from './components/layout/AppHeader'
@@ -43,6 +46,9 @@ const formatEndpointHost = (value:string) => {
 }
 const deviceOperationStatusLabel = (status:DeviceOperation['status']) =>
   status === 'success' ? '已完成' : status === 'error' ? '失败' : '进行中'
+const androidDeviceStateLabel:Record<AndroidDevice['state'],string> = {
+  disconnected:'未连接', unauthorized:'未授权', connecting:'正在连接', device:'已连接', offline:'设备离线', error:'设备异常',
+}
 const monitorPreviewDuration = (task:MonitorTask|null|undefined) => {
   const sessionDuration = Math.max(0,Number(task?.duration_seconds)||0)
   const segments = Array.isArray(task?.preview_segments) ? task.preview_segments : []
@@ -66,7 +72,7 @@ export default function App() {
   const clipboardDialog = dialogMode === 'clipboard'
   const screenshotDialog = dialogMode === 'screenshot'
   const dialogId = dialogParams.get('dialogId') || ''
-  const [dialogConfigReady, setDialogConfigReady] = useState(!dialogMode)
+  const [configReady, setConfigReady] = useState(false)
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
   const [tab, setTab] = useState<AppTab>(clipboardDialog ? 'clipboard' : initialMainView.tab)
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
@@ -133,7 +139,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, visual_mode: 'normal', theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -228,8 +234,10 @@ export default function App() {
   const logAppsRequestRef = useRef(0)
   const logAppsLoadedSerialRef = useRef('')
   const deviceRefreshPromiseRef = useRef<Promise<void>|null>(null)
-  const deviceRefreshCompletedAtRef = useRef(0)
+  const deviceSnapshotRevisionRef = useRef(-1)
+  const deviceRefreshPendingRef = useRef<'silent'|'manual'|null>(null)
   const monitorAutoStartAttemptRef = useRef('')
+  const monitorOperationRef = useRef<{id:string;path:string}|null>(null)
   const zentaoSessionRequestRef = useRef(0)
   const submissionPollsRef = useRef(new Map<string,object>())
   const submissionTasksRef = useRef(submissionTasks)
@@ -451,15 +459,12 @@ export default function App() {
       status,
       path: path || undefined,
       time: now.toLocaleTimeString('zh-CN', {hour12:false}),
+      timestamp: now.getTime(),
     }
-    setDeviceOperations(current => [entry, ...current].slice(0, 30))
+    setDeviceOperations(current => mergeDeviceOperation(current,entry))
   }
   const upsertDeviceOperation = (entry:DeviceOperation) => {
-    setDeviceOperations(current => {
-      const existing = current.find(item=>item.id===entry.id)
-      if (!existing) return [entry,...current].slice(0,30)
-      return [entry,...current.filter(item=>item.id!==entry.id)].slice(0,30)
-    })
+    setDeviceOperations(current => mergeDeviceOperation(current,entry))
   }
   const submissionPresentation = (response:SubmissionResponse, sessionPath:string) => {
     const duplicatePrefix = response.duplicate ? '已复用相同提交，' : ''
@@ -499,7 +504,8 @@ export default function App() {
     const response = reconciled.response
     const operationId = `submission:${response.submissionId}`
     const presentation = submissionPresentation(response,sessionPath)
-    const now = new Date()
+    const updatedAt = submissionActivityTime(previous,response,feature,sessionPath)
+    const now = new Date(updatedAt)
     upsertDeviceOperation({
       id:operationId,
       feature,
@@ -511,9 +517,10 @@ export default function App() {
       submissionId:response.echo!==false&&response.analysis?response.submissionId:undefined,
       analysisEndpoint:response.analysis_endpoint,
       time:now.toLocaleTimeString('zh-CN',{hour12:false}),
+      timestamp:updatedAt,
     })
     const entries = Object.entries({...submissionTasksRef.current,[response.submissionId]:{
-      response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt:Date.now(),
+      response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt,
       pendingDecision:reconciled.pendingDecision,
     }}).sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
     submissionTasksRef.current = Object.fromEntries(entries)
@@ -566,11 +573,11 @@ export default function App() {
     if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
   }, [])
   useEffect(() => {
-    if (!screenshotDialog || !dialogConfigReady) return
+    if (!screenshotDialog || !configReady) return
     // Preload the renderer while its native window is hidden. The host starts
     // each capture explicitly after the desktop image is available.
     window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId})
-  }, [screenshotDialog, dialogConfigReady])
+  }, [screenshotDialog, configReady])
   useEffect(() => {
     if (!screenshotDialog || !screenshotActive || !screenshotCaptureId ||
         screenshotPaintedCaptureId !== screenshotCaptureId) return
@@ -735,7 +742,7 @@ export default function App() {
           setDebugVersionDraft(String(nextConfig.current_version||'0.0.0'))
         }
       } catch {}
-      if (active) setDialogConfigReady(true)
+      if (active) setConfigReady(true)
       if (screenshotDialog) return
       if (active) await refreshUpdateState(a)
       try {
@@ -1154,7 +1161,7 @@ export default function App() {
     return false
   }
   useEffect(() => {
-    if (!dialogMode || !dialogConfigReady || !dialogId) return
+    if (!dialogMode || !configReady || !dialogId) return
     if (clipboardDialog) {
       let frame = 0
       const firstFrame = window.requestAnimationFrame(() => {
@@ -1181,7 +1188,7 @@ export default function App() {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,dialogConfigReady,monitorDialog,!!monitorSession])
+  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,configReady,monitorDialog,!!monitorSession])
   const beginDialogDrag = () => {
     if (!dialogMode || !dialogId) return
     if (window.chrome?.webview) {
@@ -1348,7 +1355,7 @@ export default function App() {
     }
   },[])
   useEffect(() => {
-    if (dialogMode) return
+    if (dialogMode || !configReady) return
     let active = true
     void (async () => {
       const nativeApi = await waitForApi(1600)
@@ -1361,7 +1368,7 @@ export default function App() {
       }
     })()
     return () => { active=false }
-  },[dialogMode,config.separate_screen_mode])
+  },[dialogMode,configReady,config.separate_screen_mode])
   const callSubmission = async (name:string,...args:any[]) => {
     const a = await waitForApi(1200)
     if (!hasApiMethod(a,name)) return {ok:false,message:'请在 Windows 桌面应用中运行此功能'}
@@ -1664,12 +1671,11 @@ export default function App() {
     }
   }
   useEffect(() => {
-    if (tab !== 'clipboard') return
     const webview = window.chrome?.webview
     if (!webview) return
     const handleMessage = (event:MessageEvent) => {
       const message = event.data || {}
-      if (message.kind === 'clipboard-updated') void refreshClips(clipQueryRef.current)
+      if (message.kind === 'clipboard-updated' && tab === 'clipboard') void refreshClips(clipQueryRef.current)
       if (message.kind === 'config-updated' && message.config && typeof message.config === 'object') {
         setConfig(current => ({...current, ...message.config}))
       }
@@ -1718,37 +1724,71 @@ export default function App() {
     }
     void refreshDeviceLogRecords(serial)
   }
+  const applyAndroidDeviceSnapshot = (result:any) => {
+    if (!result || !Array.isArray(result.devices)) return
+    const revision = Number(result.revision)
+    if (Number.isFinite(revision)) {
+      if (revision < deviceSnapshotRevisionRef.current) return
+      deviceSnapshotRevisionRef.current = revision
+    }
+    const nextDevices = result.devices as AndroidDevice[]
+    const requestedSerial = selectedDeviceSerialRef.current
+    const nextSerial = nextDevices.some(device => device.serial === requestedSerial)
+      ? requestedSerial
+      : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
+    const selected = nextDevices.find(device => device.serial === nextSerial)
+    setAndroidDevices(nextDevices)
+    setDeviceError(String(result.message || (selected && selected.state !== 'device' ? selected.state_message : '') || ''))
+    setDeviceToolState(current => ({...current,adb_available:result.adb_available !== false,output_dir:result.output_dir || current.output_dir}))
+    selectedDeviceSerialRef.current = nextSerial
+    setSelectedDeviceSerial(nextSerial)
+  }
   const refreshAndroidDevices = async (silent=false) => {
-    if (deviceRefreshPromiseRef.current) return deviceRefreshPromiseRef.current
-    if (silent && Date.now()-deviceRefreshCompletedAtRef.current < 1200) return
+    if (deviceRefreshPromiseRef.current) {
+      if (!silent || deviceRefreshPendingRef.current !== 'manual') deviceRefreshPendingRef.current = silent ? 'silent' : 'manual'
+      return deviceRefreshPromiseRef.current
+    }
     const request = (async () => {
       if (!silent) setDeviceLoading(true)
       const requestedSerial = selectedDeviceSerialRef.current
       const result = await call('get_android_devices',requestedSerial,!silent)
       if (!silent) setDeviceLoading(false)
-      deviceRefreshCompletedAtRef.current = Date.now()
-      if (!result?.ok) {
-        setAndroidDevices([])
+      if (!result || !Array.isArray(result.devices)) {
         setDeviceError(result?.message || '无法读取 Android 设备')
         if (!silent) showToast(result?.message || '无法读取 Android 设备')
         return
       }
-      const nextDevices = Array.isArray(result.devices) ? result.devices as AndroidDevice[] : []
-      setAndroidDevices(nextDevices)
-      setDeviceError('')
-      setDeviceToolState(current => ({...current,adb_available:true,output_dir:result.output_dir || current.output_dir}))
-      const nextSerial = nextDevices.some(device => device.serial === requestedSerial && device.state === 'device')
-        ? requestedSerial
-        : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
-      selectedDeviceSerialRef.current = nextSerial
-      setSelectedDeviceSerial(nextSerial)
+      applyAndroidDeviceSnapshot(result)
+      if (!silent && !result.ok) showToast(result.message || '无法读取 Android 设备')
     })()
     deviceRefreshPromiseRef.current = request
     try { await request }
     finally {
       if (deviceRefreshPromiseRef.current === request) deviceRefreshPromiseRef.current = null
+      if (deviceRefreshPendingRef.current) {
+        const pending = deviceRefreshPendingRef.current
+        deviceRefreshPendingRef.current = null
+        void refreshAndroidDevices(pending === 'silent')
+      }
     }
   }
+  useEffect(() => {
+    if (dialogMode) return
+    const webview = window.chrome?.webview
+    if (!webview) return
+    const onDevicesChanged = (event:MessageEvent) => {
+      const message = event.data || {}
+      if (message.kind === 'android-devices-changed') {
+        applyAndroidDeviceSnapshot(message)
+        // Fetch cached details for newly connected/selected devices. This RPC
+        // reads the manager snapshot and does not launch adb devices.
+        void refreshAndroidDevices(true)
+      }
+      if (message.kind === 'device-tools-changed') void refreshDeviceToolState()
+    }
+    webview.addEventListener('message',onDevicesChanged)
+    return () => webview.removeEventListener('message',onDevicesChanged)
+  }, [dialogMode])
   const refreshAndroidLogApps = async (serial:string) => {
     const requestId = ++logAppsRequestRef.current
     const result = await call('get_android_log_apps', serial)
@@ -1770,7 +1810,8 @@ export default function App() {
       void refreshAndroidDevices(true)
       void refreshDeviceToolState()
       pollTimer = window.setInterval(() => void refreshDeviceToolState(), 1200)
-      devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 3000)
+      // UI resynchronization only; native discovery has its own 60-second fallback.
+      devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 60000)
     }, 140)
     return () => {
       window.clearTimeout(activationTimer)
@@ -2274,11 +2315,26 @@ export default function App() {
       await refreshDeviceToolState()
     } finally { setDeviceTaskBusy(null) }
   }
+  useEffect(() => {
+    if (dialogMode || monitorState.stopping) return
+    const id = monitorState.active && monitorState.session_id ? `capture:${monitorState.session_id}` : ''
+    const previous = monitorOperationRef.current
+    const now = new Date()
+    if (previous && previous.id!==id) {
+      upsertDeviceOperation({id:previous.id,feature:'手机监听',message:'本段常驻抓取已结束',
+        status:'success',path:previous.path,time:now.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:now.getTime()})
+      monitorOperationRef.current = null
+    }
+    if (!id || monitorState.capture_healthy===false) return
+    const path = monitorState.session_path || monitorState.path || ''
+    upsertDeviceOperation({id,feature:'手机监听',message:'正在常驻抓取日志和录屏',status:'info',path,
+      time:now.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:now.getTime()})
+    monitorOperationRef.current = {id,path}
+  },[dialogMode,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.session_id,monitorState.session_path])
   const startPhoneMonitor = async (message='', manageBusy=true) => {
     if (!selectedDevice) return null
-    // A manual restart supersedes any auto-start timeout that was scheduled
-    // while the confirmation/report window was being opened or closed.
-    monitorAutoStartAttemptRef.current = `manual:${Date.now()}`
+    // Native startup is idempotent. Keep the auto-attempt key intact so a
+    // missing dependency waits for native recovery instead of retrying per render.
     if (manageBusy) setMonitorBusy(true)
     try {
       const result = await call(
@@ -2287,13 +2343,10 @@ export default function App() {
         [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial,
         androidLogApps.map(item => item.package),
       )
-      const startMessage = String(result?.message || '')
-      const deferredByPendingSession = !result?.ok && startMessage.includes('待处理的监听会话')
-      if (!result?.ok && !deferredByPendingSession) showToast(result?.message || '常驻采集启动失败')
+      if (!result?.ok) showToast(result?.message || '常驻采集启动失败')
       addDeviceOperation('手机监听', result?.ok
         ? (message || `${selectedDeviceName} 已连接，常驻采集已启动`)
-        : deferredByPendingSession ? `${selectedDeviceName}：等待当前监听会话处理完成`
-        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok || deferredByPendingSession ? 'info' : 'error')
+        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok ? 'info' : 'error')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
       return result
@@ -2301,7 +2354,7 @@ export default function App() {
   }
   useEffect(() => {
     if (dialogMode) return
-    if (tab !== 'device' || !selectedDevice || !deviceReady) {
+    if (!selectedDevice || !deviceReady) {
       monitorAutoStartAttemptRef.current = ''
       return
     }
@@ -2310,31 +2363,9 @@ export default function App() {
       monitorAutoStartAttemptRef.current = ''
       return
     }
-    if (monitorState.active) {
-      if (monitorBusy || monitorState.pending || monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
-      const switchTimer = window.setTimeout(()=>void (async()=>{
-        if (monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
-        monitorAutoStartAttemptRef.current = `switch:${selectedDevice.serial}`
-        setMonitorBusy(true)
-        try {
-          const stopped = await call('stop_android_monitor')
-          if (!stopped?.ok) {
-            showToast(stopped?.message||'无法切换常驻采集设备')
-            return
-          }
-          const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
-          if (!discarded?.ok && !String(discarded?.message || '').includes('未找到待处理')) {
-            showToast(discarded?.message||'无法清理上一段监听数据')
-            return
-          }
-          await startPhoneMonitor(monitorState.device===selectedDevice.serial
-            ? `${selectedDeviceName} 已恢复连接，重新开始常驻采集`
-            : `已切换到 ${selectedDeviceName}，继续常驻采集`,false)
-        } finally { setMonitorBusy(false) }
-      })(),250)
-      return () => window.clearTimeout(switchTimer)
-    }
-    if (monitorState.stopping || monitorState.pending || monitorBusy || deviceTaskBusy!==null ||
+    // The native device service owns automatic capture and recovery. This only
+    // synchronizes the user's selected phone, independently of the open page.
+    if (monitorBusy || deviceTaskBusy!==null ||
       deviceToolState.log.active || deviceToolState.recording.active) return
     if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
     const timer = window.setTimeout(()=>{
@@ -2343,7 +2374,7 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[dialogMode,tab,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  },[dialogMode,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
   const requestPhoneMonitorSubmission = async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
@@ -3204,7 +3235,7 @@ export default function App() {
         document.body.classList.toggle('theme-light',nextTheme==='light')
         flushSync(()=>setConfig(current=>({...current,theme:nextTheme})))
       }
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const reduceMotion = config.visual_mode !== 'liquid-glass' || window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const sourceShell = document.querySelector<HTMLElement>('.app-shell')
       if (sourceShell&&!reduceMotion) {
         root.dataset.themeTransition=direction
@@ -3554,7 +3585,7 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
-  return <>
+  return <DisplayModeProvider mode={configReady ? config.visual_mode : 'normal'}>
     {screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
@@ -3563,7 +3594,7 @@ export default function App() {
       updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations, redoAnnotations, saveShot, copyShot, handleCancelScreenshot,
       requestScreenshotAiSubmission, monitorBusy, annotationMode, textEditorView, textEditorRef, textInput, setTextInput, textInputRef,
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
-    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell global-liquid-glass-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell${config.visual_mode==='liquid-glass'?' global-liquid-glass-shell':''} theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     <GlobalLiquidGlassBackdrop light={activeTheme==='light'} accent={activeThemeAccent.color} />
     <LiquidGlassSurfaceLayer light={activeTheme==='light'} accent={activeThemeAccent.color} />
 
@@ -3611,7 +3642,7 @@ export default function App() {
                   </div>
                 </div>
                 <div ref={deviceSelectRef} className={`device-select${deviceMenuOpen?' open':''}`}>
-                  <button type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择 Android 设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${selectedDevice.state==='device'?'已连接':selectedDevice.state}` : '暂无设备'}</span><ChevronDown size={15}/></button>
+                  <button type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择 Android 设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${androidDeviceStateLabel[selectedDevice.state] || '设备异常'}` : '暂无设备'}</span><ChevronDown size={15}/></button>
                   {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="Android 设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
                 </div>
                 <button className="icon-btn device-refresh" type="button" title="刷新设备" aria-label="刷新设备" disabled={deviceLoading} onClick={()=>void refreshAndroidDevices()}><RefreshCw size={16} className={deviceLoading?'spinning':''}/></button>
@@ -3690,5 +3721,5 @@ export default function App() {
     {toast&&<div className={`toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
     <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
     </div>}
-  </>
+  </DisplayModeProvider>
 }

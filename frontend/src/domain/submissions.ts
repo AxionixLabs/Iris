@@ -32,6 +32,25 @@ export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
   }
 }
 
+export const submissionActivityTime = (previous:SubmissionTask|undefined, response:SubmissionResponse,
+  feature:string, sessionPath:string, now=Date.now()):number => {
+  // A restored queued task retains the time the server accepted it, even if an
+  // older client had overwritten updatedAt on every status poll.
+  const receivedAt = Date.parse(response.receivedAt||'')
+  if (response.status==='queued' && !previous?.pendingDecision && Number.isFinite(receivedAt)) return receivedAt
+  const activity = (value:SubmissionResponse) => JSON.stringify([
+    value.status,value.decisionStatus,value.analysisRevision,value.analysis,value.outcome,
+    value.failure,value.error,value.message,value.duplicate,
+  ])
+  if (previous && previous.feature===feature && previous.sessionPath===sessionPath &&
+    activity(previous.response)===activity(response)) return previous.updatedAt
+  if (!previous) {
+    const serverTime = Date.parse(response.completedAt||response.startedAt||response.receivedAt||'')
+    if (Number.isFinite(serverTime)) return serverTime
+  }
+  return now
+}
+
 export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefined,raw:any,
   pendingDecision?:PendingSubmissionDecision) => {
   const incoming = normalizeSubmissionResponse(raw)

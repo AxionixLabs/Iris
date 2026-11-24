@@ -150,6 +150,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             launcher = new LauncherService(platform);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
+            devices.DevicesChanged += delegate(Dictionary<string, object> message)
+            {
+                message["kind"] = "android-devices-changed";
+                PostScreenMirrorMessage(message);
+            };
+            devices.DeviceTasksChanged += delegate
+            {
+                PostScreenMirrorMessage(new Dictionary<string, object> { { "kind", "device-tools-changed" } });
+            };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
             separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
@@ -366,7 +375,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     browserArguments.Add("--remote-debugging-port=" + debugPort);
                 }
                 environmentOptions.AdditionalBrowserArguments = String.Join(" ", browserArguments.ToArray());
-                webViewEnvironment = await CoreWebView2Environment.CreateAsync(null, userData, environmentOptions);
+                string bundledWebViewRuntime = ResolveBundledWebViewRuntime();
+                NativeLog.Write("WebView2 runtime=" + (String.IsNullOrWhiteSpace(bundledWebViewRuntime) ? "system" : bundledWebViewRuntime));
+                webViewEnvironment = await CoreWebView2Environment.CreateAsync(
+                    bundledWebViewRuntime,
+                    userData,
+                    environmentOptions
+                );
                 await browser.EnsureCoreWebView2Async(webViewEnvironment);
                 browser.DefaultBackgroundColor = Color.Transparent;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -405,6 +420,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
+        private static string ResolveBundledWebViewRuntime()
+        {
+            string candidate = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "WebView2Runtime",
+                "msedgewebview2.exe"
+            );
+            return File.Exists(candidate) ? Path.GetDirectoryName(candidate) : null;
+        }
+
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs args)
         {
             if (!args.IsSuccess)
@@ -428,8 +453,27 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Opacity = 0;
                 Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.deskflowNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
-            else if (showOnReady || externalActivationRequested) ShowMainWindow();
+            else RestoreStartupWindow();
             if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
+        }
+
+        private void RestoreStartupWindow()
+        {
+            // Decide which surface to reveal from the saved native config. React
+            // restores this setting asynchronously, after navigation completes;
+            // showing the main window first would flash it before separate mode
+            // hides it again. Explicit hotkey/second-instance requests still win.
+            bool activateMain = externalActivationRequested || startupActivationRequested;
+            externalActivationRequested = false;
+            startupActivationRequested = false;
+            if (ConfigBool("separate_screen_mode", true))
+            {
+                if (!separateScreenMode) PositionMainWindow();
+                SetSeparateScreenMode(true);
+            }
+            if (activateMain || (showOnReady && !separateScreenMode)) ShowMainWindow();
+            NativeLog.Write("startup window restored separate=" + separateScreenMode +
+                " explicit_activation=" + activateMain + " main_visible=" + Visible);
         }
 
         private async void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -563,7 +607,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     : router.Invoke(method, callArgs);
                 Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
                 if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
-                    PostClipboardConfigChanged(savedConfig);
+                    PostConfigChanged(savedConfig);
                 if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
                     router.ClearMonitorFrames();
             }
@@ -595,8 +639,25 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 WebViewDialogForm existing = webViewDialogs[existingId];
                 if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
                     existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
-                else existing.ShowAndActivate();
-                return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
+                else if (context == null || context.Count == 0)
+                {
+                    existing.ShowAndActivate();
+                    return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
+                }
+                else
+                {
+                    // A monitor dialog owns its context for the lifetime of
+                    // the WebView. Re-showing an existing report window here
+                    // would leave React reading the previous session, which
+                    // makes the video/frame preview spin against stale paths.
+                    // Close the old surface first and create a fresh dialog
+                    // with the context supplied by the current operation.
+                    CloseWebViewDialog(existingId, new Dictionary<string, object>
+                    {
+                        { "action", "replaced" }
+                    });
+                    NativeLog.Write("replaced stale WebView dialog type=" + type + " id=" + existingId);
+                }
             }
 
             WebViewDialogForm dialog = CreateWebViewDialog(type, context);
@@ -1308,7 +1369,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
-                { "duration", WindowAnimationDurationMs }
+                { "duration", LiquidGlassEnabled ? WindowAnimationDurationMs : 0 }
             };
         }
 
@@ -1333,7 +1394,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             StopWindowAnimation();
             Rectangle start = Bounds;
-            if (start == target || !Visible || WindowState == FormWindowState.Minimized)
+            if (!LiquidGlassEnabled || start == target || !Visible || WindowState == FormWindowState.Minimized)
             {
                 Bounds = target;
                 if (completed != null) completed();
@@ -1778,7 +1839,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             backdropRefreshPasses = 0;
             ApplyCurrentBackdropCore();
             RefreshBackdropSurface();
-            if (ready && Visible)
+            if (ready && Visible && nativeBackdropActive)
             {
                 // WebView2 and DWM commit on different compositor frames. Reapply across
                 // two frames so light-theme surfaces cannot retain the previous opaque bitmap.
@@ -1796,7 +1857,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         private void RefreshBackdropSurface()
         {
-            browser.DefaultBackgroundColor = Color.Transparent;
+            browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
             browser.Invalidate(true);
             Invalidate(true);
         }
@@ -1804,6 +1865,22 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
+            if (!LiquidGlassEnabled)
+            {
+                nativeBackdropActive = false;
+                bool light = String.Equals(JsonUtil.StringValue(ConfigValue("theme"), "dark"), "light", StringComparison.OrdinalIgnoreCase);
+                BackColor = light ? Color.FromArgb(243, 245, 248) : Color.FromArgb(16, 19, 30);
+                NativeMethods.Margins plainMargins = new NativeMethods.Margins();
+                NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref plainMargins);
+                int noBackdrop = DwmBackdropNone;
+                int plainCorner = fullScreen ? DwmDoNotRound : DwmRound;
+                int plainDark = light ? 0 : 1;
+                NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref noBackdrop, sizeof(int));
+                NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref plainCorner, sizeof(int));
+                NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref plainDark, sizeof(int));
+                SetAccent(NativeMethods.AccentState.Disabled, 0);
+                return;
+            }
             // Keep the native acrylic surface stable across web theme changes. The
             // WebView applies light/dark tinting; rebuilding DWM here exposes an
             // intermediate compositor frame through transparent controls.
@@ -2099,7 +2176,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
-        private void PostClipboardConfigChanged(Dictionary<string, object> configValue)
+        private bool LiquidGlassEnabled
+        {
+            get { return String.Equals(JsonUtil.StringValue(ConfigValue("visual_mode"), "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        private void PostConfigChanged(Dictionary<string, object> configValue)
         {
             if (configValue == null || quitting) return;
             string message = serializer.Serialize(new Dictionary<string, object>
@@ -2107,10 +2189,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 { "kind", "config-updated" },
                 { "config", configValue }
             });
-            foreach (WebViewDialogForm dialog in webViewDialogs.Values
-                .Where(item => String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase) ||
-                    String.Equals(item.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase))
-                .ToArray())
+            if (browser.CoreWebView2 != null) browser.CoreWebView2.PostWebMessageAsJson(message);
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
             {
                 try
                 {
