@@ -68,9 +68,13 @@ html[data-visual-mode="normal"] :is(.app-shell, .themed-dialog-root, .screenshot
 html[data-visual-mode="normal"] :is(.app-shell, .themed-dialog-root, .screenshot-overlay) button.primary:hover:not(:disabled) {
   background: var(--df-accent-hover) !important;
 }
+/* Reset decorative hover transforms only; positioned controls use transforms
+   to stay centered and must retain them while hovered. */
 html[data-visual-mode="normal"] :is(.app-shell, .themed-dialog-root, .screenshot-overlay) :is(
   .clip-card:hover, .submission-record-item.clickable:hover, .submission-record-link:hover,
-  .monitor-composer-image-preview:hover>canvas, button:hover
+  .monitor-composer-image-preview:hover>canvas, .primary:hover, .tool:hover,
+  .result:hover, .clip-copy-float:hover, .screenshot-history-item:hover,
+  .screenshot-color-palette button:hover
 ) {
   transform: none;
 }

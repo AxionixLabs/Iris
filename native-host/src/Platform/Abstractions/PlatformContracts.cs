@@ -31,6 +31,7 @@ namespace DeskFlow.Native
         bool Show(string key, string title, string message, Action activated);
         bool ShowActions(string key, string title, string message,
             IEnumerable<DesktopNotificationAction> actions, Action<string> activated);
+        void Hide(string key);
     }
 
     internal interface IPlatformPaths

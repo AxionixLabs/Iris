@@ -39,6 +39,14 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object>[] Devices { get { return Copy(devices); } }
         internal bool IsOnline(string serial) { return StateOf(serial) == "device"; }
+        internal long ConnectionRevisionOf(string serial)
+        {
+            Dictionary<string, object> device = devices.FirstOrDefault(item =>
+                String.Equals((string)item["serial"], serial, StringComparison.OrdinalIgnoreCase));
+            if (device == null || (string)device["state"] != "device") return 0;
+            object value;
+            return device.TryGetValue("connection_revision", out value) ? Convert.ToInt64(value) : Revision;
+        }
         internal string StateOf(string serial)
         {
             Dictionary<string, object> device = devices.FirstOrDefault(item =>
@@ -292,6 +300,13 @@ namespace DeskFlow.Native
             {
                 string previous = before.ContainsKey(serial) ? (string)before[serial]["state"] : "disconnected";
                 string current = after.ContainsKey(serial) ? (string)after[serial]["state"] : "disconnected";
+                if (after.ContainsKey(serial))
+                {
+                    object connectedRevision;
+                    after[serial]["connection_revision"] = current != "device" ? 0L :
+                        previous == "device" && before[serial].TryGetValue("connection_revision", out connectedRevision)
+                            ? Convert.ToInt64(connectedRevision) : revision + 1;
+                }
                 if (previous != current) changes.Add(new Dictionary<string, object>
                 { { "serial", serial }, { "previous_state", previous }, { "state", current } });
             }

@@ -28,13 +28,15 @@ namespace DeskFlow.Native
             try
             {
                 TestFrames();
+                DeviceConnectionNotificationSmoke.Run();
                 TestDiscoveryAndRecovery();
                 TestFallback();
                 TestMissingAdb();
                 TestScrcpyStartupSerialization();
                 TestExternalScrcpyRecovery();
+                TestExternalScrcpyRetryLimit();
                 TestBusinessLifecycle();
-                Console.WriteLine("PASS: framing, states, event deduplication, polling fallback, stale-query race, listener recovery, shutdown, serialized scrcpy startup, scrcpy failure retry/reconnect/user close/stale callbacks/cancellation, capture startup/disconnect race, native automatic capture/reconnect, concurrent frozen reports, idempotent startup");
+                Console.WriteLine("PASS: device notification timing/stale events/recording readiness, framing, states, event deduplication, polling fallback, stale-query race, listener recovery, shutdown, serialized scrcpy startup, scrcpy failure retry/three-retry limit/reconnect/user close/stale callbacks/cancellation, capture startup/disconnect race, native automatic capture/reconnect, concurrent frozen reports, idempotent startup");
                 return 0;
             }
             catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
@@ -92,6 +94,7 @@ namespace DeskFlow.Native
                 Thread.Sleep(200); // Let the initial fallback complete before measuring idle work.
                 int queries = QueryCount();
                 long revision = manager.Current.Revision;
+                long betaConnection = manager.Current.ConnectionRevisionOf("beta");
                 for (int index = 0; index < 20; index++) manager.GetSnapshot();
                 Thread.Sleep(300);
                 Require(QueryCount() == queries, "Cached reads or idle tracking launched extra adb devices processes");
@@ -99,8 +102,11 @@ namespace DeskFlow.Native
 
                 WriteState("alpha\tconnecting\nbeta\tdevice model:Phone\n");
                 Wait(() => manager.Current.StateOf("alpha") == "connecting", "connecting state");
+                Require(manager.Current.ConnectionRevisionOf("beta") == betaConnection,
+                    "Unrelated device changes invalidated an existing connection");
                 WriteState("alpha\tdevice model:Ready\nbeta\toffline\n");
                 Wait(() => manager.Current.IsOnline("alpha") && manager.Current.StateOf("beta") == "offline", "authorization and offline");
+                Require(manager.Current.ConnectionRevisionOf("beta") == 0, "Offline device retained an active connection token");
                 Dictionary<string, object>[] copy = manager.Current.Devices;
                 copy[0]["state"] = "offline";
                 Require(manager.Current.IsOnline("alpha"), "Consumer mutated the shared state cache");
@@ -211,11 +217,17 @@ namespace DeskFlow.Native
                 Wait(() => manager.Current.IsOnline("alpha"), "scrcpy recovery device discovery");
                 Flag("external-fail");
                 int starts = Directory.GetFiles(root, "external-instance-*").Length;
-                Require(!Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Phone")["ok"]), "Failed scrcpy startup reported success");
+                Dictionary<string, object> failedStart = service.StartExternalScrcpy("alpha", "Phone");
+                Require(!Convert.ToBoolean(failedStart["ok"]) && Convert.ToBoolean(failedStart["retrying"]) &&
+                    Convert.ToInt32(failedStart["retry_attempt"]) == 1,
+                    "Failed scrcpy startup did not report its pending native retry");
                 Wait(() => Convert.ToBoolean(service.GetExternalScrcpyState()["retrying"]), "failed server connection schedules retry");
                 Unflag("external-fail");
                 Wait(() => Directory.GetFiles(root, "external-instance-*").Length >= starts + 2 &&
                     Convert.ToBoolean(service.GetExternalScrcpyState()["active"]), "native scrcpy retry without frontend RPC");
+                Require(!Convert.ToBoolean(service.GetExternalScrcpyState()["retrying"]) &&
+                    Convert.ToInt32(service.GetExternalScrcpyState()["retry_attempt"]) == 0,
+                    "Recovered scrcpy session still reported a pending failure");
 
                 Flag("external-exit");
                 Wait(() => !Convert.ToBoolean(service.GetExternalScrcpyState()["active"]) &&
@@ -262,6 +274,59 @@ namespace DeskFlow.Native
             }
         }
 
+        private static void TestExternalScrcpyRetryLimit()
+        {
+            WriteState("alpha\tdevice model:Phone\n");
+            using (AndroidDeviceService service = new AndroidDeviceService(PhoneMonitorService.LocalSubmissionEndpoint, new FakePlatform()))
+            {
+                AdbDeviceManager manager = (AdbDeviceManager)typeof(AndroidDeviceService)
+                    .GetField("deviceManager", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                Wait(() => manager.Current.IsOnline("alpha"), "bounded retry device discovery");
+                Flag("external-fail");
+                int starts = Directory.GetFiles(root, "external-instance-*").Length;
+                int exhaustedNotifications = 0;
+                service.DeviceTasksChanged += delegate
+                {
+                    if (Convert.ToBoolean(service.GetExternalScrcpyState()["retry_exhausted"]))
+                        Interlocked.Increment(ref exhaustedNotifications);
+                };
+                Stopwatch elapsed = Stopwatch.StartNew();
+                service.StartExternalScrcpy("alpha", "Phone");
+                Wait(() => Convert.ToBoolean(service.GetExternalScrcpyState()["retry_exhausted"]),
+                    "three failed retries reach the limit", 15000);
+                Dictionary<string, object> exhausted = service.GetExternalScrcpyState();
+                Require(elapsed.ElapsedMilliseconds >= 6900 &&
+                    Directory.GetFiles(root, "external-instance-*").Length == starts + 4,
+                    "Expected initial startup plus exactly three retries after waiting 1, 2, and 4 seconds");
+                Require(!Convert.ToBoolean(exhausted["ok"]) && !Convert.ToBoolean(exhausted["active"]) &&
+                    !Convert.ToBoolean(exhausted["retrying"]) && Convert.ToInt32(exhausted["retry_attempt"]) == 3 &&
+                    Convert.ToString(exhausted["message"]).Contains("已停止重试"),
+                    "Retry limit did not expose a terminal failure");
+                Wait(() => Volatile.Read(ref exhaustedNotifications) > 0, "final failure task notification");
+
+                // Even if the underlying problem has cleared, neither the health
+                // check nor repeated React startup requests may bypass the cap.
+                Unflag("external-fail");
+                int previousNotifications = Volatile.Read(ref exhaustedNotifications);
+                typeof(AndroidDeviceService).GetMethod("QueueDeviceReconciliation", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(service, null);
+                Wait(() => Volatile.Read(ref exhaustedNotifications) > previousNotifications, "health check observes exhausted retries");
+                Require(Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Renamed Phone")["retry_exhausted"]),
+                    "Repeated startup reset the failed device's retry budget");
+                Require(Directory.GetFiles(root, "external-instance-*").Length == starts + 4,
+                    "Health check or repeated startup created a fourth automatic retry");
+
+                WriteState("");
+                Wait(() => !manager.Current.IsOnline("alpha") &&
+                    !Convert.ToBoolean(service.GetExternalScrcpyState()["retry_exhausted"]), "disconnect resets retry limit");
+                WriteState("alpha\tdevice model:Phone\n");
+                Wait(() => manager.Current.IsOnline("alpha") && Convert.ToBoolean(service.GetExternalScrcpyState()["active"]),
+                    "reconnect starts a new retry cycle");
+                Require(Convert.ToInt32(service.GetExternalScrcpyState()["retry_attempt"]) == 0,
+                    "Reconnected device retained the old failure count");
+            }
+        }
+
         private static void TestBusinessLifecycle()
         {
             WriteState("alpha\tdevice model:Phone\n");
@@ -270,6 +335,17 @@ namespace DeskFlow.Native
                 AdbDeviceManager manager = (AdbDeviceManager)typeof(AndroidDeviceService)
                     .GetField("deviceManager", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
                 Wait(() => manager.Current.Tracking && manager.Current.IsOnline("alpha"), "business device discovery");
+                Require(!service.IsRecording("alpha"), "An online device without a recorder was reported recording");
+                int disconnectNotified = 0;
+                int recorderNotified = 0;
+                service.DeviceConnectionChanged += snapshot =>
+                {
+                    if (!snapshot.IsOnline("alpha")) Interlocked.Increment(ref disconnectNotified);
+                };
+                service.DeviceRecordingStarted += (serial, name, revision) =>
+                {
+                    if (serial == "alpha" && revision > 0) Interlocked.Increment(ref recorderNotified);
+                };
                 Require(Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Phone")["ok"]), "scrcpy did not start");
                 Wait(() => File.Exists(Path.Combine(root, "external-started")), "fake scrcpy process");
                 Require(File.ReadAllText(Path.Combine(root, "external-started")).Contains("--no-audio"), "scrcpy audio flag regressed");
@@ -284,6 +360,7 @@ namespace DeskFlow.Native
                 Wait(() => File.Exists(Path.Combine(root, "log-start-reached")), "capture startup barrier");
                 WriteState("alpha\toffline\n");
                 Wait(() => manager.Current.StateOf("alpha") == "offline", "tracker remains responsive during capture startup");
+                Wait(() => Volatile.Read(ref disconnectNotified) > 0, "disconnect notification bypasses the busy capture lifecycle");
                 Unflag("hold-log-start");
                 Require(starting.Wait(3000) && Convert.ToBoolean(starting.Result["ok"]), "Log startup failed before cleanup");
                 Wait(() => !Convert.ToBoolean(((Dictionary<string, object>)((Dictionary<string, object>)service.GetState())["log"])["active"]), "offline capture cleanup");
@@ -301,7 +378,28 @@ namespace DeskFlow.Native
                 Require(Convert.ToBoolean(firstCapture["ok"]), "Initial automatic capture failed");
                 string firstPath = Convert.ToString(firstCapture["session_path"]);
                 Wait(() => Directory.GetFiles(root, "monitor-recorder-*").Length > recorderCount, "monitor recorder startup");
+                Wait(() => Volatile.Read(ref recorderNotified) > 0, "recording-ready event follows actual recorder startup");
+                Require(service.IsRecording("alpha") && !service.IsRecording("beta"), "Recording feedback used the wrong device");
+                PhoneMonitorService monitor = (PhoneMonitorService)typeof(AndroidDeviceService)
+                    .GetField("phoneMonitor", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                Process recorder = (Process)typeof(PhoneMonitorService)
+                    .GetField("videoProcess", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(monitor);
+                long closedConnection = 0;
+                service.ExternalScrcpyExited += (serial, online, revision) =>
+                {
+                    if (serial == "alpha" && online) Interlocked.Exchange(ref closedConnection, revision);
+                };
+                Unflag("external-exit");
+                Require(Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Phone")["ok"]), "Projection did not start during recording");
+                Flag("external-exit");
+                Wait(() => Interlocked.Read(ref closedConnection) == manager.Current.ConnectionRevisionOf("alpha"), "projection close feedback connection token");
+                Require(service.IsRecording("alpha") && !recorder.HasExited &&
+                    Object.ReferenceEquals(recorder, typeof(PhoneMonitorService)
+                        .GetField("videoProcess", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(monitor)) &&
+                    Convert.ToString(MonitorState(service)["session_path"]) == firstPath,
+                    "Closing the projection stopped or replaced the background recording");
                 WriteState("alpha\toffline\n");
+                Wait(() => !service.IsRecording("alpha"), "offline device cannot claim continuing recording");
                 Wait(() => manager.Current.StateOf("alpha") == "offline" && !Convert.ToBoolean(MonitorState(service)["active"]) &&
                     !Convert.ToBoolean(MonitorState(service)["stopping"]) && !Convert.ToBoolean(MonitorState(service)["pending"]), "disconnect automatically archives capture");
                 Require(Directory.Exists(firstPath) && File.Exists(Path.Combine(firstPath, "confirmed-bug.txt")), "Disconnected capture was not retained in history");
@@ -439,12 +537,12 @@ namespace DeskFlow.Native
         private static void Flag(string name) { File.WriteAllText(Path.Combine(root, name), ""); }
         private static void Unflag(string name) { string path = Path.Combine(root, name); if (File.Exists(path)) File.Delete(path); }
         private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
-        private static void Wait(Func<bool> condition, string label)
+        private static void Wait(Func<bool> condition, string label, int timeoutMilliseconds = 5000)
         {
             Stopwatch timer = Stopwatch.StartNew();
             while (!condition())
             {
-                if (timer.ElapsedMilliseconds > 5000) throw new TimeoutException(label);
+                if (timer.ElapsedMilliseconds > timeoutMilliseconds) throw new TimeoutException(label);
                 Thread.Sleep(15);
             }
         }

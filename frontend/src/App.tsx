@@ -22,6 +22,7 @@ import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
 import {DisplayModeProvider} from './components/visual/DisplayMode'
 import {mergeDeviceOperation} from './domain/deviceOperations'
+import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
 import {submissionActivityTime} from './domain/submissions'
 import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWait'
 import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
@@ -673,10 +674,12 @@ export default function App() {
     try { saveMainViewState({tab,settingsSection}) } catch {}
   },[tab,settingsSection])
   useEffect(() => {
-    window.focusSearch = (reconnectDevice=false) => {
+    window.focusSearch = (reconnectDevice=false,targetView?:MainTab) => {
+      const nextTab = targetView || previousMainTabRef.current
       setClipboardPopup(false)
-      setTab(previousMainTabRef.current)
-      if (reconnectDevice && previousMainTabRef.current === 'device')
+      previousMainTabRef.current = nextTab
+      setTab(nextTab)
+      if (reconnectDevice && nextTab === 'device')
         setScreenMirrorReconnectKey(value=>value+1)
       window.requestAnimationFrame(() => window.focus())
     }
@@ -1738,6 +1741,23 @@ export default function App() {
     }
     void refreshDeviceLogRecords(serial)
   }
+  const clearExternalScrcpyError = () => {
+    const previous = externalScrcpyErrorRef.current
+    externalScrcpyErrorRef.current = ''
+    if (previous) setToast(current => current === previous ? '' : current)
+  }
+  const applyExternalScrcpyState = (result:ExternalScrcpyState|null|undefined) => {
+    if (result?.serial && result.serial !== selectedDeviceSerialRef.current) return
+    const message = externalScrcpyFailureMessage(result)
+    if (!message) {
+      clearExternalScrcpyError()
+      return
+    }
+    if (externalScrcpyErrorRef.current !== message) {
+      externalScrcpyErrorRef.current = message
+      showToast(message,'error')
+    }
+  }
   const applyAndroidDeviceSnapshot = (result:any) => {
     if (!result || !Array.isArray(result.devices)) return
     const revision = Number(result.revision)
@@ -1798,7 +1818,10 @@ export default function App() {
         // reads the manager snapshot and does not launch adb devices.
         void refreshAndroidDevices(true)
       }
-      if (message.kind === 'device-tools-changed') void refreshDeviceToolState()
+      if (message.kind === 'device-tools-changed') {
+        if (message.external_scrcpy) applyExternalScrcpyState(message.external_scrcpy)
+        void refreshDeviceToolState()
+      }
     }
     webview.addEventListener('message',onDevicesChanged)
     return () => webview.removeEventListener('message',onDevicesChanged)
@@ -2130,22 +2153,14 @@ export default function App() {
         if (hasApiMethod(nativeApi,'stop_external_scrcpy')) {
           try { await nativeApi.stop_external_scrcpy() } catch {}
         }
-        externalScrcpyErrorRef.current=''
+        clearExternalScrcpyError()
         return
       }
       if (!hasApiMethod(nativeApi,'start_external_scrcpy')) return
       try {
         const result = await nativeApi.start_external_scrcpy(selectedDeviceSerial,selectedDeviceName)
         if (cancelled) return
-        if (result?.ok) {
-          externalScrcpyErrorRef.current=''
-          return
-        }
-        const message=String(result?.message||result?.error||'分离画面启动失败')
-        if (externalScrcpyErrorRef.current!==message) {
-          externalScrcpyErrorRef.current=message
-          showToast(message,'error')
-        }
+        applyExternalScrcpyState(result)
       } catch (error) {
         if (cancelled) return
         const message=String(error)

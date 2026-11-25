@@ -29,3 +29,19 @@
 | 切回普通模式 | 4.68% | 475.4 MB | 0 |
 
 这些是一次本地对比，不是固定性能指标。WebView2、图形驱动及画面缓存会保留部分已分配内存，因此切回普通模式不等于马上恢复到首次启动的内存水平；普通模式默认启动可避免一开始分配玻璃渲染资源。
+
+## 2026-11-25：修复普通模式按钮悬停下跳
+
+调整方向：普通模式原先对所有 `button:hover` 设置 `transform: none`，覆盖了定位控件所需的居中变换。截图编辑器的一键提单按钮依赖 `translateY(-50%)`，密码查看按钮同样如此，实际复现悬停时分别下移 17px 和 14px。修复在 `frontend/src/styles/normal-mode.css` 中缩小取消变换的选择器，只针对现有装饰性悬停效果，保留定位控件的变换。没有新增颜色、文字样式或主题状态。
+
+| 自测阶段与命令 | 实际结果 | 测试接口和证据 |
+| --- | --- | --- |
+| `node .runtime/hover-controls/hover-probe.mjs --baseline` | 首次探针未等待截图图像绘制完成，选区工具栏未出现；补齐绘制等待后成功复现密码下跳 14px、一键提单下跳 17px | 独立隐藏 Edge、Vite 回环地址、模拟原生 RPC；`baseline.json` |
+| `npm.cmd run typecheck`、`npm.cmd run build`（在 `frontend/` 执行） | 均退出码 0 | 最新前端生产产物 |
+| `node .runtime/hover-controls/hover-probe.mjs` | 退出码 0；normal/liquid-glass × dark/light × 桃/桔梗紫，密码显示/隐藏及截图按钮共 24 次悬停检查，按钮及图标最大位移均为 0px；密码切换和键盘焦点通过 | 本地 fixture 的 `get_config`、`get_zentao_config`、`get_screenshot_history`；`result.json` 与八组截图 |
+| `DESKFLOW_HOVER_URL=http://127.0.0.1:5198` 下执行 `node .runtime/hover-controls/hover-probe.mjs --surfaces` | 首次重载后有 0.5px 页面布局变化，居中 transform 保持不变；增加字体就绪等待后在线字体超时。探针随后屏蔽外部字体请求，使用系统字体稳定布局，最终退出码 0，20 次悬停检查最大位移 0px；按下、禁用、720×520 窄窗口、重载、独立截图页面、剪贴板长内容横向滚动及主题弹窗通过，普通工具按钮仍不产生悬浮位移 | 测试使用 `vite preview` 生产产物、本地 RPC fixture 和合成截图，不发送真实提单；`surfaces-initial-failure.json`、`surfaces-font-wait-timeout.json`、`surfaces.json` |
+| `.\native-host\tests\Run-DisplayModeSmoke.ps1 -SkipFrontend -SkipScreenCapture` | 退出码 0；真实隔离 WebView2 的模式、亮暗主题、强调色、持久化、原生背景、GL 释放、窄布局、剪贴板和提单窗口通过；显式跳过真实桌面采集 | 临时用户目录与设备平台，输出在 `.tmp/display-mode/` |
+| `.\native-host\build.ps1 -SkipFrontend` | 退出码 0；版本 0.2.3 宿主编译完成，最新前端同步到宿主构建目录 | 没有重启用户正在运行的宿主 |
+| `git diff --check` | 退出码 0，无空白错误 | 保留工作区中其他任务的既有改动 |
+
+浏览器探针与 JSON、截图证据均保存在 Git 忽略的 `.runtime/hover-controls/`，不作为产品测试代码提交。在线字体屏蔽只用于探针，没有修改产品字体。真实桌面采集和向禅道提交缺陷未执行；全屏截图按钮使用实际 React 截图编辑器和合成图像验证。下一步：宿主加载最新前端后，可在正常使用时检查两处按钮悬停均保持居中。

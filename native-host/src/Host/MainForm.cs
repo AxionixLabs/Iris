@@ -92,6 +92,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly SeparateModeFloatingForm separateModeFloatingWindow;
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
+        private readonly System.Windows.Forms.Timer deviceNotificationTimer;
         private readonly System.Windows.Forms.Timer backdropRefreshTimer;
         private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
         private readonly System.Windows.Forms.Timer windowMoveVisualTimer;
@@ -104,7 +105,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private IDesktopNotificationService feedbackNotifications;
         private IDesktopNotificationService deviceNotifications;
         private bool notificationServiceUnavailable;
-        private string lastDeviceNotificationState = "";
+        private DeviceConnectionNotifications deviceConnectionNotifications;
         private bool ready;
         private bool quitting;
         private bool clipboardListenerRegistered;
@@ -122,6 +123,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
         private bool externalActivationRequested;
         private bool startupActivationRequested;
+        private bool deviceToolsActivationRequested;
         private double fullScreenScale = 1.0;
         private int backdropRefreshPasses;
         private Rectangle windowedBounds;
@@ -155,15 +157,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
             devices.RecordingInterrupted += OnRecordingInterrupted;
+            devices.DeviceConnectionChanged += NotifyDeviceConnectionState;
+            devices.DeviceRecordingStarted += OnDeviceRecordingStarted;
             devices.DevicesChanged += delegate(Dictionary<string, object> message)
             {
-                NotifyDeviceConnectionState(message);
                 message["kind"] = "android-devices-changed";
                 PostScreenMirrorMessage(message);
             };
             devices.DeviceTasksChanged += delegate
             {
-                PostScreenMirrorMessage(new Dictionary<string, object> { { "kind", "device-tools-changed" } });
+                PostScreenMirrorMessage(new Dictionary<string, object>
+                {
+                    { "kind", "device-tools-changed" },
+                    { "external_scrcpy", devices.GetExternalScrcpyState() }
+                });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
@@ -189,6 +196,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer = new System.Windows.Forms.Timer();
             clipboardTimer.Interval = 650;
             clipboardTimer.Tick += delegate { PollClipboard(); };
+            deviceNotificationTimer = new System.Windows.Forms.Timer { Interval = 250 };
+            deviceNotificationTimer.Tick += delegate
+            {
+                NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
+                if (deviceConnectionNotifications != null) deviceConnectionNotifications.Tick();
+            };
 
             // React applies the new theme after the save RPC returns. Reapply the
             // native backdrop on the following composed frame so WebView2 cannot
@@ -463,6 +476,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ReloadHotkeys();
             SetupTray();
             QueueInitialDeviceNotification();
+            deviceNotificationTimer.Start();
             clipboardTimer.Start();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
@@ -481,8 +495,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 try
                 {
-                    Dictionary<string, object> snapshot = devices.GetDevices() as Dictionary<string, object>;
-                    NotifyDeviceConnectionState(snapshot);
+                    NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
+                    Dictionary<string, object> state = devices.GetState() as Dictionary<string, object>;
+                    Dictionary<string, object> monitor = state == null ? null : Get(state, "monitor") as Dictionary<string, object>;
+                    if (monitor != null && JsonUtil.BoolValue(Get(monitor, "recording_ready"), false))
+                        OnDeviceRecordingStarted(JsonUtil.StringValue(Get(monitor, "device"), ""),
+                            JsonUtil.StringValue(Get(monitor, "device_name"), ""),
+                            Convert.ToInt64(Get(monitor, "connection_revision") ?? 0));
                 }
                 catch (Exception exception) { NativeLog.Write("initial device notification failed: " + exception.Message); }
             });
@@ -614,6 +633,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_devices", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_device_tool_state", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_environment_status", StringComparison.Ordinal) ||
                     String.Equals(method, "start_external_scrcpy", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
                     String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
@@ -855,6 +877,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 item.CoreWebView != null && Object.ReferenceEquals(item.CoreWebView, source));
         }
 
+        internal void ShowDeviceTools()
+        {
+            if (quitting || IsDisposed) return;
+            deviceToolsActivationRequested = true;
+            ShowMainWindow();
+        }
+
         internal void ShowMainWindow()
         {
             if (!ready)
@@ -877,6 +906,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             WindowState = FormWindowState.Normal;
             string focusScript = "window.focusSearch&&window.focusSearch(" +
                 (reconnectDevice ? "true" : "false") + ")";
+            if (deviceToolsActivationRequested)
+            {
+                deviceToolsActivationRequested = false;
+                HideDeviceMesh();
+                // Toast activation can precede React mounting on a cold start.
+                focusScript = "(function(){var attempts=0;function open(){" +
+                    "if(typeof window.focusSearch==='function'){window.focusSearch(" +
+                    (reconnectDevice ? "true" : "false") + ",'device');return;}" +
+                    "if(attempts++<100)setTimeout(open,50);}open();})();";
+            }
             if (wasVisible)
             {
                 TopMost = false;
@@ -933,71 +972,42 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return deviceNotifications;
         }
 
-        private void NotifyDeviceConnectionState(Dictionary<string, object> snapshot)
+        private void NotifyDeviceConnectionState(AdbDeviceSnapshot snapshot)
         {
-            if (IsHandleCreated && InvokeRequired)
+            if (quitting || IsDisposed || !IsHandleCreated || snapshot == null) return;
+            if (InvokeRequired)
             {
                 try { BeginInvoke(new Action(delegate { NotifyDeviceConnectionState(snapshot); })); }
                 catch (InvalidOperationException) { }
                 return;
             }
-            IDesktopNotificationService notifications = EnsureDeviceNotifications();
-            if (notifications == null || snapshot == null) return;
-            object rawDevices;
-            if (!snapshot.TryGetValue("devices", out rawDevices)) return;
-
-            List<Dictionary<string, object>> devices = new List<Dictionary<string, object>>();
-            IEnumerable values = rawDevices as IEnumerable;
-            if (values != null && !(rawDevices is string))
-                foreach (object value in values)
-                {
-                    Dictionary<string, object> device = value as Dictionary<string, object>;
-                    if (device != null) devices.Add(device);
-                }
-
-            Dictionary<string, object> online = devices.FirstOrDefault(item =>
-                String.Equals(JsonUtil.StringValue(item.ContainsKey("state") ? item["state"] : null, ""),
-                    "device", StringComparison.OrdinalIgnoreCase));
-            if (online != null)
+            // A notification queued during capture finalization must never be
+            // shown after a newer connection state has already arrived.
+            if (snapshot.Revision < devices.CurrentDeviceSnapshot.Revision) return;
+            if (deviceConnectionNotifications == null)
             {
-                lastDeviceNotificationState = "";
+                IDesktopNotificationService notifications = EnsureDeviceNotifications();
+                if (notifications == null) return;
+                deviceConnectionNotifications = new DeviceConnectionNotifications(notifications, delegate
+                {
+                    try { BeginInvoke(new Action(ShowDeviceTools)); } catch (InvalidOperationException) { }
+                });
+            }
+            deviceConnectionNotifications.Update(snapshot);
+        }
+
+        private void OnDeviceRecordingStarted(string serial, string name, long connectionRevision)
+        {
+            if (quitting || IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { OnDeviceRecordingStarted(serial, name, connectionRevision); })); }
+                catch (InvalidOperationException) { }
                 return;
             }
-
-            Dictionary<string, object> candidate = devices.FirstOrDefault();
-            string state = candidate == null ? "waiting" :
-                JsonUtil.StringValue(candidate.ContainsKey("state") ? candidate["state"] : null, "error");
-            string serial = candidate == null ? "" :
-                JsonUtil.StringValue(candidate.ContainsKey("serial") ? candidate["serial"] : null, "");
-            string stateKey = state + ":" + serial;
-            if (String.Equals(lastDeviceNotificationState, stateKey, StringComparison.Ordinal)) return;
-
-            string title;
-            string message;
-            if (state == "waiting" || state == "disconnected")
-            {
-                title = "等待设备连接";
-                message = "未连接设备";
-            }
-            else
-            {
-                title = "设备连接异常";
-                message = JsonUtil.StringValue(
-                    candidate != null && candidate.ContainsKey("state_message") ? candidate["state_message"] : null,
-                    "设备暂不可用，请检查手机连接");
-            }
-
-            string revision = JsonUtil.StringValue(
-                snapshot.ContainsKey("revision") ? snapshot["revision"] : null, "0");
-            bool shown = notifications.ShowActions("device-state-" + stateKey + "-" + revision,
-                title, message,
-                new[] { new DesktopNotificationAction("查看详情 >", "device-details") },
-                delegate(string argument)
-                {
-                    if (!String.Equals(argument, "device-details", StringComparison.Ordinal)) return;
-                    try { BeginInvoke(new Action(ShowMainWindow)); } catch (InvalidOperationException) { }
-                });
-            if (shown) lastDeviceNotificationState = stateKey;
+            NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
+            if (deviceConnectionNotifications != null)
+                deviceConnectionNotifications.RecordingStarted(serial, name, connectionRevision);
         }
 
         private void OnRecordingInterrupted(Dictionary<string, object> state)
@@ -1370,6 +1380,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             separateModeFloatingWindow.ResumeAfterScreenshot(
                 separateOverlayWasVisibleBeforeScreenshot, this);
             separateOverlayWasVisibleBeforeScreenshot = false;
+            if (deviceToolsActivationRequested && !quitting)
+                BeginInvoke(new Action(ShowMainWindow));
             return new Dictionary<string, object> { { "ok", true } };
         }
 
@@ -1418,7 +1430,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ShowMainWindow();
         }
 
-        private void OnExternalScrcpyExited(string serial, bool deviceOnline)
+        private void OnExternalScrcpyExited(string serial, bool deviceOnline, long connectionRevision)
         {
             if (quitting || IsDisposed) return;
             if (!deviceOnline)
@@ -1433,6 +1445,25 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             // or explicitly disable separate mode from Settings.
             NativeLog.Write("external scrcpy closed; keeping separate mode and main window hidden serial=" +
                 (serial ?? ""));
+            NotifyExternalScreenClosed(serial, connectionRevision);
+        }
+
+        private void NotifyExternalScreenClosed(string serial, long connectionRevision)
+        {
+            if (quitting || IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { NotifyExternalScreenClosed(serial, connectionRevision); })); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            AdbDeviceSnapshot snapshot = devices.CurrentDeviceSnapshot;
+            if (!snapshot.IsOnline(serial) || snapshot.ConnectionRevisionOf(serial) != connectionRevision) return;
+            bool recording = devices.IsRecording(serial);
+            if (!recording) return;
+            NotifyDeviceConnectionState(snapshot);
+            if (deviceConnectionNotifications != null)
+                deviceConnectionNotifications.ExternalScreenClosed(serial, connectionRevision, recording);
         }
 
         internal Dictionary<string, object> SetSeparateScreenMode(bool enabled)
@@ -2467,6 +2498,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();
+            deviceNotificationTimer.Stop();
+            deviceNotificationTimer.Dispose();
             StopWindowAnimation();
             deviceMeshDisposeTimer.Stop();
             windowMoveVisualTimer.Stop();
@@ -2504,6 +2537,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             separateModeFloatingWindow.DisableMode();
             separateModeFloatingWindow.Dispose();
             devices.RecordingInterrupted -= OnRecordingInterrupted;
+            devices.DeviceConnectionChanged -= NotifyDeviceConnectionState;
+            devices.DeviceRecordingStarted -= OnDeviceRecordingStarted;
             devices.Dispose();
             NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);
             Close();

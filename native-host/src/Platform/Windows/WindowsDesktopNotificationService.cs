@@ -110,9 +110,7 @@ namespace DeskFlow.Native
                 while (order.Count > 64)
                 {
                     string oldest = order.Dequeue();
-                    notifier.Hide(notifications[oldest]);
-                    ToastNotificationManager.History.Remove(notifications[oldest].Tag, "submissions", AppId);
-                    notifications.Remove(oldest);
+                    Hide(oldest);
                 }
                 NativeLog.Write("feedback notification shown");
                 return true;
@@ -122,6 +120,19 @@ namespace DeskFlow.Native
                 NativeLog.Write("feedback notification unavailable: " + exception);
                 return false;
             }
+        }
+
+        public void Hide(string key)
+        {
+            ToastNotification notification;
+            if (!notifications.TryGetValue(key, out notification)) return;
+            try
+            {
+                if (notifier != null) notifier.Hide(notification);
+                ToastNotificationManager.History.Remove(notification.Tag, notification.Group, AppId);
+            }
+            catch (Exception exception) { NativeLog.Write("notification hide failed: " + exception.Message); }
+            notifications.Remove(key);
         }
 
         public void Dispose()

@@ -136,6 +136,7 @@ namespace DeskFlow.Native
         private Thread recordingThread;
         private Thread processMapThread;
         private int generation;
+        private long deviceConnectionRevision;
         private bool active;
         private bool stopping;
         private string serial = "";
@@ -153,6 +154,7 @@ namespace DeskFlow.Native
         private readonly Dictionary<string, PendingSession> pendingSessions =
             new Dictionary<string, PendingSession>(StringComparer.Ordinal);
         private int disposed;
+        internal event Action<string, string, long> RecordingStarted;
 
         internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, string outputDirectory,
             Action<Process> registerChildProcess, string analysisEndpoint = LocalSubmissionEndpoint)
@@ -195,6 +197,13 @@ namespace DeskFlow.Native
             get { lock (gate) return active; }
         }
 
+        internal bool IsRecording(string targetSerial)
+        {
+            lock (gate)
+                return active && !stopping && String.Equals(serial, targetSerial, StringComparison.OrdinalIgnoreCase) &&
+                    videoProcess != null && !HasExited(videoProcess);
+        }
+
         internal Dictionary<string, object> ClearStoredData()
         {
             lock (gate)
@@ -209,7 +218,8 @@ namespace DeskFlow.Native
             return Result(true, "可以清空手机监听数据");
         }
 
-        internal Dictionary<string, object> Start(string targetSerial, string targetDeviceName, IEnumerable<string> packages)
+        internal Dictionary<string, object> Start(string targetSerial, string targetDeviceName, IEnumerable<string> packages,
+            long connectionRevision = 0)
         {
             string adb = adbProvider();
             string scrcpy = scrcpyProvider();
@@ -232,6 +242,7 @@ namespace DeskFlow.Native
                 if (active) return Result(false, "手机监听已在运行");
 
                 serial = targetSerial;
+                deviceConnectionRevision = connectionRevision;
                 deviceName = SafePart(String.IsNullOrWhiteSpace(targetDeviceName) ? targetSerial : targetDeviceName);
                 startedAt = LogcatTimeFilter.Normalize(DateTime.Now);
                 stoppedAt = DateTime.MinValue;
@@ -1250,15 +1261,20 @@ namespace DeskFlow.Native
         private void RecordingLoop(int currentGeneration)
         {
             int sequence = 0;
+            bool recordingReadyNotified = false;
             while (true)
             {
                 string currentSerial;
+                string currentDeviceName;
+                long currentConnectionRevision;
                 string path;
                 DateTime segmentStart;
                 lock (gate)
                 {
                     if (!active || currentGeneration != generation) return;
                     currentSerial = serial;
+                    currentDeviceName = deviceName;
+                    currentConnectionRevision = deviceConnectionRevision;
                     segmentStart = DateTime.Now;
                     sequence++;
                     path = Path.Combine(videosDirectory,
@@ -1321,6 +1337,12 @@ namespace DeskFlow.Native
                     {
                         CloseRecorderForShutdown(process, recorderWindow);
                         return;
+                    }
+                    if (!HasExited(process) && !recordingReadyNotified)
+                    {
+                        recordingReadyNotified = true;
+                        Action<string, string, long> handler = RecordingStarted;
+                        if (handler != null) handler(currentSerial, currentDeviceName, currentConnectionRevision);
                     }
                     foreach (string expiredPath in expiredSegments) TryDeleteFile(expiredPath);
                     process.WaitForExit();
@@ -2497,6 +2519,8 @@ namespace DeskFlow.Native
                 { "ok", ok }, { "message", message }, { "active", active },
                 { "stopping", stopping },
                 { "capture_healthy", captureHealthy },
+                { "recording_ready", active && videoProcess != null && !HasExited(videoProcess) },
+                { "connection_revision", deviceConnectionRevision },
                 { "pending", pendingSessions.Count > 0 }, { "device", serial }, { "device_name", deviceName },
                 { "path", sessionDirectory }, { "started_at", startedAt == DateTime.MinValue ? "" : startedAt.ToString("HH:mm:ss") },
                 { "duration_seconds", startedAt == DateTime.MinValue ? 0 : PreciseDuration(end - startedAt) },

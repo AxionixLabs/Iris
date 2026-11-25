@@ -37,7 +37,7 @@ if (-not $SkipWebView) {
     $frontendOutput = Join-Path $output 'frontend'
     New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'frontend\dist') -Destination $frontendOutput -Recurse -Force
-    foreach ($mode in @('standard', 'separate', 'cold-hotkey')) {
+    foreach ($mode in @('standard', 'separate', 'cold-hotkey', 'cold-notification')) {
         & $smoke --webview $mode
         if ($LASTEXITCODE -ne 0) { throw "Window visibility WebView smoke failed: $mode" }
     }
