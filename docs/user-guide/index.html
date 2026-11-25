@@ -5,64 +5,96 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="DeskFlow 用户操作说明" />
   <title>DeskFlow 操作说明</title>
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem('deskflow-guide-theme')==='dark'?'dark':'light'}catch{}</script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#content">跳到手册内容</a>
   <header class="topbar">
     <a class="brand" href="#home"><span class="brand-mark">D</span><span>DeskFlow<small>用户操作说明</small></span></a>
-    <label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索功能、快捷键或关键词" aria-label="搜索说明" /><kbd>Ctrl K</kbd></label>
-    <button class="menu-button" id="menuButton" aria-label="打开导航">☰</button>
+    <div class="search-wrap"><label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索功能、快捷键或关键词" aria-label="搜索说明" aria-controls="searchResults" aria-expanded="false" autocomplete="off" /><kbd>Ctrl K</kbd></label><div class="search-popover" id="searchPopover" hidden><div class="search-summary"><span id="searchStatus" role="status"></span><button id="clearSearch" type="button">清空搜索</button></div><div id="searchResults" aria-label="搜索结果"></div></div></div>
+    <div class="header-actions"><button class="theme-button" id="themeButton" type="button" aria-pressed="false">◐ <span>切换暗色</span></button><button class="menu-button" id="menuButton" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">☰</button></div>
   </header>
   <div class="layout">
     <aside class="sidebar" id="sidebar">
       <p class="eyebrow">快速导航</p>
-      <nav id="nav"><a href="#home">总览</a><a href="#getting-started">开始使用</a><a href="#device">手机工具</a><a href="#submission">AI 一键提单</a><a href="#records">提单记录</a><a href="#screenshot">全屏截图</a><a href="#clipboard">剪贴板历史</a><a href="#settings">设置与快捷键</a><a href="#faq">常见问题</a></nav>
-      <div class="side-note"><strong>需要帮助？</strong><p>先查看“常见问题”，再检查设备连接和运行环境。</p></div>
+      <nav id="nav"><a href="#home">总览</a><a href="#simulator">交互式工具导览</a><a href="#getting-started">开始使用</a><a href="#device" data-audience="app">手机工具 <i>APP</i></a><a href="#submission">AI 一键提单</a><a href="#records">提单记录</a><a href="#screenshot" data-audience="web">全屏截图 <i>WEB</i></a><a href="#clipboard">剪贴板历史</a><a href="#settings">设置与快捷键</a><a href="#faq">常见问题</a></nav>
+      <div class="side-note"><span class="eyebrow">YOUR JOURNEY</span><strong id="readingLabel">从这里，开始一次顺畅的测试</strong><div class="progress-track"><span id="readingProgress"></span></div><p>连接 · 发现 · 记录 · 解决</p></div>
     </aside>
     <main id="content">
       <section class="hero" id="home" data-title="总览 DeskFlow 操作说明">
-        <div><span class="pill">DESKFLOW GUIDE · 0.2.4</span><h1>把测试证据，<br /><em>变成可追踪的缺陷。</em></h1><p>DeskFlow 是面向 Android 测试的桌面工作台：连接设备、实时投屏、采集日志和录屏、截图标注，并将证据整理成禅道缺陷。</p><div class="hero-actions"><a class="button primary" href="#getting-started">开始使用 →</a><a class="button" href="#device">查看手机工具</a></div></div>
-        <div class="hero-card"><span class="card-label">推荐流程</span><div class="flow"><b>连接手机</b><i>→</i><b>复现问题</b><i>→</i><b>采集证据</b><i>→</i><b>提交缺陷</b></div><p>一次操作完成从发现问题到创建缺陷单。</p></div>
+        <div><span class="pill"><i></i> THE DESKFLOW FIELD GUIDE · 0.2.3</span><h1>让每一次发现，<br /><em>都有迹可循。</em></h1><p>从连接第一台手机，到提交一个清晰的缺陷。<br />跟着这份指南，把琐碎的测试过程，变成流畅的工作节奏。</p><div class="hero-actions"><a class="button primary" href="#getting-started">开启我的第一次测试 <span>↗</span></a><a class="text-link" href="#submission">我想直接提单 →</a></div><div class="hero-meta"><span>01 — 04 完整工作流</span><span>随时探索，按需阅读</span></div></div>
+        <div class="journey-card"><div class="journey-top"><span class="card-label">一次发现的旅程</span><span id="journeyCount">01 / 04</span></div><div class="journey-tabs" role="tablist" aria-label="探索测试流程"><button id="journey-tab-0" role="tab" aria-selected="true" aria-controls="journeyPanel" data-step="0">01 连接</button><button id="journey-tab-1" role="tab" aria-selected="false" aria-controls="journeyPanel" tabindex="-1" data-step="1">02 复现</button><button id="journey-tab-2" role="tab" aria-selected="false" aria-controls="journeyPanel" tabindex="-1" data-step="2">03 采集</button><button id="journey-tab-3" role="tab" aria-selected="false" aria-controls="journeyPanel" tabindex="-1" data-step="3">04 提交</button></div><div id="journeyPanel" role="tabpanel" aria-labelledby="journey-tab-0" tabindex="0"><div class="journey-art" aria-hidden="true"><div class="orbit"></div><div class="phone"><div class="phone-camera"></div><span id="phoneSymbol">↔</span><small id="phoneLabel">准备连接</small><div class="phone-lines"><i></i><i></i><i></i></div></div><span class="floating-label" id="journeyBadge">USB / ADB</span></div><h2 id="journeyTitle">先和你的设备打个招呼</h2><p id="journeyDescription">打开 USB 调试，连接手机并允许授权。一切从一个稳定的连接开始。</p><a id="journeyLink" href="#device">查看连接说明 ↗</a></div><button class="journey-next" id="journeyNext" type="button">下一站：复现问题 <span>→</span></button></div>
       </section>
-      <section class="section" id="getting-started" data-title="开始使用 环境准备 启动">
+      <section class="audience-switcher" id="audienceSwitcher" aria-labelledby="audienceTitle">
+        <div><span class="eyebrow">CHOOSE YOUR TESTING PATH</span><h2 id="audienceTitle">你是哪类测试人员？</h2><p id="audienceDescription">选择后，手册会把与你最相关的入口放在前面。</p></div>
+        <div class="audience-options" role="tablist" aria-label="选择测试人员类型"><button type="button" role="tab" data-audience-choice="web" aria-selected="false"><span>⌁</span><b>Web 端测试</b><small>浏览器、桌面页面与交互验证</small><strong>快捷键截图 → AI 提单</strong></button><button type="button" role="tab" data-audience-choice="app" aria-selected="false"><span>▣</span><b>APP 端测试</b><small>Android 设备、投屏与日志采集</small><strong>连接手机 → 复现 → 提单</strong></button></div>
+      </section>
+      <section class="section" id="simulator" data-audience="both" data-title="交互式工具导览 模拟器 手机工具 DeviceMesh 设置 外观与字体 快捷与截图 提单配置 系统设置 日志记录 AI 一键提单 提单记录 全屏截图 剪贴板历史 环境检测">
+        <div class="section-heading"><span class="number">01</span><div><h2>先点一点，再上手。</h2><p>像使用 DeskFlow 一样探索菜单，看看每个入口能帮你做什么。</p></div></div>
+        <div class="task-launcher" role="group" aria-label="按当前任务探索"><button type="button" data-guide-feature="device"><span>第一次使用</span><b>连接我的手机 →</b></button><button type="button" data-guide-feature="screenshot"><span>刚刚发现问题</span><b>截图并发起提单 →</b></button><button type="button" data-guide-feature="logs"><span>想补提一个缺陷</span><b>找回历史日志 →</b></button><button type="button" data-guide-feature="environment"><span>遇到连接问题</span><b>排查运行环境 →</b></button></div>
+        <div class="tool-simulator" aria-label="DeskFlow 工具页面模拟器">
+          <div class="sim-titlebar"><div class="sim-brand"><span class="brand-mark">D</span><div><b>DeskFlow</b><small>桌面效率工具箱</small></div></div><span class="sim-demo-label">交互导览 · 示例界面</span><button type="button" data-sim="records">提单记录 ↗</button></div>
+          <div class="sim-body">
+            <nav class="sim-sidebar" aria-label="模拟器主菜单"><button type="button" data-sim="device"><span aria-hidden="true">▣</span> 手机工具</button><button type="button" data-sim="mesh"><span aria-hidden="true">⌘</span> DeviceMesh</button><button type="button" data-sim="settings"><span aria-hidden="true">⚙</span> 设置</button></nav>
+            <div class="sim-workspace">
+              <div class="sim-breadcrumb" id="simBreadcrumb">手机工具 / 设备总览</div>
+              <div class="sim-context-menu" id="simContextMenu" role="group" aria-label="手机工具功能"></div>
+              <div class="sim-feature" id="simFeature" role="region" aria-labelledby="simTitle" tabindex="0">
+                <div class="sim-feature-heading"><span class="eyebrow" id="simEyebrow">CONNECT & OBSERVE</span><span class="sim-feature-tag" id="simTag">从这里开始</span></div>
+                <h3 id="simTitle">手机工具</h3><p class="sim-intro" id="simIntro"></p>
+                <div class="sim-feature-grid"><div class="sim-illustration" aria-hidden="true"><span id="simSymbol">▣</span><b id="simPreviewTitle">你的测试工作台</b><small id="simPreviewCaption">连接 → 投屏 → 采集</small></div><div><h4>在实际应用中这样操作</h4><ol id="simSteps"></ol></div></div>
+                <p class="sim-note" id="simNote"></p><a class="sim-detail-link" id="simDetailLink" href="#device">阅读完整操作说明 ↗</a>
+              </div>
+              <p class="sim-announcement" id="simAnnouncement" role="status"></p>
+              <div class="sim-navigation" aria-label="导览浏览记录"><button id="simBack" type="button" disabled>← 上一个功能</button><button id="simForward" type="button" disabled>下一个功能 →</button><button id="simReset" type="button">回到设备总览</button></div>
+            </div>
+          </div>
+          <div class="sim-statusbar"><span><i></i> 点击菜单，探索功能</span><span>此处为说明演示，不连接设备或提交数据</span></div>
+        </div>
+      </section>
+      <section class="section" id="getting-started" data-audience="both" data-title="开始使用 环境准备 启动">
         <div class="section-heading"><span class="number">01</span><div><h2>开始使用</h2><p>首次使用只需要完成环境准备和手机授权。</p></div></div>
+        <div class="preflight"><div><span class="eyebrow">BEFORE YOU START</span><h3>出发前，做一个小检查</h3><p id="checkStatus" role="status">完成 0 / 3 项准备</p><p class="check-help">勾选进度保存在此浏览器，仅供自查。</p><button class="quiet-button" id="resetChecklist" type="button" disabled>重置准备清单</button></div><div class="checklist"><label><input type="checkbox" /> Windows 与 WebView2 已就绪</label><label><input type="checkbox" /> 手机已打开 USB 调试并授权</label><label><input type="checkbox" /> 已在手机工具中选中设备</label><a class="check-next" href="#device" hidden>准备好了，开始连接 →</a></div></div>
         <div class="cards three"><article><span class="icon">🖥️</span><h3>准备环境</h3><p>Windows 10/11、WebView2 Runtime。源码构建还需要 Node.js 20.19+。</p><code>adb · scrcpy · ffmpeg</code></article><article><span class="icon">📱</span><h3>连接手机</h3><p>打开开发者选项和 USB 调试，用 USB 连接设备并在手机上允许调试授权。</p><code>adb devices</code></article><article><span class="icon tool-icon">D</span><h3>打开 DeskFlow</h3><p>进入“手机工具”页面，选择已连接设备。应用会显示型号、电量、分辨率和连接状态。</p><a href="#device">了解手机工具 →</a></article></div>
       </section>
-      <section class="section tinted" id="device" data-title="手机工具 Android 设备 投屏 日志 录屏">
+      <section class="section tinted" id="device" data-audience="app" data-title="手机工具 Android 设备 投屏 日志 录屏">
         <div class="section-heading"><span class="number">02</span><div><h2>手机工具</h2><p>在一个页面完成设备查看、投屏控制和测试过程采集。</p></div></div>
         <div class="split"><div class="steps"><div class="step"><b>01</b><div><h3>选择设备</h3><p>从设备列表选择目标手机。状态正常后，实时画面会自动加载。</p></div></div><div class="step"><b>02</b><div><h3>操作和观察</h3><p>支持触摸、滑动、键盘输入和电源控制；可在设备画面中直接复现问题。</p></div></div><div class="step"><b>03</b><div><h3>查看采集状态</h3><p>连接后会自动常驻采集 logcat 和录屏，页面会显示运行状态、时长和保存位置。</p></div></div></div><div class="panel"><span class="panel-title">设备信息</span><dl><dt>连接</dt><dd>USB / ADB</dd><dt>实时画面</dt><dd class="green">已就绪</dd><dt>日志与录屏</dt><dd>自动采集</dd><dt>数据目录</dt><dd class="mono">Documents\DeskFlow\DeviceTools</dd></dl></div></div>
       </section>
-      <section class="section" id="submission" data-title="AI 一键提单 禅道 缺陷 提交">
+      <section class="section" id="submission" data-audience="both" data-title="AI 一键提单 禅道 缺陷 提交">
         <div class="section-heading"><span class="number">03</span><div><h2>AI 一键提单</h2><p>将日志、录屏、截图和补充说明整理成禅道缺陷。</p></div></div>
+        <div class="submission-prerequisite" role="note"><div class="prerequisite-mark">!</div><div><div class="prerequisite-title"><span>提单前置项</span><b>必须先完成</b></div><h3>先配置提单，再开始分析</h3><p>没有完成禅道连接和 AI 提示词配置，分析结果无法正常提交。Web 端和 APP 端提单都要使用这套配置。</p><div class="prerequisite-steps"><span><b>01</b>设置 → 提单配置</span><span><b>02</b>填写禅道连接并验证</span><span><b>03</b>维护 AI 提示词模板</span></div><button type="button" class="prerequisite-action" data-guide-feature="zentao">打开提单配置说明 →</button></div></div>
         <h3>哪些场景可以发起提单？</h3>
         <div class="cards">
-          <article><h3>场景一：截图后直接提单</h3><p>发现网页、桌面程序或其他界面问题时，按 <code>Ctrl + `</code> 进入全屏截图，拖动框选问题区域。框选后，截图工具栏会显示“<b>一键提单</b>”按钮，点击即可打开 AI 一键提单窗口。</p><p>当前框选截图（含已添加的标注）会自动作为实际结果图片带入。补充预期结果图片、说明并选择提示词模板后，点击窗口底部的“AI 一键提单”。此入口不需要连接手机，也不会自动附带手机日志或录屏。</p></article>
+          <article><h3>场景一：截图后直接提单</h3><p>发现网页、桌面程序或其他界面问题时，按 <span class="shortcut-inline"><kbd>Ctrl</kbd><b>+</b><kbd>`</kbd></span> 进入全屏截图，拖动框选问题区域。框选后，截图工具栏会显示“<b>一键提单</b>”按钮，点击即可打开 AI 一键提单窗口。</p><p>当前框选截图（含已添加的标注）会自动作为实际结果图片带入。补充预期结果图片、说明并选择提示词模板后，点击窗口底部的“AI 一键提单”。此入口不需要连接手机，也不会自动附带手机日志或录屏。</p></article>
           <article><h3>场景二：手机测试过程中提单</h3><p>在“手机工具”中选择设备，等待监听开始。复现问题后，点击页面中的“<b>AI 一键提单</b>”按钮，或按 <code>Ctrl + Shift + B</code>。应用会先询问“本次监听是否发现 Bug？”，确认后进入提单窗口。</p><p>在窗口中选择缺陷发生的时间节点，检查截图、日志和录屏，补充预期结果及说明后提交。设备尚未开始监听时，快捷键会提示“当前设备尚未开始监听”；页面按钮在未监听或处理中时不可用。</p></article>
           <article><h3>场景三：根据历史日志补提缺陷</h3><p>在“手机工具”页面点击“<b>日志记录</b>”，找到需要分析的历史记录，点击该行右侧的“<b>AI 一键提单</b>”。应用会读取该记录并打开提单窗口，可以调整缺陷时间节点、补充图片和说明后提交。</p><p>正在采集的记录显示“进行中”，该行的提单按钮不可用；如需对当前监听提单，请使用手机工具页面的入口。已有保存草稿的历史记录会恢复上次填写的内容。</p></article>
         </div>
         <h3>进入提单窗口后</h3>
         <div class="submission-grid"><div class="shortcut"><span>快捷键</span><strong>Ctrl <i>+</i> Shift <i>+</i> B</strong><p>打开手机工具并进入当前监听的提单流程。</p></div><ol><li><b>复现问题</b><span>保持手机工具和采集状态运行。</span></li><li><b>启动分析</b><span>通过上述入口打开提单窗口，检查材料并点击提交，等待 AI 分析。</span></li><li><b>检查结果</b><span>确认标题、描述、复现步骤和预期结果。</span></li><li><b>提交禅道</b><span>确认后创建缺陷；也可以重新分析或补充图片。</span></li></ol></div><div class="tip"><b>提单配置：</b>在“设置 → 提单配置”中填写禅道连接，并维护 AI 提示词模板。开启“提单回显”后，提交前会先显示分析结果。</div>
       </section>
-      <section class="section" id="records" data-title="提单记录 历史任务 禅道链接 分析详情 状态">
+      <section class="section" id="records" data-audience="both" data-title="提单记录 历史任务 禅道链接 分析详情 状态">
         <div class="section-heading"><span class="number">04</span><div><h2>提单记录</h2><p>集中查看已经分析、提交或失败的缺陷任务。</p></div></div>
         <div class="records-layout"><div class="record-preview"><div class="record-head"><b>提单记录</b><span>全部状态⌄</span></div><div class="record-item"><i class="status success"></i><div><strong>登录页按钮无响应</strong><small>已创建 · 2 分钟前</small></div><em>打开禅道 →</em></div><div class="record-item"><i class="status waiting"></i><div><strong>首页加载时间过长</strong><small>等待确认 · 8 分钟前</small></div><em>查看详情 →</em></div><div class="record-item"><i class="status error"></i><div><strong>图片上传失败</strong><small>分析失败 · 昨天</small></div><em>重新分析 →</em></div></div><div class="record-help"><div><b>查看详情</b><p>点击记录可查看 AI 分析结果、提交状态、关联设备和附件路径。</p></div><div><b>处理任务</b><p>等待确认的任务可以确认提单或重新分析；失败任务可以重试。</p></div><div><b>打开缺陷</b><p>已创建的记录可点击“打开禅道”，直接跳转到对应缺陷详情。</p></div></div></div>
         <div class="tip"><b>状态说明：</b>等待确认表示需要你检查 AI 结果；已创建表示禅道缺陷已生成；已过期表示分析结果超过有效期，需要重新发起提单。</div>
       </section>
-      <section class="section tinted" id="screenshot" data-title="全屏截图 标注 截图快捷键">
-        <div class="section-heading"><span class="number">04</span><div><h2>全屏截图</h2><p>快速截取任意区域并添加清晰的缺陷标注。</p></div></div><div class="feature-row"><div><div class="keycap">Ctrl + `</div><p>按快捷键进入截图模式，拖动框选区域。</p></div><ul class="checks"><li>箭头、矩形和文字标注</li><li>撤销与重做</li><li>保存图片或复制到剪贴板</li><li>查看截图历史</li></ul></div>
+      <section class="section tinted" id="screenshot" data-audience="web" data-title="全屏截图 标注 截图快捷键">
+        <div class="section-heading"><span class="number">04</span><div><h2>全屏截图</h2><p>快速截取任意区域并添加清晰的缺陷标注。</p></div></div><div class="feature-row"><div><div class="keycap" aria-label="Ctrl 加反引号键"><kbd>Ctrl</kbd><i>+</i><kbd>`</kbd></div><p>按快捷键进入截图模式，拖动框选区域。<strong class="key-location">` 反引号键：在键盘左上角，Esc 键下方，通常与波浪号 ~ 共用一个键。</strong></p></div><ul class="checks"><li>箭头、矩形和文字标注</li><li>撤销与重做</li><li>保存图片或复制到剪贴板</li><li>查看截图历史</li></ul></div>
       </section>
-      <section class="section" id="clipboard" data-title="剪贴板历史 文本 图片 复制">
+      <section class="section" id="clipboard" data-audience="both" data-title="剪贴板历史 文本 图片 复制">
         <div class="section-heading"><span class="number">05</span><div><h2>剪贴板历史</h2><p>集中查找最近复制的文本和图片。</p></div></div><div class="clipboard-card"><div class="big-key">Ctrl + Shift + V</div><div><h3>打开剪贴板窗口</h3><p>支持搜索、预览和一键复制。默认最多保留 100 条历史记录，可在设置中调整数量。</p></div></div>
       </section>
-      <section class="section tinted" id="settings" data-title="设置 快捷键 主题 外观 透明度">
-        <div class="section-heading"><span class="number">06</span><div><h2>设置与快捷键</h2><p>按团队习惯调整外观、启动行为和采集策略。</p></div></div><div class="settings-grid"><div><h3>常用快捷键</h3><table><tbody><tr><td>显示主窗口</td><th>Ctrl + Shift + Space</th></tr><tr><td>AI 一键提单</td><th>Ctrl + Shift + B</th></tr><tr><td>剪贴板历史</td><th>Ctrl + Shift + V</th></tr><tr><td>全屏截图</td><th>Ctrl + `</th></tr></tbody></table></div><div><h3>可配置项目</h3><div class="tag-list"><span>亮色 / 暗色主题</span><span>主题强调色</span><span>窗口透明度</span><span>字体大小</span><span>开机启动</span><span>日志应用过滤</span><span>录屏保留时长</span></div></div></div>
+      <section class="section tinted" id="settings" data-audience="both" data-title="设置 快捷键 主题 外观 透明度">
+        <div class="section-heading"><span class="number">06</span><div><h2>设置与快捷键</h2><p>按团队习惯调整外观、启动行为和采集策略。</p></div></div><div class="settings-prerequisite"><div><span class="eyebrow">SUBMISSION SETUP · REQUIRED</span><h3>提单配置是所有提单入口的前置项</h3><p>先完成禅道连接、账号验证和 AI 提示词模板，再使用截图提单、手机监听提单或历史日志补提。</p></div><button type="button" class="prerequisite-action" data-guide-feature="zentao">查看配置步骤 →</button></div><div class="settings-grid"><div><h3>常用快捷键</h3><table><tbody><tr><td>显示主窗口</td><th>Ctrl + Shift + Space</th></tr><tr><td>AI 一键提单</td><th>Ctrl + Shift + B</th></tr><tr><td>剪贴板历史</td><th>Ctrl + Shift + V</th></tr><tr><td>全屏截图</td><th><span class="shortcut-inline"><kbd>Ctrl</kbd><b>+</b><kbd>`</kbd></span></th></tr></tbody></table></div><div><h3>可配置项目</h3><div class="tag-list"><span>亮色 / 暗色主题</span><span>主题强调色</span><span>窗口透明度</span><span>字体大小</span><span>开机启动</span><span>日志应用过滤</span><span>录屏保留时长</span></div></div></div>
       </section>
-      <section class="section" id="faq" data-title="常见问题 FAQ adb scrcpy 设备连接">
+      <section class="section" id="faq" data-audience="both" data-title="常见问题 FAQ adb scrcpy 设备连接">
         <div class="section-heading"><span class="number">07</span><div><h2>常见问题</h2><p>遇到问题时，按下面顺序排查。</p></div></div><details open><summary>设备列表为空怎么办？</summary><p>确认 USB 调试已开启、手机已允许电脑调试，并检查数据线是否支持数据传输。也可以在终端运行 <code>adb devices</code> 验证 ADB。</p></details><details><summary>没有实时画面怎么办？</summary><p>确认 scrcpy 已安装且在 PATH 中，或放在应用目录、Android SDK 目录中。重启 DeskFlow 后重新选择设备。</p></details><details><summary>在哪里找到截图、日志和录屏？</summary><p>手机工具数据默认位于 <code>%USERPROFILE%\Documents\DeskFlow\DeviceTools</code>，截图默认位于 <code>%USERPROFILE%\Pictures\DeskFlow</code>。</p></details><details><summary>如何修改提单内容？</summary><p>在设置中配置禅道连接和提示词模板。提单回显开启时，AI 分析完成后可以确认、重新分析或补充截图。</p></details>
       </section>
       <footer><span>DeskFlow 用户操作说明</span><span>面向测试与缺陷提单的桌面工作台</span></footer>
     </main>
   </div>
+  <div class="reading-actions"><button id="returnToSimulator" type="button" hidden>← 返回工具导览</button><a id="backToTop" href="#home" hidden aria-label="返回页面顶部">↑ 顶部</a></div>
   <script src="./app.js"></script>
 </body>
 </html>
