@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using DeskFlow.Native;
@@ -13,12 +14,18 @@ using Microsoft.Web.WebView2.WinForms;
 
 internal static class DisplayModeSmoke
 {
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr window, IntPtr dc);
+    [DllImport("gdi32.dll")]
+    private static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height, IntPtr source, int sourceX, int sourceY, uint operation);
     [STAThread]
     private static int Main(string[] args)
     {
         string root = Path.Combine(Path.GetTempPath(), "DeskFlow.DisplayMode." + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "user"));
-        File.WriteAllText(Path.Combine(root, "user", "config.json"), "{\"separate_screen_mode\":false}");
+        File.WriteAllText(Path.Combine(root, "user", "config.json"), "{\"separate_screen_mode\":false,\"visual_mode\":\"liquid-glass\",\"window_opacity\":0.7}");
         NativeLog.Configure(root);
         Application.EnableVisualStyles();
         int result = 1;
@@ -54,96 +61,51 @@ internal static class DisplayModeSmoke
     {
         WebView2 view = (WebView2)Get(form, "browser");
         CoreWebView2 web = view.CoreWebView2;
-        await Task.Delay(1500);
-        await RequireJs(web, "document.documentElement.dataset.visualMode==='normal'", "normal is the default");
+        await Task.Delay(1200);
         await Click(web, "设置");
         await Click(web, "外观与字体");
-        await RequireJs(web, "!!document.querySelector('.display-mode-setting')", "display mode setting is visible");
+        await CheckNormal(web, view, form);
         await RequireJs(web, @"(async()=>{
           const api=deskflowNative.api,original=await api.get_config();
-          const settle=()=>new Promise(resolve=>setTimeout(resolve,200));
+          if(original.visual_mode!=='normal'||original.window_opacity!==0.7)throw Error('Legacy settings not migrated');
           const apply=async patch=>{
             const expected=await api.save_config(patch);
+            if(expected.visual_mode!=='normal'||expected.window_opacity!==(patch.window_opacity??0.8))throw Error('Legacy mode accepted');
             for(let attempt=0;attempt<100;attempt++){
               const shell=document.querySelector('.app-shell');
-              if(shell?.classList.contains('theme-'+expected.theme)&&shell.dataset.themeAccent===expected.theme_accent&&document.documentElement.dataset.visualMode===expected.visual_mode){
-                getComputedStyle(shell).color;await settle();
-                await Promise.allSettled(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished));
-                return;
+              if(shell?.classList.contains('theme-'+expected.theme)&&shell.dataset.themeAccent===expected.theme_accent){
+                await new Promise(resolve=>setTimeout(resolve,200));return;
               }
               await new Promise(resolve=>setTimeout(resolve,50));
             }
-            throw Error('Config did not reach the rendered UI');
+            throw Error('Config did not reach rendered UI');
           };
           const colors=()=>[...document.querySelectorAll('.app-shell *')]
             .filter(e=>!e.closest('svg,.primary,.toast,script,style')&&[...e.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()))
-            .map(e=>{const s=getComputedStyle(e);return [e.tagName,e.className,s.color,s.webkitTextFillColor,s.backgroundClip==='text'?s.backgroundImage:'']});
+            .map(e=>{const s=getComputedStyle(e);return [e.tagName,e.className,s.color,s.webkitTextFillColor]});
           try{
-            for(const visual_mode of ['normal','liquid-glass'])for(const theme of ['dark','light']){
-              await apply({visual_mode,theme,theme_accent:'#813C85'});
+            for(const theme of ['dark','light']){
+              await apply({visual_mode:'liquid-glass',window_opacity:0.8,theme,theme_accent:'#813C85'});
               const first=colors(),icon=getComputedStyle(document.querySelector('.settings-category>svg')).color;
-              await apply({theme_accent:'#F2A900'});
+              await apply({theme_accent:'#F596AA'});
               const second=colors(),nextIcon=getComputedStyle(document.querySelector('.settings-category>svg')).color;
-              if(JSON.stringify(first)!==JSON.stringify(second))throw Error('Text color changed with accent: '+visual_mode+'/'+theme+' '+JSON.stringify(first.map((a,i)=>JSON.stringify(a)===JSON.stringify(second[i])?null:{before:a,after:second[i]}).filter(Boolean).slice(0,8)));
-              if(icon===nextIcon)throw Error('Icon accent stopped following palette: '+visual_mode+'/'+theme);
+              if(JSON.stringify(first)!==JSON.stringify(second))throw Error('Text color changed with accent: '+theme);
+              if(icon===nextIcon)throw Error('Icon accent stopped following palette: '+theme);
+              if(document.querySelector('.theme-transition-layer'))throw Error('Decorative theme animation remains');
             }
             return true;
-          }finally{await apply({visual_mode:original.visual_mode,theme:original.theme,theme_accent:original.theme_accent})}
-        })()", "text colors stay neutral across accents, themes and display modes");
-        Console.WriteLine("PASS neutral text colors and accented icons in both themes and display modes");
-        await web.ExecuteScriptAsync(@"window.smokeErrors=[];window.glContexts=[];addEventListener('error',e=>smokeErrors.push(String(e.error||e.message)));window.glStats={draws:0,programs:0,textures:0,buffers:0,shaders:0};
-          for(const [create,remove,key] of [['createProgram','deleteProgram','programs'],['createTexture','deleteTexture','textures'],['createBuffer','deleteBuffer','buffers'],['createShader','deleteShader','shaders']]){
-            const originalCreate=WebGL2RenderingContext.prototype[create],originalRemove=WebGL2RenderingContext.prototype[remove];
-            WebGL2RenderingContext.prototype[create]=function(...args){if(!glContexts.includes(this))glContexts.push(this);const value=originalCreate.apply(this,args);if(value)glStats[key]++;return value};
-            WebGL2RenderingContext.prototype[remove]=function(value){if(value)glStats[key]--;return originalRemove.call(this,value)};
-          }
-          const draw=WebGL2RenderingContext.prototype.drawArrays;
-          WebGL2RenderingContext.prototype.drawArrays=function(...args){glStats.draws++;return draw.apply(this,args)};");
-        await CheckNormal(web, form);
-        await Capture(web, "display-normal-dark.png");
-        await Measure(form, web, "normal-before");
-        await Click(web, "液态玻璃");
-        await Task.Delay(500);
-        await RequireJs(web, "document.documentElement.dataset.visualMode==='liquid-glass'&&document.querySelectorAll('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas').length===2&&glStats.programs===2", "glass rendering starts");
-        Require((bool)Get(form, "nativeBackdropActive"), "glass native backdrop did not start");
-        await Capture(web, "display-glass-dark.png");
-        await Measure(form, web, "liquid-glass");
-        await Click(web, "普通模式");
-        await Task.Delay(300);
-        await CheckNormal(web, form);
-        await RequireJs(web, "glStats.programs===0&&glStats.textures===0&&glStats.buffers===0&&glStats.shaders===0", "all GL resources were released");
-        await RequireJs(web, "glContexts.every(gl=>gl.isContextLost())", "detached GL contexts were released");
-        await Measure(form, web, "normal-after");
-        await Click(web, "亮色");
-        await RequireJs(web, "!document.querySelector('.theme-transition-layer')", "normal theme switch has no animation overlay");
-        await web.ExecuteScriptAsync("document.querySelector('[aria-label=\"桔梗紫 #813C85\"]').click()");
-        await Task.Delay(250);
-        await Capture(web, "display-normal-light.png");
-        await web.ExecuteScriptAsync("document.querySelector('[aria-label=\"北瓜黄 #F2A900\"]').click()");
-        await Task.Delay(150);
-        await RequireJs(web, "document.querySelector('.app-shell').dataset.themeAccent==='#F2A900'", "light accent is applied in normal mode");
+          }finally{await apply({theme:original.theme,theme_accent:original.theme_accent,window_opacity:original.window_opacity})}
+        })()", "legacy config maps to static mode; text stays neutral and icons use accents in both themes");
+        await CheckNormal(web, view, form);
+        await Capture(web, "appearance-static-dark.png");
+        await CaptureNativeWindow(form, "native-acrylic-dark.png");
         System.Drawing.Size originalSize = form.Size;
         form.Size = new System.Drawing.Size(740, 700);
         await Task.Delay(150);
-        await RequireJs(web, "(()=>{const e=document.querySelector('.display-mode-setting');return e.scrollWidth<=e.clientWidth+1})()", "mode control fits a narrow window");
+        await RequireJs(web, "(()=>{const e=document.querySelector('.main');return e.scrollWidth<=e.clientWidth+1})()", "static appearance fits a narrow window");
         form.Size = originalSize;
-        await Click(web, "液态玻璃");
-        await Click(web, "暗色");
-        await Task.Delay(1000);
-        await RequireJs(web, "document.querySelector('.app-shell.theme-dark')&&glStats.programs===2", "glass theme rebuild releases old programs");
-        await Click(web, "普通模式");
-        await CheckNormal(web, form);
-        await Click(web, "暗色");
-        await RequireJs(web, "!document.querySelector('.theme-transition-layer')", "normal theme switch has no animation overlay");
-        await Task.Delay(150);
-        await RequireJs(web, "(async()=>{const c=await deskflowNative.api.get_config();return c.visual_mode==='normal'&&c.theme==='dark'})()", "mode and theme persisted");
-        await RequireJs(web, "(async()=>{const c=await deskflowNative.api.save_config({visual_mode:'invalid'});return c.visual_mode==='normal'})()", "invalid modes are rejected");
-        await Click(web, "系统设置");
-        await Click(web, "检测环境");
-        await RequireJs(web, "!!document.querySelector('.environment-dialog')&&!document.querySelector('.global-liquid-glass-canvas')", "embedded dialog has no glass canvas");
-        await RequireJs(web, "[...document.querySelectorAll('.environment-dialog,.liquid-glass-dialog-root')].every(e=>getComputedStyle(e).backdropFilter==='none')", "embedded dialog has no backdrop blur");
-        // Independent clipboard and submission windows inherit and receive the same mode.
-        form.OpenWebViewDialog("clipboard", new Dictionary<string, object>());
+
+        form.ShowClipboardWindow();
         form.OpenWebViewDialog("monitor-report", new Dictionary<string, object> { { "session", new Dictionary<string, object> {
             { "screenshot_only", true }, { "active", false }, { "pending", false }, { "device", "" },
             { "device_name", "" }, { "path", "" }, { "session_path", "" }, { "session_id", "smoke" },
@@ -153,39 +115,155 @@ internal static class DisplayModeSmoke
         WebViewDialogForm[] dialogs = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs")).Values.ToArray();
         Require(dialogs.Length >= 2, "independent dialogs did not open");
         foreach (WebViewDialogForm dialog in dialogs)
-            if (dialog.CoreWebView != null) await RequireJs(dialog.CoreWebView, "document.documentElement.dataset.visualMode==='normal'&&!document.querySelector('.global-liquid-glass-canvas')", "independent " + dialog.DialogType + " starts in normal mode");
-        await web.ExecuteScriptAsync("deskflowNative.api.save_config({visual_mode:'liquid-glass'})");
-        await Task.Delay(500);
-        foreach (WebViewDialogForm dialog in dialogs)
-            if (dialog.CoreWebView != null) await RequireJs(dialog.CoreWebView, "document.documentElement.dataset.visualMode==='liquid-glass'" + (dialog.DialogType == "screenshot" ? "" : "&&!!document.querySelector('.global-liquid-glass-canvas')"), "independent " + dialog.DialogType + " receives glass mode");
-        await web.ExecuteScriptAsync("deskflowNative.api.save_config({visual_mode:'normal'})");
+            if (dialog.CoreWebView != null) await RequireJs(dialog.CoreWebView,
+                "!document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')",
+                "independent " + dialog.DialogType + " uses static surfaces");
+        await web.ExecuteScriptAsync("deskflowNative.api.save_config({visual_mode:'liquid-glass',theme:'light'})");
         await Task.Delay(300);
+        await CheckNormal(web, view, form);
+        await CaptureNativeWindow(form, "native-acrylic-light.png");
         foreach (WebViewDialogForm dialog in dialogs)
-            if (dialog.CoreWebView != null) await RequireJs(dialog.CoreWebView, "document.documentElement.dataset.visualMode==='normal'&&!document.querySelector('.global-liquid-glass-canvas')", "independent " + dialog.DialogType + " releases glass");
+            if (dialog.CoreWebView != null) await RequireJs(dialog.CoreWebView,
+                "!document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')", "legacy mode cannot enable glass in " + dialog.DialogType);
         foreach (WebViewDialogForm dialog in dialogs.Where(dialog => dialog.DialogType != "screenshot"))
             form.CloseWebViewDialog(dialog.DialogId, new Dictionary<string, object> { { "action", "cancelled" } });
         if (captureScreen)
         {
-            Dictionary<string, object> capture = form.CaptureScreenshot(true);
-            Require(capture.ContainsKey("ok") && Convert.ToBoolean(capture["ok"]), "screenshot capture failed: " + JsonUtil.CreateSerializer().Serialize(capture));
+            NativeMethods.SendMessage(form.Handle, NativeMethods.WM_HOTKEY, new IntPtr(101), IntPtr.Zero);
             await Task.Delay(800);
             WebViewDialogForm screenshot = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs")).Values.First(dialog => dialog.DialogType == "screenshot");
-            await RequireJs(screenshot.CoreWebView, "document.documentElement.dataset.visualMode==='normal'&&!!document.querySelector('.screenshot-overlay')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')", "actual screenshot uses normal surfaces");
+            Require(screenshot.Visible && screenshot.Opacity == 1, "screenshot hotkey did not reveal its painted surface");
+            await RequireJs(screenshot.CoreWebView, "!!document.querySelector('.screenshot-overlay')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')", "screenshot hotkey uses opaque static surfaces");
             form.CloseWebViewDialog(screenshot.DialogId, new Dictionary<string, object> { { "action", "cancelled" } });
         }
         else Console.WriteLine("SKIP actual desktop capture (explicit --skip-screen-capture)");
-        await RequireJs(web, "smokeErrors.length===0", "no JavaScript errors during mode switching");
         web.Reload();
         await Task.Delay(1500);
-        await RequireJs(web, "document.documentElement.dataset.visualMode==='normal'&&!document.querySelector('.global-liquid-glass-canvas')", "saved mode survives reload");
-        Console.WriteLine("PASS display modes, themes, persistence, native backdrop, GL cleanup, narrow layout, clipboard and submission windows; desktop_capture=" + captureScreen);
+        await CheckNormal(web, view, form);
+        await RequireJs(web, "document.querySelector('.app-shell.theme-light')", "theme survives reload after legacy mode migration");
+        await CheckWorkflowDialogs(form, web);
+        Console.WriteLine("PASS native Acrylic with transparent WebView and shell; no liquid renderer; legacy config migration; themes/accents; narrow layout; clipboard/submission/screenshot windows; reload");
     }
 
-    private static async Task CheckNormal(CoreWebView2 web, MainForm form)
+    private static async Task CheckWorkflowDialogs(MainForm form, CoreWebView2 mainWeb)
     {
-        await RequireJs(web, "document.querySelectorAll('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas').length===0&&document.getAnimations().length===0", "normal has no glass canvases or active CSS animations");
-        await RequireJs(web, "[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')", "normal has no CSS backdrop blur");
-        Require(!(bool)Get(form, "nativeBackdropActive"), "normal native backdrop is active");
+        foreach (string type in new[] { "monitor-confirm", "monitor-report", "clipboard" })
+        {
+            Dictionary<string, object> result = form.OpenWebViewDialog(type, new Dictionary<string, object>
+            {
+                { "session", new Dictionary<string, object>
+                    { { "screenshot_only", true }, { "session_id", "acrylic-smoke" }, { "device", "" } } }
+            });
+            string id = Convert.ToString(result["dialog_id"]);
+            WebViewDialogForm dialog = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs"))[id];
+            try
+            {
+                for (int attempt = 0; attempt < 100 && (dialog.CoreWebView == null || dialog.Opacity != 1); attempt++)
+                    await Task.Delay(100);
+                Require(dialog.Opacity == 1 && dialog.CoreWebView != null, type + " did not finish rendering");
+                Require((bool)typeof(WebViewDialogForm).GetField("nativeBackdropActive", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(dialog), type + " native Acrylic was not enabled");
+                WebView2 dialogView = (WebView2)typeof(WebViewDialogForm).GetField("browser", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog);
+                Require(dialogView.DefaultBackgroundColor.A == 0, type + " WebView hides the native backdrop");
+                foreach (string theme in new[] { "dark", "light" })
+                foreach (string accent in new[] { "#813C85", "#F596AA" })
+                {
+                    await mainWeb.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
+                    await Task.Delay(300);
+                    await RequireJs(dialog.CoreWebView, @"(()=>{
+                      const root=document.querySelector('" + (type == "clipboard" ? ".app-shell.clipboard-popup" : ".monitor-workflow-window") + @".theme-" + theme + @"');
+                      if(!root||root.dataset.themeAccent!=='" + accent + @"')return false;
+                      const alpha=element=>{
+                        const value=getComputedStyle(element).backgroundColor;
+                        return value.startsWith('rgba(')?Number(value.match(/,\s*([\d.]+)\)$/)[1]):1;
+                      };
+                      const panel=root.querySelector('.monitor-dialog-window');
+                      return (panel?alpha(root)===0&&Math.abs(alpha(panel)-.6)<.01&&
+                        alpha(panel.querySelector('.monitor-window-titlebar'))<1:alpha(root)>0&&alpha(root)<1)&&
+                        !document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas');
+                    })()", type + " theme/alpha layers in " + theme + "/" + accent);
+                    if (accent == "#813C85")
+                    {
+                        form.ShowMainWindow();
+                        dialog.ShowAndActivate();
+                        await Task.Delay(300);
+                        await Capture(dialog.CoreWebView, "web-" + type + "-" + theme + ".png");
+                        CaptureWindow(dialog, "native-" + type + "-" + theme + ".png");
+                    }
+                }
+                dialog.HideForUserSwitch();
+                dialog.ShowAndActivate();
+                await Task.Delay(350);
+                Require(Form.ActiveForm == dialog && dialog.Owner == null && dialog.TopMost == (type == "clipboard"),
+                    type + " reopen or backdrop refresh changed focus/ownership");
+                dialog.CoreWebView.Reload();
+                await Task.Delay(1200);
+                await RequireJs(dialog.CoreWebView, "!!document.querySelector('" + (type == "clipboard" ? ".app-shell.clipboard-popup.theme-light" : ".monitor-workflow-window.theme-light .monitor-dialog-window") + "')", type + " retains theme and surface on reload");
+                Console.WriteLine("PASS workflow Acrylic=" + type + " native/WebView/CSS alpha, 2 themes x 2 accents, reopen, reload, focus");
+            }
+            finally
+            {
+                form.CloseWebViewDialog(id, new Dictionary<string, object> { { "action", "cancelled" } });
+            }
+        }
+    }
+
+    private static async Task CheckNormal(CoreWebView2 web, WebView2 view, MainForm form)
+    {
+        await RequireJs(web, "!document.querySelector('.display-mode-setting,.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')&&document.getAnimations().length===0", "glass setting/renderers and decorative animations are removed");
+        await RequireJs(web, "[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')", "no backdrop blur");
+        Require((bool)Get(form, "nativeBackdropActive"), "Windows Acrylic did not activate");
+        Require(view.DefaultBackgroundColor.A == 0, "Opaque WebView background hides Windows Acrylic");
+        await RequireJs(web, @"(()=>{
+          const alpha=element=>{
+            const color=getComputedStyle(typeof element==='string'?document.querySelector(element):element).backgroundColor;
+            return color.startsWith('rgba(')?Number(color.match(/,\s*([\d.]+)\)$/)[1]):1;
+          };
+          return ['.app-shell:not(.dialog-shell)','.topbar','.sidebar','.app-shell>footer']
+            .every(selector=>alpha(selector)<1)&&Math.abs(alpha('.topbar')-alpha('.sidebar'))<0.01&&
+            [...document.querySelectorAll('.settings-group,.device-selector-bar')].every(element=>alpha(element)<1);
+        })()", "native shell, chrome and panels remain translucent in both themes");
+    }
+    private static async Task CaptureNativeWindow(MainForm form, string name)
+    {
+        form.ShowMainWindow();
+        await Task.Delay(250);
+        CaptureWindow(form, name);
+    }
+    private static void CaptureWindow(Form form, string name)
+    {
+        bool originalTopMost = form.TopMost;
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        uint process;
+        uint foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, out process);
+        uint currentThread = NativeMethods.GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
+            NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+        try
+        {
+            // Screenshot editors are intentionally topmost. Lift only the
+            // isolated probe while taking its image, then restore normal order.
+            form.TopMost = true;
+            form.Activate();
+            form.BringToFront();
+            NativeMethods.SetForegroundWindow(form.Handle);
+            NativeMethods.DwmFlush();
+            System.Drawing.Rectangle bounds = System.Drawing.Rectangle.Intersect(form.Bounds, SystemInformation.VirtualScreen);
+            using (System.Drawing.Bitmap image = new System.Drawing.Bitmap(bounds.Width, bounds.Height))
+            using (System.Drawing.Graphics graphics = System.Drawing.Graphics.FromImage(image))
+            {
+                IntPtr screen = GetDC(IntPtr.Zero);
+                IntPtr destination = graphics.GetHdc();
+                try { Require(BitBlt(destination, 0, 0, bounds.Width, bounds.Height, screen, bounds.Left, bounds.Top, 0x40CC0020), "native surface capture failed"); }
+                finally { graphics.ReleaseHdc(destination); ReleaseDC(IntPtr.Zero, screen); }
+                image.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        finally
+        {
+            form.TopMost = originalTopMost;
+            if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+        }
     }
     private static async Task Click(CoreWebView2 web, string text, bool required = true)
     {
@@ -206,35 +284,6 @@ internal static class DisplayModeSmoke
     {
         using (FileStream output = File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name)))
             await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, output);
-    }
-    private static Dictionary<int, double> CpuTimes(MainForm form)
-    {
-        CoreWebView2Environment environment = (CoreWebView2Environment)Get(form, "webViewEnvironment");
-        var times = new Dictionary<int, double>();
-        foreach (int id in environment.GetProcessInfos().Select(info => info.ProcessId).Concat(new[] { Process.GetCurrentProcess().Id }).Distinct())
-        {
-            try { using (Process process = Process.GetProcessById(id)) times[id] = process.TotalProcessorTime.TotalMilliseconds; }
-            catch (ArgumentException) { }
-        }
-        return times;
-    }
-    private static async Task Measure(MainForm form, CoreWebView2 web, string label)
-    {
-        await Task.Delay(700);
-        Dictionary<int, double> before = CpuTimes(form);
-        double draws = Convert.ToDouble(await web.ExecuteScriptAsync("glStats.draws"));
-        Stopwatch elapsed = Stopwatch.StartNew();
-        await Task.Delay(6000);
-        Dictionary<int, double> after = CpuTimes(form);
-        double cpu = after.Where(pair => before.ContainsKey(pair.Key)).Sum(pair => pair.Value - before[pair.Key]) / elapsed.Elapsed.TotalMilliseconds * 100;
-        long working = 0, privateBytes = 0;
-        foreach (int id in after.Keys)
-        {
-            try { using (Process process = Process.GetProcessById(id)) { working += process.WorkingSet64; privateBytes += process.PrivateMemorySize64; } }
-            catch (ArgumentException) { }
-        }
-        double newDraws = Convert.ToDouble(await web.ExecuteScriptAsync("glStats.draws")) - draws;
-        Console.WriteLine("MEASURE " + label + " cpu_one_core_percent=" + cpu.ToString("F2") + " working_set_mb=" + (working / 1048576.0).ToString("F1") + " private_mb=" + (privateBytes / 1048576.0).ToString("F1") + " webgl_draws=" + newDraws);
     }
     private static object Get(MainForm form, string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); }
     private static void Require(bool valid, string message) { if (!valid) throw new InvalidOperationException(message); }

@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,19 +31,8 @@ namespace DeskFlow.Native
         private const int WmPowerBroadcast = 0x0218;
         private const int WmClipboardUpdate = 0x031D;
         private const int PowerResumeAutomatic = 0x0012;
-        private const int WmEnterSizeMove = 0x0231;
-        private const int WmExitSizeMove = 0x0232;
         private const int WmSysCommand = 0x0112;
         private const int ScMinimize = 0xF020;
-        private const int DwmDarkMode = 20;
-        private const int DwmCornerPreference = 33;
-        private const int DwmSystemBackdrop = 38;
-        private const int DwmRedirectionBitmapAlpha = 39;
-        private const int DwmDoNotRound = 1;
-        private const int DwmRound = 2;
-        private const int DwmBackdropNone = 1;
-        private const int DwmBackdropTransient = 3;
-        private const int WindowAnimationDurationMs = 280;
         private const int DeviceMeshPreferredViewportWidth = 1280;
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
         // Submissions carry the defect frame to the server, so the local
@@ -95,9 +83,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
         private readonly System.Windows.Forms.Timer backdropRefreshTimer;
         private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
-        private readonly System.Windows.Forms.Timer windowMoveVisualTimer;
-        private System.Windows.Forms.Timer windowAnimationTimer;
-        private WindowTransitionForm windowTransitionForm;
         private readonly bool showOnReady;
         private readonly bool selfTest;
         private readonly bool packagedApplication;
@@ -121,11 +106,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool separateScreenMode;
         private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
+        private int backdropRefreshPasses;
         private bool externalActivationRequested;
         private bool startupActivationRequested;
         private bool deviceToolsActivationRequested;
         private double fullScreenScale = 1.0;
-        private int backdropRefreshPasses;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
         private Rectangle separateScreenRestoreBounds;
@@ -231,14 +216,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 DisposeDeviceMeshBrowser();
             };
 
-            windowMoveVisualTimer = new System.Windows.Forms.Timer();
-            windowMoveVisualTimer.Interval = 120;
-            windowMoveVisualTimer.Tick += delegate
-            {
-                windowMoveVisualTimer.Stop();
-                SetWindowMovePerformanceMode(false);
-            };
-
             Shown += async delegate { await InitializeWebViewAsync(); };
             VisibleChanged += delegate
             {
@@ -341,19 +318,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == WmEnterSizeMove)
-            {
-                windowMoveVisualTimer.Stop();
-                SetWindowMovePerformanceMode(true);
-            }
-            else if (message.Msg == WmExitSizeMove)
-            {
-                // Resume animations after the final move frame settles. The
-                // acrylic surface stays unchanged throughout the native move loop.
-                windowMoveVisualTimer.Stop();
-                windowMoveVisualTimer.Start();
-            }
-            else if (message.Msg == NativeMethods.WM_HOTKEY)
+            if (message.Msg == NativeMethods.WM_HOTKEY)
             {
                 int id = message.WParam.ToInt32();
                 if (id == HotkeyMain) RequestMainWindowActivation();
@@ -658,8 +623,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
                 response["result"] = runInBackground
-                    ? await Task.Run(() => router.Invoke(method, callArgs))
-                    : router.Invoke(method, callArgs);
+                    ? await Task.Run(() => router.Invoke(method, callArgs, dragOwner))
+                    : router.Invoke(method, callArgs, dragOwner);
                 Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
                 if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
                     PostConfigChanged(savedConfig);
@@ -1222,22 +1187,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
             TopMost = keepTopMost;
-            Opacity = 0;
+            Opacity = 1.0;
             if (!Visible) Show();
             Execute(script);
-            System.Windows.Forms.Timer reveal = new System.Windows.Forms.Timer();
-            reveal.Interval = 70;
-            reveal.Tick += delegate
-            {
-                reveal.Stop();
-                reveal.Dispose();
-                if (!Visible || screenshotActive) return;
-                Opacity = 1.0;
-                ApplyCurrentBackdrop();
-                if (activate) ActivateWindow(keepTopMost);
-                else TopMost = keepTopMost;
-            };
-            reveal.Start();
+            ApplyCurrentBackdrop();
+            // The static surface is ready immediately; no delayed activation may
+            // take focus back from an editor opened after this request.
+            if (activate) ActivateWindow(keepTopMost);
         }
 
         internal Dictionary<string, object> CaptureScreenshot(bool notify)
@@ -1497,22 +1453,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "ok", false }, { "separate_screen", separateScreenMode },
                     { "message", "请先退出全屏模式" }
                 };
-            if (windowAnimationTimer != null)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "separate_screen", separateScreenMode },
-                    { "message", "窗口正在切换，请稍候" }
-                };
             Rectangle target;
-            RectangleF sourceScreen = NormalizeTransitionFocus(
-                new RectangleF(screenX, screenY, screenWidth, screenHeight), ClientSize);
-            RectangleF targetScreen = RectangleF.Empty;
             if (enabled)
             {
                 separateScreenRestoreBounds = Bounds;
                 separateScreenMode = true;
                 target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
-                targetScreen = ScaleScreenBounds(sourceScreen, ClientSize, target.Size);
                 // Windows Toast owns device waiting and recording recovery.
                 // Keep the old form hidden; it is no longer a status fallback.
                 separateModeFloatingWindow.DisableMode();
@@ -1547,18 +1493,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "width", target.Width }, { "height", target.Height }, { "duration", 0 }
                 };
             }
-            AnimateWindowBounds(target, delegate
-            {
-                MinimumSize = new Size(720, 520);
-                ApplyCurrentBackdrop();
-                NativeLog.Write("separate screen animation completed bounds=" + Bounds);
-            }, sourceScreen, targetScreen);
+            Bounds = target;
+            MinimumSize = new Size(720, 520);
+            ApplyCurrentBackdrop();
             NativeLog.Write("separate_screen=" + separateScreenMode + " target=" + target);
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
-                { "duration", LiquidGlassEnabled ? WindowAnimationDurationMs : 0 }
+                { "duration", 0 }
             };
         }
 
@@ -1571,116 +1514,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 { "ok", true }, { "visible", separateModeFloatingWindow.Visible },
                 { "serial", serial ?? "" }
             };
-        }
-
-        private void AnimateWindowBounds(Rectangle target, Action completed)
-        {
-            AnimateWindowBounds(target, completed, RectangleF.Empty, RectangleF.Empty);
-        }
-
-        private void AnimateWindowBounds(Rectangle target, Action completed,
-            RectangleF sourceFocus, RectangleF targetFocus)
-        {
-            StopWindowAnimation();
-            Rectangle start = Bounds;
-            if (!LiquidGlassEnabled || start == target || !Visible || WindowState == FormWindowState.Minimized)
-            {
-                Bounds = target;
-                if (completed != null) completed();
-                return;
-            }
-            Bitmap snapshot = CaptureWindowSnapshot(start);
-            if (snapshot == null)
-            {
-                Bounds = target;
-                if (completed != null) completed();
-                return;
-            }
-            windowTransitionForm = new WindowTransitionForm(snapshot, start, TopMost, sourceFocus, targetFocus);
-            windowTransitionForm.Show(this);
-            windowTransitionForm.BringToFront();
-            Opacity = 0;
-            Bounds = target;
-            Stopwatch clock = Stopwatch.StartNew();
-            windowAnimationTimer = new System.Windows.Forms.Timer();
-            windowAnimationTimer.Interval = 16;
-            windowAnimationTimer.Tick += delegate
-            {
-                double progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / WindowAnimationDurationMs);
-                double eased = 1.0 - Math.Pow(1.0 - progress, 3.0);
-                int left = start.Left + (int)Math.Round((target.Left - start.Left) * eased);
-                int top = start.Top + (int)Math.Round((target.Top - start.Top) * eased);
-                int width = start.Width + (int)Math.Round((target.Width - start.Width) * eased);
-                int height = start.Height + (int)Math.Round((target.Height - start.Height) * eased);
-                Rectangle next = new Rectangle(left, top, Math.Max(1, width), Math.Max(1, height));
-                if (windowTransitionForm != null && next != windowTransitionForm.Bounds)
-                    windowTransitionForm.Bounds = next;
-                if (windowTransitionForm != null) windowTransitionForm.SetProgress(progress);
-                if (progress < 1.0) return;
-                Bounds = target;
-                StopWindowAnimation();
-                if (completed != null) completed();
-            };
-            windowAnimationTimer.Start();
-        }
-
-        private void StopWindowAnimation()
-        {
-            if (windowAnimationTimer != null)
-            {
-                windowAnimationTimer.Stop();
-                windowAnimationTimer.Dispose();
-                windowAnimationTimer = null;
-            }
-            if (windowTransitionForm != null)
-            {
-                WindowTransitionForm transition = windowTransitionForm;
-                windowTransitionForm = null;
-                Opacity = 1.0;
-                Invalidate(true);
-                transition.Close();
-                transition.Dispose();
-            }
-        }
-
-        private static Bitmap CaptureWindowSnapshot(Rectangle bounds)
-        {
-            if (bounds.Width <= 0 || bounds.Height <= 0) return null;
-            try
-            {
-                Bitmap image = new Bitmap(bounds.Width, bounds.Height,
-                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using (Graphics graphics = Graphics.FromImage(image))
-                    graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
-                return image;
-            }
-            catch (Exception exception)
-            {
-                NativeLog.Write("window transition snapshot failed: " + exception.Message);
-                return null;
-            }
-        }
-
-        private static RectangleF NormalizeTransitionFocus(RectangleF value, Size clientSize)
-        {
-            if (value.Width <= 1 || value.Height <= 1 || clientSize.Width <= 1 || clientSize.Height <= 1)
-                return RectangleF.Empty;
-            RectangleF client = new RectangleF(0, 0, clientSize.Width, clientSize.Height);
-            RectangleF clipped = RectangleF.Intersect(client, value);
-            return clipped.Width > 1 && clipped.Height > 1 ? clipped : RectangleF.Empty;
-        }
-
-        private static RectangleF ScaleScreenBounds(RectangleF source, Size sourceSize, Size targetSize)
-        {
-            if (source.Width <= 1 || source.Height <= 1 || sourceSize.Width <= 1 || sourceSize.Height <= 1)
-                return RectangleF.Empty;
-            float scale = Math.Min((float)targetSize.Width / sourceSize.Width,
-                (float)targetSize.Height / sourceSize.Height);
-            float centerX = (source.X + source.Width / 2f) * targetSize.Width / sourceSize.Width;
-            float centerY = (source.Y + source.Height / 2f) * targetSize.Height / sourceSize.Height;
-            float width = source.Width * scale;
-            float height = source.Height * scale;
-            return new RectangleF(centerX - width / 2f, centerY - height / 2f, width, height);
         }
 
         internal Dictionary<string, object> ApplyUpdate()
@@ -1788,7 +1621,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             finally
             {
                 focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
-                ActivateWindow(false);
+                if (Form.ActiveForm == this) ActivateWindow(false);
                 System.Windows.Forms.Timer release = new System.Windows.Forms.Timer();
                 release.Interval = 500;
                 release.Tick += delegate
@@ -1796,7 +1629,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     release.Stop();
                     release.Dispose();
                     suspendAutoHide = false;
-                    if (Visible) ActivateWindow(false);
+                    if (Visible && Form.ActiveForm == this) ActivateWindow(false);
                 };
                 release.Start();
             }
@@ -1809,9 +1642,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return opacity;
         }
 
-        internal Dictionary<string, object> ChooseScreenshotOutputDirectory()
+        internal DialogResult ShowPlatformDialog(CommonDialog dialog, Form requestOwner)
         {
+            bool previousSuspend = suspendAutoHide;
             suspendAutoHide = true;
+            try { return dialog.ShowDialog(requestOwner != null && !requestOwner.IsDisposed ? requestOwner : this); }
+            finally
+            {
+                suspendAutoHide = previousSuspend;
+                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
+            }
+        }
+
+        internal Dictionary<string, object> ChooseScreenshotOutputDirectory(Form requestOwner = null)
+        {
             try
             {
                 using (FolderBrowserDialog dialog = new FolderBrowserDialog())
@@ -1819,7 +1663,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     dialog.Description = "选择截图保存文件夹";
                     dialog.SelectedPath = screenshot.OutputDirectory;
                     dialog.ShowNewFolderButton = true;
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    if (ShowPlatformDialog(dialog, requestOwner) != DialogResult.OK)
                         return new Dictionary<string, object> { { "ok", false }, { "cancelled", true } };
                     string path = screenshot.SetOutputDirectory(dialog.SelectedPath);
                     config.Update(new Dictionary<string, object> { { "screenshot_output_dir", path } });
@@ -1833,17 +1677,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
             }
-            finally
-            {
-                suspendAutoHide = false;
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
-                ActivateWindow(false);
-            }
         }
 
-        internal Dictionary<string, object> ChooseSubmissionImages()
+        internal Dictionary<string, object> ChooseSubmissionImages(Form requestOwner = null)
         {
-            suspendAutoHide = true;
             try
             {
                 using (OpenFileDialog dialog = new OpenFileDialog())
@@ -1853,7 +1690,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     dialog.Multiselect = true;
                     dialog.CheckFileExists = true;
                     dialog.RestoreDirectory = true;
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    if (ShowPlatformDialog(dialog, requestOwner) != DialogResult.OK)
                         return new Dictionary<string, object> { { "ok", false }, { "cancelled", true } };
                     if (dialog.FileNames.Length > 5)
                         return new Dictionary<string, object>
@@ -1879,12 +1716,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 {
                     { "ok", false }, { "message", "无法添加补充图片：" + exception.Message }
                 };
-            }
-            finally
-            {
-                suspendAutoHide = false;
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
-                ActivateWindow(false);
             }
         }
 
@@ -2037,13 +1868,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
-        private void SetWindowMovePerformanceMode(bool moving)
-        {
-            if (!ready || browser == null || browser.CoreWebView2 == null) return;
-            Execute("(function(){var root=document.documentElement; if(root) root.classList.toggle('native-window-moving'," +
-                (moving ? "true" : "false") + ");})();");
-        }
-
         private void RefreshBackdropSurface()
         {
             browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
@@ -2054,94 +1878,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
-            if (!LiquidGlassEnabled)
-            {
-                nativeBackdropActive = false;
-                bool light = String.Equals(JsonUtil.StringValue(ConfigValue("theme"), "dark"), "light", StringComparison.OrdinalIgnoreCase);
-                BackColor = light ? Color.FromArgb(243, 245, 248) : Color.FromArgb(16, 19, 30);
-                NativeMethods.Margins plainMargins = new NativeMethods.Margins();
-                NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref plainMargins);
-                int noBackdrop = DwmBackdropNone;
-                int plainCorner = fullScreen ? DwmDoNotRound : DwmRound;
-                int plainDark = light ? 0 : 1;
-                NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref noBackdrop, sizeof(int));
-                NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref plainCorner, sizeof(int));
-                NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref plainDark, sizeof(int));
-                SetAccent(NativeMethods.AccentState.Disabled, 0);
-                return;
-            }
-            // Keep the native acrylic surface stable across web theme changes. The
-            // WebView applies light/dark tinting; rebuilding DWM here exposes an
-            // intermediate compositor frame through transparent controls.
             BackColor = Color.FromArgb(44, 46, 52);
-            NativeMethods.Margins margins = new NativeMethods.Margins
-            {
-                Left = -1,
-                Right = -1,
-                Top = -1,
-                Bottom = -1
-            };
-            int dark = 1;
-            int corner = fullScreen ? DwmDoNotRound : DwmRound;
-            int resetBackdrop = DwmBackdropNone;
-            int disableRedirectionAlpha = 0;
-            int frameResult = NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
-            int darkResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref dark, sizeof(int));
-            int cornerResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref corner, sizeof(int));
-            int alphaResult = NativeMethods.DwmSetWindowAttribute(
-                Handle, DwmRedirectionBitmapAlpha, ref disableRedirectionAlpha, sizeof(int));
-            // Keep one compositor path active. Combining AccentPolicy Acrylic with
-            // DWMWA_SYSTEMBACKDROP_TYPE leaves a solid light fallback after theme changes
-            // on some Windows 11/LTSC builds.
-            SetAccent(NativeMethods.AccentState.Disabled, 0);
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
-            int accentResult = SetAccent(
-                NativeMethods.AccentState.Acrylic,
-                0x664A4642u);
-            int backdropResult = 0;
-            if (accentResult == 0)
-            {
-                int backdrop = DwmBackdropTransient;
-                backdropResult = NativeMethods.DwmSetWindowAttribute(
-                    Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
-            }
-            nativeBackdropActive = accentResult != 0 || backdropResult == 0;
-            int flushResult = NativeMethods.DwmFlush();
-            NativeLog.Write("backdrop theme=neutral" +
-                " frame=" + frameResult + " dark=" + darkResult + " corner=" + cornerResult +
-                " alpha=" + alphaResult + " accent=" + accentResult + " fallback=" + backdropResult +
-                " flush=" + flushResult);
+            nativeBackdropActive = WindowsAcrylicBackdrop.Apply(Handle, !fullScreen);
         }
 
         private void ApplyScreenshotBackdrop()
         {
             nativeBackdropActive = false;
             BackColor = Color.Black;
-            NativeMethods.Margins margins = new NativeMethods.Margins();
-            NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
-            int backdrop = DwmBackdropNone;
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
-            SetAccent(NativeMethods.AccentState.Disabled, 0);
-        }
-
-        private int SetAccent(NativeMethods.AccentState state, uint tint)
-        {
-            NativeMethods.AccentPolicy policy = new NativeMethods.AccentPolicy();
-            policy.State = state;
-            policy.Flags = 2;
-            policy.GradientColor = tint;
-            int size = Marshal.SizeOf(policy);
-            IntPtr pointer = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.StructureToPtr(policy, pointer, false);
-                NativeMethods.WindowCompositionAttributeData data = new NativeMethods.WindowCompositionAttributeData();
-                data.Attribute = NativeMethods.WindowCompositionAttribute.AccentPolicy;
-                data.Data = pointer;
-                data.SizeOfData = size;
-                return NativeMethods.SetWindowCompositionAttribute(Handle, ref data);
-            }
-            finally { Marshal.FreeHGlobal(pointer); }
+            WindowsAcrylicBackdrop.Disable(Handle);
         }
 
         private void PositionMainWindow()
@@ -2399,11 +2144,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
-        private bool LiquidGlassEnabled
-        {
-            get { return String.Equals(JsonUtil.StringValue(ConfigValue("visual_mode"), "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase); }
-        }
-
         private void PostConfigChanged(Dictionary<string, object> configValue)
         {
             if (configValue == null || quitting) return;
@@ -2500,10 +2240,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer.Stop();
             deviceNotificationTimer.Stop();
             deviceNotificationTimer.Dispose();
-            StopWindowAnimation();
+            backdropRefreshTimer.Stop();
+            backdropRefreshTimer.Dispose();
             deviceMeshDisposeTimer.Stop();
-            windowMoveVisualTimer.Stop();
-            windowMoveVisualTimer.Dispose();
             ShowInTaskbar = false;
             Hide();
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })

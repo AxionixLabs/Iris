@@ -14,6 +14,9 @@ namespace DeskFlow.Native
         private readonly string frontendDirectory;
         private readonly string bridgeScript;
         private readonly WebView2 browser;
+        private readonly Timer backdropRefreshTimer;
+        private int backdropRefreshPasses;
+        private bool nativeBackdropActive;
         private bool initialized;
         private bool closing;
         private bool navigationCompleted;
@@ -73,6 +76,17 @@ namespace DeskFlow.Native
                 RevealContent();
             };
             Controls.Add(browser);
+            backdropRefreshTimer = new Timer { Interval = 120 };
+            backdropRefreshTimer.Tick += delegate
+            {
+                if (closing || IsDisposed || !Visible || !UsesNativeBackdrop)
+                {
+                    backdropRefreshTimer.Stop();
+                    return;
+                }
+                ApplyNativeWindowChromeCore();
+                if (--backdropRefreshPasses <= 0) backdropRefreshTimer.Stop();
+            };
             Shown += async delegate { await PreloadAsync(); };
             Deactivate += delegate
             {
@@ -95,6 +109,18 @@ namespace DeskFlow.Native
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
         private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
         private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
+        private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report"; } }
+        private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow; } }
+
+        protected override void OnPaintBackground(PaintEventArgs args)
+        {
+            if (nativeBackdropActive)
+            {
+                args.Graphics.Clear(Color.Transparent);
+                return;
+            }
+            base.OnPaintBackground(args);
+        }
 
         protected override CreateParams CreateParams
         {
@@ -183,6 +209,7 @@ namespace DeskFlow.Native
             {
                 bool hadFocus = Form.ActiveForm == this;
                 Opacity = 1.0;
+                ApplyNativeWindowChrome();
                 // React has mounted the dialog and applied its theme, not just
                 // loaded index.html. Respect focus changes made during that work.
                 if (hadFocus && Form.ActiveForm == this) browser.Focus();
@@ -232,6 +259,7 @@ namespace DeskFlow.Native
             else if (IsScreenshotWindow) Bounds = owner.GetScreenshotWindowBounds();
             if (!Visible) Show();
             WindowState = FormWindowState.Normal;
+            ApplyNativeWindowChrome();
             if (IsScreenshotWindow && !contentReady) return;
             Activate();
             BringToFront();
@@ -312,9 +340,31 @@ namespace DeskFlow.Native
 
         internal void ApplyNativeWindowChrome()
         {
-            if (!IsHandleCreated) return;
+            ApplyNativeWindowChromeCore();
+            if (UsesNativeBackdrop && Visible && contentReady && !closing && nativeBackdropActive)
+            {
+                // Match the main window's compositor refresh after revealing a
+                // transparent WebView. These passes never activate the window.
+                backdropRefreshPasses = 2;
+                backdropRefreshTimer.Start();
+            }
+        }
+
+        private void ApplyNativeWindowChromeCore()
+        {
+            if (!IsHandleCreated || closing || IsDisposed) return;
             try
             {
+                // Apply Acrylic after the first painted frame is revealed.
+                if (UsesNativeBackdrop && Opacity >= 1.0)
+                {
+                    BackColor = Color.FromArgb(44, 46, 52);
+                    nativeBackdropActive = WindowsAcrylicBackdrop.Apply(Handle, true);
+                    browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
+                    browser.Invalidate(true);
+                    Invalidate(true);
+                    return;
+                }
                 int dark = 1;
                 int round = IsScreenshotWindow ? 1 : 2;
                 NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
@@ -367,6 +417,11 @@ namespace DeskFlow.Native
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing && backdropRefreshTimer != null)
+            {
+                backdropRefreshTimer.Stop();
+                backdropRefreshTimer.Dispose();
+            }
             if (disposing && browser != null)
             {
                 try

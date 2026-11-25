@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
@@ -67,10 +68,13 @@ namespace DeskFlow.Native
             zentao = new ZentaoConfigService(configStore.UserDirectory);
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
             config.RemoveKeys("debug_mode_unlocked");
+            Dictionary<string, object> savedConfig = config.Get();
+            if (JsonUtil.StringValue(savedConfig.ContainsKey("visual_mode") ? savedConfig["visual_mode"] : null, "normal") != "normal")
+                config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
             ConfigureAutomaticMonitor(config.Get());
         }
 
-        internal object Invoke(string method, object[] args)
+        internal object Invoke(string method, object[] args, Form requestOwner = null)
         {
             args = args ?? new object[0];
             switch (method)
@@ -85,8 +89,8 @@ namespace DeskFlow.Native
                 case "check_zentao_session": return zentao.CheckSession();
                 case "reconnect_zentao_session": return zentao.ReconnectSession();
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
-                case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
-                case "choose_submission_images": return form.ChooseSubmissionImages();
+                case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory(requestOwner);
+                case "choose_submission_images": return form.ChooseSubmissionImages(requestOwner);
                 case "stage_submission_image": return form.StageSubmissionImage(
                     StringArg(args, 0), StringArg(args, 1));
                 case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
@@ -234,12 +238,7 @@ namespace DeskFlow.Native
                 string theme = JsonUtil.StringValue(safe["theme"], "dark").ToLowerInvariant();
                 if (theme != "dark" && theme != "light") safe.Remove("theme"); else safe["theme"] = theme;
             }
-            if (safe.ContainsKey("visual_mode"))
-            {
-                string mode = JsonUtil.StringValue(safe["visual_mode"], "normal").Trim().ToLowerInvariant();
-                if (mode != "normal" && mode != "liquid-glass") safe.Remove("visual_mode");
-                else safe["visual_mode"] = mode;
-            }
+            if (safe.ContainsKey("visual_mode")) safe["visual_mode"] = "normal";
             if (safe.ContainsKey("theme_accent"))
             {
                 string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
@@ -283,10 +282,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
-            object rawVisualMode;
-            value["visual_mode"] = value.TryGetValue("visual_mode", out rawVisualMode) &&
-                String.Equals(JsonUtil.StringValue(rawVisualMode, "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase)
-                ? "liquid-glass" : "normal";
+            value["visual_mode"] = "normal"; // Legacy configuration compatibility.
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
             List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(

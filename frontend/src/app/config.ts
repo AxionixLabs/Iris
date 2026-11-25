@@ -2,6 +2,11 @@ import type { AiPromptTemplate, MainTab, MainViewState, SettingsSection, ThemeAc
 
 const mainViewStorageKey = 'deskflow.main-view.v1'
 
+// Temporary entry visibility; keep the implementations available for restoration.
+export const uiFeatureVisibility = {
+  issueFeedback:false,
+}
+
 export const defaultMainView:MainViewState = {tab:'device',settingsSection:'appearance'}
 export const themeAccents:ThemeAccent[] = [
   {name:'麂棕',color:'#DE7622',foreground:'#FFFFFF'},

@@ -1,4 +1,4 @@
-// Compile with the production WebViewDialogForm.cs and NativeMethods.cs.
+// Compile with the production WebViewDialogForm.cs, WindowsAcrylicBackdrop.cs and NativeMethods.cs.
 // The lightweight host fixture avoids starting device capture or touching user data.
 using System;
 using System.Collections.Generic;
@@ -49,6 +49,22 @@ internal static class DialogWindowFocusSmoke
 
     private static async Task Run(MainForm host, string root)
     {
+        // Establish the fixture's input queue before testing ordinary focus
+        // changes. Another application may own foreground at test startup.
+        IntPtr foreground = NativeMethods.GetForegroundWindow();
+        uint process;
+        uint foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, out process);
+        uint currentThread = NativeMethods.GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
+            NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+        try
+        {
+            host.Activate();
+            host.BringToFront();
+            NativeMethods.SetForegroundWindow(host.Handle);
+        }
+        finally { if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false); }
+        Require(Form.ActiveForm == host, "Dialog focus fixture could not activate");
         CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "profile"));
         foreach (string type in new[] { "monitor-confirm", "monitor-report" })
         {
@@ -60,9 +76,14 @@ internal static class DialogWindowFocusSmoke
                 Require(dialog.Owner == null && !dialog.TopMost, type + " was created as an owned/topmost window");
                 host.Activate();
                 host.BringToFront();
+                int unsolicitedActivations = 0;
+                EventHandler trackActivation = delegate { unsolicitedActivations++; };
+                dialog.Activated += trackActivation;
                 await WaitFor(delegate { return dialog.Opacity == 1 || host.Failure != null; });
+                await Task.Delay(350);
                 if (host.Failure != null) throw host.Failure;
-                Require(Form.ActiveForm == host, type + " stole focus when WebView2 finished loading");
+                dialog.Activated -= trackActivation;
+                Require(unsolicitedActivations == 0, type + " stole focus when WebView2 finished loading");
                 Require(host.HiddenBeforeReady.Contains(type), type + " revealed before frontend content was ready");
                 Require(IsAbove(host, dialog), type + " remained above the focused main window");
 
@@ -84,7 +105,7 @@ internal static class DialogWindowFocusSmoke
                 Require(dialog.Owner == null && !dialog.TopMost, type + " reuse retained stale ownership/topmost state");
                 host.Activate();
                 host.BringToFront();
-                await Task.Delay(80);
+                await Task.Delay(350);
                 Require(Form.ActiveForm == host && IsAbove(host, dialog), type + " reuse did not restore normal focus order");
                 dialog.HideForBackgroundWork();
                 Require(!dialog.Visible && dialog.CoreWebView != null, type + " did not hide while keeping its background worker alive");

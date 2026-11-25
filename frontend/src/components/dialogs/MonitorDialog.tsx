@@ -1,15 +1,13 @@
 import { type CSSProperties } from 'react'
 import { Bug, Check, ChevronDown, CircleAlert, Image as ImageIcon, LoaderCircle, Plus, Save, Sparkles, Video, X } from 'lucide-react'
 import { MonitorSnapshotCanvas } from '../../features/monitor/MonitorSnapshotCanvas'
-import { GlobalLiquidGlassBackdrop } from '../visual/LiquidGlassLayers'
 
 type MonitorDialogModel = Record<string, any>
 
 export function MonitorDialog({model}:{model:MonitorDialogModel}) {
   const { dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis } = model as any
   return <>
-    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop liquid-glass-dialog-root theme-${activeTheme}${dialogMode?' monitor-dialog-window-backdrop':' embedded-liquid-glass-dialog-root'}`} role="presentation">
-      {dialogMode&&<GlobalLiquidGlassBackdrop light={activeTheme==='light'} accent={activeThemeAccent.color} />}
+    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop workflow-dialog-root theme-${activeTheme}${dialogMode?' monitor-dialog-window-backdrop':' embedded-dialog-root'}`} role="presentation">
       <section className={`monitor-dialog${monitorDialog==='ai-report'?' monitor-dialog-report':''}${dialogMode?' monitor-dialog-window':''}`} role="dialog" aria-modal="true" aria-labelledby="monitor-dialog-title">
         {dialogMode&&<header className="monitor-window-titlebar dialog-drag-region" onMouseDown={event=>{if(event.button===0)beginDialogDrag()}}>
           <div><span>{monitorDialog==='confirm'?<Bug size={16}/>:<Sparkles size={16}/>}</span><b id="monitor-dialog-title">{monitorDialog==='confirm'?'本次监听是否发现 Bug？':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</b></div>

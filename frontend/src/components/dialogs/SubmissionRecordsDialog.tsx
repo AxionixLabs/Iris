@@ -26,7 +26,7 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
   if (!submissionRecordsOpen) return null
   const sortedSubmissionHistory=[...submissionHistory].sort((left:any,right:any)=>submissionRecordTimestamp(right)-submissionRecordTimestamp(left))
   return createPortal(
-<div className={`device-log-dialog-backdrop themed-dialog-root liquid-glass-dialog-root embedded-liquid-glass-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setSubmissionRecordsOpen(false)}}>
+<div className={`device-log-dialog-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setSubmissionRecordsOpen(false)}}>
       <section className="device-log-record-panel device-log-record-dialog submission-records-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-records-dialog-title" onMouseDown={event=>event.stopPropagation()}>
         <div className="device-log-record-heading submission-records-heading">
           <span className="submission-records-heading-main"><i className="submission-records-heading-icon"><FileText size={17}/></i><span><b id="submission-records-dialog-title">提单记录</b><small>AI 分析与禅道提交历史</small></span><em className="submission-records-count">{submissionHistory.length}</em></span>

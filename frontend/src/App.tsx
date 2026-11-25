@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from 'lucide-react'
-import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
+import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents, uiFeatureVisibility } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
@@ -20,13 +20,11 @@ import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatP
 import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
-import {DisplayModeProvider} from './components/visual/DisplayMode'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
 import {submissionActivityTime} from './domain/submissions'
 import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWait'
 import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
-import {GlobalLiquidGlassBackdrop, LiquidGlassSurfaceLayer} from './components/visual/LiquidGlassLayers'
 import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
 import {AppHeader} from './components/layout/AppHeader'
 import {AppSidebar} from './components/layout/AppSidebar'
@@ -35,7 +33,6 @@ import {SettingsView} from './components/views/SettingsView'
 import {SystemDialogs} from './components/dialogs/SystemDialogs'
 import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
-import {SubmissionRefreshButton} from './components/submissions/SubmissionRefreshButton'
 import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
 import {MonitorDialog} from './components/dialogs/MonitorDialog'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
@@ -92,7 +89,7 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState('')
   const hotkeyOriginalRef = useRef('')
   const debugUnlockClicksRef = useRef<number[]>([])
-  const themeTransitionActiveRef = useRef(false)
+  const themeSaveBusyRef = useRef(false)
   const [clips, setClips] = useState<Clip[]>([])
   const [clipQuery, setClipQuery] = useState('')
   const [androidDevices, setAndroidDevices] = useState<AndroidDevice[]>([])
@@ -144,7 +141,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, visual_mode: 'normal', theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -176,6 +173,8 @@ export default function App() {
   const [screenshotPaintedCaptureId, setScreenshotPaintedCaptureId] = useState('')
   const [imageSize, setImageSize] = useState({width:0,height:0})
   const [viewport, setViewport] = useState({width:window.innerWidth,height:window.innerHeight})
+  const screenshotToolbarRef = useRef<HTMLDivElement>(null)
+  const [screenshotToolbarSize, setScreenshotToolbarSize] = useState({width:0,height:0})
   const [canvasFrame, setCanvasFrame] = useState({left:0,top:0,width:window.innerWidth,height:window.innerHeight})
   const [selection, setSelection] = useState<Selection|null>(null)
   const [selectionDraft, setSelectionDraft] = useState<Selection|null>(null)
@@ -511,20 +510,25 @@ export default function App() {
       statusLabel:view?.label || (response.status==='failed'?submissionStatusLabel(response):undefined),
       path:presentation.path,url:presentation.url,linkLabel:presentation.linkLabel,
       submissionId:response.echo!==false&&response.analysis?response.submissionId:undefined,
-      refreshSubmissionId:view?response.submissionId:undefined,analysisEndpoint:response.analysis_endpoint,
+      analysisEndpoint:response.analysis_endpoint,
       time:time.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:task.updatedAt})
   }
   const updateSubmissionTask = (raw:any, feature:string, sessionPath:string,
-    pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string}) => {
+    pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string;operationId?:string}) => {
     const submissionId = normalizeSubmissionResponse(raw).submissionId
     if (!submissionId) return normalizeSubmissionResponse(raw)
     const previous = submissionTasksRef.current[submissionId]
     const reconciled = reconcileSubmissionResponse(previous?.response,raw,
       pendingDecision===undefined?previous?.pendingDecision:pendingDecision||undefined)
-    if (reconciled.stale) return reconciled.response
+    if (reconciled.stale) {
+      if (observation?.operationId && observation.operationId!==previous?.operationId)
+        setDeviceOperations(current=>current.filter(item=>item.id!==observation.operationId))
+      return reconciled.response
+    }
     const response = reconciled.response
-    const operationId = `submission:${response.submissionId}`
-    const updatedAt = submissionActivityTime(previous,response,feature,sessionPath)
+    const operationId = previous?.operationId || observation?.operationId || `submission:${response.submissionId}`
+    const updatedAt = Math.max(submissionActivityTime(previous,response,feature,sessionPath),
+      observation?.operationId ? Date.now() : 0)
     const task:SubmissionTask = {
       response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt,
       pendingDecision:reconciled.pendingDecision,
@@ -535,6 +539,8 @@ export default function App() {
     task.clientWait = reconcileSubmissionWait(previous,task,Date.now(),{...observation,
       serverNow:observation?.serverNow??raw?.serverNow,serverPhase,serverDeadlineAt:serverDeadlineAt||null})
     presentSubmissionTask(task)
+    if (observation?.operationId && observation.operationId!==operationId)
+      setDeviceOperations(current=>current.filter(item=>item.id!==observation.operationId))
     const entries = Object.entries({...submissionTasksRef.current,[response.submissionId]:task})
       .sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
     submissionTasksRef.current = Object.fromEntries(entries)
@@ -681,7 +687,7 @@ export default function App() {
       setTab(nextTab)
       if (reconnectDevice && nextTab === 'device')
         setScreenMirrorReconnectKey(value=>value+1)
-      window.requestAnimationFrame(() => window.focus())
+      if (!window.chrome?.webview) window.requestAnimationFrame(() => window.focus())
     }
     window.restoreMain = () => {
       document.body.classList.remove('screenshot-active', 'screenshot-closing')
@@ -865,7 +871,7 @@ export default function App() {
     editor.style.height = 'auto'
     editor.style.height = `${editor.scrollHeight}px`
   }, [textInput, textFontSize])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !shot) return
     const drawRoundedRect = (ctx:CanvasRenderingContext2D, x:number, y:number, w:number, h:number, radius:number) => {
@@ -951,11 +957,12 @@ export default function App() {
     }
     const render = () => {
       const image = imageRef.current
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', {alpha:false})
       if (!image || !ctx) return
-      canvas.width = image.naturalWidth
-      canvas.height = image.naturalHeight
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      // Resizing a visible canvas clears its backing surface. Pointer moves
+      // only repaint; a new capture is the only reason to change dimensions.
+      if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth
+      if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight
       ctx.drawImage(image, 0, 0)
       ctx.fillStyle = 'rgba(10, 13, 22, .56)'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
@@ -1276,13 +1283,13 @@ export default function App() {
           })
           return
         }
-        if (result.operation_id) setDeviceOperations(current=>current.filter(item=>item.id!==result.operation_id))
         const submission = result.submission
         const submissionId = String(submission?.submissionId || submission?.submission_id || result.submission_id || '')
         if (submissionId) {
           const feature = String(result.feature || 'AI 一键提单')
           const sessionPath = String(result.session_path || submission?.session_path || submission?.path || '')
-          const response = updateSubmissionTask(submission || result, feature, sessionPath)
+          const response = updateSubmissionTask(submission || result, feature, sessionPath,undefined,
+            {operationId:String(result.operation_id||'')})
           if (response.status === 'failed')
             setSubmissionNotice(submissionPresentation(response, sessionPath).message)
           if (pendingSubmissionStatuses.has(response.status))
@@ -1291,7 +1298,7 @@ export default function App() {
           const feature = String(result.feature || 'AI 一键提单')
           const sessionPath = String(result.session_path || '')
           upsertDeviceOperation({
-            id:`submission-error:${Date.now()}`,
+            id:String(result.operation_id||`submission-error:${Date.now()}`),
             feature,
             message:String(result.message),
             status:'error',
@@ -1299,6 +1306,8 @@ export default function App() {
             time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
           })
           setSubmissionNotice(String(result.message))
+        } else if (result.operation_id) {
+          setDeviceOperations(current=>current.filter(item=>item.id!==result.operation_id))
         }
         void refreshDeviceToolState()
         void refreshDeviceLogRecords(selectedDeviceSerial)
@@ -2857,10 +2866,9 @@ export default function App() {
       return
     }
     const submissionId = String(result.submissionId || result.submission_id || '')
-    const sessionPath = String(result.session_path || result.path || '')
+    const sessionPath = String(result.session_path || result.path || monitorSession?.session_path || monitorSession?.path || '')
     const screenshotPath = String(result.screenshot_path || '')
     const videoPath = String(result.video_path || '')
-    setDeviceOperations(current=>current.filter(item=>item.id!==pendingOperationId))
     setMonitorDialog(null)
     setMonitorSession(null)
     setMonitorAnalysisRecordId('')
@@ -2874,7 +2882,7 @@ export default function App() {
     } else if (!screenshotOnly) {
       addDeviceOperation(analysisFeature, '缺陷节点没有可上传的录屏片段', 'info', sessionPath)
     }
-    const response = updateSubmissionTask(result,analysisFeature,sessionPath)
+    const response = updateSubmissionTask(result,analysisFeature,sessionPath,undefined,{operationId:pendingOperationId})
     if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
     // A native dialog reports the complete response back to the main page;
     // let the main page own polling after the dialog is closed so there is
@@ -3256,59 +3264,14 @@ export default function App() {
     } finally { setSubmissionEchoBusy(false) }
   }
   const changeTheme = async (nextTheme:'dark'|'light') => {
-    const currentTheme = config.theme === 'light' ? 'light' : 'dark'
-    if (nextTheme===currentTheme||themeTransitionActiveRef.current) return
-    themeTransitionActiveRef.current=true
-    const root = document.documentElement
-    let transitionLayer:HTMLDivElement|null=null
+    if (nextTheme===config.theme||themeSaveBusyRef.current) return
+    themeSaveBusyRef.current=true
     try {
-      const direction = nextTheme==='light' ? 'dark-to-light' : 'light-to-dark'
-      const applyTheme = () => {
-        document.body.classList.toggle('theme-light',nextTheme==='light')
-        flushSync(()=>setConfig(current=>({...current,theme:nextTheme})))
-      }
-      const reduceMotion = config.visual_mode !== 'liquid-glass' || window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      const sourceShell = document.querySelector<HTMLElement>('.app-shell')
-      if (sourceShell&&!reduceMotion) {
-        root.dataset.themeTransition=direction
-        const mirrorShell=sourceShell.cloneNode(true) as HTMLElement
-        mirrorShell.setAttribute('aria-hidden','true')
-        mirrorShell.querySelectorAll<HTMLElement>('[id]').forEach(element=>element.removeAttribute('id'))
-        mirrorShell.querySelectorAll<HTMLElement>('button,input,textarea,select,a').forEach(element=>element.tabIndex=-1)
-        const sourceScrollNodes=[sourceShell,...Array.from(sourceShell.querySelectorAll<HTMLElement>('*'))]
-        const mirrorScrollNodes=[mirrorShell,...Array.from(mirrorShell.querySelectorAll<HTMLElement>('*'))]
-        sourceScrollNodes.forEach((node,index)=>{
-          const mirror=mirrorScrollNodes[index]
-          if (mirror) { mirror.scrollTop=node.scrollTop; mirror.scrollLeft=node.scrollLeft }
-        })
-        transitionLayer=document.createElement('div')
-        transitionLayer.className=`theme-transition-layer theme-transition-${direction} theme-transition-from-${currentTheme}`
-        transitionLayer.setAttribute('aria-hidden','true')
-        transitionLayer.appendChild(mirrorShell)
-        document.body.appendChild(transitionLayer)
-        applyTheme()
-        const saveTheme=call('save_config',{theme:nextTheme})
-        await new Promise<void>(resolve=>{
-          let settled=false
-          const finish=()=>{if(settled)return;settled=true;resolve()}
-          transitionLayer?.addEventListener('animationend',finish,{once:true})
-          window.setTimeout(finish,850)
-        })
-        transitionLayer.remove()
-        transitionLayer=null
-        void saveTheme.then(result=>{
-          if (result) setConfig(current=>({...current,...result}))
-        })
-      } else applyTheme()
-      if (!sourceShell||reduceMotion) {
-        const result = await call('save_config',{theme:nextTheme})
-        if (result) setConfig(current=>({...current,...result}))
-      }
-    } finally {
-      transitionLayer?.remove()
-      delete root.dataset.themeTransition
-      themeTransitionActiveRef.current=false
-    }
+      document.body.classList.toggle('theme-light',nextTheme==='light')
+      setConfig(current=>({...current,theme:nextTheme}))
+      const result = await call('save_config',{theme:nextTheme})
+      if (result) setConfig(current=>({...current,...result}))
+    } finally { themeSaveBusyRef.current=false }
   }
   const saveDebugVersion = async () => {
     const version = debugVersionDraft.trim()
@@ -3580,8 +3543,8 @@ export default function App() {
   } as React.CSSProperties
   const panelVariables = {
     '--df-screenshot-history-height': `${clampPanelPercent(config.screenshot_history_height)}%`,
-    '--df-glass-shell-alpha': '0.6',
-    '--df-glass-panel-alpha': String(Math.max(0,Math.min(1,Number(config.window_opacity??0)))),
+    '--df-native-shell-alpha': '0.6',
+    '--df-native-panel-alpha': String(Math.max(0,Math.min(1,Number(config.window_opacity??0)))),
     '--df-accent': activeThemeAccent.color,
     '--df-accent-foreground': activeThemeAccent.foreground,
   } as React.CSSProperties
@@ -3591,12 +3554,27 @@ export default function App() {
     : null
   const selectionView = activeSelection && imageSize.width ? {left:canvasFrame.left+activeSelection.x*canvasFrame.width/imageSize.width,top:canvasFrame.top+activeSelection.y*canvasFrame.height/imageSize.height,width:activeSelection.w*canvasFrame.width/imageSize.width,height:activeSelection.h*canvasFrame.height/imageSize.height} : null
   const annotationMode = mode !== 'select'
-  const toolbarHeight = annotationMode ? 166 : 114
-  const toolbarTop = selectionView ? (selectionView.top+selectionView.height+toolbarHeight<viewport.height ? selectionView.top+selectionView.height+12 : Math.max(12,selectionView.top-toolbarHeight)) : 24
-  // Leave room for the right-side quick submission action when the selection
-  // is close to a screen edge, so the centered toolbar stays fully visible.
-  const toolbarMinCenter = canvasFrame.left + Math.min(360, canvasFrame.width / 2)
-  const toolbarMaxCenter = Math.max(toolbarMinCenter, canvasFrame.left + canvasFrame.width - 360)
+  useLayoutEffect(() => {
+    const toolbar = screenshotToolbarRef.current
+    if (!screenshotActive || !selection || !toolbar) return
+    const measure = () => {
+      const width = toolbar.offsetWidth
+      const height = toolbar.offsetHeight
+      setScreenshotToolbarSize(current => Math.abs(current.width-width)<.5 && Math.abs(current.height-height)<.5
+        ? current : {width,height})
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(toolbar)
+    return () => observer.disconnect()
+  },[screenshotActive,!!selection])
+  const toolbarHeight = Math.min(screenshotToolbarSize.height || (annotationMode ? 166 : 114),viewport.height-24)
+  const toolbarBelow = selectionView ? selectionView.top+selectionView.height+12 : 24
+  const toolbarTop = selectionView ? Math.max(12,Math.min(viewport.height-toolbarHeight-12,
+    toolbarBelow+toolbarHeight<=viewport.height-12 ? toolbarBelow : selectionView.top-toolbarHeight-12)) : 24
+  const toolbarHalfWidth = Math.min(screenshotToolbarSize.width || 720,viewport.width-24)/2
+  const toolbarMinCenter = 12+toolbarHalfWidth
+  const toolbarMaxCenter = Math.max(toolbarMinCenter,viewport.width-12-toolbarHalfWidth)
   const toolbarLeft = selectionView ? Math.max(toolbarMinCenter,Math.min(toolbarMaxCenter,(selectionView.left+selectionView.width/2))) : canvasFrame.left + canvasFrame.width/2
   const resetSelection = () => {
     interactionRef.current = null
@@ -3617,18 +3595,16 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
-  return <DisplayModeProvider mode={configReady ? config.visual_mode : 'normal'}>
+  return <>
     {screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
-      openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop,
+      openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop, screenshotToolbarRef,
       mode, toolbarAction, resetSelection, annotationColors, ink, setInk, textFontSize, setTextFontSize, rangeProgressStyle, strokeWidth, setStrokeWidth, screenshotActionBusy,
       updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations, redoAnnotations, saveShot, copyShot, handleCancelScreenshot,
       requestScreenshotAiSubmission, monitorBusy, annotationMode, textEditorView, textEditorRef, textInput, setTextInput, textInputRef,
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
-    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell${config.visual_mode==='liquid-glass'?' global-liquid-glass-shell':''} theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    <GlobalLiquidGlassBackdrop light={activeTheme==='light'} accent={activeThemeAccent.color} />
-    <LiquidGlassSurfaceLayer light={activeTheme==='light'} accent={activeThemeAccent.color} />
+    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
 
     <AppHeader model={{zentaoConnection, submissionRecordsOpen, setSubmissionRecordsOpen, call, windowFullscreen, toggleWindowFullscreen}} />
     <SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables}} />
@@ -3717,7 +3693,7 @@ export default function App() {
                     ? <div className={`device-operation-item device-operation-latest ${item.status}${hasFeedback?' has-submission-feedback':''}`} key={item.id} title={hasFeedback?'点击查看禅道回显':undefined} {...feedbackProps}>
                         <i className="device-operation-latest-status" aria-hidden="true"/>
                         <div className="device-operation-latest-copy">
-                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{item.statusLabel||deviceOperationStatusLabel(item.status)}</em></span><span className="device-operation-latest-actions">{item.refreshSubmissionId&&<SubmissionRefreshButton compact submissionId={item.refreshSubmissionId} busy={submissionRefreshBusy.has(item.refreshSubmissionId)} onRefresh={refreshSubmissionTask}/>}<time>{item.time}</time></span></span>
+                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{item.statusLabel||deviceOperationStatusLabel(item.status)}</em></span><span className="device-operation-latest-actions"><time>{item.time}</time></span></span>
                           <p>{item.message}</p>
                           {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>位置：{item.path}</small>}
                         </div>
@@ -3725,7 +3701,7 @@ export default function App() {
                     : <div className={`device-operation-item device-operation-history ${item.status}${hasFeedback?' has-submission-feedback':''}`} key={item.id} aria-label={`${item.feature}，${item.message}，${item.time}`} title={hasFeedback?`${item.message} · 点击查看禅道回显`:item.message} {...feedbackProps}>
                         <i aria-hidden="true"/>
                         <div className="device-operation-history-copy"><b>{item.feature}</b><em>{item.message}</em></div>
-                        <span className="device-operation-history-tail">{item.refreshSubmissionId&&<SubmissionRefreshButton compact submissionId={item.refreshSubmissionId} busy={submissionRefreshBusy.has(item.refreshSubmissionId)} onRefresh={refreshSubmissionTask}/>} {item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
+                        <span className="device-operation-history-tail"> {item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
                       </div>
                   }) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
                 </div>
@@ -3740,9 +3716,9 @@ export default function App() {
 
        </main>
        </div>
-       <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
+       <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
-    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy}} />
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
     <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
@@ -3751,7 +3727,7 @@ export default function App() {
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><button type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></button>
     </div>}
     {toast&&<div className={`toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
-    <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
+    <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
-  </DisplayModeProvider>
+  </>
 }

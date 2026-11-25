@@ -1,3 +1,4 @@
+import {version as frontendVersion} from '../../package.json'
 import { defaultAiPromptTemplate } from '../app/config'
 import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, UpdateState } from '../domain/types'
 
@@ -49,12 +50,11 @@ const logRecords:DeviceLogRecord[] = [
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0,
-  visual_mode:'normal', theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
   analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
-    current_version:'0.2.2', debug_version_editable:true,
+    current_version:frontendVersion, debug_version_editable:true,
   android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
   submission_recording_radius_seconds:15,
@@ -69,7 +69,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   const monitorStartedAt = Date.now() - 764_000
   let monitorActive = false
   let updateDownloadStartedAt = 0
-  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:'0.2.2',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
+  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:frontendVersion,available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
   const currentUpdateState = () => {
     if (updateState.status==='downloading') {
       const progress = Math.min(100,Math.floor((Date.now()-updateDownloadStartedAt)/12))

@@ -7,7 +7,7 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
   const {
     activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
     screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
-    openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft,
+    openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, screenshotToolbarRef,
     toolbarTop, mode, toolbarAction, resetSelection, annotationColors, ink, setInk, textFontSize, setTextFontSize, rangeProgressStyle,
     strokeWidth, setStrokeWidth, screenshotActionBusy, updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations,
     redoAnnotations, saveShot, copyShot, handleCancelScreenshot, requestScreenshotAiSubmission, monitorBusy, annotationMode,
@@ -29,7 +29,7 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
       </aside>
       {!selection&&<div className="screenshot-hint">{selectionView?'点击确认窗口区域 · 拖动鼠标手动框选 · Esc 取消':'移动鼠标预览窗口区域 · 拖动鼠标框选 · Esc 取消'}</div>}
       {selectionView&&<div className={`screenshot-selection${selection?'':' auto'}`} style={{left:selectionView.left,top:selectionView.top,width:selectionView.width,height:selectionView.height}}>{selection&&Object.entries(handlePositions(activeSelection!)).map(([name])=><i key={name} className={`selection-handle handle-${name}`}/>)}</div>}
-      {selectionView&&selection&&<div className="screenshot-toolbar-stack" style={{left:toolbarLeft,top:toolbarTop}} onPointerDown={e=>e.stopPropagation()}>
+      {selectionView&&selection&&<div ref={screenshotToolbarRef} className="screenshot-toolbar-stack" style={{left:toolbarLeft,top:toolbarTop}} onPointerDown={e=>e.stopPropagation()}>
         <div className="screenshot-toolbar-main-row">
           <div className="screenshot-toolbar-float">
             <button className={mode==='select'?'active':''} title="调整选区" onClick={()=>toolbarAction('select')}><Scan size={17}/><span>调整</span></button>

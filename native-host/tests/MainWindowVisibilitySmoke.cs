@@ -121,6 +121,7 @@ internal static class MainWindowVisibilitySmoke
                     ClickTray(form, MouseButtons.Left);
                     Require(form.Visible && form.WindowState == FormWindowState.Normal,
                         "Tray click unexpectedly minimized the application in standard mode");
+                    CheckSubmissionFocus(form);
                     Console.WriteLine("PASS=taskbar minimizes/restores main page; tray restores the main page; legacy floating overlay stays hidden; screenshot protected");
                     return 0;
                 }
@@ -128,6 +129,63 @@ internal static class MainWindowVisibilitySmoke
             }
         }
         finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    private static void CheckSubmissionFocus(MainForm form)
+    {
+        using (Form editor = new Form())
+        using (OwnerProbeDialog dialog = new OwnerProbeDialog())
+        {
+            Pump(200);
+            editor.ShowInTaskbar = false;
+            editor.Show();
+            editor.Activate();
+            NativeMethods.SetForegroundWindow(editor.Handle);
+            Pump(100);
+            Require(Form.ActiveForm == editor, "Submission editor fixture could not activate");
+            Require(form.ShowPlatformDialog(dialog, editor) == DialogResult.Cancel && dialog.OwnerHandle == editor.Handle,
+                "Supplemental image picker was not owned by the requesting editor");
+            Require(Form.ActiveForm == editor && !(bool)Field("suspendAutoHide").GetValue(form),
+                "Closing the picker activated the main window or left auto-hide suspended");
+
+            form.HideDeskFlow();
+            typeof(MainForm).GetMethod("ShowView", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(form, new object[] { "", true, false });
+            editor.Activate();
+            NativeMethods.SetForegroundWindow(editor.Handle);
+            Pump(200);
+            Require(Form.ActiveForm == editor && !form.TopMost,
+                "Delayed main-window reveal took focus from the submission editor: active=" +
+                (Form.ActiveForm == null ? "null" : Form.ActiveForm.GetType().Name) + " foreground=" + NativeMethods.GetForegroundWindow());
+
+            typeof(MainForm).GetMethod("RunDeviceRecordingAction", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(form, new object[] { new Func<Dictionary<string, object>>(delegate
+                {
+                    editor.Activate();
+                    return new Dictionary<string, object> { { "ok", true } };
+                }) });
+            Pump(650);
+            Require(Form.ActiveForm == editor && !(bool)Field("suspendAutoHide").GetValue(form),
+                "Delayed recording cleanup took focus from the submission editor");
+            Console.WriteLine("PASS submission focus=picker owner/close, delayed reveal, recording cleanup preserve editor focus");
+        }
+    }
+
+    private static void Pump(int milliseconds)
+    {
+        Stopwatch timer = Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < milliseconds)
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(5);
+        }
+    }
+
+    private sealed class OwnerProbeDialog : CommonDialog
+    {
+        internal IntPtr OwnerHandle;
+        public override void Reset() { }
+        protected override bool RunDialog(IntPtr owner) { OwnerHandle = owner; return false; }
     }
 
     private static void CheckStartup(string root, string name, bool separated, bool show, string activation)
