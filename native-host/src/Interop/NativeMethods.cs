@@ -13,6 +13,7 @@ namespace DeskFlow.Native
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
         internal const int HTCAPTION = 2;
         internal const int SW_HIDE = 0;
+        internal const int SW_RESTORE = 9;
         internal const int GWL_EXSTYLE = -20;
         internal const int WS_EX_TOOLWINDOW = 0x00000080;
         internal const int DWMWA_CLOAK = 13;
@@ -82,6 +83,18 @@ namespace DeskFlow.Native
 
         [DllImport("user32.dll")]
         internal static extern bool SetForegroundWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        internal static extern bool SetActiveWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        internal static extern bool BringWindowToTop(IntPtr hwnd);
+
+        [DllImport("kernel32.dll")]
+        internal static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        internal static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
 
         [DllImport("user32.dll")]
         internal static extern bool SetProcessDPIAware();

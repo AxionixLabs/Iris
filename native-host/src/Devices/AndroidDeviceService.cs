@@ -13,6 +13,7 @@ namespace DeskFlow.Native
 {
     internal sealed class AndroidDeviceService : IDisposable
     {
+        private const int ExternalScrcpyRetryLimit = 3;
         private sealed class CommandResult
         {
             internal int ExitCode;
@@ -37,6 +38,7 @@ namespace DeskFlow.Native
         }
 
         private readonly object gate = new object();
+        private readonly object deviceLifecycleGate = new object();
         private readonly string outputDirectory;
         private readonly Dictionary<string, string> applicationLabelCache =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -61,16 +63,40 @@ namespace DeskFlow.Native
         private bool recordingUsesScrcpy;
         private IntPtr recordingWindowHandle = IntPtr.Zero;
         private StringBuilder recordingDiagnostics = new StringBuilder();
+        private bool recordingStopRequested;
+        private bool recordingInterruptionNotified;
         private ScrcpyStreamSession mirrorSession;
         private ExternalScrcpySession externalScrcpySession;
+        private string requestedExternalScrcpySerial = "";
+        private string requestedExternalScrcpyName = "";
+        private bool externalScrcpyClosedByUser;
+        private Timer externalScrcpyRetryTimer;
+        private int externalScrcpyRetryAttempt;
+        private bool externalScrcpyRetryExhausted;
+        private DateTime externalScrcpyRetryAt = DateTime.MinValue;
+        private DateTime externalScrcpyStartedAt;
+        private string externalScrcpyError = "";
         private readonly IProcessSupervisor childProcesses;
         private readonly IDeviceToolProvider toolProvider;
         private readonly IDesktopIntegration desktop;
         private readonly PhoneMonitorService phoneMonitor;
+        private readonly AdbDeviceManager deviceManager;
+        private int deviceReconciliationQueued;
+        private Timer monitorRecoveryTimer;
+        private bool automaticMonitorEnabled;
+        private string preferredMonitorSerial = "";
+        private string preferredMonitorName = "";
+        private string[] monitorPackages = new string[0];
+        private string automaticMonitorError = "";
         private bool deviceToolCacheClearing;
         private int disposed;
 
-        internal event Action<string, bool> ExternalScrcpyExited;
+        internal event Action<string, bool, long> ExternalScrcpyExited;
+        internal event Action<Dictionary<string, object>> RecordingInterrupted;
+        internal event Action<Dictionary<string, object>> DevicesChanged;
+        internal event Action<AdbDeviceSnapshot> DeviceConnectionChanged;
+        internal event Action<string, string, long> DeviceRecordingStarted;
+        internal event Action DeviceTasksChanged;
 
         internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
             : this(analysisEndpoint, new WindowsPlatformServices())
@@ -95,27 +121,39 @@ namespace DeskFlow.Native
                 outputDirectory,
                 TrackChildProcess,
                 analysisEndpoint);
+            phoneMonitor.RecordingStarted += PublishDeviceRecordingStarted;
+            deviceManager = new AdbDeviceManager(EnsureAdb, TrackChildProcess);
+            deviceManager.Changed += OnDeviceSnapshotChanged;
+            deviceManager.Start();
         }
 
         internal string OutputDirectory { get { return outputDirectory; } }
         internal string AnalysisEndpoint { get { return phoneMonitor.SubmissionEndpoint; } }
+        internal AdbDeviceSnapshot CurrentDeviceSnapshot { get { return deviceManager.Current; } }
 
         internal void SetAnalysisEndpoint(string endpoint)
         {
             phoneMonitor.SetSubmissionEndpoint(endpoint);
         }
 
+        internal void ConfigureAutomaticMonitor(IEnumerable<string> packages)
+        {
+            lock (deviceLifecycleGate)
+            {
+                if (Volatile.Read(ref disposed) != 0) return;
+                monitorPackages = (packages ?? new string[0]).ToArray();
+                automaticMonitorEnabled = true;
+                if (monitorRecoveryTimer == null)
+                    monitorRecoveryTimer = new Timer(delegate { QueueDeviceReconciliation(); }, null, 10000, 10000);
+            }
+            QueueDeviceReconciliation();
+        }
+
         internal object GetDevices(string selectedSerial = "", bool forceDetails = false)
         {
-            string executable = EnsureAdb();
-            if (String.IsNullOrWhiteSpace(executable))
-                return Result(false, "未找到 adb，请安装 Android Platform Tools 并加入 PATH");
-
-            CommandResult result = Run(executable, "devices -l", 6000);
-            if (result.TimedOut) return Result(false, "连接 adb 超时");
-            if (result.ExitCode != 0) return Result(false, Message(result, "adb 无法读取设备"));
-
-            List<Dictionary<string, object>> devices = ParseDevices(result.Output);
+            AdbDeviceSnapshot snapshot = deviceManager.GetSnapshot(forceDetails);
+            string executable = snapshot.AdbPath;
+            Dictionary<string, object>[] devices = snapshot.Devices;
             HashSet<string> onlineSerials = new HashSet<string>(devices
                 .Where(device => Value(device, "state") == "device")
                 .Select(device => Value(device, "serial")), StringComparer.OrdinalIgnoreCase);
@@ -130,14 +168,162 @@ namespace DeskFlow.Native
                 if (String.Equals(Value(device, "serial"), detailSerial, StringComparison.OrdinalIgnoreCase))
                     RefreshSelectedDeviceDetails(executable, device, forceDetails);
             }
-            return new Dictionary<string, object>
+            // Detail collection can take several seconds. Preserve the latest
+            // connection state if the phone was unplugged while getprop ran.
+            AdbDeviceSnapshot latest = deviceManager.Current;
+            Dictionary<string, object> response = DeviceSnapshotPayload(latest);
+            return response;
+        }
+
+        private Dictionary<string, object> DeviceSnapshotPayload(AdbDeviceSnapshot snapshot)
+        {
+            Dictionary<string, object> response = snapshot.ToDictionary();
+            Dictionary<string, object>[] devices = snapshot.Devices;
+            foreach (Dictionary<string, object> device in devices) ApplyCachedDeviceDetails(device);
+            response["devices"] = devices;
+            response["output_dir"] = outputDirectory;
+            return response;
+        }
+
+        private void OnDeviceSnapshotChanged(AdbDeviceSnapshot snapshot)
+        {
+            if (Volatile.Read(ref disposed) != 0) return;
+            // Notify the host before acquiring any task/detail locks. USB removal
+            // must not wait for MP4 finalization or a getprop command to finish.
+            Action<AdbDeviceSnapshot> connectionHandler = DeviceConnectionChanged;
+            if (connectionHandler != null)
+                try { connectionHandler(snapshot); }
+                catch (Exception exception) { NativeLog.Write("device connection notification failed: " + exception.Message); }
+            QueueDeviceReconciliation();
+            // Device-detail and task locks may be held by a slow business RPC.
+            // Never block the tracker reader while delivering UI notifications.
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                { "ok", true },
-                { "adb_available", true },
-                { "adb_path", executable },
-                { "output_dir", outputDirectory },
-                { "devices", devices.ToArray() }
-            };
+                if (Volatile.Read(ref disposed) != 0 || snapshot.Revision < deviceManager.Current.Revision) return;
+                try
+                {
+                    Action<Dictionary<string, object>> handler = DevicesChanged;
+                    if (handler != null) handler(DeviceSnapshotPayload(snapshot));
+                }
+                catch (Exception exception) { NativeLog.Write("device notification failed: " + exception.Message); }
+            });
+        }
+
+        private void QueueDeviceReconciliation()
+        {
+            if (Volatile.Read(ref disposed) != 0 || Interlocked.CompareExchange(ref deviceReconciliationQueued, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                long checkedRevision = -1;
+                try
+                {
+                    lock (deviceLifecycleGate)
+                    {
+                        if (Volatile.Read(ref disposed) != 0) return;
+                        checkedRevision = deviceManager.Current.Revision;
+                        StopUnavailableDeviceTasks();
+                        EnsureAutomaticMonitor();
+                        EnsureExternalScrcpy();
+                    }
+                    Action handler = DeviceTasksChanged;
+                    if (handler != null) handler();
+                }
+                catch (Exception exception) { NativeLog.Write("device task reconciliation failed: " + exception); }
+                finally
+                {
+                    Interlocked.Exchange(ref deviceReconciliationQueued, 0);
+                    if (Volatile.Read(ref disposed) == 0 && deviceManager.Current.Revision != checkedRevision)
+                        QueueDeviceReconciliation();
+                }
+            });
+        }
+
+        private void StopUnavailableDeviceTasks()
+        {
+            // The lifecycle lock also guards task startup. A disconnect arriving
+            // during startup therefore cleans up the newly created task as well.
+            string mirrorSerial;
+            string externalSerial;
+            string currentLogSerial;
+            string currentRecordingSerial;
+            bool scrcpyRecording;
+            lock (gate)
+            {
+                mirrorSerial = mirrorSession == null ? "" : mirrorSession.State.Serial;
+                externalSerial = externalScrcpySession == null ? "" : externalScrcpySession.Serial;
+                currentLogSerial = logSerial;
+                currentRecordingSerial = recordingSerial;
+                scrcpyRecording = recordingUsesScrcpy;
+                foreach (string serial in deviceDetailsCache.Keys.Where(serial => !deviceManager.Current.IsOnline(serial)).ToArray())
+                    deviceDetailsCache.Remove(serial);
+            }
+            if (mirrorSerial.Length > 0 && !deviceManager.Current.IsOnline(mirrorSerial)) StopMirror(mirrorSerial);
+            if (externalSerial.Length > 0 && !deviceManager.Current.IsOnline(externalSerial))
+                StopExternalScrcpyCore(false);
+            if (requestedExternalScrcpySerial.Length > 0 && !deviceManager.Current.IsOnline(requestedExternalScrcpySerial))
+            {
+                externalScrcpyClosedByUser = false;
+                ResetExternalScrcpyRetry();
+            }
+            if (currentLogSerial.Length > 0 && !deviceManager.Current.IsOnline(currentLogSerial)) StopLog();
+            if (currentRecordingSerial.Length > 0 && !deviceManager.Current.IsOnline(currentRecordingSerial))
+            {
+                if (scrcpyRecording)
+                {
+                    Dictionary<string, object> stopped = StopRecording();
+                    if (!JsonUtil.BoolValue(stopped.ContainsKey("ok") ? stopped["ok"] : null, false))
+                        NotifyRecordingInterrupted(currentRecordingSerial, "录屏已中断",
+                            Value(stopped, "message", "设备已断开，录屏未能完成封装"), false);
+                }
+                else
+                {
+                    lock (gate)
+                    {
+                        // An adb screenrecord file is still on the phone. Stop the
+                        // local transport, retain its path, and allow saving on reconnect.
+                        try { if (recordingProcess != null && !HasExited(recordingProcess)) recordingProcess.Kill(); } catch { }
+                    }
+                    NotifyRecordingInterrupted(currentRecordingSerial, "录屏已中断",
+                        "设备已断开，重新连接后可以保留已录制视频", true);
+                }
+            }
+            Dictionary<string, object> monitor = phoneMonitor.GetState();
+            if (JsonUtil.BoolValue(monitor["active"], false) && !deviceManager.Current.IsOnline(Value(monitor, "device")))
+            {
+                Dictionary<string, object> saved = phoneMonitor.StopForDisconnect();
+                if (!JsonUtil.BoolValue(saved["ok"], false))
+                    NativeLog.Write("phone monitor disconnect archive failed: " + Value(saved, "message"));
+            }
+        }
+
+        private void EnsureAutomaticMonitor()
+        {
+            if (!automaticMonitorEnabled) return;
+            Dictionary<string, object> monitor = phoneMonitor.GetState();
+            if (JsonUtil.BoolValue(monitor["stopping"], false)) return;
+            if (JsonUtil.BoolValue(monitor["active"], false))
+            {
+                if (JsonUtil.BoolValue(monitor["capture_healthy"], false)) return;
+                Dictionary<string, object> saved = phoneMonitor.StopForDisconnect();
+                if (!JsonUtil.BoolValue(saved["ok"], false)) return;
+            }
+            AdbDeviceSnapshot snapshot = deviceManager.Current;
+            Dictionary<string, object> target = snapshot.Devices
+                .Where(device => Value(device, "state") == "device")
+                .OrderByDescending(device => String.Equals(Value(device, "serial"), preferredMonitorSerial, StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+            if (target == null) return;
+            string targetSerial = Value(target, "serial");
+            ApplyCachedDeviceDetails(target);
+            string name = String.Equals(targetSerial, preferredMonitorSerial, StringComparison.OrdinalIgnoreCase)
+                ? preferredMonitorName : "";
+            if (String.IsNullOrWhiteSpace(name))
+                name = (Value(target, "manufacturer") + " " + Value(target, "model").Replace('_', ' ')).Trim();
+            Dictionary<string, object> result = StartMonitorCore(targetSerial, name, monitorPackages);
+            string error = JsonUtil.BoolValue(result["ok"], false) ? "" : Value(result, "message");
+            if (error.Length > 0 && error != automaticMonitorError)
+                NativeLog.Write("automatic phone monitor deferred serial=" + targetSerial + " reason=" + error);
+            automaticMonitorError = error;
         }
 
         internal Dictionary<string, object> GetLogApplications(string serial,
@@ -295,6 +481,18 @@ namespace DeskFlow.Native
             }
         }
 
+        internal bool IsRecording(string serial)
+        {
+            if (Volatile.Read(ref disposed) != 0 || String.IsNullOrWhiteSpace(serial) ||
+                !deviceManager.Current.IsOnline(serial)) return false;
+            lock (gate)
+            {
+                if (!recordingStopRequested && String.Equals(recordingSerial, serial, StringComparison.OrdinalIgnoreCase) &&
+                    recordingProcess != null && !HasExited(recordingProcess)) return true;
+            }
+            return phoneMonitor.IsRecording(serial);
+        }
+
         internal object GetState()
         {
             Dictionary<string, object> monitorState = phoneMonitor.GetState();
@@ -358,6 +556,8 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> InstallEnvironmentTool(string tool)
         {
             tool = (tool ?? "").Trim().ToLowerInvariant();
+            if (tool == "adb")
+                return Result(false, "ADB 不支持单独安装，请安装 scrcpy 或配置本机 ADB");
             string packageId = toolProvider.PackageName(tool);
             if (packageId.Length == 0) return Result(false, "不支持的环境工具");
             lock (gate)
@@ -395,7 +595,34 @@ namespace DeskFlow.Native
             return WindowsDeviceToolProvider.BuildInstallCommand(winget, packageId);
         }
 
+        internal static string BuildEnvironmentInstallCommand(string winget, string packageId, string version)
+        {
+            return WindowsDeviceToolProvider.BuildInstallCommand(winget, packageId, version);
+        }
+
         internal Dictionary<string, object> StartMonitor(string serial, string deviceName, IEnumerable<string> packages)
+        {
+            lock (deviceLifecycleGate)
+            {
+                string executable;
+                Dictionary<string, object> validation = ValidateDevice(serial, out executable);
+                if (validation != null) return validation;
+                preferredMonitorSerial = serial;
+                preferredMonitorName = deviceName;
+                monitorPackages = (packages ?? new string[0]).ToArray();
+                Dictionary<string, object> monitor = phoneMonitor.GetState();
+                if (JsonUtil.BoolValue(monitor["active"], false))
+                {
+                    if (Value(monitor, "device") == serial && JsonUtil.BoolValue(monitor["capture_healthy"], false))
+                        return monitor;
+                    Dictionary<string, object> saved = phoneMonitor.StopForDisconnect();
+                    if (!JsonUtil.BoolValue(saved["ok"], false)) return saved;
+                }
+                return StartMonitorCore(serial, deviceName, monitorPackages);
+            }
+        }
+
+        private Dictionary<string, object> StartMonitorCore(string serial, string deviceName, IEnumerable<string> packages)
         {
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -407,10 +634,20 @@ namespace DeskFlow.Native
                 if (logProcess != null || recordingSerial.Length > 0)
                     return Result(false, "请先停止当前日志抓取或屏幕录制任务");
             }
-            return phoneMonitor.Start(serial, deviceName, packages);
+            return phoneMonitor.Start(serial, deviceName, packages, deviceManager.Current.ConnectionRevisionOf(serial));
         }
 
-        internal Dictionary<string, object> StopMonitor() { return phoneMonitor.Stop(); }
+        internal Dictionary<string, object> StopMonitor()
+        {
+            lock (deviceLifecycleGate)
+            {
+                Dictionary<string, object> stopped = phoneMonitor.Stop();
+                // The returned snapshot belongs to the report, while a fresh
+                // recorder continues independently on the connected phone.
+                EnsureAutomaticMonitor();
+                return stopped;
+            }
+        }
         internal Dictionary<string, object> DiscardMonitor(string sessionId) { return phoneMonitor.Discard(sessionId); }
         internal Dictionary<string, object> ConfirmMonitorBug(string sessionId) { return phoneMonitor.ConfirmBug(sessionId); }
         internal Dictionary<string, object> KeepMonitor(string sessionId) { return phoneMonitor.Keep(sessionId); }
@@ -478,6 +715,12 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
             Action<ScrcpyStreamState> stateChanged)
         {
+            lock (deviceLifecycleGate) return StartMirrorCore(serial, packetReceived, stateChanged);
+        }
+
+        private Dictionary<string, object> StartMirrorCore(string serial, Action<ScrcpyVideoPacket> packetReceived,
+            Action<ScrcpyStreamState> stateChanged)
+        {
             StopExternalScrcpy();
             lock (gate)
             {
@@ -530,6 +773,11 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopMirror(string serial)
         {
+            lock (deviceLifecycleGate) return StopMirrorCore(serial);
+        }
+
+        private Dictionary<string, object> StopMirrorCore(string serial)
+        {
             ScrcpyStreamSession session = null;
             lock (gate)
             {
@@ -545,12 +793,30 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StartExternalScrcpy(string serial, string deviceName)
         {
+            lock (deviceLifecycleGate)
+            {
+                if (!String.Equals(requestedExternalScrcpySerial, serial, StringComparison.OrdinalIgnoreCase))
+                    ResetExternalScrcpyRetry();
+                requestedExternalScrcpySerial = serial ?? "";
+                requestedExternalScrcpyName = deviceName ?? "";
+                externalScrcpyClosedByUser = false;
+                if (externalScrcpyRetryExhausted || externalScrcpyRetryAt > DateTime.UtcNow)
+                    return GetExternalScrcpyState();
+                return StartExternalScrcpyCore(serial, deviceName);
+            }
+        }
+
+        private Dictionary<string, object> StartExternalScrcpyCore(string serial, string deviceName)
+        {
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
             if (validation != null) return validation;
             string recorder = EnsureScrcpy();
             if (String.IsNullOrWhiteSpace(recorder))
+            {
+                ScheduleExternalScrcpyRetry("未找到 scrcpy，请安装 scrcpy 并加入 PATH");
                 return Result(false, "未找到 scrcpy，请安装 scrcpy 并加入 PATH");
+            }
 
             StopMirror("");
             ExternalScrcpySession previous = null;
@@ -566,6 +832,7 @@ namespace DeskFlow.Native
                 externalScrcpySession = current;
             }
             if (previous != null) previous.Dispose();
+            externalScrcpyStartedAt = DateTime.UtcNow;
             Dictionary<string, object> result = current.Start();
             object rawOk;
             if (!result.TryGetValue("ok", out rawOk) || !JsonUtil.BoolValue(rawOk, false))
@@ -575,26 +842,58 @@ namespace DeskFlow.Native
                     if (ReferenceEquals(externalScrcpySession, current)) externalScrcpySession = null;
                 }
                 current.Dispose();
+                ScheduleExternalScrcpyRetry(Value(result, "message"));
+                return GetExternalScrcpyState();
             }
             return result;
         }
 
         internal Dictionary<string, object> GetExternalScrcpyState()
         {
-            lock (gate)
+            lock (deviceLifecycleGate)
             {
-                return externalScrcpySession == null
+                Dictionary<string, object> result;
+                lock (gate) result = externalScrcpySession == null
                     ? new Dictionary<string, object>
                     {
                         { "ok", true }, { "active", false }, { "serial", "" },
                         { "pid", 0 }, { "message", "分离画面未启动" }, { "error", "" }
                     }
                     : externalScrcpySession.GetState();
+                bool retrying = !JsonUtil.BoolValue(result["active"], false) &&
+                    requestedExternalScrcpySerial.Length > 0 && !externalScrcpyClosedByUser &&
+                    externalScrcpyRetryAt != DateTime.MinValue;
+                bool exhausted = !JsonUtil.BoolValue(result["active"], false) && externalScrcpyRetryExhausted;
+                result["retrying"] = retrying;
+                result["retry_exhausted"] = exhausted;
+                result["retry_attempt"] = retrying || exhausted ? externalScrcpyRetryAttempt : 0;
+                if (retrying || exhausted)
+                {
+                    result["ok"] = false;
+                    result["serial"] = requestedExternalScrcpySerial;
+                    result["message"] = exhausted
+                        ? "分离画面连接失败，已停止重试，请重新连接设备后再试"
+                        : "分离画面连接中，正在重试";
+                    result["error"] = externalScrcpyError;
+                }
+                return result;
             }
         }
 
         internal Dictionary<string, object> StopExternalScrcpy()
         {
+            lock (deviceLifecycleGate) return StopExternalScrcpyCore();
+        }
+
+        private Dictionary<string, object> StopExternalScrcpyCore(bool clearRequested = true)
+        {
+            ResetExternalScrcpyRetry();
+            if (clearRequested)
+            {
+                requestedExternalScrcpySerial = "";
+                requestedExternalScrcpyName = "";
+            }
+            externalScrcpyClosedByUser = false;
             ExternalScrcpySession session;
             lock (gate)
             {
@@ -605,46 +904,94 @@ namespace DeskFlow.Native
             return Result(true, "分离画面已停止");
         }
 
-        private void OnExternalScrcpyExited(string serial)
+        private void EnsureExternalScrcpy()
+        {
+            if (requestedExternalScrcpySerial.Length == 0 || externalScrcpyClosedByUser || externalScrcpyRetryExhausted ||
+                !deviceManager.Current.IsOnline(requestedExternalScrcpySerial)) return;
+            if (externalScrcpySession != null && externalScrcpySession.Active)
+            {
+                if ((DateTime.UtcNow - externalScrcpyStartedAt).TotalSeconds >= 10)
+                    ResetExternalScrcpyRetry();
+                return;
+            }
+            // An exited session is classified by its own callback before it may
+            // be replaced. This preserves a normal user close (exit code 0).
+            if (externalScrcpySession != null || externalScrcpyRetryAt > DateTime.UtcNow) return;
+            StartExternalScrcpyCore(requestedExternalScrcpySerial, requestedExternalScrcpyName);
+        }
+
+        private void ResetExternalScrcpyRetry()
+        {
+            if (externalScrcpyRetryTimer != null)
+                externalScrcpyRetryTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            externalScrcpyRetryAt = DateTime.MinValue;
+            externalScrcpyRetryAttempt = 0;
+            externalScrcpyRetryExhausted = false;
+            externalScrcpyError = "";
+        }
+
+        private void ScheduleExternalScrcpyRetry(string error)
+        {
+            if (Volatile.Read(ref disposed) != 0 || requestedExternalScrcpySerial.Length == 0 ||
+                externalScrcpyClosedByUser) return;
+            externalScrcpyError = error ?? "";
+            if (externalScrcpyRetryAttempt >= ExternalScrcpyRetryLimit)
+            {
+                externalScrcpyRetryExhausted = true;
+                externalScrcpyRetryAt = DateTime.MinValue;
+                if (externalScrcpyRetryTimer != null)
+                    externalScrcpyRetryTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                NativeLog.Write("external scrcpy retry exhausted serial=" + requestedExternalScrcpySerial +
+                    " retry_count=" + externalScrcpyRetryAttempt + " error=" + externalScrcpyError);
+                return;
+            }
+            int delay = 1000 * (1 << externalScrcpyRetryAttempt++);
+            externalScrcpyRetryAt = DateTime.UtcNow.AddMilliseconds(delay);
+            if (externalScrcpyRetryTimer == null)
+                externalScrcpyRetryTimer = new Timer(delegate { QueueDeviceReconciliation(); }, null,
+                    Timeout.Infinite, Timeout.Infinite);
+            externalScrcpyRetryTimer.Change(delay, Timeout.Infinite);
+            NativeLog.Write("external scrcpy retry scheduled serial=" + requestedExternalScrcpySerial +
+                " delay_ms=" + delay + " error=" + externalScrcpyError);
+        }
+
+        private void OnExternalScrcpyExited(ExternalScrcpySession exited, int exitCode)
         {
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
-                // scrcpy can exit slightly before adb updates the transport state.
-                // Require two consecutive online checks before treating this as a user close.
-                System.Threading.Thread.Sleep(350);
-                bool deviceOnline = IsDeviceOnline(serial);
-                if (deviceOnline)
+                string serial = exited.Serial;
+                bool deviceOnline;
+                long connectionRevision;
+                lock (deviceLifecycleGate)
                 {
-                    System.Threading.Thread.Sleep(500);
-                    deviceOnline = IsDeviceOnline(serial);
-                }
-
-                ExternalScrcpySession ended = null;
-                lock (gate)
-                {
-                    if (externalScrcpySession != null &&
-                        String.Equals(externalScrcpySession.Serial, serial, StringComparison.OrdinalIgnoreCase) &&
-                        !externalScrcpySession.Active)
+                    if (Volatile.Read(ref disposed) != 0) return;
+                    // An old process can finish after a reconnect has already
+                    // started a new session for the same serial. Ignore it.
+                    lock (gate)
                     {
-                        ended = externalScrcpySession;
+                        if (!ReferenceEquals(externalScrcpySession, exited)) return;
                         externalScrcpySession = null;
                     }
+                    Dictionary<string, object> state = exited.GetState();
+                    exited.Dispose();
+                    AdbDeviceSnapshot snapshot = deviceManager.Current;
+                    deviceOnline = snapshot.IsOnline(serial);
+                    connectionRevision = snapshot.ConnectionRevisionOf(serial);
+                    if (exitCode == 0 && deviceOnline)
+                    {
+                        externalScrcpyClosedByUser = true;
+                        ResetExternalScrcpyRetry();
+                    }
+                    else ScheduleExternalScrcpyRetry(Value(state, "message"));
                 }
-                if (ended != null) ended.Dispose();
                 NativeLog.Write("external scrcpy exit classified serial=" + serial +
-                    " device_online=" + deviceOnline);
-                Action<string, bool> handler = ExternalScrcpyExited;
-                if (handler != null) handler(serial, deviceOnline);
+                    " exit_code=" + exitCode + " device_online=" + deviceOnline);
+                Action tasksChanged = DeviceTasksChanged;
+                if (tasksChanged != null) tasksChanged();
+                if (exitCode != 0) return;
+                Action<string, bool, long> handler = ExternalScrcpyExited;
+                if (handler != null) handler(serial, deviceOnline, connectionRevision);
             });
-        }
-
-        private bool IsDeviceOnline(string serial)
-        {
-            string executable = EnsureAdb();
-            if (String.IsNullOrWhiteSpace(executable) || String.IsNullOrWhiteSpace(serial)) return false;
-            CommandResult state = Run(executable, DeviceArgs(serial, "get-state"), 2500);
-            return !state.TimedOut && state.ExitCode == 0 &&
-                String.Equals((state.Output ?? "").Trim(), "device", StringComparison.OrdinalIgnoreCase);
         }
 
         internal bool SendMirrorTouch(int action, ulong pointerId, int x, int y, int width, int height,
@@ -725,6 +1072,11 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StartLog(string serial, string targetPackage)
         {
+            lock (deviceLifecycleGate) return StartLogCore(serial, targetPackage);
+        }
+
+        private Dictionary<string, object> StartLogCore(string serial, string targetPackage)
+        {
             DateTime captureStartedAt = LogcatTimeFilter.Normalize(DateTime.Now);
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -797,6 +1149,11 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopLog()
         {
+            lock (deviceLifecycleGate) return StopLogCore();
+        }
+
+        private Dictionary<string, object> StopLogCore()
+        {
             lock (gate)
             {
                 RefreshLogState();
@@ -812,6 +1169,35 @@ namespace DeskFlow.Native
         }
 
         internal Dictionary<string, object> StartRecording(string serial)
+        {
+            lock (deviceLifecycleGate)
+            {
+                long connectionRevision = deviceManager.Current.ConnectionRevisionOf(serial);
+                Dictionary<string, object> result = StartRecordingCore(serial);
+                if (JsonUtil.BoolValue(result["ok"], false))
+                    PublishDeviceRecordingStarted(serial, serial, connectionRevision);
+                return result;
+            }
+        }
+
+        private void PublishDeviceRecordingStarted(string serial, string name, long connectionRevision)
+        {
+            if (Volatile.Read(ref disposed) != 0 || !deviceManager.Current.IsOnline(serial)) return;
+            Dictionary<string, object> device = deviceManager.Current.Devices.FirstOrDefault(
+                item => String.Equals(Value(item, "serial"), serial, StringComparison.OrdinalIgnoreCase));
+            if (device != null)
+            {
+                ApplyCachedDeviceDetails(device);
+                string displayName = (Value(device, "manufacturer") + " " + Value(device, "model").Replace('_', ' ')).Trim();
+                if (displayName.Length > 0) name = displayName;
+            }
+            Action<string, string, long> handler = DeviceRecordingStarted;
+            if (handler != null)
+                try { handler(serial, name, connectionRevision); }
+                catch (Exception exception) { NativeLog.Write("device recording notification failed: " + exception.Message); }
+        }
+
+        private Dictionary<string, object> StartRecordingCore(string serial)
         {
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -846,8 +1232,15 @@ namespace DeskFlow.Native
                     {
                         if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
                     };
-                    if (!process.Start()) throw new InvalidOperationException("adb 录屏进程启动失败");
-                    TrackChildProcess(process);
+                    process.Exited += delegate { OnRecordingProcessExited(process); };
+                    if (useScrcpy) ScrcpyProcessStarter.Start(process, serial, TrackChildProcess);
+                    else
+                    {
+                        if (!process.Start()) throw new InvalidOperationException("adb 录屏进程启动失败");
+                        TrackChildProcess(process);
+                        process.BeginOutputReadLine();
+                        process.BeginErrorReadLine();
+                    }
                     recordingProcess = process;
                     recordingSerial = serial;
                     recordingRemotePath = useScrcpy ? "" : remotePath;
@@ -855,8 +1248,8 @@ namespace DeskFlow.Native
                     recordingStartedAt = DateTime.Now;
                     recordingUsesScrcpy = useScrcpy;
                     recordingDiagnostics = diagnostics;
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
+                    recordingStopRequested = false;
+                    recordingInterruptionNotified = false;
                     if (useScrcpy)
                     {
                         recordingWindowHandle = WaitForMainWindow(process, 3000);
@@ -865,7 +1258,10 @@ namespace DeskFlow.Native
                         if (HasExited(process))
                         {
                             string detail = Diagnostics(diagnostics);
+                            recordingStopRequested = true;
                             ClearRecordingState(false, "");
+                            QueueRecordingInterrupted(serial, "录屏启动失败",
+                                detail.Length > 0 ? detail : "录屏进程启动后立即退出", false);
                             return Result(false, detail.Length > 0 ? detail : "scrcpy 录屏启动失败");
                         }
                     }
@@ -873,13 +1269,41 @@ namespace DeskFlow.Native
                 }
                 catch (Exception exception)
                 {
+                    recordingStopRequested = true;
                     ClearRecordingState(false, "");
+                    QueueRecordingInterrupted(serial, "录屏启动失败", exception.Message, false);
                     return Result(false, exception.Message);
                 }
             }
         }
 
         internal Dictionary<string, object> StopRecording()
+        {
+            string serial;
+            lock (gate) serial = recordingSerial;
+            Dictionary<string, object> result;
+            lock (deviceLifecycleGate) result = StopRecordingCore();
+            if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                NotifyRecordingInterrupted(
+                    serial, "录屏保存失败", Value(result, "message", "录屏未能保存"), false);
+            return result;
+        }
+
+        internal Dictionary<string, object> RestartRecording(string serial)
+        {
+            lock (deviceLifecycleGate)
+            {
+                string current;
+                lock (gate) current = recordingSerial;
+                if (!String.IsNullOrWhiteSpace(current) &&
+                    !String.Equals(current, serial, StringComparison.OrdinalIgnoreCase))
+                    return Result(false, "另一台设备仍有录屏任务待处理");
+                if (current.Length > 0) lock (gate) ClearRecordingState(false, "");
+                return StartRecordingCore(serial);
+            }
+        }
+
+        private Dictionary<string, object> StopRecordingCore()
         {
             string serial;
             string remotePath;
@@ -892,6 +1316,7 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (recordingSerial.Length == 0) return Result(false, "当前没有录屏任务");
+                recordingStopRequested = true;
                 serial = recordingSerial;
                 remotePath = recordingRemotePath;
                 localPath = recordingLocalPath;
@@ -1049,6 +1474,18 @@ namespace DeskFlow.Native
         public void Dispose()
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            if (monitorRecoveryTimer != null) monitorRecoveryTimer.Dispose();
+            deviceManager.Changed -= OnDeviceSnapshotChanged;
+            deviceManager.Dispose();
+            lock (deviceLifecycleGate)
+            {
+                if (externalScrcpyRetryTimer != null) externalScrcpyRetryTimer.Dispose();
+                DisposeDeviceTasks();
+            }
+        }
+
+        private void DisposeDeviceTasks()
+        {
             ScrcpyStreamSession mirror = null;
             ExternalScrcpySession external = null;
             phoneMonitor.RequestShutdown();
@@ -1079,11 +1516,13 @@ namespace DeskFlow.Native
         private Dictionary<string, object> ValidateDevice(string serial, out string executable)
         {
             executable = EnsureAdb();
+            if (Volatile.Read(ref disposed) != 0) return Result(false, "设备服务已关闭");
             if (String.IsNullOrWhiteSpace(executable)) return Result(false, "未找到 adb，请安装 Android Platform Tools 并加入 PATH");
             if (String.IsNullOrWhiteSpace(serial)) return Result(false, "请先选择手机");
-            CommandResult state = Run(executable, DeviceArgs(serial, "get-state"), 5000);
-            if (state.ExitCode != 0 || !String.Equals(state.Output.Trim(), "device", StringComparison.OrdinalIgnoreCase))
-                return Result(false, Message(state, "手机未连接或尚未授权调试"));
+            AdbDeviceSnapshot snapshot = deviceManager.GetSnapshot();
+            string state = snapshot.StateOf(serial);
+            if (state != "device") return Result(false, snapshot.Error.Length > 0
+                ? snapshot.Error : AdbDeviceManager.StateMessage(state));
             return null;
         }
 
@@ -1170,35 +1609,6 @@ namespace DeskFlow.Native
             device["connection"] = serial.Contains(":") ? "Wi-Fi" : "USB";
         }
 
-        private static List<Dictionary<string, object>> ParseDevices(string output)
-        {
-            List<Dictionary<string, object>> devices = new List<Dictionary<string, object>>();
-            foreach (string rawLine in (output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string line = rawLine.Trim();
-                if (line.Length == 0 || line.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase) || line.StartsWith("* daemon")) continue;
-                string[] parts = Regex.Split(line, @"\s+");
-                if (parts.Length < 2) continue;
-                Dictionary<string, object> item = new Dictionary<string, object>
-                {
-                    { "serial", parts[0] }, { "state", parts[1] },
-                    { "model", "" }, { "product", "" }, { "device", "" },
-                    { "manufacturer", "" }, { "brand", "" }, { "android_version", "" },
-                    { "sdk", "" }, { "resolution", "-" }, { "battery", "-" },
-                    { "storage", "-" }, { "connection", parts[0].Contains(":") ? "Wi-Fi" : "USB" }
-                };
-                for (int index = 2; index < parts.Length; index++)
-                {
-                    int separator = parts[index].IndexOf(':');
-                    if (separator <= 0) continue;
-                    string key = parts[index].Substring(0, separator);
-                    if (item.ContainsKey(key)) item[key] = parts[index].Substring(separator + 1);
-                }
-                devices.Add(item);
-            }
-            return devices;
-        }
-
         private static Dictionary<string, string> ParseProperties(string output)
         {
             Dictionary<string, string> result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1247,8 +1657,55 @@ namespace DeskFlow.Native
             recordingUsesScrcpy = false;
             recordingWindowHandle = IntPtr.Zero;
             recordingDiagnostics = new StringBuilder();
+            recordingStopRequested = false;
+            recordingInterruptionNotified = false;
             if (keepLastPath) lastRecordingPath = path;
             try { if (process != null) process.Dispose(); } catch { }
+        }
+
+        private void OnRecordingProcessExited(Process process)
+        {
+            string serial;
+            string detail;
+            lock (gate)
+            {
+                if (!ReferenceEquals(recordingProcess, process) || recordingStopRequested ||
+                    String.IsNullOrWhiteSpace(recordingSerial)) return;
+                serial = recordingSerial;
+                detail = Diagnostics(recordingDiagnostics);
+            }
+            NotifyRecordingInterrupted(serial, "录屏已中断",
+                detail.Length > 0 ? detail : "录屏进程意外退出，可选择重新开始录屏", true);
+        }
+
+        private void NotifyRecordingInterrupted(string serial, string title, string message, bool canSave)
+        {
+            Action<Dictionary<string, object>> handler;
+            lock (gate)
+            {
+                if (String.IsNullOrWhiteSpace(serial) || recordingInterruptionNotified) return;
+                recordingInterruptionNotified = true;
+                handler = RecordingInterrupted;
+            }
+            if (handler == null) return;
+            Dictionary<string, object> state = new Dictionary<string, object>
+            {
+                { "serial", serial }, { "title", title ?? "录屏已中断" },
+                { "message", message ?? "录屏任务异常结束" }, { "can_save", canSave }
+            };
+            foreach (Action<Dictionary<string, object>> subscriber in handler.GetInvocationList())
+            {
+                try { subscriber(state); }
+                catch (Exception exception) { NativeLog.Write("recording interruption subscriber failed: " + exception.Message); }
+            }
+        }
+
+        private void QueueRecordingInterrupted(string serial, string title, string message, bool canSave)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                NotifyRecordingInterrupted(serial, title, message, canSave);
+            });
         }
 
         private static IntPtr WaitForMainWindow(Process process, int timeout)
@@ -1426,7 +1883,16 @@ namespace DeskFlow.Native
         private static string Quote(string value) { return "\"" + (value ?? "").Replace("\"", "\\\"") + "\""; }
         private static bool HasExited(Process process) { try { return process.HasExited; } catch { return true; } }
         private static string SafePart(string value) { return Regex.Replace(value ?? "device", @"[^A-Za-z0-9._-]", "_"); }
-        private static string Value(Dictionary<string, object> source, string key) { object value; return source.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : ""; }
+        private static string Value(Dictionary<string, object> source, string key)
+        {
+            object value;
+            return source != null && source.TryGetValue(key, out value) ? Convert.ToString(value) ?? "" : "";
+        }
+        private static string Value(Dictionary<string, object> source, string key, string fallback)
+        {
+            string value = Value(source, key);
+            return value.Length > 0 ? value : (fallback ?? "");
+        }
         private static string Property(Dictionary<string, string> source, string key) { string value; return source.TryGetValue(key, out value) ? value : ""; }
         private static string First(params string[] values) { return values.FirstOrDefault(value => !String.IsNullOrWhiteSpace(value)) ?? ""; }
         private static string MatchValue(string source, string pattern) { Match match = Regex.Match(source ?? "", pattern); return match.Success ? match.Groups[1].Value : ""; }

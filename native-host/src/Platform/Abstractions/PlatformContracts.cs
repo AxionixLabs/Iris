@@ -14,9 +14,24 @@ namespace DeskFlow.Native
         IDesktopNotificationService CreateNotificationService();
     }
 
+    internal sealed class DesktopNotificationAction
+    {
+        internal readonly string Content;
+        internal readonly string Argument;
+
+        internal DesktopNotificationAction(string content, string argument)
+        {
+            Content = content ?? "";
+            Argument = argument ?? "";
+        }
+    }
+
     internal interface IDesktopNotificationService : IDisposable
     {
         bool Show(string key, string title, string message, Action activated);
+        bool ShowActions(string key, string title, string message,
+            IEnumerable<DesktopNotificationAction> actions, Action<string> activated);
+        void Hide(string key);
     }
 
     internal interface IPlatformPaths

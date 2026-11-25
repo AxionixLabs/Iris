@@ -1,4 +1,5 @@
 import { createBrowserMockApi } from './browserMock'
+import type { MainTab } from '../domain/types'
 
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
 
@@ -14,7 +15,7 @@ declare global {
     openClipboard?:()=>void
     openAiSubmission?:()=>void
     openSubmissionFeedback?:(submissionId:string,analysisEndpoint?:string)=>void
-    focusSearch?:(reconnectDevice?:boolean)=>void
+    focusSearch?:(reconnectDevice?:boolean,targetView?:MainTab)=>void
     restoreMain?:()=>void
     exitSeparateScreenMode?:()=>void
   }

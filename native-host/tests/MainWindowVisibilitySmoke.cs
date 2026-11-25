@@ -1,26 +1,29 @@
 // Compile with the native host sources and /main:MainWindowVisibilitySmoke.
-// Exercises real WinForms state without WebView startup, devices or user data.
+// Exercises real WinForms state without devices or user data. Pass --webview
+// [standard|separate|cold-hotkey] from bin/ to include the actual React startup.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using DeskFlow.Native;
+using Microsoft.Web.WebView2.WinForms;
 
 internal static class MainWindowVisibilitySmoke
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
-        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs args)
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs resolveArgs)
         {
             string path = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-                "..", "bin", new AssemblyName(args.Name).Name + ".dll"));
+                "..", "bin", new AssemblyName(resolveArgs.Name).Name + ".dll"));
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
-        try { return Run(); }
+        try { return args.Length > 0 && args[0] == "--webview" ? RunWebView(args) : Run(); }
         catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
     }
 
@@ -32,55 +35,93 @@ internal static class MainWindowVisibilitySmoke
         Application.EnableVisualStyles();
         try
         {
+            CheckStartup(root, "separate", true, true, "");
+            CheckStartup(root, "standard", false, true, "");
+            CheckStartup(root, "hidden-separate", true, false, "");
+            CheckStartup(root, "hidden-standard", false, false, "");
+            CheckStartup(root, "cold-hotkey", true, true, "hotkey");
+            CheckStartup(root, "cold-notification", true, true, "notification");
+            CheckStartup(root, "cold-second-instance", true, false, "second-instance");
             using (MainForm form = new MainForm(false, false, false, new IsolatedPlatform(root)))
             {
                 // The state tests need window handles but no browser process or page.
-                FieldInfo shownKey = typeof(Form).GetField("EVENT_SHOWN", BindingFlags.Static | BindingFlags.NonPublic);
-                if (shownKey == null) throw new MissingFieldException("Form.EVENT_SHOWN");
-                EventHandlerList events = (EventHandlerList)typeof(Component).GetProperty("Events",
-                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form, null);
-                object key = shownKey.GetValue(null);
-                events.RemoveHandler(key, events[key]);
+                DisableBrowserStartup(form);
                 SeparateModeFloatingForm overlay = (SeparateModeFloatingForm)Field("separateModeFloatingWindow").GetValue(form);
                 overlay.Opacity = 0;
                 Set(form, "separateScreenMode", true);
                 try
                 {
-                    form.Show();
-                    form.MinimizeDeskFlow();
-                    Require(!form.Visible && form.WindowState == FormWindowState.Normal,
-                        "Separated minimize left a minimized taskbar window to restore");
-                    form.Show();
-                    form.HideDeskFlow();
-                    Require(!form.Visible && form.WindowState == FormWindowState.Normal,
-                        "Separated close and minimize have different window states");
-
-                    form.Show();
-                    Message minimize = Message.Create(form.Handle, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
-                    typeof(MainForm).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)
-                        .Invoke(form, new object[] { minimize });
-                    Require(!form.Visible && form.WindowState == FormWindowState.Normal,
-                        "System minimize bypassed separated hide behavior");
-
-                    overlay.EnableMode(form);
-                    overlay.Hide();
                     Set(form, "ready", true);
-                    Invoke(form, "ShowTaskbarWindow");
-                    Require(!form.Visible && overlay.Visible && form.WindowState == FormWindowState.Normal,
-                        "Taskbar activation restored the main window instead of the overlay");
-                    overlay.Hide();
-                    Set(form, "ready", false);
+                    form.ShowInTaskbar = true;
                     form.Show();
+                    int windowStyle = NativeMethods.GetWindowLong(form.Handle, -16);
+                    Require((windowStyle & 0x000A0000) == 0x000A0000,
+                        "Borderless main window lacks taskbar minimize/system-menu styles");
+                    Invoke(form, "SetupTray");
+                    form.MinimizeDeskFlow();
+                    Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle) &&
+                        form.WindowState == FormWindowState.Minimized && !overlay.Visible,
+                        "Separate-mode minimize removed the main taskbar window or revived the legacy overlay");
+
+                    SendSystemCommand(form, 0xF120);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !NativeMethods.IsIconic(form.Handle),
+                        "Taskbar restore failed in separate mode");
+                    SendSystemCommand(form, 0xF020);
+                    Require(form.Visible && form.WindowState == FormWindowState.Minimized && NativeMethods.IsIconic(form.Handle),
+                        "Taskbar minimize hid the main window instead of minimizing it");
+
+                    ClickTray(form, MouseButtons.Right);
+                    Require(!overlay.Visible, "Right-clicking the tray revived the legacy overlay");
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible,
+                        "Tray click did not restore the main window for native notifications");
+
+                    SendSystemCommand(form, 0xF120);
+                    System.Drawing.Rectangle detailsBounds = form.Bounds;
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible &&
+                        form.Bounds == detailsBounds,
+                        "Opening the details window changed the existing main window");
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible &&
+                        form.Bounds == detailsBounds,
+                        "Repeated tray click changed the open details window");
+
+                    form.HideDeskFlow();
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && !overlay.Visible,
+                        "Tray click did not restore a hidden main window in separate mode");
+                    ((NotifyIcon)Field("trayIcon").GetValue(form)).ContextMenuStrip.Items[0].PerformClick();
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal,
+                        "Open DeskFlow tray menu item did not open the main page");
+
+                    Set(form, "screenshotActive", true);
+                    ClickTray(form, MouseButtons.Left);
+                    SendSystemCommand(form, 0xF020);
+                    Require(!overlay.Visible && form.Visible && form.WindowState == FormWindowState.Normal,
+                        "Tray click or minimize interrupted an active screenshot");
+                    Set(form, "screenshotActive", false);
                     form.Close();
                     Require(!form.Visible && !form.IsDisposed && form.WindowState == FormWindowState.Normal,
-                        "Native close bypassed the shared hide path");
+                        "Native close no longer hides the main window");
+                    typeof(MainForm).GetMethod("OnExternalScrcpyExited", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(form, new object[] { "alpha", true, 1L });
+                    Require(!form.Visible && !overlay.Visible && (bool)Field("separateScreenMode").GetValue(form),
+                        "Closing the external projection revealed the main window or changed separate mode");
 
                     Set(form, "separateScreenMode", false);
-                    form.Show();
-                    form.MinimizeDeskFlow();
+                    overlay.DisableMode();
+                    form.ShowMainWindow();
+                    SendSystemCommand(form, 0xF020);
                     Require(form.Visible && form.WindowState == FormWindowState.Minimized,
                         "Standard mode no longer minimizes to the taskbar");
-                    Console.WriteLine("PASS=separated minimize/close/system minimize hide without minimization; taskbar opens only overlay; standard mode minimizes normally");
+                    SendSystemCommand(form, 0xF120);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible,
+                        "Taskbar restore opened the overlay in standard mode");
+                    ClickTray(form, MouseButtons.Left);
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal,
+                        "Tray click unexpectedly minimized the application in standard mode");
+                    Console.WriteLine("PASS=taskbar minimizes/restores main page; tray restores the main page; legacy floating overlay stays hidden; screenshot protected");
                     return 0;
                 }
                 finally { form.QuitApplication(); }
@@ -89,13 +130,238 @@ internal static class MainWindowVisibilitySmoke
         finally { try { Directory.Delete(root, true); } catch { } }
     }
 
+    private static void CheckStartup(string root, string name, bool separated, bool show, string activation)
+    {
+        string directory = Path.Combine(root, name);
+        Directory.CreateDirectory(Path.Combine(directory, "user"));
+        File.WriteAllText(Path.Combine(directory, "user", "config.json"),
+            "{\"separate_screen_mode\":" + (separated ? "true" : "false") + "}");
+        using (MainForm form = new MainForm(show, false, false, new IsolatedPlatform(directory)))
+        {
+            DisableBrowserStartup(form);
+            SeparateModeFloatingForm overlay = (SeparateModeFloatingForm)Field("separateModeFloatingWindow").GetValue(form);
+            overlay.Opacity = 0;
+            int mainReveals = 0;
+            form.VisibleChanged += delegate { if (form.Visible) mainReveals++; };
+            try
+            {
+                if (activation == "hotkey") form.ShowMainWindow();
+                if (activation == "notification") form.ShowDeviceTools();
+                if (activation == "second-instance") form.RequestMainWindowActivation();
+                Require(!form.Visible, name + ": activation showed an unready main window");
+                Set(form, "ready", true);
+                Invoke(form, "RestoreStartupWindow");
+                bool expectedMain = activation.Length > 0 || (show && !separated);
+                Require(form.Visible == expectedMain, name + ": wrong startup surface");
+                Require(mainReveals == (expectedMain ? 1 : 0), name + ": main window flashed during startup");
+                Require(!overlay.Visible, name + ": legacy floating window must stay hidden");
+                Require((bool)Field("separateScreenMode").GetValue(form) == separated,
+                    name + ": native layout did not restore the saved mode");
+                Require(form.WindowState == FormWindowState.Normal, name + ": startup minimized the main window");
+                Require(!(bool)Field("externalActivationRequested").GetValue(form) &&
+                    !(bool)Field("startupActivationRequested").GetValue(form) &&
+                    !(bool)Field("deviceToolsActivationRequested").GetValue(form), name + ": activation was not consumed");
+
+                // React synchronizes the same config later. It must not hide an
+                // explicit activation or briefly reveal the hidden main window.
+                Dictionary<string, object> sync = form.SetSeparateScreenMode(separated);
+                Require(Convert.ToInt32(sync["duration"]) == 0 && form.Visible == expectedMain &&
+                    mainReveals == (expectedMain ? 1 : 0), name + ": late config synchronization changed visibility");
+                Console.WriteLine("PASS startup=" + name + " main_reveals=" + mainReveals +
+                    " floating_visible=" + overlay.Visible);
+            }
+            finally { form.QuitApplication(); }
+        }
+    }
+
+    private static void DisableBrowserStartup(MainForm form)
+    {
+        FieldInfo shownKey = typeof(Form).GetField("EVENT_SHOWN", BindingFlags.Static | BindingFlags.NonPublic);
+        if (shownKey == null) throw new MissingFieldException("Form.EVENT_SHOWN");
+        EventHandlerList events = (EventHandlerList)typeof(Component).GetProperty("Events",
+            BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form, null);
+        object key = shownKey.GetValue(null);
+        events.RemoveHandler(key, events[key]);
+    }
+
+    private static int RunWebView(string[] args)
+    {
+        string name = args.Length > 1 ? args[1] : "separate";
+        bool separated = name != "standard";
+        bool earlyActivation = name == "cold-hotkey";
+        bool earlyDetails = name == "cold-notification";
+        string root = Path.Combine(Path.GetTempPath(), "DeskFlow.StartupWebView." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "user"));
+        File.WriteAllText(Path.Combine(root, "user", "config.json"),
+            "{\"separate_screen_mode\":" + (separated ? "true" : "false") + "}");
+        NativeLog.Configure(root);
+        Application.EnableVisualStyles();
+        int result = 1;
+        IsolatedPlatform platform = new IsolatedPlatform(root);
+        using (MainForm form = new MainForm(true, false, false, platform))
+        using (Timer timer = new Timer { Interval = 40 })
+        {
+            SeparateModeFloatingForm overlay = (SeparateModeFloatingForm)Field("separateModeFloatingWindow").GetValue(form);
+            overlay.Opacity = 0;
+            int mainReveals = 0;
+            int overlayReveals = 0;
+            form.VisibleChanged += delegate
+            {
+                if (form.Visible && (bool)Field("ready").GetValue(form)) mainReveals++;
+            };
+            overlay.VisibleChanged += delegate { if (overlay.Visible) overlayReveals++; };
+            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+            DateTime settled = DateTime.MaxValue;
+            form.Shown += delegate
+            {
+                if (earlyActivation) form.ShowMainWindow();
+                if (earlyDetails) form.ShowDeviceTools();
+                timer.Start();
+            };
+            timer.Tick += async delegate
+            {
+                try
+                {
+                    if (DateTime.UtcNow > deadline) throw new TimeoutException("WebView startup timed out: " + name);
+                    if (!(bool)Field("ready").GetValue(form)) return;
+                    if (settled == DateTime.MaxValue) settled = DateTime.UtcNow.AddSeconds(2);
+                    if (DateTime.UtcNow < settled) return;
+                    timer.Stop();
+                    bool expectedMain = !separated || earlyActivation || earlyDetails;
+                    Require(form.Visible == expectedMain && mainReveals == (expectedMain ? 1 : 0),
+                        name + ": navigation or React config flashed/re-hid the main window (reveals=" + mainReveals + ")");
+                    Require(overlayReveals == 0, name + ": React briefly enabled the legacy floating window");
+                    Require((bool)Field("separateScreenMode").GetValue(form) == separated,
+                        name + ": wrong mode after React synchronization");
+                    WebView2 browser = (WebView2)Field("browser").GetValue(form);
+                    string mounted = await browser.CoreWebView2.ExecuteScriptAsync(
+                        "!!document.querySelector('.sidebar-primary-nav')&&!!document.querySelector('.app-shell.separate-screen-mode')===" +
+                        (separated ? "true" : "false"));
+                    Require(mounted == "true", name + ": React did not mount the matching layout");
+                    if (name == "standard") await CheckExternalScrcpyFeedback(browser);
+                    if (!expectedMain)
+                    {
+                        form.RequestMainWindowActivation();
+                        await Task.Delay(150);
+                        Require(form.Visible && form.Opacity > 0, name + ": main activation failed after separate startup");
+                    }
+                    System.Drawing.Rectangle restoredBounds = form.Bounds;
+                    form.MinimizeDeskFlow();
+                    await Task.Delay(80);
+                    Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle),
+                        name + ": WebView main window disappeared from the taskbar on minimize");
+                    SendSystemCommand(form, 0xF120);
+                    await Task.Delay(150);
+                    Require(form.Visible && !NativeMethods.IsIconic(form.Handle) && form.Bounds == restoredBounds,
+                        name + ": WebView main window did not restore its previous bounds");
+                    if (separated)
+                    {
+                        form.HideDeskFlow();
+                        ClickTray(form, MouseButtons.Left);
+                        Require(form.Visible && !overlay.Visible && form.Bounds == restoredBounds,
+                            name + ": tray did not restore the main window for native notifications");
+                    }
+                    await CheckDeviceNotificationDetails(form, browser, platform);
+                    Console.WriteLine("PASS real-webview=" + name + " startup_main_reveals=" +
+                        (expectedMain ? 1 : 0) + " activation_ok=True taskbar_minimize_restore=True tray_show_only=True");
+                    result = 0;
+                    form.QuitApplication();
+                }
+                catch (Exception exception)
+                {
+                    timer.Stop();
+                    Console.Error.WriteLine(exception);
+                    form.QuitApplication();
+                }
+            };
+            Application.Run(form);
+        }
+        try { Directory.Delete(root, true); } catch { }
+        return result;
+    }
+
+    private static async Task CheckDeviceNotificationDetails(MainForm form, WebView2 browser, IsolatedPlatform platform)
+    {
+        Require(platform.DeviceDetails != null, "Device notification activation callback missing");
+        const string settings = "Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(b=>b.textContent.trim()==='设置').click()";
+        const string selectedSettings = "document.querySelector('.sidebar-primary-nav .active')?.textContent.trim()==='设置'";
+        const string selectedDevice = "document.querySelector('.sidebar-primary-nav .active')?.textContent.trim()==='手机工具'";
+        foreach (string visibility in new[] { "visible", "hidden", "minimized" })
+        {
+            await browser.CoreWebView2.ExecuteScriptAsync(settings);
+            await Task.Delay(200);
+            Require(await browser.CoreWebView2.ExecuteScriptAsync(selectedSettings) == "true", "Settings navigation did not settle");
+            if (visibility == "hidden") form.HideDeskFlow();
+            if (visibility == "minimized") form.MinimizeDeskFlow();
+            platform.DeviceDetails(visibility == "hidden" ? "" : "device-details");
+            await Task.Delay(250);
+            Require(form.Visible && !NativeMethods.IsIconic(form.Handle) &&
+                await browser.CoreWebView2.ExecuteScriptAsync(selectedDevice) == "true",
+                "Notification did not open the phone tools page from " + visibility);
+        }
+
+        await browser.CoreWebView2.ExecuteScriptAsync(settings);
+        await Task.Delay(200);
+        form.HideDeskFlow();
+        ClickTray(form, MouseButtons.Left);
+        await Task.Delay(200);
+        Require(await browser.CoreWebView2.ExecuteScriptAsync(selectedSettings) == "true",
+            "Ordinary tray activation stopped restoring the previous page");
+
+        form.HideDeskFlow();
+        Set(form, "screenshotActive", true);
+        platform.DeviceDetails("device-details");
+        await Task.Delay(100);
+        Require(!form.Visible && (bool)Field("deviceToolsActivationRequested").GetValue(form),
+            "Device notification interrupted an active screenshot or lost its target");
+        form.CloseScreenshot(false);
+        await Task.Delay(250);
+        Require(form.Visible && await browser.CoreWebView2.ExecuteScriptAsync(selectedDevice) == "true",
+            "Deferred device details did not open after closing the screenshot");
+        Console.WriteLine("PASS real-webview=notification opens phone tools from visible/hidden/minimized settings; tray restores previous page; screenshot defers details");
+    }
+
+    private static async Task CheckExternalScrcpyFeedback(WebView2 browser)
+    {
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"device-tools-changed\",\"external_scrcpy\":{\"ok\":false,\"retrying\":true,\"retry_attempt\":1,\"error\":\"scrcpy 服务连接失败\"}}");
+        await Task.Delay(200);
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("!document.querySelector('.toast.error')") == "true",
+            "Transient scrcpy failure displayed an error before native retry");
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"device-tools-changed\",\"external_scrcpy\":{\"ok\":false,\"retrying\":true,\"retry_attempt\":3}}");
+        await Task.Delay(200);
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("!document.querySelector('.toast.error')") == "true",
+            "Pending final scrcpy retry displayed a premature failure");
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"device-tools-changed\",\"external_scrcpy\":{\"ok\":false,\"retrying\":false,\"retry_exhausted\":true,\"retry_attempt\":3,\"message\":\"分离画面连接失败，已停止重试，请重新连接设备后再试\"}}");
+        await Task.Delay(200);
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('.toast.error')?.textContent.includes('已停止重试')===true") == "true",
+            "Exhausted scrcpy retries did not display the final failure");
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"device-tools-changed\",\"external_scrcpy\":{\"ok\":true,\"active\":true,\"serial\":\"another-device\"}}");
+        await Task.Delay(200);
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('.toast.error')") == "true",
+            "An unrelated device cleared the current scrcpy warning");
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"device-tools-changed\",\"external_scrcpy\":{\"ok\":true,\"active\":true,\"retrying\":false}}");
+        await Task.Delay(200);
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("!document.querySelector('.toast.error')") == "true",
+            "Recovered scrcpy retained the previous error toast");
+        Console.WriteLine("PASS real-webview=scrcpy pending retries/exhausted failure/device isolation/recovery clears toast");
+    }
+
     private static FieldInfo Field(string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+    private static void SendSystemCommand(MainForm form, int command)
+    {
+        NativeMethods.SendMessage(form.Handle, 0x0112, new IntPtr(command), IntPtr.Zero);
+    }
+    private static void ClickTray(MainForm form, MouseButtons button)
+    {
+        typeof(NotifyIcon).GetMethod("OnMouseClick", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(Field("trayIcon").GetValue(form), new object[] { new MouseEventArgs(button, 1, 0, 0, 0) });
+    }
     private static void Set(MainForm form, string name, object value) { Field(name).SetValue(form, value); }
     private static void Invoke(MainForm form, string name) { typeof(MainForm).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(form, null); }
     private static void Require(bool valid, string message) { if (!valid) throw new InvalidOperationException(message); }
 
     private sealed class IsolatedPlatform : IPlatformServices, IPlatformPaths, IDesktopIntegration,
-        IGlobalHotkeyService, IDeviceToolProvider, IProcessSupervisor
+        IGlobalHotkeyService, IDeviceToolProvider, IProcessSupervisor, IDesktopNotificationService
     {
         private readonly string root;
         internal IsolatedPlatform(string directory) { root = directory; }
@@ -104,7 +370,18 @@ internal static class MainWindowVisibilitySmoke
         public IGlobalHotkeyService Hotkeys { get { return this; } }
         public IDeviceToolProvider DeviceTools { get { return this; } }
         public IProcessSupervisor CreateProcessSupervisor() { return this; }
-        public IDesktopNotificationService CreateNotificationService() { throw new NotSupportedException(); }
+        internal Action<string> DeviceDetails;
+        public IDesktopNotificationService CreateNotificationService() { return this; }
+        public bool Show(string key, string title, string message, Action activated) { return true; }
+        public bool ShowActions(string key, string title, string message,
+            IEnumerable<DesktopNotificationAction> actions, Action<string> activated)
+        {
+            if (actions != null)
+                foreach (DesktopNotificationAction action in actions)
+                    if (action.Argument == "device-details") DeviceDetails = activated;
+            return true;
+        }
+        public void Hide(string key) { }
         public string UserDataDirectory { get { return Path.Combine(root, "user"); } }
         public string LocalDataDirectory { get { return root; } }
         public string DeviceToolsDirectory { get { return Path.Combine(root, "devices"); } }

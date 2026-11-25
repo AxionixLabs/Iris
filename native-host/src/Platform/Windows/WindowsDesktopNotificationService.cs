@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Security;
 using System.Text;
+using System.Reflection;
 using Microsoft.Win32;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
@@ -29,6 +31,22 @@ namespace DeskFlow.Native
 
         public bool Show(string key, string title, string message, Action activated)
         {
+            return ShowCore(key, title, message, null, true, delegate(string argument)
+            {
+                if (activated != null) activated();
+            });
+        }
+
+        public bool ShowActions(string key, string title, string message,
+            IEnumerable<DesktopNotificationAction> actions, Action<string> activated)
+        {
+            return ShowCore(key, title, message, actions, false, activated);
+        }
+
+        private bool ShowCore(string key, string title, string message,
+            IEnumerable<DesktopNotificationAction> actions, bool includeAttribution,
+            Action<string> activated)
+        {
             if (notifications.ContainsKey(key)) return true;
             try
             {
@@ -38,14 +56,50 @@ namespace DeskFlow.Native
                     notifier = ToastNotificationManager.CreateToastNotifier(AppId);
                 }
                 XmlDocument content = new XmlDocument();
-                content.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>" +
-                    SecurityElement.Escape(title) + "</text><text>" + SecurityElement.Escape(message) +
-                    "</text><text placement=\"attribution\">点击查看禅道回显</text></binding></visual></toast>");
+                StringBuilder xml = new StringBuilder();
+                xml.Append("<toast><visual><binding template=\"ToastGeneric\"><text>");
+                xml.Append(SecurityElement.Escape(title));
+                xml.Append("</text><text>");
+                xml.Append(SecurityElement.Escape(message));
+                xml.Append("</text>");
+                if (includeAttribution)
+                    xml.Append("<text placement=\"attribution\">点击查看禅道回显</text>");
+                xml.Append("</binding></visual>");
+                DesktopNotificationAction[] notificationActions = actions == null
+                    ? new DesktopNotificationAction[0] : actions.ToArray();
+                if (notificationActions.Length > 0)
+                {
+                    xml.Append("<actions>");
+                    foreach (DesktopNotificationAction action in notificationActions)
+                    {
+                        if (action == null || String.IsNullOrWhiteSpace(action.Content)) continue;
+                        xml.Append("<action content=\"");
+                        xml.Append(SecurityElement.Escape(action.Content));
+                        xml.Append("\" arguments=\"");
+                        xml.Append(SecurityElement.Escape(action.Argument));
+                        xml.Append("\"/>");
+                    }
+                    xml.Append("</actions>");
+                }
+                xml.Append("</toast>");
+                content.LoadXml(xml.ToString());
                 ToastNotification notification = new ToastNotification(content);
                 notification.Tag = Guid.NewGuid().ToString("N").Substring(0, 16);
                 notification.Group = "submissions";
                 notification.ExpirationTime = DateTimeOffset.Now.AddDays(1);
-                notification.Activated += delegate { activated(); };
+                notification.Activated += delegate(ToastNotification sender, object args)
+                {
+                    if (activated == null) return;
+                    string argument = "";
+                    try
+                    {
+                        PropertyInfo property = args == null ? null : args.GetType().GetProperty("Arguments");
+                        if (property != null) argument = Convert.ToString(property.GetValue(args, null));
+                    }
+                    catch { }
+                    try { activated(argument ?? ""); }
+                    catch (Exception exception) { NativeLog.Write("notification action failed: " + exception.Message); }
+                };
                 notification.Failed += delegate(ToastNotification sender, ToastFailedEventArgs args)
                 {
                     NativeLog.Write("feedback notification failed: " + args.ErrorCode);
@@ -56,9 +110,7 @@ namespace DeskFlow.Native
                 while (order.Count > 64)
                 {
                     string oldest = order.Dequeue();
-                    notifier.Hide(notifications[oldest]);
-                    ToastNotificationManager.History.Remove(notifications[oldest].Tag, "submissions", AppId);
-                    notifications.Remove(oldest);
+                    Hide(oldest);
                 }
                 NativeLog.Write("feedback notification shown");
                 return true;
@@ -68,6 +120,19 @@ namespace DeskFlow.Native
                 NativeLog.Write("feedback notification unavailable: " + exception);
                 return false;
             }
+        }
+
+        public void Hide(string key)
+        {
+            ToastNotification notification;
+            if (!notifications.TryGetValue(key, out notification)) return;
+            try
+            {
+                if (notifier != null) notifier.Hide(notification);
+                ToastNotificationManager.History.Remove(notification.Tag, notification.Group, AppId);
+            }
+            catch (Exception exception) { NativeLog.Write("notification hide failed: " + exception.Message); }
+            notifications.Remove(key);
         }
 
         public void Dispose()
