@@ -1,59 +1,36 @@
-/**
- * DeskFlow 主应用编排组件：
- * 负责主窗口与各类独立宿主页弹窗（剪贴板、全屏截图、监听提单、记录/审核窗口）的路由分流、
- * 跨页面状态同步、原生宿主事件桥接、WebCodecs 实时投屏解码、全屏截图标注及 AI 缺陷提单流水线编排。
- */
-import {Button} from './components/controls/Button'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { flushSync } from 'react-dom'
-import { ArrowUpRight, Camera, Check, ChevronDown, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, X } from './themes/icons'
-import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, uiFeatureVisibility } from './app/config'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from 'lucide-react'
+import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
   MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
-  Selection, SettingsSection, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionTask,
-  SupplementalImage, SupplementalImageRole, PcSubmissionOptions, UpdateState, ZentaoConnection,
+  Selection, SettingsSection, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask,
+  SupplementalImage, SupplementalImageRole, UpdateState, ZentaoConnection,
 } from './domain/types'
 import {
   loadSubmissionDrafts, loadSubmissionTasks, normalizeSubmissionResponse, normalizeSupplementalImage,
   normalizedFilePath, pendingSubmissionStatuses, persistSubmissionDrafts, persistSubmissionTasks,
-  submissionDraftKey, submissionStatusLabel, submissionFailureMessage, submissionFeedbackKey, reconcileSubmissionResponse,
-  requiresSubmissionConfirmation, submissionConfirmationErrors, submissionTaskStorageKey, submissionDraftStorageKey,
-  preparePcConfirmationReview,
+  submissionDraftKey, submissionStatusLabel, submissionFeedbackKey, reconcileSubmissionResponse, verifiedBugOutcome,
+  requiresSubmissionConfirmation,
 } from './domain/submissions'
-import { api, hasApiMethod, waitForApi, type NativeApi, type DeviceSubmissionFrameChoice, type RecordsDialogMode, type WorkflowEvent } from './platform/nativeApi'
+import { api, hasApiMethod, waitForApi, type NativeApi } from './platform/nativeApi'
 import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
-import {captureFrameSnapshot,encodeFrameSnapshot,releaseFrameSnapshot} from './features/monitor/frameSnapshot'
+import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
+import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
-import {MonitorElapsed} from './features/monitor/MonitorElapsed'
-import {ReleasePackageCard} from './components/ReleasePackageCard'
-import {useReleasePackages} from './features/releases/useReleasePackages'
-import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
-import {deviceDiscoveryMessage} from './features/devices/deviceDiscovery'
-import {waitForWindowViewport} from './features/window/windowTransition'
-import {mergeDeviceOperation} from './domain/deviceOperations'
-import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
-import {actualResultImageCount,actualResultImageRequiredMessage} from './domain/submissionImages'
-import {submissionActivityTime} from './domain/submissions'
-import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWait'
-import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
+import {GlobalLiquidGlassBackdrop, LiquidGlassSurfaceLayer} from './components/visual/LiquidGlassLayers'
 import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
 import {AppHeader} from './components/layout/AppHeader'
 import {AppSidebar} from './components/layout/AppSidebar'
 import {ClipboardView} from './components/views/ClipboardView'
 import {SettingsView} from './components/views/SettingsView'
-import {DeviceToolsView} from './components/views/DeviceToolsView'
-import {PcDesktopView} from './components/views/PcDesktopView'
 import {SystemDialogs} from './components/dialogs/SystemDialogs'
 import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
 import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
 import {MonitorDialog} from './components/dialogs/MonitorDialog'
-import {normalizeThemePackage,themePackages,type SceneTheme} from './themes/themePackages'
-import {useThemeManager} from './themes/useThemeManager'
-import {ThemePackageProvider} from './themes/ThemePackageProvider'
-import {useInitialTheme} from './themes/ThemeBootstrap'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   const reader = new FileReader()
   reader.onload = () => typeof reader.result==='string' ? resolve(reader.result) : reject(new Error('无法读取粘贴图片'))
@@ -65,10 +42,7 @@ const formatEndpointHost = (value:string) => {
   catch { return String(value||'').replace(/^https?:\/\//i,'').split('/')[0] }
 }
 const deviceOperationStatusLabel = (status:DeviceOperation['status']) =>
-  status === 'success' ? '已完成' : status === 'error' ? '失败' : status === 'warning' ? '等待确认' : '进行中'
-const androidDeviceStateLabel:Record<AndroidDevice['state'],string> = {
-  disconnected:'未连接', unauthorized:'未授权', connecting:'正在连接', device:'已连接', offline:'设备离线', error:'设备异常',
-}
+  status === 'success' ? '已完成' : status === 'error' ? '失败' : '进行中'
 const monitorPreviewDuration = (task:MonitorTask|null|undefined) => {
   const sessionDuration = Math.max(0,Number(task?.duration_seconds)||0)
   const segments = Array.isArray(task?.preview_segments) ? task.preview_segments : []
@@ -84,22 +58,16 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
-type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|'submission-decision'|RecordsDialogMode
+type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'
 
 export default function App() {
-  const initialTheme=useInitialTheme()
+  const isMacPlatform = window.deskflowNative?.platform === 'macos'
   const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
   const clipboardDialog = dialogMode === 'clipboard'
   const screenshotDialog = dialogMode === 'screenshot'
-  const submissionRecordsWindow = dialogMode === 'submission-records'
-  const deviceLogsWindow = dialogMode === 'device-logs'
-  const submissionDecisionWindow = dialogMode === 'submission-decision'
-  const recordsWindow = submissionRecordsWindow || deviceLogsWindow
-  const nativeRecordsAvailable = !!window.deskflowNative && hasApiMethod(api(),'open_webview_dialog')
   const dialogId = dialogParams.get('dialogId') || ''
-  const [configReady, setConfigReady] = useState(false)
-  const [phoneToolsActivated, setPhoneToolsActivated] = useState(false)
+  const [dialogConfigReady, setDialogConfigReady] = useState(!dialogMode)
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
   const [tab, setTab] = useState<AppTab>(clipboardDialog ? 'clipboard' : initialMainView.tab)
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
@@ -115,18 +83,18 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState('')
   const hotkeyOriginalRef = useRef('')
   const debugUnlockClicksRef = useRef<number[]>([])
+  const themeTransitionActiveRef = useRef(false)
   const [clips, setClips] = useState<Clip[]>([])
   const [clipQuery, setClipQuery] = useState('')
   const [androidDevices, setAndroidDevices] = useState<AndroidDevice[]>([])
   const [selectedDeviceSerial, setSelectedDeviceSerial] = useState('')
+  const [deviceReconnectHint, setDeviceReconnectHint] = useState('')
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false)
   const [deviceLoading, setDeviceLoading] = useState(false)
   const [deviceError, setDeviceError] = useState('')
-  const [deviceDiscoveryReady, setDeviceDiscoveryReady] = useState(false)
-  const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,stopping:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
+  const [deviceToolState, setDeviceToolState] = useState<DeviceToolState>({adb_available:false,ios_available:false,output_dir:'',log:{active:false,device:'',path:'',started_at:''},recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},monitor:{active:false,pending:false,stopping:false,device:'',device_name:'',path:'',session_path:'',session_id:'',started_at:'',duration_seconds:0,segment_seconds:300,segment_count:0}})
   const [deviceOperations, setDeviceOperations] = useState<DeviceOperation[]>([])
   const [submissionTasks, setSubmissionTasks] = useState<Record<string,SubmissionTask>>(loadSubmissionTasks)
-  const [submissionRefreshBusy,setSubmissionRefreshBusy] = useState<Set<string>>(()=>new Set())
   const [submissionRecordsOpen, setSubmissionRecordsOpen] = useState(false)
   const [submissionDrafts, setSubmissionDrafts] = useState<Record<string,SubmissionDraft>>(loadSubmissionDrafts)
   const [deviceLogRecords, setDeviceLogRecords] = useState<DeviceLogRecord[]>([])
@@ -146,7 +114,6 @@ export default function App() {
   const [monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs] = useState(false)
   const [monitorAiSupplement, setMonitorAiSupplement] = useState('')
   const [monitorSupplementalImages, setMonitorSupplementalImages] = useState<SupplementalImage[]>([])
-  const [monitorIncludeDefectFrame,setMonitorIncludeDefectFrame]=useState<DeviceSubmissionFrameChoice>(true)
   const [monitorAiTemplateId, setMonitorAiTemplateId] = useState(defaultAiPromptTemplate.id)
   const [monitorTemplateMenuOpen, setMonitorTemplateMenuOpen] = useState(false)
   const [monitorSystemPromptDraft, setMonitorSystemPromptDraft] = useState('')
@@ -160,13 +127,15 @@ export default function App() {
   const [monitorAnalysisRecordId, setMonitorAnalysisRecordId] = useState('')
   const [monitorPreviousSubmissionId, setMonitorPreviousSubmissionId] = useState('')
   const [monitorPreviewMounted, setMonitorPreviewMounted] = useState(false)
+  const [monitorPreviewWidth, setMonitorPreviewWidth] = useState(320)
   const [dialogDeviceName, setDialogDeviceName] = useState('')
+  const [deviceTaskBusy, setDeviceTaskBusy] = useState<'log'|'recording'|null>(null)
   const [screenPowerBusy, setScreenPowerBusy] = useState(false)
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false, ...initialTheme.config }))
+  const [config, setConfig] = useState({ platform: 'unknown', hotkey: isMacPlatform ? 'cmd+shift+space' : 'ctrl+shift+space', ai_submission_hotkey: isMacPlatform ? '' : 'ctrl+shift+b', screenshot_hotkey: isMacPlatform ? 'cmd+shift+2' : 'ctrl+`', clipboard_hotkey: isMacPlatform ? 'cmd+shift+v' : 'ctrl+shift+v', startup_enabled: false, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -196,12 +165,8 @@ export default function App() {
   const [screenshotActive, setScreenshotActive] = useState(false)
   const [screenshotCaptureId, setScreenshotCaptureId] = useState('')
   const [screenshotPaintedCaptureId, setScreenshotPaintedCaptureId] = useState('')
-  const screenshotStartupSelectionRef = useRef('')
-  const screenshotRequestSerialRef = useRef(0)
   const [imageSize, setImageSize] = useState({width:0,height:0})
   const [viewport, setViewport] = useState({width:window.innerWidth,height:window.innerHeight})
-  const screenshotToolbarRef = useRef<HTMLDivElement>(null)
-  const [screenshotToolbarSize, setScreenshotToolbarSize] = useState({width:0,height:0})
   const [canvasFrame, setCanvasFrame] = useState({left:0,top:0,width:window.innerWidth,height:window.innerHeight})
   const [selection, setSelection] = useState<Selection|null>(null)
   const [selectionDraft, setSelectionDraft] = useState<Selection|null>(null)
@@ -264,21 +229,17 @@ export default function App() {
   const monitorTemplateSelectRef = useRef<HTMLDivElement>(null)
   const logAppsRequestRef = useRef(0)
   const logAppsLoadedSerialRef = useRef('')
-  const logRecordsRequestRef = useRef(0)
   const deviceRefreshPromiseRef = useRef<Promise<void>|null>(null)
-  const deviceSnapshotRevisionRef = useRef(-1)
-  const deviceRefreshPendingRef = useRef<'silent'|'manual'|null>(null)
+  const deviceRefreshCompletedAtRef = useRef(0)
+  const deviceConnectionRef = useRef<{connected:boolean;serial:string}|null>(null)
   const monitorAutoStartAttemptRef = useRef('')
-  const monitorOperationRef = useRef<{id:string;path:string}|null>(null)
   const zentaoSessionRequestRef = useRef(0)
   const submissionPollsRef = useRef(new Map<string,object>())
-  const submissionQueryCountsRef = useRef(new Map<string,number>())
   const submissionTasksRef = useRef(submissionTasks)
   const notifiedSubmissionFeedbackRef = useRef<Set<string>|null>(null)
   const submissionFeedbackOpenRequestRef = useRef(0)
   const submissionDecisionRemarksRef = useRef<Record<string,string>>({})
   const submissionRecordsRestoreRef = useRef(false)
-  const submissionRecordsWindowIdRef = useRef('')
   if (!notifiedSubmissionFeedbackRef.current)
     notifiedSubmissionFeedbackRef.current = new Set(Object.values(submissionTasks)
       .map(task=>submissionFeedbackKey(task.response)).filter(Boolean))
@@ -493,20 +454,19 @@ export default function App() {
       status,
       path: path || undefined,
       time: now.toLocaleTimeString('zh-CN', {hour12:false}),
-      timestamp: now.getTime(),
     }
-    setDeviceOperations(current => mergeDeviceOperation(current,entry))
+    setDeviceOperations(current => [entry, ...current].slice(0, 30))
   }
-  const releasePackages = useReleasePackages(!dialogMode&&configReady,addDeviceOperation)
   const upsertDeviceOperation = (entry:DeviceOperation) => {
-    setDeviceOperations(current => mergeDeviceOperation(current,entry))
+    setDeviceOperations(current => {
+      const existing = current.find(item=>item.id===entry.id)
+      if (!existing) return [entry,...current].slice(0,30)
+      return [entry,...current.filter(item=>item.id!==entry.id)].slice(0,30)
+    })
   }
   const submissionPresentation = (response:SubmissionResponse, sessionPath:string) => {
     const duplicatePrefix = response.duplicate ? '已复用相同提交，' : ''
-    if (response.submissionSource === 'pc_log' && response.status === 'failed')
-      return {message:submissionFailureMessage(response),status:'error' as const,path:sessionPath}
-    if (response.submissionSource === 'pc_log' && response.status === 'expired')
-      return {message:'禅道分析数据已过期，请重新发起提单',status:'error' as const,path:sessionPath}
+    const bugOutcome = verifiedBugOutcome(response)
     if (response.status === 'queued')
       return {message:`${duplicatePrefix}已进入分析队列`,status:'info' as const,path:sessionPath}
     if (response.status === 'analyzing')
@@ -515,83 +475,60 @@ export default function App() {
       return {message:'正在根据补充说明重新分析',status:'info' as const,path:sessionPath}
     if (response.status === 'creating_bug')
       return {message:`分析完成，正在创建禅道 BUG${response.product?.name?` · ${response.product.name}`:''}`,status:'info' as const,path:sessionPath}
-    if (response.status === 'expired' || response.decisionStatus === 'expired')
-      return {message:'禅道分析数据已过期，请重新发起提单',status:'error' as const,path:sessionPath}
     if (response.status === 'failed')
       return {message:response.failure?.message || response.error || response.message || '日志分析失败',status:'error' as const,path:sessionPath}
-    if (response.outcome?.action === 'create_bug')
+    if (response.status === 'expired' || response.decisionStatus === 'expired')
+      return {message:'禅道分析数据已过期，请重新发起提单',status:'error' as const,path:sessionPath}
+    if (bugOutcome)
       return {
-        message:`BUG #${response.outcome.bugId} 已创建 · ${response.outcome.title || response.analysis?.title || '查看详情'}`,
+        message:`BUG #${bugOutcome.bugId} 已创建 · ${bugOutcome.title || response.analysis?.title || '查看详情'}`,
         status:'success' as const,
-        url:response.outcome.bugUrl,
-        linkLabel:`打开 BUG #${response.outcome.bugId}`,
+        url:bugOutcome.bugUrl,
+        linkLabel:`打开 BUG #${bugOutcome.bugId}`,
       }
     if (response.outcome?.action === 'notify_dingtalk')
       return {message:`未自动提单：${response.outcome.reason}`,status:'info' as const,path:sessionPath}
+    if (response.outcome?.action === 'create_bug' || response.decisionStatus === 'created')
+      return {message:'提单接口未返回有效 Bug ID，请核对禅道后再操作',status:'error' as const,path:sessionPath}
     if (requiresSubmissionConfirmation(response))
       return {message:response.analysis?.title?`分析完成，请确认提单 · ${response.analysis.title}`:'分析完成，请确认是否提单',status:'info' as const,path:sessionPath}
     return {message:response.analysis?.title?`分析完成 · ${response.analysis.title}`:'日志分析完成',status:'success' as const,path:sessionPath}
   }
-  const presentSubmissionTask = (task:SubmissionTask) => {
-    const response = task.response
-    const view = submissionWaitView(task)
-    const presentation = submissionPresentation(response,task.sessionPath)
-    const waitingNotice = view && view.kind!=='waiting'
-    const time = new Date(task.updatedAt)
-    upsertDeviceOperation({id:task.operationId,feature:task.feature,
-      message:waitingNotice ? view.message : presentation.message,
-      status:waitingNotice ? 'warning' : presentation.status,
-      statusLabel:view?.label || (response.status==='failed'?submissionStatusLabel(response):undefined),
-      path:presentation.path,url:presentation.url,linkLabel:presentation.linkLabel,
-      submissionId:response.echo!==false&&response.analysis?response.submissionId:undefined,
-      analysisEndpoint:response.analysis_endpoint,
-      time:time.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:task.updatedAt})
-  }
-  const commitSubmissionTask = (task:SubmissionTask) => {
-    // 主 WebView 是共享任务存储的唯一写入方；子窗口将更新发回主页面，防止后台轮询与用户确认写入发生竞态冲突。
-    if (dialogMode&&hasApiMethod(api(),'publish_workflow_event')) {
-      submissionTasksRef.current={...submissionTasksRef.current,[task.response.submissionId]:task}
-      setSubmissionTasks(submissionTasksRef.current)
-      void call('publish_workflow_event',{kind:'submission-task-changed',task} satisfies WorkflowEvent)
-      return
-    }
-    const entries=Object.entries({...submissionTasksRef.current,...loadSubmissionTasks(),[task.response.submissionId]:task})
-      .sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
-    submissionTasksRef.current=Object.fromEntries(entries)
-    setSubmissionTasks(submissionTasksRef.current)
-    try {persistSubmissionTasks(submissionTasksRef.current)} catch {}
-  }
   const updateSubmissionTask = (raw:any, feature:string, sessionPath:string,
-    pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string;operationId?:string}) => {
+    pendingDecision?:PendingSubmissionDecision|null) => {
     const submissionId = normalizeSubmissionResponse(raw).submissionId
     if (!submissionId) return normalizeSubmissionResponse(raw)
-    const previous = loadSubmissionTasks()[submissionId] || submissionTasksRef.current[submissionId]
+    const previous = submissionTasksRef.current[submissionId]
     const reconciled = reconcileSubmissionResponse(previous?.response,raw,
       pendingDecision===undefined?previous?.pendingDecision:pendingDecision||undefined)
-    if (reconciled.stale) {
-      if (observation?.operationId && observation.operationId!==previous?.operationId)
-        setDeviceOperations(current=>current.filter(item=>item.id!==observation.operationId))
-      return reconciled.response
-    }
+    if (reconciled.stale) return reconciled.response
     const response = reconciled.response
-    const operationId = previous?.operationId || observation?.operationId || `submission:${response.submissionId}`
-    const updatedAt = Math.max(submissionActivityTime(previous,response,feature,sessionPath),
-      observation?.operationId ? Date.now() : 0)
-    const task:SubmissionTask = {
-      response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt,
+    const operationId = `submission:${response.submissionId}`
+    const presentation = submissionPresentation(response,sessionPath)
+    const now = new Date()
+    upsertDeviceOperation({
+      id:operationId,
+      feature,
+      message:presentation.message,
+      status:presentation.status,
+      path:presentation.path,
+      url:presentation.url,
+      linkLabel:presentation.linkLabel,
+      submissionId:response.echo!==false&&response.analysis?response.submissionId:undefined,
+      analysisEndpoint:response.analysis_endpoint,
+      time:now.toLocaleTimeString('zh-CN',{hour12:false}),
+    })
+    const entries = Object.entries({...submissionTasksRef.current,[response.submissionId]:{
+      response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt:Date.now(),
       pendingDecision:reconciled.pendingDecision,
-    }
-    const serverPhase = normalizeSubmissionResponse(raw).status
-    const serverDeadlineAt = serverPhase==='queued' ? raw?.queueDeadlineAt
-      : serverPhase==='creating_bug' ? raw?.creationDeadlineAt : raw?.runDeadlineAt
-    task.clientWait = reconcileSubmissionWait(previous,task,Date.now(),{...observation,
-      serverNow:observation?.serverNow??raw?.serverNow,serverPhase,serverDeadlineAt:serverDeadlineAt||null})
-    presentSubmissionTask(task)
-    if (observation?.operationId && observation.operationId!==operationId)
-      setDeviceOperations(current=>current.filter(item=>item.id!==observation.operationId))
-    commitSubmissionTask(task)
+    }}).sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
+    submissionTasksRef.current = Object.fromEntries(entries)
+    setSubmissionTasks(submissionTasksRef.current)
     return response
   }
+  useEffect(() => {
+    try { persistSubmissionTasks(submissionTasks) } catch {}
+  },[submissionTasks])
   useEffect(() => {
     if (dialogMode) return
     for (const task of Object.values(submissionTasks)) {
@@ -599,7 +536,7 @@ export default function App() {
       const key = submissionFeedbackKey(response)
       if (!key || notifiedSubmissionFeedbackRef.current!.has(key)) continue
       notifiedSubmissionFeedbackRef.current!.add(key)
-      const bugOutcome = response.outcome?.action==='create_bug' ? response.outcome : null
+      const bugOutcome = verifiedBugOutcome(response)
       const title = bugOutcome ? `禅道 BUG #${bugOutcome.bugId} 已创建` : '禅道分析结果已返回'
       void waitForApi(1200).then(nativeApi=>{
         if (hasApiMethod(nativeApi,'notify_submission_feedback'))
@@ -609,6 +546,9 @@ export default function App() {
       }).catch(()=>{})
     }
   },[submissionTasks,dialogMode])
+  useEffect(() => {
+    try { persistSubmissionDrafts(submissionDrafts) } catch {}
+  },[submissionDrafts])
   const resetClipboardScroll = () => {
     const grid = clipGridRef.current
     if (!grid) return
@@ -632,6 +572,12 @@ export default function App() {
     if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
   }, [])
   useEffect(() => {
+    if (!screenshotDialog || !dialogConfigReady) return
+    // Preload the renderer while its native window is hidden. The host starts
+    // each capture explicitly after the desktop image is available.
+    window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId})
+  }, [screenshotDialog, dialogConfigReady])
+  useEffect(() => {
     if (!screenshotDialog || !screenshotActive || !screenshotCaptureId ||
         screenshotPaintedCaptureId !== screenshotCaptureId) return
     let secondFrame = 0
@@ -640,7 +586,8 @@ export default function App() {
         window.chrome?.webview?.postMessage({
           kind:'screenshot-frame-ready',dialog_id:dialogId,capture_id:screenshotCaptureId,
         })
-        // 加载历史记录需要序列化大量缩略图；先让当前截图首帧可见再异步拉取历史。
+        // Loading history can serialize many thumbnails. Let the current
+        // screenshot become visible before starting that work.
         void refreshScreenshotHistory()
       })
     })
@@ -649,14 +596,6 @@ export default function App() {
       window.cancelAnimationFrame(secondFrame)
     }
   }, [screenshotDialog,screenshotActive,screenshotCaptureId,screenshotPaintedCaptureId])
-  useEffect(() => {
-    window.applyScreenshotStartupSelection = (captureId, rectangle) => {
-      if (captureId !== screenshotCaptureId || !screenshotActive) return
-      screenshotStartupSelectionRef.current = captureId
-      setSelection(rectangle)
-    }
-    return () => { window.applyScreenshotStartupSelection = undefined }
-  }, [screenshotCaptureId,screenshotActive])
   useEffect(() => {
     if (!deviceMenuOpen && !monitorTemplateMenuOpen) return
     const closeMenu = (event:PointerEvent) => {
@@ -690,50 +629,42 @@ export default function App() {
     }
   }, [clipboardPopup,clipboardDialog])
   useEffect(() => {
+    document.body.classList.toggle('theme-light', config.theme === 'light')
+    return () => document.body.classList.remove('theme-light')
+  }, [config.theme])
+  useEffect(() => {
     document.body.classList.toggle('webview-dialog-window', !!dialogMode)
     return () => document.body.classList.remove('webview-dialog-window')
   }, [dialogMode])
-  // 向原生宿主同步当前主视图标签与内容区/Aether 视口边界及圆角，驱动独立 WebView2 裁剪与定位。
   useEffect(() => {
     const publishView = () => {
-      const main = document.querySelector<HTMLElement>(tab==='aether'?'.aether-viewport':'.main')
+      const main = document.querySelector<HTMLElement>('.main')
       const rect = main?.getBoundingClientRect()
-      const cornerRadius=main&&rect&&tab==='aether'?(parseFloat(getComputedStyle(main).borderTopLeftRadius)||0)*rect.width/Math.max(1,main.offsetWidth):0
       window.chrome?.webview?.postMessage({
         kind:'app-view',
         view:tab,
         bounds:rect ? {x:rect.x,y:rect.y,width:rect.width,height:rect.height} : null,
-        cornerRadius,
       })
     }
     const frame = window.requestAnimationFrame(publishView)
-    const viewport=document.querySelector('.aether-viewport')
-    const observer=viewport?new ResizeObserver(publishView):null
-    if(viewport)observer?.observe(viewport)
     window.addEventListener('resize',publishView)
-    if (tab === 'settings' || tab === 'device' || tab === 'aether' || tab === 'pc-desktop') previousMainTabRef.current = tab
+    if (tab === 'settings' || tab === 'device' || tab === 'devicemesh') previousMainTabRef.current = tab
     return () => {
       window.cancelAnimationFrame(frame)
-      observer?.disconnect()
       window.removeEventListener('resize',publishView)
     }
-  }, [tab,windowFullscreen,windowScale,config.theme,config.scene_theme])
+  }, [tab,windowFullscreen,windowScale])
   useEffect(() => {
-    if (tab !== 'settings' && tab !== 'device' && tab !== 'aether' && tab !== 'pc-desktop') return
+    if (tab !== 'settings' && tab !== 'device' && tab !== 'devicemesh') return
     try { saveMainViewState({tab,settingsSection}) } catch {}
   },[tab,settingsSection])
   useEffect(() => {
-    if (configReady && tab === 'device') setPhoneToolsActivated(true)
-  },[configReady,tab])
-  useEffect(() => {
-    window.focusSearch = (reconnectDevice=false,targetView?:MainTab) => {
-      const nextTab = targetView || previousMainTabRef.current
+    window.focusSearch = (reconnectDevice=false) => {
       setClipboardPopup(false)
-      previousMainTabRef.current = nextTab
-      setTab(nextTab)
-      if (reconnectDevice && nextTab === 'device')
+      setTab(previousMainTabRef.current)
+      if (reconnectDevice && previousMainTabRef.current === 'device')
         setScreenMirrorReconnectKey(value=>value+1)
-      if (!window.chrome?.webview) window.requestAnimationFrame(() => window.focus())
+      window.requestAnimationFrame(() => window.focus())
     }
     window.restoreMain = () => {
       document.body.classList.remove('screenshot-active', 'screenshot-closing')
@@ -743,12 +674,10 @@ export default function App() {
       setTab(previousMainTabRef.current)
     }
     window.openScreenshot = (url='', path='') => {
-      const requestSerial = ++screenshotRequestSerialRef.current
-      // 在异步抓取截图返回前先隐藏上一页画面，避免闪烁。
+      // Hide the previous page before the pending capture request resolves.
       document.body.classList.remove('screenshot-closing')
       document.body.classList.add('screenshot-active')
       const activate = (capture:any) => {
-        if (requestSerial !== screenshotRequestSerialRef.current) return
         const data = typeof capture === 'string' ? capture : capture?.data || ''
         if (!data) {
           document.body.classList.remove('screenshot-active')
@@ -757,7 +686,6 @@ export default function App() {
         setClipboardPopup(false)
         setScreenshotCaptureId(String(capture?.capture_id || ''))
         setScreenshotPaintedCaptureId('')
-        screenshotStartupSelectionRef.current = ''
         if (capture?.width && capture?.height)
           setImageSize({width:capture.width,height:capture.height})
         setShot(data)
@@ -775,17 +703,17 @@ export default function App() {
       if (url) activate({data:url, history_id:path})
       else void (async () => {
         const a = await waitForApi(3000)
-        if (requestSerial !== screenshotRequestSerialRef.current) return
-        if (!hasApiMethod(a, 'get_pending_screenshot')) {
+        const method = window.deskflowNative?.platform === 'macos' ? 'take_screenshot' : 'get_pending_screenshot'
+        if (!hasApiMethod(a, method)) {
           document.body.classList.remove('screenshot-active')
           return
         }
         try {
-          const pending = await a.get_pending_screenshot()
+          const pending = await a[method]()
           activate(pending)
-        } catch {
-          if (requestSerial === screenshotRequestSerialRef.current)
-            document.body.classList.remove('screenshot-active')
+        } catch (error) {
+          document.body.classList.remove('screenshot-active')
+          showToast(String(error))
         }
       })()
     }
@@ -805,40 +733,17 @@ export default function App() {
       })
     }
     let active = true
-    // 应用启动时补种桌面端默认 AI 提示词模板、拉取剪贴板与禅道连接状态。
     const loadInitialData = async () => {
       const a = await waitForApi()
       if (!active || !a) return
       try {
-        let nextConfig = initialTheme.config as typeof config
-        if (active && nextConfig && !dialogMode) {
-          try {
-            const seedKey = 'deskflow.pc-templates-seeded.v2'
-            if (!window.localStorage.getItem(seedKey)) {
-              const templates = normalizeAiPromptTemplates(nextConfig.ai_prompt_templates)
-              const withPcTemplate = includePcAiPromptTemplate(templates)
-              const hasBothTemplates = (items:AiPromptTemplate[]) =>
-                [defaultPcAiPromptTemplate,defaultPcTeleprompterAiPromptTemplate].every(template =>
-                  items.some(item => item.id===template.id || item.name===template.name))
-              if (hasBothTemplates(templates))
-                window.localStorage.setItem(seedKey, '1')
-              else if (withPcTemplate !== templates && hasApiMethod(a, 'save_config')) {
-                const saved = await a.save_config({ai_prompt_templates:withPcTemplate})
-                if (Array.isArray(saved?.ai_prompt_templates)) {
-                  nextConfig = {...nextConfig,ai_prompt_templates:saved.ai_prompt_templates}
-                  if (hasBothTemplates(saved.ai_prompt_templates)) window.localStorage.setItem(seedKey, '1')
-                }
-              }
-            }
-          } catch {}
-        }
+        const nextConfig = await a.get_config()
         if (active && nextConfig) {
-          setConfig(nextConfig)
-          if (!dialogMode) setTab(nextConfig.default_start_tab === 'pc-desktop' ? 'pc-desktop' : 'device')
+          setConfig(current => ({...current, ...nextConfig}))
           setDebugVersionDraft(String(nextConfig.current_version||'0.0.0'))
         }
       } catch {}
-      if (active) setConfigReady(true)
+      if (active) setDialogConfigReady(true)
       if (screenshotDialog) return
       if (active) await refreshUpdateState(a)
       try {
@@ -919,15 +824,15 @@ export default function App() {
     return () => window.removeEventListener('keydown',onAnnotationShortcut)
   },[screenshotActive])
   useEffect(() => {
-    if (!logRecordsDialog || recordsWindow) return
+    if (!logRecordsDialog) return
     const closeLogRecords = (event:KeyboardEvent) => {
-      if (event.key !== 'Escape' || logRecordsBusy || submissionDecisionDialog || noTicketDetail) return
+      if (event.key !== 'Escape' || logRecordsBusy) return
       event.preventDefault()
       setLogRecordsDialog(false)
     }
     window.addEventListener('keydown',closeLogRecords)
     return () => window.removeEventListener('keydown',closeLogRecords)
-  },[logRecordsDialog,logRecordsBusy,recordsWindow,submissionDecisionDialog,noTicketDetail])
+  },[logRecordsDialog,logRecordsBusy])
   useEffect(() => {
     if (!textEditorPoint) return
     window.requestAnimationFrame(() => {
@@ -945,7 +850,7 @@ export default function App() {
     editor.style.height = 'auto'
     editor.style.height = `${editor.scrollHeight}px`
   }, [textInput, textFontSize])
-  useLayoutEffect(() => {
+  useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !shot) return
     const drawRoundedRect = (ctx:CanvasRenderingContext2D, x:number, y:number, w:number, h:number, radius:number) => {
@@ -1031,13 +936,13 @@ export default function App() {
     }
     const render = () => {
       const image = imageRef.current
-      const ctx = canvas.getContext('2d', {alpha:false})
+      const ctx = canvas.getContext('2d')
       if (!image || !ctx) return
-      // 修改可见 Canvas 尺寸会清空其后台像素缓冲；指针移动仅触发重绘，只有新截图才需要重置画布尺寸。
-      if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth
-      if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(image, 0, 0)
-      ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--df-capture-dim').trim() || 'transparent'
+      ctx.fillStyle = 'rgba(10, 13, 22, .56)'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
       const activeSelection = selectionDraft || selection
       if (activeSelection) {
@@ -1053,13 +958,6 @@ export default function App() {
       if (!activeSelection && draft) drawAnnotation(ctx, draft)
       if (screenshotActive && screenshotCaptureId)
         setScreenshotPaintedCaptureId(screenshotCaptureId)
-      if (screenshotStartupSelectionRef.current === screenshotCaptureId && screenshotCaptureId) {
-        screenshotStartupSelectionRef.current = ''
-        const captureId = screenshotCaptureId
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-          window.chrome?.webview?.postMessage({kind:'screenshot-preview-selection-ready',dialog_id:dialogId,capture_id:captureId})
-        }))
-      }
     }
     if (imageSourceRef.current !== shot || !imageRef.current) {
       const image = new Image()
@@ -1092,6 +990,8 @@ export default function App() {
     return c.text.toLowerCase().includes(query)
   }),[clips,clipQuery])
   const selectedDevice = androidDevices.find(device => device.serial === selectedDeviceSerial) || null
+  const selectedDevicePlatform = selectedDevice?.platform === 'ios' ? 'ios' : 'android'
+  const selectedDeviceIsIos = selectedDevicePlatform === 'ios'
   const selectedDeviceName = selectedDevice?.model?.trim() || selectedDevice?.product?.trim() ||
     selectedDevice?.serial || dialogDeviceName || '当前设备'
   const deviceReady = selectedDevice?.state === 'device'
@@ -1195,7 +1095,6 @@ export default function App() {
   const monitorFrames = useMonitorFramePreview({
     videoRef:monitorPreviewRef,
     enabled:monitorDialog==='ai-report'&&monitorPreviewMounted&&!monitorPreparingReport,
-    snapshotEnabled:monitorIncludeDefectFrame,
     sessionKey:monitorFrameSessionKey,segment:monitorPreviewSegment,
     second:monitorDefectSecond,confirmedSecond:monitorConfirmedSecond,
     interacting:monitorTimelineInteracting,
@@ -1204,29 +1103,25 @@ export default function App() {
   const currentMonitorDefectFrame=monitorFrames.snapshot?.key.startsWith(`${monitorFrameSessionKey}|`)
     ? monitorFrames.snapshot : null
   const monitorActualImages = monitorSupplementalImages.filter(item=>item.role==='defect_screenshot')
-  const monitorActualImageCount=actualResultImageCount(monitorSupplementalImages,
-    monitorIncludeDefectFrame&&!monitorSession?.screenshot_only,!!monitorPreviewSegment)
-  const monitorActualImagesMissing=monitorActualImageCount===0
   const monitorExpectedImages = monitorSupplementalImages.filter(item=>item.role==='expected_screenshot')
   const monitorScreenshotPreview = monitorActualImages.find(item=>item.path===monitorSession?.screenshot_path) || monitorActualImages[0] || null
+  const updateMonitorPreviewWidth = (video: HTMLVideoElement) => {
+    if (!video.videoWidth || !video.videoHeight) return
+    const stageHeight = video.parentElement?.clientHeight || video.clientHeight || 600
+    const naturalWidth = stageHeight * video.videoWidth / video.videoHeight
+    setMonitorPreviewWidth(Math.round(Math.max(260, Math.min(520, naturalWidth))))
+  }
   const openMonitorFrameInViewer = async () => {
-    const video=monitorPreviewRef.current
-    if(monitorTimelineInteracting||monitorPreviewState!=='ready'||
-      (monitorIncludeDefectFrame?(!currentMonitorDefectFrame||currentMonitorDefectFrame.key!==monitorFrameKey):
-        (!video||video.seeking||video.readyState<2))){
+    const snapshot=currentMonitorDefectFrame
+    if(!snapshot||snapshot.key!==monitorFrameKey||monitorTimelineInteracting){
       showToast('当前帧仍在定位，请稍后重试')
       return
     }
-    let temporary:ReturnType<typeof captureFrameSnapshot>|null=null
     try{
-      // 临时查看已移除的默认缺陷帧，不将其重新加入提单附件列表。
-      const snapshot=monitorIncludeDefectFrame?currentMonitorDefectFrame!:
-        (temporary=captureFrameSnapshot(video!,monitorFrameKey,monitorConfirmedSecond,video!.currentTime))
       const data=await encodeFrameSnapshot(snapshot)
       const result=await call('open_monitor_frame',data,snapshot.second)
       if(result&&result.ok===false)showToast(result.message||'无法用系统图片查看器打开当前帧','error')
     }catch(error){showToast(error instanceof Error?error.message:'无法生成当前帧','error')}
-    finally{releaseFrameSnapshot(temporary)}
   }
   useEffect(() => {
     if (monitorDialog !== 'ai-report') {
@@ -1250,7 +1145,13 @@ export default function App() {
   },[submissionNotice])
   const call = async (name:string,...args:any[]) => {
     const a = await waitForApi(1200)
-    if (!hasApiMethod(a, name)) { showToast('请在 Windows 桌面应用中运行此功能'); return null }
+    if (!hasApiMethod(a, name)) {
+      const message = config.platform === 'macos'
+        ? '当前 macOS 版本暂不支持此功能'
+        : '当前平台暂不支持此功能'
+      showToast(message)
+      return null
+    }
     try { return await a[name](...args) } catch(e) { showToast(String(e)); return null }
   }
   const closeNativeDialog = async (result:Record<string,any> = {}) => {
@@ -1269,7 +1170,7 @@ export default function App() {
     return false
   }
   useEffect(() => {
-    if (!dialogMode || !configReady || !dialogId) return
+    if (!dialogMode || !dialogConfigReady || !dialogId) return
     if (clipboardDialog) {
       let frame = 0
       const firstFrame = window.requestAnimationFrame(() => {
@@ -1284,28 +1185,6 @@ export default function App() {
       }
     }
     if (screenshotDialog) return
-    if (submissionDecisionWindow) {
-      if (!submissionDecisionDialog) return
-      let paintedFrame=0
-      const frame=window.requestAnimationFrame(()=>{
-        paintedFrame=window.requestAnimationFrame(()=>{
-          if(document.querySelector('.submission-decision-window'))
-            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
-        })
-      })
-      return ()=>{window.cancelAnimationFrame(frame);window.cancelAnimationFrame(paintedFrame)}
-    }
-    if (recordsWindow) {
-      if (!(submissionRecordsWindow?submissionRecordsOpen:logRecordsDialog)) return
-      let paintedFrame=0
-      const frame=window.requestAnimationFrame(()=>{
-        paintedFrame=window.requestAnimationFrame(()=>{
-          if(document.querySelector('.records-window-backdrop .device-log-record-panel'))
-            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
-        })
-      })
-      return ()=>{window.cancelAnimationFrame(frame);window.cancelAnimationFrame(paintedFrame)}
-    }
     if (!monitorDialog || !monitorSession) return
     let secondFrame = 0
     const firstFrame = window.requestAnimationFrame(()=>{
@@ -1318,7 +1197,7 @@ export default function App() {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  },[dialogMode,clipboardDialog,screenshotDialog,submissionDecisionWindow,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog,!!submissionDecisionDialog])
+  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,dialogConfigReady,monitorDialog,!!monitorSession])
   const beginDialogDrag = () => {
     if (!dialogMode || !dialogId) return
     if (window.chrome?.webview) {
@@ -1341,17 +1220,11 @@ export default function App() {
           setAndroidDevices([device])
           selectedDeviceSerialRef.current = device.serial
           setSelectedDeviceSerial(device.serial)
-        } else if (context.selected_device_serial) {
-          selectedDeviceSerialRef.current=String(context.selected_device_serial)
-          setSelectedDeviceSerial(String(context.selected_device_serial))
         }
         setDialogDeviceName(String(context.device_name || device?.model || device?.product || ''))
         if (Array.isArray(context.android_log_apps))
           setConfig(current => ({...current,android_log_apps:context.android_log_apps}))
-        if (context.session) {
-          setMonitorSession(context.session as MonitorTask)
-          setMonitorIncludeDefectFrame(context.include_defect_frame!==false)
-        }
+        if (context.session) setMonitorSession(context.session as MonitorTask)
         if (context.analysis_record_id !== undefined)
           setMonitorAnalysisRecordId(String(context.analysis_record_id || ''))
         if (context.previous_submission_id !== undefined)
@@ -1364,26 +1237,9 @@ export default function App() {
             .map((item:any) => normalizeSupplementalImage(item))
             .filter((item:SupplementalImage|null):item is SupplementalImage => item !== null))
         }
-        if (submissionDecisionWindow && context.response) {
-          const response = normalizeSubmissionResponse(context.response)
-          const decision:SubmissionDecisionDialog = {
-            recordId:String(context.record_id||response.submissionId||''),
-            title:String(context.title||'AI 一键提单'),
-            startedAt:String(context.started_at||response.receivedAt||''),
-            response,
-          }
-          setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[response.submissionId]||'')
-          setSubmissionDecisionDraft(response)
-          setSubmissionDecisionDialog(decision)
-          return
-        }
         if (context.defect_second !== undefined)
           setMonitorTimelinePosition(normalizeMonitorSecond(Number(context.defect_second) || 0))
-        if (submissionRecordsWindow) {
-          setSubmissionRecordsOpen(true)
-        } else if (deviceLogsWindow) {
-          setLogRecordsDialog(true)
-        } else if (dialogMode === 'monitor-confirm') {
+        if (dialogMode === 'monitor-confirm') {
           setMonitorDeleteUnusedLogs(false)
           setMonitorDialog('confirm')
         } else if (dialogMode === 'monitor-report') {
@@ -1404,7 +1260,6 @@ export default function App() {
       if (message.kind !== 'webview-dialog-result' && message.kind !== 'webview-dialog-progress') return
       const result = message.result || {}
       if (dialogMode) return
-      if (message.dialog_type === 'submission-records'&&message.dialog_id===submissionRecordsWindowIdRef.current) setSubmissionRecordsOpen(false)
       if (message.dialog_type === 'monitor-confirm' || message.dialog_type === 'monitor-report') {
         if (message.kind==='webview-dialog-progress') {
           if (result.operation_id) upsertDeviceOperation({
@@ -1414,13 +1269,13 @@ export default function App() {
           })
           return
         }
+        if (result.operation_id) setDeviceOperations(current=>current.filter(item=>item.id!==result.operation_id))
         const submission = result.submission
         const submissionId = String(submission?.submissionId || submission?.submission_id || result.submission_id || '')
         if (submissionId) {
           const feature = String(result.feature || 'AI 一键提单')
           const sessionPath = String(result.session_path || submission?.session_path || submission?.path || '')
-          const response = updateSubmissionTask(submission || result, feature, sessionPath,undefined,
-            {operationId:String(result.operation_id||'')})
+          const response = updateSubmissionTask(submission || result, feature, sessionPath)
           if (response.status === 'failed')
             setSubmissionNotice(submissionPresentation(response, sessionPath).message)
           if (pendingSubmissionStatuses.has(response.status))
@@ -1429,7 +1284,7 @@ export default function App() {
           const feature = String(result.feature || 'AI 一键提单')
           const sessionPath = String(result.session_path || '')
           upsertDeviceOperation({
-            id:String(result.operation_id||`submission-error:${Date.now()}`),
+            id:`submission-error:${Date.now()}`,
             feature,
             message:String(result.message),
             status:'error',
@@ -1437,8 +1292,6 @@ export default function App() {
             time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
           })
           setSubmissionNotice(String(result.message))
-        } else if (result.operation_id) {
-          setDeviceOperations(current=>current.filter(item=>item.id!==result.operation_id))
         }
         void refreshDeviceToolState()
         void refreshDeviceLogRecords(selectedDeviceSerial)
@@ -1460,34 +1313,13 @@ export default function App() {
     }
   }
   const toggleWindowFullscreen = async () => {
-    if (windowLayoutTransitionRef.current) return
-    windowLayoutTransitionRef.current = true
-    setWindowLayoutTransition(true)
-    let transitionId = ''
-    try {
-      const shell = document.querySelector<HTMLElement>('.app-shell:not(.dialog-shell)')
-      const background = getComputedStyle(shell || document.documentElement).getPropertyValue('--df-color-page').trim()
-      const result = await call('toggle_fullscreen', {
-        background,
-        reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-      })
-      if (!result?.ok || typeof result.fullscreen!=='boolean') {
-        if (result?.message) showToast(result.message)
-        return
-      }
-      transitionId = String(result.transition_id || '')
-      flushSync(() => {
-        setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1)
-        setWindowFullscreen(result.fullscreen)
-      })
-      await waitForWindowViewport(result.width,result.height)
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '窗口切换失败','error')
-    } finally {
-      if (transitionId) await call('complete_window_transition', transitionId)
-      windowLayoutTransitionRef.current = false
-      setWindowLayoutTransition(false)
+    const result = await call('toggle_fullscreen')
+    if (typeof result?.fullscreen!=='boolean') {
+      if (result?.message) showToast(result.message)
+      return
     }
+    setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1)
+    setWindowFullscreen(result.fullscreen)
   }
   const changeSeparateScreenMode = async (enabled:boolean) => {
     if (separateScreenBusy || enabled===!!config.separate_screen_mode) return
@@ -1532,7 +1364,7 @@ export default function App() {
     }
   },[])
   useEffect(() => {
-    if (dialogMode || !configReady || !phoneToolsActivated) return
+    if (dialogMode) return
     let active = true
     void (async () => {
       const nativeApi = await waitForApi(1600)
@@ -1545,7 +1377,7 @@ export default function App() {
       }
     })()
     return () => { active=false }
-  },[dialogMode,configReady,phoneToolsActivated,config.separate_screen_mode])
+  },[dialogMode,config.separate_screen_mode])
   const callSubmission = async (name:string,...args:any[]) => {
     const a = await waitForApi(1200)
     if (!hasApiMethod(a,name)) return {ok:false,message:'请在 Windows 桌面应用中运行此功能'}
@@ -1562,76 +1394,40 @@ export default function App() {
       ? String(response.editedActualResult||'') : String(response.analysis?.actualResult||''))
   }
   const closeSubmissionDecision = () => {
-    if (submissionDecisionWindow) {
-      void closeNativeDialog({action:'closed'})
-      return
-    }
     const restoreRecords = submissionRecordsRestoreRef.current
     submissionRecordsRestoreRef.current = false
     setSubmissionDecisionDialog(null)
     if (restoreRecords) setSubmissionRecordsOpen(true)
   }
-  const openSubmissionRecords = async () => {
-    if (!nativeRecordsAvailable) {setSubmissionRecordsOpen(current=>!current);return}
-    const opened=await call('open_webview_dialog','submission-records',{})
-    if (opened?.ok) {
-      submissionRecordsWindowIdRef.current=String(opened.dialog_id||'')
-      setSubmissionRecordsOpen(true)
-    }
-    else showToast(opened?.message||'无法打开提单记录','error')
-  }
-  const openStandaloneSubmissionDecision = async (dialog:SubmissionDecisionDialog) => {
-    if (!nativeRecordsAvailable) return false
-    const opened = await call('open_webview_dialog','submission-decision',{
-      record_id:dialog.recordId,
-      title:dialog.title,
-      started_at:dialog.startedAt,
-      response:dialog.response,
-    })
-    if (opened?.ok) return true
-    showToast(opened?.message||'无法打开禅道回显窗口','error')
-    return false
-  }
-  const openSubmissionDecision = async (record:DeviceLogRecord, response:SubmissionResponse) => {
+  const openSubmissionDecision = (record:DeviceLogRecord, response:SubmissionResponse) => {
     if (response.echo===false) return
-    const dialog:SubmissionDecisionDialog = {
+    submissionRecordsRestoreRef.current = false
+    setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[response.submissionId]||'')
+    setSubmissionDecisionDraft(response)
+    setSubmissionDecisionDialog({
       recordId:record.id,
       title:record.kind==='monitor'?'手机监听':androidLogApps.find(item=>item.package===record.application)?.name||record.application||'日志记录',
       startedAt:record.started_at,
       response,
-    }
-    if (await openStandaloneSubmissionDecision(dialog)) return
-    submissionRecordsRestoreRef.current = false
-    setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[response.submissionId]||'')
-    setSubmissionDecisionDraft(response)
-    setSubmissionDecisionDialog(dialog)
+    })
   }
-  const openSubmissionFeedback = async (submissionId:string,analysisEndpoint='',targetTab:MainTab='device',queryMethod='get_android_monitor_analysis') => {
+  const openSubmissionFeedback = async (submissionId:string,analysisEndpoint='') => {
     if (!submissionId || submissionDecisionBusy) return
     const request = ++submissionFeedbackOpenRequestRef.current
     const task = submissionTasks[submissionId] || loadSubmissionTasks()[submissionId]
     let response = task?.response
-    if (response?.submissionSource === 'pc_log') {
-      targetTab = 'pc-desktop'
-      queryMethod = 'get_pc_log_analysis'
-    }
     if (response?.echo===false) return
-    const needsPcAttachments = response?.submissionSource === 'pc_log' && !Array.isArray(response.attachments)
-    if (!response?.analysis || needsPcAttachments) {
-      const result = await callSubmission(queryMethod,submissionId,
+    if (!response?.analysis) {
+      const result = await callSubmission('get_android_monitor_analysis',submissionId,
         analysisEndpoint||response?.analysis_endpoint||'')
       if (request!==submissionFeedbackOpenRequestRef.current) return
       if (!result?.ok) {
-        if (!response?.analysis) {
-          showToast(result?.message||'无法读取这条禅道回显记录','error')
-          return
-        }
-        showToast('暂时无法核对服务端附件清单','error')
-      } else {
-        const feedbackKey = submissionFeedbackKey(normalizeSubmissionResponse(result))
-        if (feedbackKey) notifiedSubmissionFeedbackRef.current!.add(feedbackKey)
-        response = updateSubmissionTask(result,task?.feature||'AI 一键提单',task?.sessionPath||'',undefined,{checked:true,serverNow:result.serverNow})
+        showToast(result?.message||'无法读取这条禅道回显记录','error')
+        return
       }
+      const feedbackKey = submissionFeedbackKey(normalizeSubmissionResponse(result))
+      if (feedbackKey) notifiedSubmissionFeedbackRef.current!.add(feedbackKey)
+      response = updateSubmissionTask(result,task?.feature||'AI 一键提单',task?.sessionPath||'')
     }
     if (response?.echo===false) return
     if (!response?.analysis) {
@@ -1639,36 +1435,14 @@ export default function App() {
       return
     }
     setClipboardPopup(false)
-    setTab(targetTab)
+    setTab('device')
     setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[submissionId]||'')
-    const dialog:SubmissionDecisionDialog = {
+    setSubmissionDecisionDraft(response)
+    setSubmissionDecisionDialog({
       recordId:submissionId,title:task?.feature||'AI 一键提单',
       startedAt:response.receivedAt||'',
       response:{...response,path:response.path||task?.sessionPath||''},
-    }
-    if (await openStandaloneSubmissionDecision(dialog)) return
-    setSubmissionDecisionDraft(dialog.response)
-    setSubmissionDecisionDialog(dialog)
-  }
-  const submitPcLogAnalysis = async (options:PcSubmissionOptions) => {
-    const result = await callSubmission('submit_pc_log_analysis',options)
-    if (!result?.ok) throw new Error(result?.message || '提交 AI 分析失败')
-    const submissionId = String(result.submissionId || result.submission_id || '')
-    if (!submissionId) throw new Error('AI 分析接口未返回任务标识')
-    const sessionPath = `pc-log:${String(options.snapshot_id || '')}`
-    const feature = 'PC 日志 AI 提单'
-    const operationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
-    const response = updateSubmissionTask({...result,submissionId,submission_source:'pc_log',submissionSource:'pc_log',
-      requestedProduct:{id:Number(options.product_id),name:options.project_name}},feature,sessionPath,undefined,{operationId})
-    if (requiresSubmissionConfirmation(response)) {
-      await openSubmissionFeedback(submissionId,response.analysis_endpoint||'', 'pc-desktop', 'get_pc_log_analysis')
-      return
-    }
-    if (pendingSubmissionStatuses.has(response.status))
-      void pollPhoneMonitorAnalysis(submissionId,sessionPath,feature,response.analysis_endpoint||'', 'get_pc_log_analysis', next => {
-        if (requiresSubmissionConfirmation(next))
-          void openSubmissionFeedback(submissionId,next.analysis_endpoint||'', 'pc-desktop', 'get_pc_log_analysis')
-      })
+    })
   }
   useEffect(() => {
     if (dialogMode) return
@@ -1686,28 +1460,13 @@ export default function App() {
       return current && latest ? {...current,response:{...latest,path:latest.path||current.response.path}} : current
     })
   },[submissionTasks])
-  const confirmSubmissionDecision = async (action:'create_bug'|'reanalyze',pcReview?:ReturnType<typeof preparePcConfirmationReview>|null) => {
+  const confirmSubmissionDecision = async (action:'create_bug'|'reanalyze') => {
     const current = submissionDecisionDialog
     if (!current || submissionDecisionBusy) return
     const response = current.response
-    const isPcSubmission = response.submissionSource === 'pc_log'
-    if (isPcSubmission && action === 'create_bug' && (!pcReview?.ok || pcReview.productId!==response.product?.id)) {
-      showToast(pcReview?.ok?'禅道产品校验失败':pcReview?.reason||'请先核对 PC 提单草稿','error')
-      return
-    }
     if (!requiresSubmissionConfirmation(response)) return
-    if (action==='create_bug' && !isPcSubmission) {
-      const errors = submissionConfirmationErrors(response, {
-        steps:submissionDecisionSteps, expectedResult:submissionDecisionExpectedResult,
-        actualResult:submissionDecisionActualResult,
-      })
-      if (errors.length) {
-        showToast(`无法确认提单：${errors.join('；')}`,'error')
-        return
-      }
-    }
-    const analysisRevision = Number(response.analysisRevision)
-    if (!response.submissionId || !Number.isInteger(analysisRevision) || analysisRevision<=0) {
+    const analysisRevision = Math.max(0,Number(response.analysisRevision)||0)
+    if (!response.submissionId || analysisRevision<=0) {
       showToast('分析结果缺少有效版本，无法确认提单','error')
       return
     }
@@ -1722,41 +1481,59 @@ export default function App() {
     let editedSteps:string[]|null = null
     let editedExpectedResult:string|null = null
     let editedActualResult:string|null = null
-    if (action==='create_bug' && isPcSubmission && pcReview?.ok) {
-      editedSteps = pcReview.editedSteps
-      editedActualResult = pcReview.editedActualResult
-      editedExpectedResult = pcReview.editedExpectedResult
-    }
-    if (action==='create_bug' && !isPcSubmission) {
+    if (action==='create_bug') {
       const originalSteps = (response.analysis?.steps||[]).map(step=>String(step ?? ''))
       const draftSteps = submissionDecisionSteps.map(step=>String(step ?? ''))
       const normalizedSteps = draftSteps.map(step=>step.trim())
       while (normalizedSteps.length>0 && !normalizedSteps[normalizedSteps.length-1]) normalizedSteps.pop()
+      if (normalizedSteps.length>8) {
+        showToast('操作步骤最多只能保留 8 项','error')
+        return
+      }
+      if (normalizedSteps.some(step=>!step)) {
+        showToast('操作步骤不能为空','error')
+        return
+      }
+      if (normalizedSteps.some(step=>step.length>300)) {
+        showToast('每项操作步骤最多 300 个字符','error')
+        return
+      }
       const normalizedActualResult = String(submissionDecisionActualResult||'')
+      if (normalizedActualResult.length>800) {
+        showToast('实际结果最多 800 个字符','error')
+        return
+      }
       const normalizedExpectedResult = String(submissionDecisionExpectedResult||'')
-      // 先比较未 trim 的原始草稿：提前 trim 会把 AI 返回的无害空白误判为人工修改，从而给未改动确认请求附加 editedSteps。
+      if (normalizedExpectedResult.length>800) {
+        showToast('预期结果最多 800 个字符','error')
+        return
+      }
+      // Compare the untouched draft first. Trimming before this comparison
+      // would turn harmless AI whitespace into a false manual edit and add
+      // editedSteps to an otherwise original confirmation request.
       const stepsChanged = JSON.stringify(draftSteps)!==JSON.stringify(originalSteps)
       const expectedResultChanged = normalizedExpectedResult!==String(response.analysis?.expectedResult||'')
       const actualResultChanged = normalizedActualResult!==String(response.analysis?.actualResult||'')
       editedSteps = stepsChanged ? normalizedSteps : null
       editedExpectedResult = expectedResultChanged ? normalizedExpectedResult : null
-      // 当操作步骤数量或顺序发生变化时，必须同步携带当前实际结果，便于服务端对齐“第 N 步”等引用。
+      // Step count/order changes must carry the current actual result so the
+      // service can synchronize any "第 N 步" references.
       editedActualResult = stepsChanged||actualResultChanged ? normalizedActualResult : null
     }
     submissionDecisionRequestIdsRef.current[requestKey] = requestId
     if (action==='reanalyze') submissionDecisionRemarksRef.current[response.submissionId] = remark
     setSubmissionDecisionBusy(action)
     submissionRecordsRestoreRef.current = false
-    if (!submissionDecisionWindow) setSubmissionDecisionDialog(null)
+    setSubmissionDecisionDialog(null)
     setSubmissionDecisionRemark('')
-    // 发起下一次决策请求前先使旧的在途轮询失效，避免旧响应覆盖乐观进度或新 revision。
+    // Invalidate an older in-flight poll before starting the next decision.
+    // Its response must not overwrite the optimistic progress or a new revision.
     submissionPollsRef.current.delete(response.submissionId)
     const sessionPath = response.path||submissionTasksRef.current[response.submissionId]?.sessionPath||''
     const pendingStatus = action==='reanalyze'?'reanalyzing':'creating_bug'
     updateSubmissionTask({...response,status:pendingStatus,analysis_status:pendingStatus,
-      decisionStatus:pendingStatus,outcome:undefined,serverNow:undefined,runDeadlineAt:undefined,
-      creationDeadlineAt:undefined,phaseStartedAt:undefined,startedAt:undefined},current.title,sessionPath,
-      {action,analysisRevision,requestId,startedAt:Date.now()})
+      decisionStatus:pendingStatus,outcome:undefined},current.title,sessionPath,
+      {action,analysisRevision,requestId})
     const reportFailure = (message:string,latest:SubmissionResponse=response) => {
       const restored = updateSubmissionTask(latest,current.title,sessionPath,null)
       upsertDeviceOperation({
@@ -1770,20 +1547,14 @@ export default function App() {
         void pollPhoneMonitorAnalysis(restored.submissionId,sessionPath,current.title,restored.analysis_endpoint)
     }
     try {
-      const result = isPcSubmission
-        ? action==='reanalyze'
-          ? await callSubmission('reanalyze_pc_log_analysis', response.submissionId, requestId,
-              analysisRevision, remark, response.analysis_endpoint||'')
-          : await callSubmission('confirm_pc_log_analysis', response.submissionId, requestId,
-              analysisRevision, response.analysis_endpoint||'', editedSteps, editedActualResult,
-              editedExpectedResult, pcReview!.ok && pcReview!.productId, pcReview!.ok && pcReview!.assigneeAccount)
-        : await callSubmission('confirm_android_monitor_analysis', response.submissionId, action, requestId,
-            analysisRevision, action==='reanalyze'?remark:'', response.analysis_endpoint||'',
-            editedSteps, editedActualResult, editedExpectedResult)
+      const result = await callSubmission(
+        'confirm_android_monitor_analysis', response.submissionId, action, requestId,
+        analysisRevision, action==='reanalyze'?remark:'', response.analysis_endpoint||'',
+        editedSteps, editedActualResult, editedExpectedResult,
+      )
       if (!result?.ok) {
         if (Number(result?.http_status)===409) {
-          const refreshed = await callSubmission(isPcSubmission?'get_pc_log_analysis':'get_android_monitor_analysis',
-            response.submissionId, response.analysis_endpoint)
+          const refreshed = await callSubmission('get_android_monitor_analysis', response.submissionId, response.analysis_endpoint)
           if (refreshed?.ok) {
             const latest = normalizeSubmissionResponse(refreshed)
             reportFailure('分析版本已更新，请打开最新回显后重新确认',latest)
@@ -1799,23 +1570,16 @@ export default function App() {
         }
         const failure = result?.failure?.message || result?.message || result?.error ||
           (action==='reanalyze'?'重新分析失败':'确认提单失败')
-        reportFailure(failure)
+        reportFailure(failure,normalizeSubmissionResponse({...response,...result,
+          status:'failed',analysis_status:'failed',error:failure,outcome:undefined}))
         return
       }
       const next = updateSubmissionTask({...result,submissionId:result.submissionId||result.submission_id||response.submissionId},current.title,sessionPath)
       if (action==='reanalyze') {
         showToast(requiresSubmissionConfirmation(next)?'已完成重新分析，请确认最新结果':'正在重新分析')
-        if (requiresSubmissionConfirmation(next)) {
-          setSubmissionDecisionDraft(next)
-          setSubmissionDecisionDialog({...current,response:{...next,path:next.path||sessionPath}})
-        } else if (submissionDecisionWindow) {
-          await closeNativeDialog({action:'reanalyzed'})
-        }
       } else {
         const presentation = submissionPresentation(next,sessionPath)
         showToast(presentation.message,presentation.status==='error'?'error':'default')
-        if (submissionDecisionWindow && presentation.status!=='error')
-          await closeNativeDialog({action:'submitted',decision:action})
       }
       if (pendingSubmissionStatuses.has(next.status))
         void pollPhoneMonitorAnalysis(next.submissionId,sessionPath,current.title,next.analysis_endpoint)
@@ -1917,13 +1681,13 @@ export default function App() {
     }
   }
   useEffect(() => {
+    if (tab !== 'clipboard') return
     const webview = window.chrome?.webview
     if (!webview) return
     const handleMessage = (event:MessageEvent) => {
       const message = event.data || {}
-      if (message.kind === 'clipboard-updated' && tab === 'clipboard') void refreshClips(clipQueryRef.current)
+      if (message.kind === 'clipboard-updated') void refreshClips(clipQueryRef.current)
       if (message.kind === 'config-updated' && message.config && typeof message.config === 'object') {
-        themeManager.receiveExternal(message.config)
         setConfig(current => ({...current, ...message.config}))
       }
     }
@@ -1936,28 +1700,18 @@ export default function App() {
     if (Array.isArray(r)) setScreenshotHistory(r)
     setScreenshotHistoryLoading(false)
   }
-  const {refresh:refreshDeviceToolState,visible:devicePageVisible}=useDeviceToolStateSync({
-    enabled:!dialogMode&&configReady&&tab==='device',
-    read:async()=>{
-      if(!dialogMode)void refreshAndroidDevices(true)
-      return await call('get_device_tool_state') as DeviceToolState|null
-    },
-    apply:state=>{
-      setDeviceToolState(state)
-      if(state.external_scrcpy)applyExternalScrcpyState(state.external_scrcpy)
-    },
-  })
+  const refreshDeviceToolState = async () => {
+    const result = await call('get_device_tool_state')
+    if (result?.ok) setDeviceToolState(result as DeviceToolState)
+  }
   const refreshDeviceLogRecords = async (serial=selectedDeviceSerial) => {
-    const request=++logRecordsRequestRef.current
     if (!serial) {
       setDeviceLogRecords([])
       setSelectedLogRecordIds([])
-      setLogRecordsLoading(false)
       return
     }
     setLogRecordsLoading(true)
-    const result = await call('get_android_log_records',serial)
-    if(request!==logRecordsRequestRef.current||serial!==selectedDeviceSerialRef.current) return
+    const result = await call(selectedDeviceIsIos ? 'get_ios_log_records' : 'get_android_log_records',serial)
     setLogRecordsLoading(false)
     if (!result?.ok || !Array.isArray(result.records)) {
       setDeviceLogRecords([])
@@ -1971,15 +1725,6 @@ export default function App() {
   }
   const openDeviceLogRecords = async () => {
     const serial = selectedDeviceSerial || selectedDeviceSerialRef.current || selectedDevice?.serial || ''
-    if (!serial) {showToast('当前没有可用的设备');return}
-    if (nativeRecordsAvailable) {
-      const opened=await call('open_webview_dialog','device-logs',{
-        selected_device:selectedDevice,selected_device_serial:serial,
-        device_name:selectedDeviceName,android_log_apps:androidLogApps,
-      })
-      if(!opened?.ok)showToast(opened?.message||'无法打开日志记录','error')
-      return
-    }
     setNoTicketDetail(null)
     setSelectedLogRecordIds([])
     setDeviceLogRecords([])
@@ -1990,98 +1735,71 @@ export default function App() {
     }
     void refreshDeviceLogRecords(serial)
   }
-  useEffect(()=>{
-    if(!deviceLogsWindow||!selectedDeviceSerial) return
-    void refreshDeviceLogRecords(selectedDeviceSerial)
-    const refresh=()=>void refreshDeviceLogRecords(selectedDeviceSerial)
-    window.addEventListener('focus',refresh)
-    return ()=>window.removeEventListener('focus',refresh)
-  },[deviceLogsWindow,selectedDeviceSerial])
-  const clearExternalScrcpyError = () => {
-    const previous = externalScrcpyErrorRef.current
-    externalScrcpyErrorRef.current = ''
-    if (previous) setToast(current => current === previous ? '' : current)
-  }
-  const applyExternalScrcpyState = (result:ExternalScrcpyState|null|undefined) => {
-    if (result?.serial && result.serial !== selectedDeviceSerialRef.current) return
-    const message = externalScrcpyFailureMessage(result)
-    if (!message) {
-      clearExternalScrcpyError()
-      return
-    }
-    if (externalScrcpyErrorRef.current !== message) {
-      externalScrcpyErrorRef.current = message
-      showToast(message,'error')
-    }
-  }
-  const applyAndroidDeviceSnapshot = (result:any) => {
-    if (!result || !Array.isArray(result.devices)) return
-    const revision = Number(result.revision)
-    if (Number.isFinite(revision)) {
-      if (revision < deviceSnapshotRevisionRef.current) return
-      deviceSnapshotRevisionRef.current = revision
-    }
-    const nextDevices = result.devices as AndroidDevice[]
-    const requestedSerial = selectedDeviceSerialRef.current
-    const nextSerial = nextDevices.some(device => device.serial === requestedSerial)
-      ? requestedSerial
-      : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
-    const selected = nextDevices.find(device => device.serial === nextSerial)
-    setAndroidDevices(nextDevices)
-    setDeviceDiscoveryReady(result.initialized!==false)
-    setDeviceError(deviceDiscoveryMessage(result,selected))
-    setDeviceToolState(current => ({...current,adb_available:result.adb_available !== false,output_dir:result.output_dir || current.output_dir}))
-    selectedDeviceSerialRef.current = nextSerial
-    setSelectedDeviceSerial(nextSerial)
-  }
   const refreshAndroidDevices = async (silent=false) => {
-    if (deviceRefreshPromiseRef.current) {
-      if (!silent || deviceRefreshPendingRef.current !== 'manual') deviceRefreshPendingRef.current = silent ? 'silent' : 'manual'
-      return deviceRefreshPromiseRef.current
-    }
+    if (deviceRefreshPromiseRef.current) return deviceRefreshPromiseRef.current
+    if (silent && Date.now()-deviceRefreshCompletedAtRef.current < 1200) return
     const request = (async () => {
       if (!silent) setDeviceLoading(true)
       const requestedSerial = selectedDeviceSerialRef.current
-      const result = await call('get_android_devices',requestedSerial,!silent)
+      const result = await call(config.platform === 'macos' ? 'get_connected_devices' : 'get_android_devices',requestedSerial,!silent)
       if (!silent) setDeviceLoading(false)
-      if (!result || !Array.isArray(result.devices)) {
-        setDeviceError(result?.message || '无法读取 Android 设备')
-        if (!silent) showToast(result?.message || '无法读取 Android 设备')
+      deviceRefreshCompletedAtRef.current = Date.now()
+      if (!result?.ok) {
+        if (deviceConnectionRef.current?.connected) {
+          deviceConnectionRef.current = {connected:false,serial:deviceConnectionRef.current.serial}
+          setDeviceReconnectHint('设备状态暂时不可用，可以重新插入 USB 线；插入后点击右侧刷新设备。')
+          showToast('设备状态暂时不可用，可以重新插入 USB 线；插入后点击刷新设备')
+          closeScreenDecoder()
+          setScreenMirror(current => ({...current,ok:false,active:false,ready:false,error:'设备状态暂时不可用，请重新插入 USB 线后刷新设备'}))
+        }
+        setAndroidDevices([])
+        setDeviceError(result?.message || '无法读取设备')
+        if (!silent) showToast(result?.message || '无法读取设备')
         return
       }
-      applyAndroidDeviceSnapshot(result)
-      if (!silent && !result.ok) showToast(result.message || '无法读取 Android 设备')
+      const nextDevices = Array.isArray(result.devices) ? result.devices as AndroidDevice[] : []
+      const connectedDevice = nextDevices.find(device => device.state === 'device')
+      const nextConnected = !!connectedDevice
+      const previousConnection = deviceConnectionRef.current
+      if (previousConnection && !previousConnection.connected && nextConnected) {
+        setDeviceReconnectHint('')
+        showToast(`${connectedDevice?.model || connectedDevice?.serial || '设备'} 已重新连接，可以继续操作`)
+      } else if (previousConnection?.connected && !nextConnected) {
+        setDeviceReconnectHint('设备已断开，可以重新插入 USB 线；插入后点击右侧刷新设备。')
+        showToast('设备已断开，可以重新插入 USB 线；插入后点击刷新设备')
+        closeScreenDecoder()
+        setScreenMirror(current => ({...current,ok:false,active:false,ready:false,error:'设备已断开，请重新插入 USB 线后刷新设备'}))
+        void call('stop_android_screen_mirror', previousConnection.serial).catch(() => {})
+        void call(selectedDeviceIsIos ? 'stop_ios_monitor' : 'stop_android_monitor').catch(() => {})
+      } else if (nextConnected && !previousConnection) {
+        showToast('设备已连接，需要更换设备时可以拔出 USB 线；重新插入后点击刷新设备')
+      } else if (previousConnection && !previousConnection.connected && nextConnected) {
+        setScreenMirrorReconnectKey(value => value + 1)
+      }
+      deviceConnectionRef.current = {connected:nextConnected,serial:connectedDevice?.serial || ''}
+      setAndroidDevices(nextDevices)
+      const firstError = Array.isArray(result.errors) && result.errors.length && !nextDevices.length ? String(result.errors[0].message || '') : ''
+      setDeviceError(firstError)
+      setDeviceToolState(current => ({...current,adb_available:result.android_available ?? true,ios_available:result.ios_available ?? current.ios_available,output_dir:result.output_dir || current.output_dir}))
+      const nextSerial = nextDevices.some(device => device.serial === requestedSerial && device.state === 'device')
+        ? requestedSerial
+        : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
+      selectedDeviceSerialRef.current = nextSerial
+      setSelectedDeviceSerial(nextSerial)
     })()
     deviceRefreshPromiseRef.current = request
     try { await request }
     finally {
       if (deviceRefreshPromiseRef.current === request) deviceRefreshPromiseRef.current = null
-      if (deviceRefreshPendingRef.current) {
-        const pending = deviceRefreshPendingRef.current
-        deviceRefreshPendingRef.current = null
-        void refreshAndroidDevices(pending === 'silent')
-      }
     }
   }
-  useEffect(() => {
-    if (dialogMode) return
-    const webview = window.chrome?.webview
-    if (!webview) return
-    const onDevicesChanged = (event:MessageEvent) => {
-      const message = event.data || {}
-      if (message.kind === 'android-devices-changed') {
-        applyAndroidDeviceSnapshot(message)
-        // 为新连接或新选中的设备拉取缓存详情；此 RPC 仅读取管理器快照，不会阻塞拉起 adb devices。
-        void refreshAndroidDevices(true)
-      }
-      if (message.kind === 'device-tools-changed' && !message.state) {
-        if (message.external_scrcpy) applyExternalScrcpyState(message.external_scrcpy)
-      }
-    }
-    webview.addEventListener('message',onDevicesChanged)
-    return () => webview.removeEventListener('message',onDevicesChanged)
-  }, [dialogMode])
   const refreshAndroidLogApps = async (serial:string) => {
+    if (selectedDeviceIsIos) {
+      logAppsRequestRef.current += 1
+      logAppsLoadedSerialRef.current = ''
+      setConfig(current => ({...current, android_log_apps:[]}))
+      return
+    }
     const requestId = ++logAppsRequestRef.current
     const result = await call('get_android_log_apps', serial)
     if (requestId !== logAppsRequestRef.current) return
@@ -2094,6 +1812,22 @@ export default function App() {
     logAppsLoadedSerialRef.current = serial
     setConfig(current => ({...current, android_log_apps:applications}))
   }
+  useEffect(() => {
+    if (dialogMode || tab !== 'device') return
+    let pollTimer = 0
+    let devicePollTimer = 0
+    const activationTimer = window.setTimeout(() => {
+      void refreshAndroidDevices(true)
+      void refreshDeviceToolState()
+      pollTimer = window.setInterval(() => void refreshDeviceToolState(), 1200)
+      devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 3000)
+    }, 140)
+    return () => {
+      window.clearTimeout(activationTimer)
+      window.clearInterval(pollTimer)
+      window.clearInterval(devicePollTimer)
+    }
+  }, [dialogMode,tab,config.platform])
   useEffect(() => {
     if (dialogMode || tab !== 'device') return
     if (!selectedDeviceSerial || !deviceReady) {
@@ -2111,7 +1845,6 @@ export default function App() {
     const timer = window.setTimeout(() => void refreshDeviceLogRecords(selectedDeviceSerial), 180)
     return () => window.clearTimeout(timer)
   },[dialogMode,tab,selectedDeviceSerial])
-  /** 销毁 WebCodecs 视频解码器并重置投屏画布状态。 */
   const closeScreenDecoder = () => {
     const decoder = screenDecoderRef.current
     screenDecoderRef.current = null
@@ -2230,7 +1963,7 @@ export default function App() {
   }
   const createScreenDecoder = (codec:string, width:number, height:number, serial:string) => {
     const VideoDecoderConstructor = (window as any).VideoDecoder
-    if (!VideoDecoderConstructor) throw new Error('当前 WebView2 不支持实时视频解码，请更新 WebView2 Runtime')
+    if (!VideoDecoderConstructor) throw new Error(config.platform === 'macos' ? '当前 macOS 的 WebKit 不支持实时视频解码，请更新 macOS 或使用独立投屏窗口' : '当前 WebView2 不支持实时视频解码，请更新 WebView2 Runtime')
     const previous = screenDecoderRef.current
     try { if (previous && previous.state !== 'closed') previous.close() } catch {}
     const decoder = new VideoDecoderConstructor({
@@ -2324,7 +2057,7 @@ export default function App() {
   },[dialogMode,selectedDeviceSerial])
   useEffect(() => {
     if (dialogMode) return
-    const enabled = configReady && tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
+    const enabled = tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     if (!enabled) return
 
@@ -2350,6 +2083,10 @@ export default function App() {
       })
     }
     const start = async () => {
+      if (selectedDeviceIsIos) {
+        setScreenMirror({ok:true,active:false,ready:false,serial:selectedDeviceSerial,backend:'unavailable',error:'iOS 实时画面暂未支持',width:0,height:0,codec:''})
+        return
+      }
       const nativeApi = await waitForApi(1600)
       if (cancelled || !hasApiMethod(nativeApi, 'start_android_screen_mirror')) return
       try {
@@ -2381,25 +2118,33 @@ export default function App() {
       }, 900)
       screenMirrorStopTimersRef.current.set(serial,timer)
     }
-  }, [dialogMode,configReady,tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
+  }, [dialogMode,tab, selectedDeviceSerial, selectedDeviceIsIos, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
   useEffect(() => {
-    if (dialogMode || !phoneToolsActivated) return
+    if (dialogMode) return
     let cancelled = false
     const syncExternalScrcpy = async () => {
       const nativeApi = await waitForApi(1600)
       if (cancelled || !nativeApi) return
-      if (!config.separate_screen_mode || !selectedDeviceSerial || !deviceReady) {
+      if (selectedDeviceIsIos || !config.separate_screen_mode || !selectedDeviceSerial || !deviceReady) {
         if (hasApiMethod(nativeApi,'stop_external_scrcpy')) {
           try { await nativeApi.stop_external_scrcpy() } catch {}
         }
-        clearExternalScrcpyError()
+        externalScrcpyErrorRef.current=''
         return
       }
       if (!hasApiMethod(nativeApi,'start_external_scrcpy')) return
       try {
         const result = await nativeApi.start_external_scrcpy(selectedDeviceSerial,selectedDeviceName)
         if (cancelled) return
-        applyExternalScrcpyState(result)
+        if (result?.ok) {
+          externalScrcpyErrorRef.current=''
+          return
+        }
+        const message=String(result?.message||result?.error||'分离画面启动失败')
+        if (externalScrcpyErrorRef.current!==message) {
+          externalScrcpyErrorRef.current=message
+          showToast(message,'error')
+        }
       } catch (error) {
         if (cancelled) return
         const message=String(error)
@@ -2411,7 +2156,28 @@ export default function App() {
     }
     void syncExternalScrcpy()
     return () => { cancelled=true }
-  },[dialogMode,phoneToolsActivated,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
+  },[dialogMode,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,selectedDeviceIsIos,deviceReady])
+  useEffect(() => {
+    // Detached WebView dialogs have no live device-state polling. They must
+    // never overwrite the separate-mode floating status with their initial
+    // inactive snapshot; the main window is the single overlay owner.
+    if (dialogMode || !config.separate_screen_mode) return
+    let cancelled=false
+    void (async()=>{
+      const nativeApi=await waitForApi(1200)
+      if(cancelled||!hasApiMethod(nativeApi,'update_separate_screen_overlay'))return
+      const connected=!!selectedDevice&&deviceReady
+      const overlayDeviceName=connected&&selectedDevice
+        ? [selectedDevice.manufacturer,selectedDevice.model].filter(value=>String(value||'').trim()).join(' ')||selectedDeviceName
+        : '等待设备连接'
+      const active=connected&&monitorState.active&&monitorState.device===selectedDeviceSerial
+      const status=connected?(active?'正在抓取':'等待开始抓取'):'未连接设备'
+      try { await nativeApi.update_separate_screen_overlay(active&&monitorState.device?monitorState.device:selectedDeviceSerial,
+        overlayDeviceName,status,config.theme_accent||'#DE7622') } catch {}
+    })()
+    return()=>{cancelled=true}
+  },[config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,selectedDevice?.manufacturer,
+    selectedDevice?.model,deviceReady,monitorState.active,monitorState.device,config.theme_accent])
   useEffect(() => {
     if (tab !== 'device') return
     const canvas = screenCanvasRef.current
@@ -2443,6 +2209,10 @@ export default function App() {
     window.chrome?.webview?.postMessage({kind:'device-screen-control',...message})
   }
   const toggleDeviceScreenPower = async () => {
+    if (selectedDeviceIsIos) {
+      showToast('iOS 设备暂不支持远程电源控制')
+      return
+    }
     if (!selectedDeviceSerial || screenPowerBusy) return
     setScreenPowerBusy(true)
     try {
@@ -2544,45 +2314,58 @@ export default function App() {
     postScreenControl({action:'key',key_action:0,key_code:keyCode,repeat:event.repeat?1:0,meta_state:metaState})
     postScreenControl({action:'key',key_action:1,key_code:keyCode,repeat:0,meta_state:metaState})
   }
-  useEffect(() => {
-    if (dialogMode || monitorState.stopping) return
-    const id = monitorState.active && monitorState.session_id ? `capture:${monitorState.session_id}` : ''
-    const previous = monitorOperationRef.current
-    const now = new Date()
-    if (previous && previous.id!==id) {
-      upsertDeviceOperation({id:previous.id,feature:'手机监听',message:'本段常驻抓取已结束',
-        status:'success',path:previous.path,time:now.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:now.getTime()})
-      monitorOperationRef.current = null
+  const startDeviceRecording = async () => {
+    if (selectedDeviceIsIos) {
+      showToast('iOS 设备暂不支持本地录屏')
+      return
     }
-    if (!id || monitorState.capture_healthy===false) return
-    const path = monitorState.session_path || monitorState.path || ''
-    upsertDeviceOperation({id,feature:'手机监听',message:'正在常驻抓取日志和录屏',status:'info',path,
-      time:now.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:now.getTime()})
-    monitorOperationRef.current = {id,path}
-  },[dialogMode,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.session_id,monitorState.session_path])
+    setDeviceTaskBusy('recording')
+    try {
+      const result = await call('start_android_recording', selectedDeviceSerial)
+      showToast(result?.message || '录屏启动失败')
+      addDeviceOperation('屏幕录制', result?.ok ? '已开始录屏' : (result?.message || '启动失败'), result?.ok ? 'info' : 'error')
+      await refreshDeviceToolState()
+    } finally { setDeviceTaskBusy(null) }
+  }
+  const stopDeviceRecording = async () => {
+    if (selectedDeviceIsIos) {
+      showToast('iOS 设备暂不支持本地录屏')
+      return
+    }
+    setDeviceTaskBusy('recording')
+    try {
+      const result = await call('stop_android_recording')
+      showToast(result?.message || '录屏保存失败')
+      addDeviceOperation('屏幕录制', result?.ok ? '录屏保存完成' : (result?.message || '保存失败'), result?.ok ? 'success' : 'error', result?.ok ? String(result.path || '') : '')
+      await refreshDeviceToolState()
+    } finally { setDeviceTaskBusy(null) }
+  }
   const startPhoneMonitor = async (message='', manageBusy=true) => {
     if (!selectedDevice) return null
-    // 原生侧启动具有幂等性；保留自动尝试标记 key，以便依赖缺失时等待原生恢复，而不是每次重渲染重复重试。
+    // A manual restart supersedes any auto-start timeout that was scheduled
+    // while the confirmation/report window was being opened or closed.
+    monitorAutoStartAttemptRef.current = `manual:${Date.now()}`
     if (manageBusy) setMonitorBusy(true)
     try {
-      const result = await call(
-        'start_android_monitor',
-        selectedDevice.serial,
-        [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial,
-        androidLogApps.map(item => item.package),
-      )
-      if (!result?.ok) showToast(result?.message || '常驻采集启动失败')
+      const deviceName = [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial
+      const result = selectedDeviceIsIos
+        ? await call('start_ios_monitor',selectedDevice.serial,deviceName)
+        : await call('start_android_monitor',selectedDevice.serial,deviceName,androidLogApps.map(item => item.package))
+      const startMessage = String(result?.message || '')
+      const deferredByPendingSession = !result?.ok && startMessage.includes('待处理的监听会话')
+      if (!result?.ok && !deferredByPendingSession) showToast(result?.message || '常驻采集启动失败')
       addDeviceOperation('手机监听', result?.ok
         ? (message || `${selectedDeviceName} 已连接，常驻采集已启动`)
-        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok ? 'info' : 'error')
+        : deferredByPendingSession ? `${selectedDeviceName}：等待当前监听会话处理完成`
+        : `${selectedDeviceName}：${result?.message || '常驻采集启动失败'}`, result?.ok || deferredByPendingSession ? 'info' : 'error')
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
       return result
     } finally { if (manageBusy) setMonitorBusy(false) }
   }
   useEffect(() => {
-    if (dialogMode || !phoneToolsActivated) return
-    if (!selectedDevice || !deviceReady) {
+    if (dialogMode) return
+    if (tab !== 'device' || !selectedDevice || !deviceReady) {
       monitorAutoStartAttemptRef.current = ''
       return
     }
@@ -2591,8 +2374,32 @@ export default function App() {
       monitorAutoStartAttemptRef.current = ''
       return
     }
-    // 原生设备服务负责自动采集与故障恢复；此处仅根据用户选中的手机同步监听目标，独立于当前打开页面。
-    if (monitorBusy ||
+    if (monitorState.active) {
+      if (monitorBusy || monitorState.pending || monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
+      const switchTimer = window.setTimeout(()=>void (async()=>{
+        if (monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
+        monitorAutoStartAttemptRef.current = `switch:${selectedDevice.serial}`
+        setMonitorBusy(true)
+        try {
+          const activeMonitorIsIos = monitorState.platform === 'ios'
+          const stopped = await call(activeMonitorIsIos ? 'stop_ios_monitor' : 'stop_android_monitor')
+          if (!stopped?.ok) {
+            showToast(stopped?.message||'无法切换常驻采集设备')
+            return
+          }
+          const discarded = selectedDeviceIsIos ? {ok:true} : await call('discard_android_monitor',String(stopped.session_id||''))
+          if (!discarded?.ok && !String(discarded?.message || '').includes('未找到待处理')) {
+            showToast(discarded?.message||'无法清理上一段监听数据')
+            return
+          }
+          await startPhoneMonitor(monitorState.device===selectedDevice.serial
+            ? `${selectedDeviceName} 已恢复连接，重新开始常驻采集`
+            : `已切换到 ${selectedDeviceName}，继续常驻采集`,false)
+        } finally { setMonitorBusy(false) }
+      })(),250)
+      return () => window.clearTimeout(switchTimer)
+    }
+    if (monitorState.stopping || monitorState.pending || monitorBusy || deviceTaskBusy!==null ||
       deviceToolState.log.active || deviceToolState.recording.active) return
     if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
     const timer = window.setTimeout(()=>{
@@ -2601,7 +2408,7 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[dialogMode,phoneToolsActivated,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  },[dialogMode,tab,selectedDeviceSerial,selectedDeviceIsIos,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
   const requestPhoneMonitorSubmission = async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
@@ -2609,6 +2416,12 @@ export default function App() {
     }
     monitorAutoStartAttemptRef.current = `dialog:${Date.now()}`
     const snapshot = {...monitorState}
+    if (config.platform === 'macos') {
+      setMonitorSession(snapshot)
+      setMonitorTimelinePosition(normalizeMonitorSecond(Number(snapshot.duration_seconds) || 0))
+      setMonitorDialog('confirm')
+      return
+    }
     const result = await call('open_webview_dialog', 'monitor-confirm', {
       session: snapshot,
       selected_device: selectedDevice,
@@ -2653,7 +2466,7 @@ export default function App() {
         segment_seconds: 0,
         segment_count: 0,
       }
-      const opened = await call('open_webview_dialog', 'monitor-report', {
+      const opened = config.platform === 'macos' ? null : await call('open_webview_dialog', 'monitor-report', {
         session: snapshot,
         selected_device: undefined,
         selected_device_serial: '',
@@ -2679,7 +2492,7 @@ export default function App() {
       setMonitorAiTemplateId(current => aiPromptTemplates.some(item => item.id === current) ? current : aiPromptTemplates[0].id)
       monitorRestoredSystemPromptRef.current = monitorAiTemplate?.prompt || aiPromptTemplates[0]?.prompt || defaultAiPromptTemplate.prompt
       setMonitorDialog('ai-report')
-      showToast(opened?.message || '无法打开一键提单窗口', 'error')
+      if (config.platform !== 'macos') showToast(opened?.message || '无法打开一键提单窗口', 'error')
     } finally {
       setMonitorBusy(false)
       setScreenshotActionBusy(null)
@@ -2699,11 +2512,13 @@ export default function App() {
     monitorAutoStartAttemptRef.current = `dialog-confirm:${Date.now()}`
     setMonitorPreparingReport(true)
     setMonitorBusy(true)
-    // 复用当前顶层弹窗并立即切换为提单报告骨架：停止与封装录屏可能需要片刻，直接展示加载态可避免再创建第二个 WebView2 窗口。
+    // Keep the existing top-level dialog and switch its body immediately.
+    // The recording stop/finalization can take a moment; showing the report
+    // shell with its loading state avoids creating a second WebView2 window.
     if (dialogMode) void call('resize_webview_dialog',dialogId,'monitor-report')
     setMonitorDialog('ai-report')
     try {
-      const result = await call('stop_android_monitor')
+      const result = await call(selectedDeviceIsIos ? 'stop_ios_monitor' : 'stop_android_monitor')
       if (!result?.ok) {
         if (dialogMode) void call('resize_webview_dialog',dialogId,'monitor-confirm')
         showToast(result?.message || '手机监听停止失败')
@@ -2712,13 +2527,14 @@ export default function App() {
         return
       }
       const snapshot = result as MonitorTask
-      const confirmed = await call('confirm_android_monitor_bug',String(snapshot.session_id||''))
-      if (!confirmed?.ok) showToast(confirmed?.message||'无法标记缺陷监听记录')
+      if (!selectedDeviceIsIos) {
+        const confirmed = await call('confirm_android_monitor_bug',String(snapshot.session_id||''))
+        if (!confirmed?.ok) showToast(confirmed?.message||'无法标记缺陷监听记录')
+      }
       addDeviceOperation('手机监听', `${selectedDeviceName} 已冻结当前采集段，正在整理提单数据`, 'success', snapshot.session_path || snapshot.path || '')
       const duration = Math.max(0, Number(snapshot.duration_seconds) || 0)
       const previewDuration = monitorPreviewDuration(snapshot)
       setMonitorSession(snapshot)
-      setMonitorIncludeDefectFrame(true)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
       setMonitorTimelinePosition(normalizeMonitorSecond(previewDuration||duration))
@@ -2744,12 +2560,12 @@ export default function App() {
   const deleteSelectedLogRecords = async () => {
     if (!selectedDeviceSerial||!selectedLogRecordIds.length) return
     setLogRecordsBusy('delete')
-    const result = await call('delete_android_log_records',selectedDeviceSerial,selectedLogRecordIds)
+    const result = await call(selectedDeviceIsIos ? 'delete_ios_log_records' : 'delete_android_log_records',selectedDeviceSerial,selectedLogRecordIds)
     setLogRecordsBusy(null)
     showToast(result?.message||'删除日志记录失败')
     addDeviceOperation('日志记录',result?.message||'删除日志记录失败',result?.ok?'success':'error')
     if (result?.ok) setSelectedLogRecordIds([])
-    if (!deviceLogsWindow) await refreshDeviceLogRecords()
+    await refreshDeviceLogRecords()
   }
   const findSubmissionDraft = (record:DeviceLogRecord) => {
     const direct = submissionDrafts[submissionDraftKey(record.id,'')]
@@ -2771,17 +2587,21 @@ export default function App() {
       recordId,sessionPath,defectSecond:monitorConfirmedSecond,
       radius:normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds),
       templateId:monitorAiTemplate.id,systemPrompt,additionalContext,
-      supplementalImages:supplementalImages.map(item=>({...item})),includeDefectFrame:monitorIncludeDefectFrame,updatedAt:Date.now(),
+      supplementalImages:supplementalImages.map(item=>({...item})),updatedAt:Date.now(),
     }
-    const next=Object.fromEntries(Object.entries({...loadSubmissionDrafts(),[key]:draft})
-      .sort((left,right)=>right[1].updatedAt-left[1].updatedAt).slice(0,20))
-    setSubmissionDrafts(next)
-    try {persistSubmissionDrafts(next)} catch {}
+    setSubmissionDrafts(current=>Object.fromEntries(
+      Object.entries({...current,[key]:draft})
+        .sort((left,right)=>right[1].updatedAt-left[1].updatedAt).slice(0,20),
+    ))
   }
   const analyzeDeviceLogRecord = async (record:DeviceLogRecord) => {
     if (!selectedDeviceSerial||record.active) return
     setLogRecordsBusy('prepare')
-    const result = await call('prepare_android_log_record_analysis',selectedDeviceSerial,record.id)
+    const result = selectedDeviceIsIos
+      ? {ok:true, ...record, session_path:record.session_path || record.path, path:record.path,
+        device:record.device, device_name:record.device_name, active:record.active,
+        pending:false, duration_seconds:record.duration_seconds}
+      : await call('prepare_android_log_record_analysis',selectedDeviceSerial,record.id)
     setLogRecordsBusy(null)
     if (!result?.ok) {
       showToast(result?.message||'无法读取日志记录')
@@ -2807,7 +2627,7 @@ export default function App() {
     const templateId = savedDraft&&aiPromptTemplates.some(item=>item.id===savedDraft.templateId)
       ? savedDraft.templateId
       : aiPromptTemplates[0].id
-    const opened = await call('open_webview_dialog','monitor-report',{
+    const opened = config.platform === 'macos' ? null : await call('open_webview_dialog','monitor-report',{
       session:snapshot,
       selected_device:selectedDevice,
       selected_device_serial:selectedDeviceSerial,
@@ -2821,17 +2641,11 @@ export default function App() {
       system_prompt:savedDraft?.systemPrompt||'',
       additional_context:savedDraft?.additionalContext||'',
       supplemental_images:restoredImages,
-      include_defect_frame:savedDraft?.includeDefectFrame!==false,
     })
-    if (deviceLogsWindow&&!opened?.ok) {
-      showToast(opened?.message||'无法打开一键提单窗口','error')
-      return
-    }
-    if(!deviceLogsWindow) setLogRecordsDialog(false)
+    setLogRecordsDialog(false)
     if (!opened?.ok) {
       monitorRestoredSystemPromptRef.current=savedDraft?.systemPrompt||null
       setMonitorSession(snapshot)
-      setMonitorIncludeDefectFrame(savedDraft?.includeDefectFrame!==false)
       setMonitorAnalysisRecordId(record.id)
       setMonitorPreviousSubmissionId(previousSubmissionId)
       setMonitorTimelinePosition(defectSecond)
@@ -2840,7 +2654,7 @@ export default function App() {
       setMonitorSupplementalImages(restoredImages)
       setMonitorAiTemplateId(templateId)
       setMonitorDialog('ai-report')
-      showToast(opened?.message||'无法打开一键提单窗口','error')
+      if (config.platform !== 'macos') showToast(opened?.message||'无法打开一键提单窗口','error')
     }
     if (savedDraft) showToast('已恢复上次提交内容')
   }
@@ -2916,13 +2730,15 @@ export default function App() {
     }
     setMonitorBusy(true)
     try {
-      const stopped = await call('stop_android_monitor')
+      const stopped = await call(monitorSession.platform === 'ios' ? 'stop_ios_monitor' : 'stop_android_monitor')
       if (!stopped?.ok) {
         showToast(stopped?.message || '无法重置常驻采集')
         addDeviceOperation('手机监听', `${selectedDeviceName}：${stopped?.message || '无法重置常驻采集'}`, 'error')
         return
       }
-      const discarded = await call('discard_android_monitor',String(stopped.session_id||''))
+      const discarded = monitorSession.platform === 'ios'
+        ? {ok:true}
+        : await call('discard_android_monitor',String(stopped.session_id||''))
       if (!discarded?.ok && !String(discarded?.message || '').includes('未找到待处理')) {
         showToast(discarded?.message || '无法删除当前采集段')
         addDeviceOperation('手机监听', `${selectedDeviceName}：${discarded?.message || '无法删除当前采集段'}`, 'error')
@@ -2964,7 +2780,9 @@ export default function App() {
     monitorAutoStartAttemptRef.current = `dialog-cancel:${Date.now()}`
     setMonitorBusy(true)
     try {
-      const kept = await call('keep_android_monitor',monitorSession.session_id)
+      const kept = monitorSession.platform === 'ios'
+        ? {ok:true}
+        : await call('keep_android_monitor',monitorSession.session_id)
       const keepMessage = String(kept?.message || '')
       if (!kept?.ok && !keepMessage.includes('未找到待处理')) {
         showToast(keepMessage || '无法保留当前监听数据')
@@ -2980,11 +2798,6 @@ export default function App() {
   }
   const submitPhoneMonitorAiAnalysis = async () => {
     if (!monitorSession||monitorBusy) return
-    if (monitorActualImagesMissing) {
-      setSubmissionNotice(actualResultImageRequiredMessage)
-      showToast(actualResultImageRequiredMessage,'error')
-      return
-    }
     if (!monitorAiTemplate) {
       setSubmissionNotice('请选择提示词模板')
       return
@@ -2999,18 +2812,11 @@ export default function App() {
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
     const screenshotOnly = !!session.screenshot_only
-    const screenshotPath=screenshotOnly
-      ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||''
-      : ''
     const analysisRecordId = monitorAnalysisRecordId
     const previousSubmissionId = monitorPreviousSubmissionId
     const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
     const snapshot=currentMonitorDefectFrame
-    if(!screenshotOnly&&monitorTimelineInteracting){
-      setSubmissionNotice('请先完成缺陷发生节点的选择')
-      return
-    }
-    if(!screenshotOnly&&monitorIncludeDefectFrame&&monitorPreviewSegment&&(monitorTimelineInteracting||!snapshot||snapshot.key!==monitorFrameKey)){
+    if(!screenshotOnly&&monitorPreviewSegment&&(monitorTimelineInteracting||!snapshot||snapshot.key!==monitorFrameKey)){
       setSubmissionNotice(monitorFrames.snapshotError||'缺陷节点画面正在更新，请等待实际结果更新后再提交')
       return
     }
@@ -3018,7 +2824,7 @@ export default function App() {
     let defectFrameData=''
     setMonitorBusy(true)
     try{
-      if(!screenshotOnly&&monitorIncludeDefectFrame&&monitorPreviewSegment&&snapshot)defectFrameData=await encodeFrameSnapshot(snapshot)
+      if(!screenshotOnly&&monitorPreviewSegment&&snapshot)defectFrameData=await encodeFrameSnapshot(snapshot)
     }catch(error){
       setMonitorBusy(false)
       setSubmissionNotice(error instanceof Error?error.message:'无法生成缺陷截图')
@@ -3045,23 +2851,32 @@ export default function App() {
     }
     const result = screenshotOnly
       ? await callSubmission(
-          'submit_screenshot_ai_analysis', screenshotPath,
+          'submit_screenshot_ai_analysis', session.screenshot_path || '',
           monitorAiTemplate.name, systemPrompt, supplementalPrompt,
-          supplementalImages.filter(item=>item.path!==screenshotPath),
+          supplementalImages.filter(item=>item.path!==session.screenshot_path),
         )
       : analysisRecordId
       ? await callSubmission(
-          'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
-          defectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
-          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame,
+          selectedDeviceIsIos ? 'submit_ios_log_ai_analysis' : 'submit_android_log_record_ai_analysis',
+          ...(selectedDeviceIsIos
+            ? [selectedDeviceSerial, session.path, defectSecond, monitorAiTemplate.name, systemPrompt,
+              supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData]
+            : [selectedDeviceSerial, analysisRecordId, defectSecond, recordingRadius, monitorAiTemplate.name,
+              systemPrompt, supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData]),
+        )
+      : session.platform === 'ios'
+      ? await callSubmission(
+          'submit_ios_log_ai_analysis', selectedDeviceSerial, session.path,
+          defectSecond, monitorAiTemplate.name, systemPrompt, supplementalPrompt,
+          previousSubmissionId, supplementalImages, defectFrameData,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
           defectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
-          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame,
+          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData,
         )
     if (!result?.ok && !analysisRecordId && !screenshotOnly) {
-      await call('keep_android_monitor',session.session_id)
+      if (session.platform !== 'ios') await call('keep_android_monitor',session.session_id)
     }
     setMonitorBusy(false)
     await handlePhoneMonitorSubmission(result, analysisFeature, pendingOperationId)
@@ -3093,9 +2908,10 @@ export default function App() {
       return
     }
     const submissionId = String(result.submissionId || result.submission_id || '')
-    const sessionPath = String(result.session_path || result.path || monitorSession?.session_path || monitorSession?.path || '')
+    const sessionPath = String(result.session_path || result.path || '')
     const screenshotPath = String(result.screenshot_path || '')
     const videoPath = String(result.video_path || '')
+    setDeviceOperations(current=>current.filter(item=>item.id!==pendingOperationId))
     setMonitorDialog(null)
     setMonitorSession(null)
     setMonitorAnalysisRecordId('')
@@ -3109,9 +2925,11 @@ export default function App() {
     } else if (!screenshotOnly) {
       addDeviceOperation(analysisFeature, '缺陷节点没有可上传的录屏片段', 'info', sessionPath)
     }
-    const response = updateSubmissionTask(result,analysisFeature,sessionPath,undefined,{operationId:pendingOperationId})
+    const response = updateSubmissionTask(result,analysisFeature,sessionPath)
     if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
-    // 原生独立弹窗将完整响应回传给主页面；关闭弹窗后统一由主页面接管状态轮询，保证仅存在一条操作记录与一个轮询器。
+    // A native dialog reports the complete response back to the main page;
+    // let the main page own polling after the dialog is closed so there is
+    // only one operation record and one status poller.
     if (pendingSubmissionStatuses.has(response.status) && !dialogMode) {
       void pollPhoneMonitorAnalysis(submissionId, sessionPath, analysisFeature, response.analysis_endpoint)
     }
@@ -3127,132 +2945,50 @@ export default function App() {
       session_path:sessionPath,
     })
   }
-  const pollPhoneMonitorAnalysis = async (submissionId:string, sessionPath:string, feature='手机监听', analysisEndpoint='', queryMethod='get_android_monitor_analysis', onResponse?:(response:SubmissionResponse)=>void) => {
-    if (dialogMode) {
-      await call('publish_workflow_event',{kind:'submission-refresh-requested',submission_id:submissionId} satisfies WorkflowEvent)
-      return
-    }
+  const pollPhoneMonitorAnalysis = async (submissionId:string, sessionPath:string, feature='手机监听', analysisEndpoint='') => {
     if (!submissionId) {
       addDeviceOperation(feature, '日志分析任务缺少任务标识', 'error', sessionPath)
       return
     }
     if (submissionPollsRef.current.has(submissionId)) return
-    if (submissionTasksRef.current[submissionId]?.response.submissionSource === 'pc_log')
-      queryMethod = 'get_pc_log_analysis'
     const poll = {}
     submissionPollsRef.current.set(submissionId,poll)
-    const current = () => submissionPollsRef.current.get(submissionId)===poll
-    const syncFailed = (message:string) => {
-      const task = submissionTasksRef.current[submissionId]
-      if (!task) return
-      const clientWait = task.clientWait||reconcileSubmissionWait(undefined,task)
-      if (!clientWait) return
-      const next = {...task,clientWait:{...clientWait,syncError:message}}
-      commitSubmissionTask(next)
-      presentSubmissionTask(next)
-    }
     try {
-      await runSubmissionPolling({current,task:()=>submissionTasksRef.current[submissionId],
-        changed:()=>{
-          const task = submissionTasksRef.current[submissionId]
-          if (task) presentSubmissionTask(task)
-        },sleep:ms=>new Promise(resolve=>window.setTimeout(resolve,ms)),
-        query:async()=>{
-          const counts = submissionQueryCountsRef.current
-          counts.set(submissionId,(counts.get(submissionId)||0)+1)
-          setSubmissionRefreshBusy(new Set(counts.keys()))
-          try {
-            const result = await withSubmissionQueryTimeout(()=>call(queryMethod,submissionId,analysisEndpoint))
-            if (!current()) return
-            if (!result?.ok) {
-              const statusCode = Number(result?.http_status)
-              if (statusCode===404 || statusCode===410) {
-                const failure = updateSubmissionTask({...result,submissionId,
-                  status:statusCode===410?'expired':'failed',analysis_status:statusCode===410?'expired':'failed',
-                  error:statusCode===404?'分析任务不存在或已过期':result?.failure?.message||result?.message||'日志分析失败',
-                },feature,sessionPath,undefined,{checked:true,serverNow:result?.serverNow})
-                setSubmissionNotice(submissionPresentation(failure,sessionPath).message)
-              } else syncFailed(String(result?.message||'暂时无法查询分析状态'))
-              return
-            }
-            const response = updateSubmissionTask(result,feature,sessionPath,undefined,{checked:true,serverNow:result.serverNow})
-            onResponse?.(response)
-            if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
-          } catch (error) {
-            if (current()) syncFailed(error instanceof Error?error.message:'暂时无法查询分析状态')
-          } finally {
-            const remaining = (counts.get(submissionId)||1)-1
-            if (remaining>0) counts.set(submissionId,remaining)
-            else counts.delete(submissionId)
-            setSubmissionRefreshBusy(new Set(counts.keys()))
+      for (let attempt=0;attempt<120;attempt++) {
+        const delay = attempt<15 ? 1000 : attempt<60 ? 2000 : 5000
+        await new Promise(resolve=>window.setTimeout(resolve,delay))
+        if (submissionPollsRef.current.get(submissionId)!==poll) return
+        const taskPlatform = submissionTasksRef.current[submissionId]?.response.platform
+        const result = await call(taskPlatform === 'ios' ? 'get_android_monitor_analysis' : 'get_android_monitor_analysis', submissionId, analysisEndpoint)
+        if (submissionPollsRef.current.get(submissionId)!==poll) return
+        if (!result?.ok) {
+          const statusCode = Number(result?.http_status)
+          if (statusCode===404 || statusCode===410 || (statusCode>=400 && statusCode<500)) {
+            const failure = updateSubmissionTask({
+              ...result,submissionId,
+              status:statusCode===410?'expired':'failed',
+              analysis_status:statusCode===410?'expired':'failed',
+              error:statusCode===404?'分析任务不存在或已过期':result?.failure?.message||result?.message||'日志分析失败',
+            },feature,sessionPath)
+            setSubmissionNotice(submissionPresentation(failure,sessionPath).message)
+            return
           }
-        },
+          continue
+        }
+        const response = updateSubmissionTask(result,feature,sessionPath)
+        if (!pendingSubmissionStatuses.has(response.status)) {
+          if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
+          return
+        }
+      }
+      upsertDeviceOperation({
+        id:`submission:${submissionId}`,feature,message:'分析仍在后台运行，可在日志记录中继续查看',
+        status:'info',path:sessionPath,time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
       })
     } finally {
       if (submissionPollsRef.current.get(submissionId)===poll) submissionPollsRef.current.delete(submissionId)
     }
   }
-  const refreshSubmissionTask = (submissionId:string) => {
-    const task = submissionTasksRef.current[submissionId]
-    if (!task || submissionQueryCountsRef.current.has(submissionId)) return
-    // 替换正在休眠的轮询任务；其令牌可防止延迟到达的旧响应覆盖本次显式刷新或后续用户决策。
-    submissionPollsRef.current.delete(submissionId)
-    void pollPhoneMonitorAnalysis(submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
-  }
-  useEffect(()=>{
-    let recordsRefreshTimer=0
-    const receiveTasks=()=>{
-      const next=loadSubmissionTasks(),previous=submissionTasksRef.current
-      submissionTasksRef.current=next
-      setSubmissionTasks(next)
-      if (dialogMode) return
-      for (const task of Object.values(next)) {
-        const id=task.response.submissionId
-        if (previous[id]?.pendingDecision?.requestId!==task.pendingDecision?.requestId ||
-            !pendingSubmissionStatuses.has(task.response.status)) submissionPollsRef.current.delete(id)
-        presentSubmissionTask(task)
-        if (pendingSubmissionStatuses.has(task.response.status))
-          void pollPhoneMonitorAnalysis(id,task.sessionPath,task.feature,task.response.analysis_endpoint)
-      }
-    }
-    const onStorage=(event:StorageEvent)=>{
-      if (event.key===submissionTaskStorageKey) receiveTasks()
-      if (event.key===submissionDraftStorageKey) setSubmissionDrafts(loadSubmissionDrafts())
-    }
-    const onWorkflow=(event:MessageEvent)=>{
-      const message=(event.data||{}) as WorkflowEvent
-      if (message.kind==='submission-task-changed'&&!dialogMode&&message.task?.response?.submissionId) {
-        const task=message.task,id=task.response.submissionId
-        submissionPollsRef.current.delete(id)
-        const response=updateSubmissionTask(task.response,task.feature,task.sessionPath,task.pendingDecision||null,
-          {operationId:task.operationId})
-        if(pendingSubmissionStatuses.has(response.status))
-          void pollPhoneMonitorAnalysis(id,task.sessionPath,task.feature,response.analysis_endpoint)
-      }
-      if (message.kind==='submission-refresh-requested'&&!dialogMode) {
-        refreshSubmissionTask(message.submission_id)
-        void call('publish_workflow_event',{kind:'submission-refresh-state',submission_ids:[...submissionQueryCountsRef.current.keys()]} satisfies WorkflowEvent)
-      }
-      if (message.kind==='submission-refresh-state'&&recordsWindow) setSubmissionRefreshBusy(new Set(message.submission_ids))
-      if (message.kind==='device-log-records-changed'&&(deviceLogsWindow||!dialogMode) &&
-          selectedDeviceSerialRef.current&&(!message.device_serial||message.device_serial===selectedDeviceSerialRef.current))
-        {
-          window.clearTimeout(recordsRefreshTimer)
-          recordsRefreshTimer=window.setTimeout(()=>void refreshDeviceLogRecords(selectedDeviceSerialRef.current),100)
-        }
-    }
-    window.addEventListener('storage',onStorage)
-    window.chrome?.webview?.addEventListener('message',onWorkflow)
-    return ()=>{
-      window.clearTimeout(recordsRefreshTimer)
-      window.removeEventListener('storage',onStorage)
-      window.chrome?.webview?.removeEventListener('message',onWorkflow)
-    }
-  },[dialogMode,recordsWindow,deviceLogsWindow])
-  useEffect(()=>{
-    if (!dialogMode&&hasApiMethod(api(),'publish_workflow_event'))
-      void call('publish_workflow_event',{kind:'submission-refresh-state',submission_ids:[...submissionRefreshBusy]} satisfies WorkflowEvent)
-  },[dialogMode,submissionRefreshBusy])
   useEffect(() => {
     if (dialogMode) return
     if (resumedSubmissionTasksRef.current) return
@@ -3260,10 +2996,15 @@ export default function App() {
     Object.values(submissionTasks).forEach(task => {
       if (!task?.response?.submissionId) return
       if (!pendingSubmissionStatuses.has(task.response.status)) return
-      presentSubmissionTask(task)
+      updateSubmissionTask(task.response,task.feature,task.sessionPath)
       void pollPhoneMonitorAnalysis(task.response.submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
     })
   },[])
+  const openDeviceOutputDirectory = async () => {
+    const result = await call('open_device_output_dir')
+    if (!result?.ok) showToast(result?.message || '无法打开保存目录')
+    addDeviceOperation('保存目录', result?.ok ? '已打开保存目录' : (result?.message || '打开失败'), result?.ok ? 'success' : 'error', result?.ok ? String(result.path || deviceToolState.output_dir || '') : '')
+  }
   const openScreenshotHistory = async (item:ScreenshotHistoryItem) => {
     const r = await call('get_screenshot_history_item', item.id)
     if (!r?.ok || !r.data) {
@@ -3382,7 +3123,7 @@ export default function App() {
         const handle=hitHandle(current,p)
         if(handle) { interactionRef.current={kind:'resize',handle,origin:p,selection:current}; return }
         if(selectionContains(current,p)) { interactionRef.current={kind:'move',origin:p,selection:current}; return }
-        // 已完成的选区保持激活状态，直到用户显式点击“重新框选”。
+        // A completed selection stays active until the user explicitly chooses "重选".
         return
       }
       const autoSelection = hoverSelection && selectionContains(hoverSelection,p) ? hoverSelection : null
@@ -3480,7 +3221,8 @@ export default function App() {
     screenshotClosingRef.current = true
     document.body.classList.add('screenshot-closing')
     try { await call('close_screenshot', force) } finally {
-      // 在原生全屏窗口隐藏前保持已捕获画布挂载；若提前卸载会让隐藏的主窗口壳在切出时闪露一帧。
+      // Keep the captured canvas mounted until the native fullscreen window is
+      // hidden. Unmounting it first exposes the hidden app shell for one frame.
       setScreenshotActive(false)
       setSelection(null)
       setSelectionDraft(null)
@@ -3524,13 +3266,7 @@ export default function App() {
       }
     } finally { setScreenshotActionBusy(null) }
   }
-  const saveConfig = async (patch:Record<string,any>) => {
-    if(Object.keys(patch).length>0&&Object.keys(patch).every(key=>key==='window_opacity'||key.startsWith('font_'))){
-      try{await themeManager.change(patch);showToast('配置已保存')}catch(error){showToast(error instanceof Error?error.message:'配置保存失败','error')}
-      return
-    }
-    setConfig(current=>({...current,...patch}));const r=await call('save_config',patch);if(r){setConfig(current=>({...current,...r}));showToast('配置已保存')}
-  }
+  const saveConfig = async (patch:Record<string,any>) => {const r=await call('save_config',patch);if(r && r.ok!==false){setConfig(current=>({...current,...r}));showToast(r.startup_requires_approval?'请在系统设置的登录项中允许 DeskFlow':'配置已保存')}}
   const changeSubmissionEcho = async (enabled:boolean) => {
     if (submissionEchoBusy) return
     const previous = config.submission_echo!==false
@@ -3548,7 +3284,61 @@ export default function App() {
     } finally { setSubmissionEchoBusy(false) }
   }
   const changeTheme = async (nextTheme:'dark'|'light') => {
-    try{await themeManager.change({theme:nextTheme},true)}catch(error){showToast(error instanceof Error?error.message:'主题保存失败','error')}
+    const currentTheme = config.theme === 'light' ? 'light' : 'dark'
+    if (nextTheme===currentTheme||themeTransitionActiveRef.current) return
+    themeTransitionActiveRef.current=true
+    const root = document.documentElement
+    let transitionLayer:HTMLDivElement|null=null
+    try {
+      const direction = nextTheme==='light' ? 'dark-to-light' : 'light-to-dark'
+      const applyTheme = () => {
+        document.body.classList.toggle('theme-light',nextTheme==='light')
+        flushSync(()=>setConfig(current=>({...current,theme:nextTheme})))
+      }
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const sourceShell = document.querySelector<HTMLElement>('.app-shell')
+      if (sourceShell&&!reduceMotion) {
+        root.dataset.themeTransition=direction
+        const mirrorShell=sourceShell.cloneNode(true) as HTMLElement
+        mirrorShell.setAttribute('aria-hidden','true')
+        mirrorShell.querySelectorAll<HTMLElement>('[id]').forEach(element=>element.removeAttribute('id'))
+        mirrorShell.querySelectorAll<HTMLElement>('button,input,textarea,select,a').forEach(element=>element.tabIndex=-1)
+        const sourceScrollNodes=[sourceShell,...Array.from(sourceShell.querySelectorAll<HTMLElement>('*'))]
+        const mirrorScrollNodes=[mirrorShell,...Array.from(mirrorShell.querySelectorAll<HTMLElement>('*'))]
+        sourceScrollNodes.forEach((node,index)=>{
+          const mirror=mirrorScrollNodes[index]
+          if (mirror) { mirror.scrollTop=node.scrollTop; mirror.scrollLeft=node.scrollLeft }
+        })
+        transitionLayer=document.createElement('div')
+        transitionLayer.className=`theme-transition-layer theme-transition-${direction} theme-transition-from-${currentTheme}`
+        transitionLayer.setAttribute('aria-hidden','true')
+        transitionLayer.appendChild(mirrorShell)
+        document.body.appendChild(transitionLayer)
+        applyTheme()
+        const saveTheme=call('save_config',{theme:nextTheme})
+        await new Promise<void>(resolve=>{
+          let settled=false
+          const finish=()=>{if(settled)return;settled=true;resolve()}
+          transitionLayer?.addEventListener('animationend',finish,{once:true})
+          window.setTimeout(finish,850)
+        })
+        transitionLayer.remove()
+        transitionLayer=null
+        void saveTheme.then(result=>{
+          if (result && result.ok!==false) setConfig(current=>({...current,...result}))
+          else { setConfig(current=>({...current,theme:currentTheme})); document.body.classList.toggle('theme-light',currentTheme==='light') }
+        })
+      } else applyTheme()
+      if (!sourceShell||reduceMotion) {
+        const result = await call('save_config',{theme:nextTheme})
+        if (result && result.ok!==false) setConfig(current=>({...current,...result}))
+          else { setConfig(current=>({...current,theme:currentTheme})); document.body.classList.toggle('theme-light',currentTheme==='light') }
+      }
+    } finally {
+      transitionLayer?.remove()
+      delete root.dataset.themeTransition
+      themeTransitionActiveRef.current=false
+    }
   }
   const saveDebugVersion = async () => {
     const version = debugVersionDraft.trim()
@@ -3616,30 +3406,16 @@ export default function App() {
     } finally { setCacheClearBusy(false) }
   }
   useEffect(() => {
-    if (!recordsWindow && !submissionDecisionWindow) return
-    const closeRecordSurface=(event:KeyboardEvent)=>{
-      if(event.key!=='Escape'||logRecordsBusy||submissionDecisionBusy) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      if(submissionDecisionDialog) closeSubmissionDecision()
-      else if(noTicketDetail) setNoTicketDetail(null)
-      else void closeNativeDialog({action:'closed'})
-    }
-    window.addEventListener('keydown',closeRecordSurface)
-    return ()=>window.removeEventListener('keydown',closeRecordSurface)
-  },[recordsWindow,submissionDecisionWindow,logRecordsBusy,submissionDecisionBusy,submissionDecisionDialog,noTicketDetail])
-  useEffect(() => {
-    if (recordsWindow) return
     if (!environmentDialog&&!cacheClearDialog&&!submissionRecordsOpen) return
     const closeDialog = (event:KeyboardEvent) => {
       if (event.key!=='Escape') return
       if (environmentDialog) setEnvironmentDialog(false)
       else if (!cacheClearBusy) setCacheClearDialog(false)
-      if (submissionRecordsOpen&&!nativeRecordsAvailable) setSubmissionRecordsOpen(false)
+      if (submissionRecordsOpen) setSubmissionRecordsOpen(false)
     }
     window.addEventListener('keydown',closeDialog)
     return () => window.removeEventListener('keydown',closeDialog)
-  },[environmentDialog,cacheClearDialog,cacheClearBusy,submissionRecordsOpen,recordsWindow,nativeRecordsAvailable])
+  },[environmentDialog,cacheClearDialog,cacheClearBusy,submissionRecordsOpen])
   const selectAiTemplateEditor = (template:AiPromptTemplate) => {
     setAiTemplateEditorId(template.id)
     setAiTemplateDraftName(template.name)
@@ -3746,6 +3522,7 @@ export default function App() {
   const formatHotkey = (value:string) => value.split('+').filter(Boolean).map(part => {
     const key = part.trim().toLowerCase()
     const labels:Record<string,string> = {ctrl:'Ctrl',control:'Ctrl',shift:'Shift',alt:'Alt',meta:'Win',win:'Win',space:'Space',grave:'`',backquote:'`',esc:'Esc',escape:'Esc'}
+    if (config.platform==='macos') Object.assign(labels,{cmd:'⌘ Cmd',command:'⌘ Cmd',meta:'⌘ Cmd',win:'⌘ Cmd',alt:'⌥ Option',option:'⌥ Option',ctrl:'⌃ Control',shift:'⇧ Shift'})
     return labels[key] || (key.length === 1 ? key.toUpperCase() : `${key.charAt(0).toUpperCase()}${key.slice(1)}`)
   }).join(' + ')
   const hotkeyKeyFromEvent = (event:React.KeyboardEvent<HTMLInputElement>) => {
@@ -3772,7 +3549,7 @@ export default function App() {
     if (event.ctrlKey) modifiers.push('ctrl')
     if (event.altKey) modifiers.push('alt')
     if (event.shiftKey) modifiers.push('shift')
-    if (event.metaKey) modifiers.push('win')
+    if (event.metaKey) modifiers.push(config.platform==='macos'?'cmd':'win')
     const key = hotkeyKeyFromEvent(event)
     if (key && !['ctrl','control','shift','alt','meta','win'].includes(key)) setHotkeyDraft([...modifiers,key].join('+'))
   }
@@ -3801,79 +3578,54 @@ export default function App() {
   const hotkeyField = (key:HotkeyFieldKey, label:string, description:string) => {
     const editing = hotkeyEditing === key
     const value = editing ? hotkeyDraft : String(config[key] || '')
-    return <label className="setting-row hotkey-setting-row" key={key}><div><b>{label}</b><span>{description}</span></div><div className={`hotkey-capture${editing?' is-editing':''}`}><input data-control="field" className="text-field hotkey-capture-input" readOnly value={value ? formatHotkey(value) : ''} placeholder="点击后按下快捷键" onClick={()=>beginHotkeyEdit(key)} onFocus={()=>{if(!editing)beginHotkeyEdit(key)}} onKeyDown={captureHotkey} aria-label={`${label}快捷键`}/>{editing&&<div className="hotkey-capture-actions"><Button variant="icon" type="button" className="hotkey-capture-confirm" title="保存快捷键" aria-label="保存快捷键" onMouseDown={e=>e.preventDefault()} onClick={()=>void commitHotkey(key)}><Check size={15}/></Button><Button variant="icon" type="button" className="hotkey-capture-cancel" title="取消修改" aria-label="取消修改" onMouseDown={e=>e.preventDefault()} onClick={cancelHotkeyEdit}><X size={15}/></Button></div>}</div></label>
+    return <label className="setting-row hotkey-setting-row" key={key}><div><b>{label}</b><span>{description}</span></div><div className={`hotkey-capture${editing?' is-editing':''}`}><input className="text-field hotkey-capture-input" readOnly value={value ? formatHotkey(value) : ''} placeholder="点击后按下快捷键" onClick={()=>beginHotkeyEdit(key)} onFocus={()=>{if(!editing)beginHotkeyEdit(key)}} onKeyDown={captureHotkey} aria-label={`${label}快捷键`}/>{editing&&<div className="hotkey-capture-actions"><button type="button" className="hotkey-capture-confirm" title="保存快捷键" aria-label="保存快捷键" onMouseDown={e=>e.preventDefault()} onClick={()=>void commitHotkey(key)}><Check size={15}/></button><button type="button" className="hotkey-capture-cancel" title="取消修改" aria-label="取消修改" onMouseDown={e=>e.preventDefault()} onClick={cancelHotkeyEdit}><X size={15}/></button></div>}</div></label>
   }
-  const updateFontSetting = (key:string, value:number) => {
-    void themeManager.change({[key]:value}).catch(error=>showToast(error instanceof Error?error.message:'字体设置保存失败','error'))
+  const updateFontSetting = (key:string, value:number|boolean) => {
+    void saveConfig({[key]:value})
   }
-
-  const themeManager=useThemeManager(config,setConfig,patch=>call('save_config',patch))
-  useEffect(()=>{if(themeManager.error)showToast(themeManager.error,'error')},[themeManager.error])
-  const activeTheme=themeManager.tone
-  const sceneTheme=themeManager.scene
-  const activeThemePackage=themeManager.manifest
-  const ThemeScene=themeManager.Scene
-  const ThemeEntrance=themeManager.prelude?.Component
-  const sceneThemeBusy=themeManager.busy
-  const changeSceneTheme = async (next:SceneTheme) => {
-    if(next===sceneTheme)return
-    try{
-      await themeManager.change({scene_theme:next})
-      showToast('已切换到'+themePackages[normalizeThemePackage(next)].name+'主题')
-    }catch(error){showToast(error instanceof Error?error.message:'界面风格保存失败','error')}
+  const updatePanelPercent = (key:'clipboard_history_width'|'screenshot_history_height', value:number) => {
+    const nextValue = clampPanelPercent(value)
+    void saveConfig({[key]:nextValue})
   }
-  const activeThemeAccent = {color:activeThemePackage.interaction[activeTheme].accent,foreground:activeThemePackage.interaction[activeTheme].foreground}
+  const activeTheme = config.theme === 'light' ? 'light' : 'dark'
+  const requestedThemeAccent = String(config.theme_accent||'').toUpperCase()
+  const normalizedThemeAccent = requestedThemeAccent==='#EC2D7A' ? '#C65D7B' : requestedThemeAccent
+  const activeThemeAccent = themeAccents.find(item=>item.color===normalizedThemeAccent) || themeAccents[0]
   const screenMirrorMessage = (screenMirror.error || '').split(/\r?\n/).filter(Boolean).pop() || ''
   const openSettings = () => {
     setClipboardPopup(false)
     setSettingsSection('appearance')
     setTab('settings')
   }
-  const styleVariables = {...themeManager.variables,'--df-screenshot-history-height':`${clampPanelPercent(config.screenshot_history_height)}%`,'--df-window-scale':String(windowScale)} as React.CSSProperties
-  useEffect(() => {
-    if (!screenshotDialog || !configReady) return
-    // 通过浏览器计算包含 CSS 变量在内的主题遮罩底色 RGBA，供原生位图预览使用完全一致的半透明遮罩通道。
-    const probe = document.createElement('canvas')
-    probe.width = probe.height = 1
-    probe.hidden = true
-    Object.entries(themeManager.variables).forEach(([key,value]) => probe.style.setProperty(key,String(value)))
-    probe.style.color = 'var(--df-capture-dim)'
-    document.body.appendChild(probe)
-    const context = probe.getContext('2d')
-    if (context) {
-      context.fillStyle = getComputedStyle(probe).color
-      context.fillRect(0,0,1,1)
-    }
-    const dim = context ? Array.from(context.getImageData(0,0,1,1).data) : [0,0,0,0]
-    probe.remove()
-    window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId,capture_dim:dim})
-  }, [screenshotDialog,configReady,themeManager.variables])
+  const fontVariables = {
+    '--df-app-title-size': `${config.font_app_title_size || 14}px`,
+    '--df-app-title-weight': config.font_app_title_bold ? '700' : '400',
+    '--df-feature-title-size': `${config.font_feature_title_size || 25}px`,
+    '--df-feature-title-weight': config.font_feature_title_bold ? '700' : '400',
+    '--df-feature-body-size': `${config.font_feature_body_size || 12}px`,
+    '--df-feature-body-weight': config.font_feature_body_bold ? '700' : '400',
+    '--df-description-size': `${config.font_description_size || 10}px`,
+    '--df-description-weight': config.font_description_bold ? '700' : '400',
+  } as React.CSSProperties
+  const panelVariables = {
+    '--df-screenshot-history-height': `${clampPanelPercent(config.screenshot_history_height)}%`,
+    '--df-glass-shell-alpha': '0.6',
+    '--df-glass-panel-alpha': String(Math.max(0,Math.min(1,Number(config.window_opacity??0)))),
+    '--df-accent': activeThemeAccent.color,
+    '--df-accent-foreground': activeThemeAccent.foreground,
+  } as React.CSSProperties
+  const styleVariables = {...fontVariables, ...panelVariables, '--df-window-scale':String(windowScale)} as React.CSSProperties
   const submissionDialogBug = submissionDecisionDialog?.response.outcome?.action === 'create_bug'
     ? submissionDecisionDialog.response.outcome
     : null
   const selectionView = activeSelection && imageSize.width ? {left:canvasFrame.left+activeSelection.x*canvasFrame.width/imageSize.width,top:canvasFrame.top+activeSelection.y*canvasFrame.height/imageSize.height,width:activeSelection.w*canvasFrame.width/imageSize.width,height:activeSelection.h*canvasFrame.height/imageSize.height} : null
   const annotationMode = mode !== 'select'
-  useLayoutEffect(() => {
-    const toolbar = screenshotToolbarRef.current
-    if (!screenshotActive || !selection || !toolbar) return
-    const measure = () => {
-      const width = toolbar.offsetWidth
-      const height = toolbar.offsetHeight
-      setScreenshotToolbarSize(current => Math.abs(current.width-width)<.5 && Math.abs(current.height-height)<.5
-        ? current : {width,height})
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(toolbar)
-    return () => observer.disconnect()
-  },[screenshotActive,!!selection])
-  const toolbarHeight = Math.min(screenshotToolbarSize.height || (annotationMode ? 166 : 114),viewport.height-24)
-  const toolbarBelow = selectionView ? selectionView.top+selectionView.height+12 : 24
-  const toolbarTop = selectionView ? Math.max(12,Math.min(viewport.height-toolbarHeight-12,
-    toolbarBelow+toolbarHeight<=viewport.height-12 ? toolbarBelow : selectionView.top-toolbarHeight-12)) : 24
-  const toolbarHalfWidth = Math.min(screenshotToolbarSize.width || 720,viewport.width-24)/2
-  const toolbarMinCenter = 12+toolbarHalfWidth
-  const toolbarMaxCenter = Math.max(toolbarMinCenter,viewport.width-12-toolbarHalfWidth)
+  const toolbarHeight = annotationMode ? 166 : 114
+  const toolbarTop = selectionView ? (selectionView.top+selectionView.height+toolbarHeight<viewport.height ? selectionView.top+selectionView.height+12 : Math.max(12,selectionView.top-toolbarHeight)) : 24
+  // Leave room for the right-side quick submission action when the selection
+  // is close to a screen edge, so the centered toolbar stays fully visible.
+  const toolbarMinCenter = canvasFrame.left + Math.min(360, canvasFrame.width / 2)
+  const toolbarMaxCenter = Math.max(toolbarMinCenter, canvasFrame.left + canvasFrame.width - 360)
   const toolbarLeft = selectionView ? Math.max(toolbarMinCenter,Math.min(toolbarMaxCenter,(selectionView.left+selectionView.width/2))) : canvasFrame.left + canvasFrame.width/2
   const resetSelection = () => {
     interactionRef.current = null
@@ -3894,39 +3646,32 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
-  return <ThemePackageProvider value={activeThemePackage} runtime={themeManager.runtime}>
+  return <>
     {screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
-      openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop, screenshotToolbarRef,
+      openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop,
       mode, toolbarAction, resetSelection, annotationColors, ink, setInk, textFontSize, setTextFontSize, rangeProgressStyle, strokeWidth, setStrokeWidth, screenshotActionBusy,
       updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations, redoAnnotations, saveShot, copyShot, handleCancelScreenshot,
       requestScreenshotAiSubmission, monitorBusy, annotationMode, textEditorView, textEditorRef, textInput, setTextInput, textInputRef,
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
-    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell global-liquid-glass-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    <GlobalLiquidGlassBackdrop light={activeTheme==='light'} accent={activeThemeAccent.color} />
+    <LiquidGlassSurfaceLayer light={activeTheme==='light'} accent={activeThemeAccent.color} />
 
-    {ThemeScene&&!clipboardPopup&&<ThemeScene key={themeManager.id} tone={activeTheme}
-      entrance={themeManager.entrance}
-      visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
-      videoActive={tab==='device'&&!config.separate_screen_mode&&screenMirror.active}
-      layoutKey={`${tab}:${settingsSection}:${config.separate_screen_mode}:${selectedDeviceSerial}:${!!selectedDevice}`}/>}
-    {ThemeEntrance&&!clipboardPopup&&<ThemeEntrance key={themeManager.prelude!.id} tone={themeManager.prelude!.tone}
-      visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
-      complete={themeManager.prelude!.complete}/>}
-    <AppHeader model={{zentaoConnection, submissionRecordsOpen, openSubmissionRecords, call, windowFullscreen, toggleWindowFullscreen}} />
-
+    <AppHeader nativeWindowControls={window.deskflowNative?.platform === 'macos' || config.platform === 'macos'} model={{zentaoConnection, submissionRecordsOpen, setSubmissionRecordsOpen, call, windowFullscreen, toggleWindowFullscreen}} />
+    <SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, call, activeTheme, activeThemeAccent, styleVariables}} />
     <div className="body">
-      <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings}} />
+      <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings, platform:config.platform}} />
       <main className="main">
         {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
-        {tab==='screenshot'&&<section className="view screenshot-view" data-scene-region="panel" data-scene-key="screenshot-entry" data-scene-decoration="none"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><Button variant="confirm" className="primary" onClick={takeShot}><Camera size={16}/>立即截图</Button></section>}
-        {tab==='aether'&&<section className="view aether-page" aria-label="Aether"><div className="aether-viewport" data-scene-region="media" data-scene-key="aether-host"/></section>}
-        {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}
-        {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
-          resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
-          screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-scene-region="media" data-scene-key="phone-screen">
+        {tab==='screenshot'&&<section className="view screenshot-view"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><button className="primary" onClick={takeShot}><Camera size={16}/>立即截图</button></section>}
+        {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"/>}
+        {tab==='device'&&<section className="view device-tools-page">
+          <div className={`device-workspace${selectedDevice?'':' no-device'}${config.separate_screen_mode?' separate-screen':''}`}>
+            {!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel">
               <div className="device-screen-native">
-                <Button busy={!!(screenPowerBusy)} variant="icon" className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()}>{screenPowerBusy?<LoaderCircle className="spinning" size={14}/>:<Power size={14}/>}</Button>
+                <button className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()}>{screenPowerBusy?<LoaderCircle className="spinning" size={14}/>:<Power size={14}/>}</button>
                 <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
                   <span>{screenMirror.ready&&screenRevealState!=='waiting'?'在线':screenMirror.error?'离线':'连接中'}</span>
                 </div>
@@ -3942,44 +3687,46 @@ export default function App() {
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
                   {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
-                    <b>{!selectedDevice?'等待设备连接':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
-                    <span title={screenMirrorMessage}>{!selectedDevice?'连接 Android 设备后将自动显示实时画面':screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
+                    <b>{!selectedDevice?'等待设备连接':selectedDeviceIsIos?'iOS 实时画面暂未支持':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
+                    <span title={screenMirrorMessage}>{!selectedDevice?'连接 Android 设备后将自动显示实时画面':selectedDeviceIsIos?'iOS 暂不支持屏幕镜像':screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
                   </div>}
                 </div>
               </div>
             </section>}
-          selector={<div data-control="card" className="device-selector-bar" data-scene-region="panel" data-scene-key="phone-device" data-scene-decoration="edge">
+            <div className="device-details-column">
+              <div className="device-selector-bar">
                 <div className="device-selector-identity">
                   <span className="device-selector-icon"><Smartphone size={18}/><i className={`device-state-dot ${deviceReady?'online':'offline'}`}/></span>
                   <div>
-                    <span>当前设备 · {androidDevices.length ? `${androidDevices.length} 台设备` : !deviceDiscoveryReady?'正在检测':'未检测到设备'}</span>
-                    <b>{selectedDevice ? ([selectedDevice.manufacturer,selectedDevice.model].filter(Boolean).join(' ')||selectedDevice.serial) : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'等待设备连接'}</b>
+                  <span>当前设备 · {androidDevices.length ? `${androidDevices.length} 台设备` : '未检测到设备'}</span>
+                    <b>{selectedDevice ? ([selectedDevice.manufacturer,selectedDevice.model].filter(Boolean).join(' ')||selectedDevice.serial) : '等待设备连接'}</b>
                   </div>
                 </div>
                 <div ref={deviceSelectRef} className={`device-select${deviceMenuOpen?' open':''}`}>
-                  <button data-control="dropdown" type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择 Android 设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${androidDeviceStateLabel[selectedDevice.state] || '设备异常'}` : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'暂无设备'}</span><ChevronDown size={15}/></button>
-                  {deviceMenuOpen&&<div data-control="dropdownPopup" className="device-select-menu" data-scene-region="overlay" data-scene-key="phone-device-menu" role="listbox" aria-label="Android 设备列表">{androidDevices.map(device=><button data-control="dropdownOption" type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
+                  <button type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${selectedDevice.state==='device'?'已连接':selectedDevice.state}` : '暂无设备'}</span><ChevronDown size={15}/></button>
+                  {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={`${device.platform||'android'}-${device.serial}`} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.platform==='ios'?'iOS':'Android'} · {device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
                 </div>
-                <Button variant="icon" className="icon-btn device-refresh" type="button" title="刷新设备" aria-label="刷新设备" disabled={deviceLoading} onClick={()=>void refreshAndroidDevices()}><RefreshCw size={16} className={deviceLoading?'spinning':''}/></Button>
-              </div>}
-          packages={<ReleasePackageCard model={releasePackages} selectedDevice={selectedDevice} deviceReady={deviceReady}/>}
-          notice={<>{deviceError&&<div className="device-alert" data-scene-region="toolbar" data-scene-key="phone-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
-              {!deviceError&&!selectedDevice&&<div className="device-empty" data-scene-region="panel" data-scene-key="phone-empty" data-scene-decoration="edge"><Smartphone size={30}/><b>{deviceDiscoveryReady?'未发现 Android 设备':'正在检测 Android 设备'}</b><span>{deviceDiscoveryReady?'连接手机并开启 USB 调试后刷新':'正在读取已连接的手机，请稍候'}</span></div>}
-            </>}
-          monitor={selectedDevice&&<section data-control="card" className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`} data-scene-region="panel" data-scene-key="phone-monitor" data-scene-decoration="edge">
+                <button className="icon-btn device-refresh" type="button" title="刷新设备" aria-label="刷新设备" disabled={deviceLoading} onClick={()=>void refreshAndroidDevices()}><RefreshCw size={16} className={deviceLoading?'spinning':''}/></button>
+              </div>
+              {deviceError&&<div className="device-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
+              {deviceReconnectHint&&<div className="device-reconnect-hint" role="status"><RefreshCw size={17}/><span>{deviceReconnectHint}</span></div>}
+              {!deviceError&&!selectedDevice&&<div className="device-empty"><Smartphone size={30}/><b>未发现设备</b><span>连接 Android 或 iPhone 后刷新</span></div>}
+            {selectedDevice&&<>
+            <div className="device-action-grid">
+              <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
                 <div className="device-action-compact">
-                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
-                  <Button busy={!!(monitorBusy)} variant="confirm" className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</Button>
+                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>{selectedDeviceIsIos?'日志监听':'手机监听'}</b><small>{monitorState.active?`常驻抓取 ${formatElapsed(monitorState.duration_seconds)}`:'设备连接后自动开始常驻抓取'}</small></div></div>
+                  <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
-              </section>}
-          records={selectedDevice&&<section data-control="card" className="device-operation-panel" aria-label="操作记录" data-scene-region="panel" data-scene-key="phone-activity" data-scene-decoration="none">
+              </section>
+              <section className="device-operation-panel" aria-label="操作记录">
                 <div className="device-operation-heading">
-                  <span><HistoryIcon size={15}/><b className="df-feature-title-text">操作记录</b></span>
+                  <span><HistoryIcon size={15}/><b>操作记录</b></span>
                   <div className="device-operation-heading-actions">
-                    <Button variant="normal" className="device-operation-log-button" type="button" onClick={()=>void openDeviceLogRecords()}><FileText size={14}/>日志记录</Button>
+                    <button className="device-operation-log-button" type="button" onClick={()=>void openDeviceLogRecords()}><FileText size={14}/>日志记录</button>
                     <span className="device-operation-clear-slot">
                       <small>{deviceOperations.length}条</small>
-                      <Button iconOnly variant="delete" className="device-operation-clear-button" type="button" title="清空操作记录" aria-label="清空操作记录" disabled={!deviceOperations.length} onClick={()=>{setDeviceOperations([]);showToast('操作记录已清空')}}><Trash2 size={14}/></Button>
+                      <button className="device-operation-clear-button" type="button" title="清空操作记录" aria-label="清空操作记录" disabled={!deviceOperations.length} onClick={()=>{setDeviceOperations([]);showToast('操作记录已清空')}}><Trash2 size={14}/></button>
                     </span>
                   </div>
                 </div>
@@ -4000,38 +3747,41 @@ export default function App() {
                     ? <div className={`device-operation-item device-operation-latest ${item.status}${hasFeedback?' has-submission-feedback':''}`} key={item.id} title={hasFeedback?'点击查看禅道回显':undefined} {...feedbackProps}>
                         <i className="device-operation-latest-status" aria-hidden="true"/>
                         <div className="device-operation-latest-copy">
-                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{item.statusLabel||deviceOperationStatusLabel(item.status)}</em></span><span className="device-operation-latest-actions"><time>{item.time}</time></span></span>
+                          <span className="device-operation-latest-head"><span><b>{item.feature}</b><em>最近任务</em><em className={`operation-state ${item.status}`}>{deviceOperationStatusLabel(item.status)}</em></span><time>{item.time}</time></span>
                           <p>{item.message}</p>
-                          {item.url?<Button variant="normal" type="button" className="device-operation-link" title={item.url} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></Button>:item.path&&<small title={item.path}>位置：{item.path}</small>}
+                          {item.url?<button type="button" className="device-operation-link" title={item.url} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}>{item.linkLabel||item.url}<ArrowUpRight size={12}/></button>:item.path&&<small title={item.path}>位置：{item.path}</small>}
                         </div>
                       </div>
                     : <div className={`device-operation-item device-operation-history ${item.status}${hasFeedback?' has-submission-feedback':''}`} key={item.id} aria-label={`${item.feature}，${item.message}，${item.time}`} title={hasFeedback?`${item.message} · 点击查看禅道回显`:item.message} {...feedbackProps}>
                         <i aria-hidden="true"/>
                         <div className="device-operation-history-copy"><b>{item.feature}</b><em>{item.message}</em></div>
-                        <span className="device-operation-history-tail"> {item.url&&<Button variant="icon" type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}><ArrowUpRight size={12}/></Button>}<time>{item.time}</time></span>
+                        <span className="device-operation-history-tail">{item.url&&<button type="button" title={item.linkLabel||item.url} aria-label={item.linkLabel||'打开相关链接'} onClick={event=>{event.stopPropagation();void call('open_url',item.url)}}><ArrowUpRight size={12}/></button>}<time>{item.time}</time></span>
                       </div>
                   }) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
                 </div>
-              </section>}
-        />}
+              </section>
+            </div>
+            </>}
+          </div>
+          </div>
+        </section>}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef}} />}
 
        </main>
        </div>
-       <footer className="app-footer" data-scene-region="chrome" data-scene-key="window-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><Button variant="normal" type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</Button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
+       <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
     </div>}
-    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow||submissionDecisionWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    {(!nativeRecordsAvailable||submissionRecordsWindow)&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
-    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />
-    {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
-    <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
-    <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />
+    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, selectedDeviceIsIos, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision}} />
+    {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
+    <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
+    <SystemDialogs model={{platform: config.platform, cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
-      <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><Button variant="icon" type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></Button>
+      <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><button type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></button>
     </div>}
     {toast&&<div className={`toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
-    <footer className="app-footer" data-scene-region="chrome" data-scene-key="window-dialog-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><Button variant="normal" type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></Button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
+    <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span><span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span></footer>
     </div>}
-  </ThemePackageProvider>
+  </>
 }

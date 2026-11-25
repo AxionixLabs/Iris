@@ -28,3 +28,11 @@ native-host/tests/*.exe
 .env
 .env.*
 !.env.example
+
+# macOS host and worker build output
+.DS_Store
+macos-host/.build/
+macos-host/dist/
+macos-worker/bin/
+macos-worker/obj/
+macos-worker/bin-self-contained/

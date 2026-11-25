@@ -5,7 +5,9 @@ using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+#if !MACOS
 using System.Web.Script.Serialization;
+#endif
 
 namespace DeskFlow.Native
 {
@@ -456,31 +458,47 @@ namespace DeskFlow.Native
             File.Delete(temporaryPath);
         }
 
+#if !MACOS
         private static string Encrypt(string value)
         {
             byte[] protectedValue = ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Entropy, DataProtectionScope.CurrentUser);
             return Convert.ToBase64String(protectedValue);
         }
+#else
+        private string Encrypt(string value) => MacCredentialProtection.Protect(value, path, "password");
+#endif
 
+#if !MACOS
         private static string Decrypt(string value)
         {
             byte[] clearValue = ProtectedData.Unprotect(Convert.FromBase64String(value), Entropy, DataProtectionScope.CurrentUser);
             return Encoding.UTF8.GetString(clearValue);
         }
+#else
+        private string Decrypt(string value) => MacCredentialProtection.Unprotect(value, path, "password");
+#endif
 
+#if !MACOS
         private static string EncryptToken(string value)
         {
             byte[] protectedValue = ProtectedData.Protect(Encoding.UTF8.GetBytes(value), TokenEntropy,
                 DataProtectionScope.CurrentUser);
             return Convert.ToBase64String(protectedValue);
         }
+#else
+        private string EncryptToken(string value) => MacCredentialProtection.Protect(value, path, "token");
+#endif
 
+#if !MACOS
         private static string DecryptToken(string value)
         {
             byte[] clearValue = ProtectedData.Unprotect(Convert.FromBase64String(value), TokenEntropy,
                 DataProtectionScope.CurrentUser);
             return Encoding.UTF8.GetString(clearValue);
         }
+#else
+        private string DecryptToken(string value) => MacCredentialProtection.Unprotect(value, path, "token");
+#endif
 
         private static string ReadBody(HttpWebResponse response)
         {

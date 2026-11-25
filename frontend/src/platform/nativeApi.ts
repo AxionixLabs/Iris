@@ -43,7 +43,7 @@ export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:impo
 
 declare global {
   interface Window {
-    deskflowNative?: { api:NativeApi }
+    deskflowNative?: { api:NativeApi; platform?:'macos'|'windows' }
     chrome?: { webview?: {
       postMessage:(message:unknown)=>void
       addEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
