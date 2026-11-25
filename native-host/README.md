@@ -52,7 +52,7 @@
 .\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出到 `dist\<version>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
+输出到 `dist\DeskFlow-<version>-<installer-hash6>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
 首次运行时允许用户选择安装目录和桌面快捷方式，并按版本与内容哈希释放到所选目录的
 `App` 子目录。安装后会写入当前用户的 Windows 卸载注册项；卸载默认保留应用数据。
 `ReleaseNotes` 为必填项；多条更新内容可通过字符串数组传入，并会同步写入更新接口元数据。
@@ -63,14 +63,14 @@
 当前发布脚本同时生成：
 
 ```text
-dist\<version>\DeskFlow-<hash6>-<version>.exe
-dist\<version>\DeskFlow-<hash6>-<version>.zip
-dist\<version>\Version.json
+dist\DeskFlow-<version>-<installer-hash6>\DeskFlow-<version>-<installer-hash6>.exe
+dist\DeskFlow-<version>-<installer-hash6>\DeskFlow-<version>-<zip-hash6>.zip
+dist\DeskFlow-<version>-<installer-hash6>\Version.json
 ```
 
 `hash6` 是各自文件 SHA-256 的后六位，安装器与 ZIP 的哈希分别计算。
 `Version.json` 的 `installerFileName` 和 `downloadUrl` 分别记录安装器与更新包文件名。
-调试便携包及其解压目录也使用 `DeskFlow-<hash6>-<version>`，版本号保留 `-debug` 标记。
+调试便携包及其解压目录也使用 `DeskFlow-<version>-<hash6>`，版本号保留 `-debug` 标记。
 
 安装器 EXE 是首次分发入口。首次运行后会在
 用户选择的安装目录建立固定启动器、`current.json` 和版本目录。
@@ -81,7 +81,7 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 发布更新时必须先修改仓库根目录的 `version.json`，执行 `package.ps1`，再上传
 更新 ZIP。应用根据当前缺陷分析环境的协议、主机和端口，通过
 `GET /deskflow/Version?currentVersion=<当前版本>` 检查更新；
-`dist\<version>\Version.json` 是接口响应示例，可用于部署和联调。接口在需要更新时返回
+产物目录中的 `Version.json` 是接口响应示例，可用于部署和联调。接口在需要更新时返回
 `updateAvailable`、`latestVersion`、`downloadUrl`、`sha256` 和 `size`。正式部署应
 使用 HTTPS；内网 HTTP 部署需要在后续接入响应签名后再开放无人值守更新。
 

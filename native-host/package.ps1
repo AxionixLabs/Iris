@@ -32,11 +32,11 @@ $normalizedReleaseNotes = @($ReleaseNotes | ForEach-Object {
 if (-not $normalizedReleaseNotes.Count) {
     throw 'ReleaseNotes is required. Provide at least one non-empty update note.'
 }
-$distRoot = Join-Path $distBase $version
+$distRoot = $null
 $output = $null
 $installerBinary = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Installer.' + [Guid]::NewGuid().ToString('N') + '.exe')
 $releasePackage = $null
-$updateResponse = Join-Path $distRoot 'Version.json'
+$updateResponse = $null
 $versionCore = ($version -split '-', 2)[0]
 $assemblyVersion = ([version]$versionCore).ToString()
 $launcherBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Launcher.' + [Guid]::NewGuid().ToString('N') + '.cs')
@@ -69,7 +69,6 @@ if ($builtDebug) {
     throw 'Debug builds cannot be packaged. Run package.ps1 without -SkipBuild to create an online package.'
 }
 
-New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
 try {
     $uninstallerContent = [IO.File]::ReadAllText($uninstallerSource, [Text.Encoding]::UTF8).Replace('__DESKFLOW_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($uninstallerBuildSource, $uninstallerContent, [Text.UTF8Encoding]::new($false))
@@ -103,7 +102,6 @@ try {
     Compress-Archive -Path $packageInputs -DestinationPath $payload -CompressionLevel Optimal
     $releaseHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashSuffix = $releaseHash.Substring($releaseHash.Length - 6)
-    $releasePackage = Join-Path $distRoot ("DeskFlow-{0}-{1}.zip" -f $hashSuffix, $version)
     $outputArgument = '/out:' + $installerBinary
     $resourceArgument = '/resource:' + $payload + ',DeskFlow.Payload.zip'
     $uninstallerResourceArgument = '/resource:' + $uninstallerBinary + ',DeskFlow.Uninstaller.exe'
@@ -128,7 +126,12 @@ try {
 
     $installerHash = (Get-FileHash -LiteralPath $installerBinary -Algorithm SHA256).Hash.ToLowerInvariant()
     $installerHashSuffix = $installerHash.Substring($installerHash.Length - 6)
-    $output = Join-Path $distRoot ("DeskFlow-{0}-{1}.exe" -f $installerHashSuffix, $version)
+    $packageName = "DeskFlow-{0}-{1}" -f $version, $installerHashSuffix
+    $distRoot = Join-Path $distBase $packageName
+    New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
+    $output = Join-Path $distRoot ($packageName + '.exe')
+    $releasePackage = Join-Path $distRoot ("DeskFlow-{0}-{1}.zip" -f $version, $hashSuffix)
+    $updateResponse = Join-Path $distRoot 'Version.json'
     Copy-Item -LiteralPath $installerBinary -Destination $output -Force
     Copy-Item -LiteralPath $payload -Destination $releasePackage -Force
     $releaseFile = Get-Item -LiteralPath $releasePackage
