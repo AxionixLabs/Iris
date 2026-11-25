@@ -296,6 +296,9 @@ internal sealed partial class DeskFlowService : IDisposable
     private DateTimeOffset _iosMonitorStartedAt;
     private ScrcpyStreamSession? _mirrorSession;
     private string _mirrorSerial = string.Empty;
+    private CancellationTokenSource? _iosMirrorCancellation;
+    private Task? _iosMirrorTask;
+    private string _iosMirrorSerial = string.Empty;
     private Process? _externalScrcpyProcess;
     private string _externalScrcpySerial = string.Empty;
     private Action<string>? _eventSink;
@@ -366,6 +369,9 @@ internal sealed partial class DeskFlowService : IDisposable
             "start_android_screen_mirror" => Task.FromResult<object?>(StartAndroidScreenMirror(GetStringArg(args, 0))),
             "get_android_screen_mirror_state" => Task.FromResult<object?>(GetAndroidScreenMirrorState(GetStringArg(args, 0))),
             "stop_android_screen_mirror" => Task.FromResult<object?>(StopAndroidScreenMirror(GetStringArg(args, 0))),
+            "start_ios_screen_mirror" => Task.FromResult<object?>(StartIosScreenMirror(GetStringArg(args, 0))),
+            "get_ios_screen_mirror_state" => Task.FromResult<object?>(GetIosScreenMirrorState(GetStringArg(args, 0))),
+            "stop_ios_screen_mirror" => Task.FromResult<object?>(StopIosScreenMirror(GetStringArg(args, 0))),
             "send_android_screen_control" => Task.FromResult<object?>(SendAndroidScreenControl(GetObjectArg(args, 0))),
             "toggle_android_screen_power" => Task.FromResult<object?>(ToggleAndroidScreenPower(GetStringArg(args, 0))),
             "start_external_scrcpy" => Task.FromResult<object?>(StartExternalScrcpy(GetStringArg(args, 0), GetStringArg(args, 1))),
@@ -484,6 +490,141 @@ internal sealed partial class DeskFlowService : IDisposable
             ["backend"] = "scrcpy-stream", ["error"] = string.Empty,
         });
         return new() { ["ok"] = true, ["message"] = "实时画面已停止" };
+    }
+
+    private Dictionary<string, object?> StartIosScreenMirror(string udid)
+    {
+        RequireIosDevice(udid);
+        var screenshot = RequireTool("idevicescreenshot", "IOS_SCREENSHOT_TOOL_NOT_FOUND", "未找到 idevicescreenshot，请安装 libimobiledevice");
+        StopIosScreenMirror(udid);
+        lock (_gate)
+        {
+            _iosMirrorSerial = udid;
+            _iosMirrorCancellation = new CancellationTokenSource();
+            var cancellation = _iosMirrorCancellation;
+            _iosMirrorTask = Task.Run(() => RunIosScreenMirrorAsync(screenshot, udid, cancellation.Token));
+        }
+        EmitEvent("device-screen-state", new Dictionary<string, object?>
+        {
+            ["ok"] = true, ["active"] = true, ["ready"] = false, ["serial"] = udid,
+            ["backend"] = "ios-screenshot", ["error"] = string.Empty,
+        });
+        return new Dictionary<string, object?>
+        {
+            ["ok"] = true, ["active"] = true, ["ready"] = false, ["serial"] = udid,
+            ["backend"] = "ios-screenshot", ["error"] = string.Empty,
+        };
+    }
+
+    private Dictionary<string, object?> GetIosScreenMirrorState(string udid)
+    {
+        lock (_gate)
+        {
+            var active = _iosMirrorCancellation is { IsCancellationRequested: false } &&
+                         string.Equals(_iosMirrorSerial, udid, StringComparison.OrdinalIgnoreCase);
+            return new Dictionary<string, object?>
+            {
+                ["ok"] = active, ["active"] = active, ["ready"] = false,
+                ["serial"] = udid, ["backend"] = "ios-screenshot", ["error"] = string.Empty,
+            };
+        }
+    }
+
+    private Dictionary<string, object?> StopIosScreenMirror(string udid)
+    {
+        CancellationTokenSource? cancellation;
+        lock (_gate)
+        {
+            if (_iosMirrorCancellation is null ||
+                (!string.IsNullOrWhiteSpace(udid) && !string.Equals(_iosMirrorSerial, udid, StringComparison.OrdinalIgnoreCase)))
+                return new Dictionary<string, object?> { ["ok"] = true, ["active"] = false, ["ready"] = false, ["serial"] = udid, ["backend"] = "ios-screenshot" };
+            cancellation = _iosMirrorCancellation;
+            _iosMirrorCancellation = null;
+            _iosMirrorSerial = string.Empty;
+        }
+        try { cancellation.Cancel(); } catch { }
+        cancellation.Dispose();
+        EmitEvent("device-screen-state", new Dictionary<string, object?>
+        {
+            ["ok"] = true, ["active"] = false, ["ready"] = false, ["serial"] = udid,
+            ["backend"] = "ios-screenshot", ["error"] = string.Empty,
+        });
+        return new Dictionary<string, object?> { ["ok"] = true, ["active"] = false, ["ready"] = false, ["serial"] = udid, ["backend"] = "ios-screenshot" };
+    }
+
+    private async Task RunIosScreenMirrorAsync(string screenshotTool, string udid, CancellationToken cancellation)
+    {
+        var path = Path.Combine(_deviceToolsDirectory, $"ios-screen-{SanitizeFilePart(udid)}.png");
+        var failures = 0;
+        try
+        {
+            while (!cancellation.IsCancellationRequested)
+            {
+                try
+                {
+                    var result = RunTool(screenshotTool, new[] { "-u", udid, path }, TimeSpan.FromSeconds(8));
+                    if (result.ExitCode == 0 && File.Exists(path))
+                    {
+                        failures = 0;
+                        var data = await File.ReadAllBytesAsync(path, cancellation);
+                        if (data.Length > 0)
+                        {
+                            EmitEvent("device-screen-image", new Dictionary<string, object?>
+                            {
+                                ["serial"] = udid, ["data"] = Convert.ToBase64String(data),
+                                ["backend"] = "ios-screenshot",
+                            });
+                        }
+                    }
+                    else
+                    {
+                        failures++;
+                        var detail = string.IsNullOrWhiteSpace(result.Stderr)
+                            ? $"idevicescreenshot 失败（退出码 {result.ExitCode}）"
+                            : result.Stderr.Trim();
+                        Log($"ios screen capture failed udid={udid} code={result.ExitCode} stderr={detail}");
+                        if (failures >= 3)
+                        {
+                            EmitEvent("device-screen-state", new Dictionary<string, object?>
+                            {
+                                ["ok"] = false, ["active"] = false, ["ready"] = false, ["serial"] = udid,
+                                ["backend"] = "ios-screenshot",
+                                ["error"] = $"iOS 屏幕服务不可用：{detail}。请安装支持当前 iOS 的镜像工具，或挂载匹配的 Developer Disk Image 后重试。",
+                            });
+                            lock (_gate)
+                            {
+                                if (string.Equals(_iosMirrorSerial, udid, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    _iosMirrorCancellation = null;
+                                    _iosMirrorSerial = string.Empty;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { break; }
+                catch (Exception exception)
+                {
+                    failures++;
+                    Log($"ios screen capture failed udid={udid}: {exception.Message}");
+                    if (failures >= 3)
+                    {
+                        EmitEvent("device-screen-state", new Dictionary<string, object?>
+                        {
+                            ["ok"] = false, ["active"] = false, ["ready"] = false, ["serial"] = udid,
+                            ["backend"] = "ios-screenshot", ["error"] = $"iOS 屏幕服务不可用：{exception.Message}",
+                        });
+                        break;
+                    }
+                }
+                try { await Task.Delay(500, cancellation); } catch (OperationCanceledException) { break; }
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
     }
 
     private Dictionary<string, object?> SendAndroidScreenControl(Dictionary<string, JsonElement> message)
@@ -1327,6 +1468,7 @@ internal sealed partial class DeskFlowService : IDisposable
                 ToolState("idevice_id", "libimobiledevice device discovery"),
                 ToolState("ideviceinfo", "libimobiledevice device info"),
                 ToolState("idevicesyslog", "libimobiledevice syslog"),
+                ToolState("idevicescreenshot", "libimobiledevice screen preview"),
                 ToolState("idevicepair", "libimobiledevice pairing check"),
             },
         };
@@ -1479,6 +1621,7 @@ internal sealed partial class DeskFlowService : IDisposable
             "idevice_id" => "DESKFLOW_IDEVICE_ID_PATH",
             "ideviceinfo" => "DESKFLOW_IDEVICEINFO_PATH",
             "idevicesyslog" => "DESKFLOW_IDEVICESYSLOG_PATH",
+            "idevicescreenshot" => "DESKFLOW_IDEVICESCREENSHOT_PATH",
             "idevicepair" => "DESKFLOW_IDEVICEPAIR_PATH",
             _ => string.Empty,
         };
@@ -1515,7 +1658,7 @@ internal sealed partial class DeskFlowService : IDisposable
             candidates.Add(Path.Combine("/opt/homebrew/bin", tool));
             candidates.Add(Path.Combine("/usr/local/bin", tool));
         }
-        if (tool is "idevice_id" or "ideviceinfo" or "idevicesyslog" or "idevicepair")
+        if (tool is "idevice_id" or "ideviceinfo" or "idevicesyslog" or "idevicescreenshot" or "idevicepair")
         {
             candidates.Add(Path.Combine("/opt/homebrew/bin", tool));
             candidates.Add(Path.Combine("/usr/local/bin", tool));
@@ -1740,6 +1883,7 @@ internal sealed partial class DeskFlowService : IDisposable
         try { if (_iosLogProcess is { HasExited: false }) _iosLogProcess.Kill(entireProcessTree: true); } catch { }
         try { _mirrorSession?.Shutdown(); } catch { }
         _mirrorSession = null;
+        try { StopIosScreenMirror(_iosMirrorSerial); } catch { }
         try { StopExternalScrcpy(); } catch { }
         try { _logFile?.Dispose(); } catch { }
         try { _iosLogFile?.Dispose(); } catch { }

@@ -15,7 +15,7 @@
 - scrcpy 内嵌视频流及控制通道、外部 scrcpy 窗口、屏幕电源控制。前端通过 WebCodecs 解码，支持取决于 macOS/WKWebView；解码失败显示提示。
 - Android 无音频 MP4 录屏。独立 scrcpy 会话通过 SIGINT 刷新文件尾；强制结束或异常退出不返回保存成功。静止画面帧数和文件时长可能短于实际运行时间。
 - PNG 截图导入、编辑结果及原图/标注历史保存、复制标记、历史删除。删除内部历史不删除导出文件。系统截图和实际剪贴板操作由 Swift 宿主完成。
-- iOS USB 设备发现、元数据和 syslog，依赖 libimobiledevice；未接入 iPhone 实测，不支持 iOS 投屏、录屏、应用包枚举或 AI 提单。
+- iOS USB 设备发现、元数据和 syslog，依赖 libimobiledevice；实时画面尝试使用 `idevicescreenshot` 以约 2 FPS 刷新 PNG 预览。该工具要求设备挂载匹配的 Developer Disk Image，现代 iOS 若截图服务不可用会在有限重试后显示明确错误。iOS 不提供 Android scrcpy 同等的输入控制通道，因此当前只读画面，不支持点击/滑动控制、iOS 录屏、应用包枚举或 AI 提单。
 
 提单配置支持禅道地址/账号、登录校验、连接状态、提示词模板、录屏截取范围、回显开关和本地/线上分析环境。密码和 Token 使用 AES-GCM 加密，密钥保存在 macOS 登录钥匙串；钥匙串不可用时明确返回错误，不回退到明文。
 
@@ -23,7 +23,7 @@ Android AI 一键提单支持录屏时间点、缺陷截图/标注、日志和�
 
 ## 工具与数据
 
-Android 需要已授权 USB 调试的设备及 ADB/scrcpy。工具发现检查配置、环境变量、Android SDK、Homebrew 路径和 PATH，不自动安装。iOS 使用 idevice_id、ideviceinfo、idevicesyslog。
+Android 需要已授权 USB 调试的设备及 ADB/scrcpy。工具发现检查配置、环境变量、Android SDK、Homebrew 路径和 PATH，不自动安装。iOS 使用 idevice_id、ideviceinfo、idevicesyslog、idevicescreenshot。首次连接需要在 iPhone 上点“信任此电脑”。
 
 默认数据目录为 `~/Library/Application Support/DeskFlow/`，日志和录屏在 `DeviceTools`。测试可设置 `DESKFLOW_DATA_DIR`，避免改动日常数据。
 
