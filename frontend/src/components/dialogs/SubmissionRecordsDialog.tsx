@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, FileText, X } from 'lucide-react'
-import { submissionStatusLabel } from '../../domain/submissions'
+import { submissionStatusLabel, verifiedBugOutcome } from '../../domain/submissions'
 
 type SubmissionRecordsDialogModel = Record<string, any>
 
@@ -38,8 +38,8 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
             const source=task.sessionPath?'设备提单':'截图提单'
             const title=response.analysis?.title||task.feature||'AI 一键提单'
             const time=formatSubmissionRecordTime(task)
-            const outcome=response.outcome?.action==='create_bug'?`BUG #${response.outcome.bugId}`:submissionStatusLabel(response)
-            const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
+            const bugOutcome=verifiedBugOutcome(response)
+            const outcome=bugOutcome?`BUG #${bugOutcome.bugId}`:submissionStatusLabel(response)
             const open=()=>{if(!canOpen)return;submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false);void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
             return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
               <i className={`submission-record-status-mark status-${response.status}`} aria-hidden="true" />

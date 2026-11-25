@@ -3,12 +3,12 @@ export type Point = { x:number; y:number }
 export type Selection = { x:number; y:number; w:number; h:number }
 export type Annotation = { type:'pen'|'arrow'|'rect'|'text'; x:number; y:number; w:number; h:number; color:string; width?:number; fontSize?:number; text?:string; points?:Point[] }
 export type ScreenshotHistoryItem = { id:string; time:string; width:number; height:number; copied?:boolean; saved?:boolean; original_preview_data?:string; annotated_preview_data?:string }
-export type AndroidDevice = { serial:string; state:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
+export type AndroidDevice = { platform?:'android'|'ios'; serial:string; state:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; ios_version?:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
-export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
-export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
+export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; platform?:'android'|'ios'; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
+export type DeviceToolState = { adb_available:boolean; ios_available?:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
 export type DeviceOperation = { id:string; feature:string; message:string; time:string; path?:string; url?:string; linkLabel?:string; submissionId?:string; analysisEndpoint?:string; status:'success'|'error'|'info' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
 export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
@@ -35,7 +35,7 @@ export type SubmissionAnalysis = {
   routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}
 }
 export type SubmissionResponse = {
-  submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; status:SubmissionStatus
+  submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; platform?:'android'|'ios'|'desktop'; status:SubmissionStatus
   echo?:boolean
   decisionStatus?:'awaiting_confirmation'|'reanalyzing'|'created'|'expired'|string
   analysisRevision?:number; analysisExpiresAt?:string

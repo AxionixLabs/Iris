@@ -11,19 +11,19 @@ export function ClipboardView({model}:{model:ClipboardViewModel}) {
           <div ref={clipGridRef} className="clip-grid" onWheel={handleClipWheel}>
             {filteredClips.map((c:any) => c.type === 'image' ? (
               <div className="clip-card image-clip" key={c.id} role="button" tabIndex={0}
-                onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') }}
-                onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') } }}>
+                onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || (r?.ok?'图片已复制':'复制失败')) }}
+                onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || (r?.ok?'图片已复制':'复制失败')) } }}>
                 <div className="clip-card-meta image-clip-category"><span><small className="clip-category">图片</small></span></div>
                 <div className="clip-preview">{(c.image_url || c.image_data) ? <img src={c.image_url || c.image_data} loading="lazy" decoding="async" alt="剪贴板图片"/> : <ImageIcon size={25}/>}</div>
                 <div className="clip-card-meta image-clip-description"><span><small className="clip-description image-resolution">{c.width} × {c.height}</small><small className="clip-description image-time">{c.time}</small></span></div>
-                <button className="clip-copy-float" type="button" title="复制图片" aria-label="复制图片" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '图片已复制') }}><Copy size={14}/></button>
+                <button className="clip-copy-float" type="button" title="复制图片" aria-label="复制图片" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || (r?.ok?'图片已复制':'复制失败')) }}><Copy size={14}/></button>
               </div>
             ) : (
               <div className="clip-card text-clip" key={c.id} role="button" tabIndex={0}
-                onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '已复制') }}
-                onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '已复制') } }}>
+                onClick={async () => { const r = await call('copy_clipboard_item', c.id); showToast(r?.message || (r?.ok?'已复制':'复制失败')) }}
+                onKeyDown={async e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || (r?.ok?'已复制':'复制失败')) } }}>
                 <div className="clip-card-meta"><span><small className="clip-category">文本</small><b>{c.text || '空文本'}</b><small className="clip-description">{c.time}</small></span></div>
-                <button className="clip-copy-float" type="button" title="复制文本" aria-label="复制文本" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || '已复制') }}><Copy size={14}/></button>
+                <button className="clip-copy-float" type="button" title="复制文本" aria-label="复制文本" onClick={async e => { e.stopPropagation(); const r = await call('copy_clipboard_item', c.id); showToast(r?.message || (r?.ok?'已复制':'复制失败')) }}><Copy size={14}/></button>
               </div>
             ))}
           </div>

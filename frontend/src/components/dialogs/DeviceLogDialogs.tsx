@@ -1,11 +1,11 @@
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, Bug, Check, FileText, LoaderCircle, Sparkles, Trash2, Video, X, ChevronRight } from 'lucide-react'
-import { requiresSubmissionConfirmation, submissionStatusLabel } from '../../domain/submissions'
+import { requiresSubmissionConfirmation, submissionStatusLabel, verifiedBugOutcome } from '../../domain/submissions'
 
 type DeviceLogDialogsModel = Record<string, any>
 
 export function DeviceLogDialogs({model}:{model:DeviceLogDialogsModel}) {
-  const { logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision } = model as any
+  const { logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, selectedDeviceIsIos, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision } = model as any
   return <>
     {logRecordsDialog&&createPortal(<div className={`device-log-dialog-backdrop themed-dialog-root liquid-glass-dialog-root embedded-liquid-glass-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!logRecordsBusy)setLogRecordsDialog(false)}}>
       <section className="device-log-record-panel device-log-record-dialog" role="dialog" aria-modal="true" aria-labelledby="device-log-dialog-title">
@@ -22,7 +22,7 @@ export function DeviceLogDialogs({model}:{model:DeviceLogDialogsModel}) {
               : '全部日志'
             const submissionTask = submissionTaskByRecordId[record.id]
             const submission = submissionTask?.response
-            const bugOutcome = submission?.outcome?.action==='create_bug' ? submission.outcome : null
+            const bugOutcome = submission ? verifiedBugOutcome(submission) : null
             const noTicketOutcome = submission?.outcome?.action==='notify_dingtalk' ? submission.outcome : null
             const awaitingConfirmation = !!submission&&requiresSubmissionConfirmation(submission)
             const recordTitle = record.kind==='monitor'?'手机监听':application

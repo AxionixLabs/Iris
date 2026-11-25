@@ -8,6 +8,11 @@ export const requiresSubmissionConfirmation = (response:SubmissionResponse):bool
   response.echo!==false && (response.status==='analyzed'||response.status==='awaiting_confirmation') &&
   (response.status==='awaiting_confirmation'||response.decisionStatus==='awaiting_confirmation')
 
+export const verifiedBugOutcome = (response:SubmissionResponse) =>
+  response.status!=='failed' && response.status!=='expired' && response.outcome?.action==='create_bug' &&
+  Number.isSafeInteger(Number(response.outcome.bugId)) && Number(response.outcome.bugId)>0
+    ? response.outcome : null
+
 // A ready analysis and a subsequently created BUG are separate feedback events.
 // Pending responses may retain an older analysis; they must not notify again.
 export const submissionFeedbackKey = (response:SubmissionResponse):string => {
@@ -95,12 +100,13 @@ export const submissionStatusLabel = (response:SubmissionResponse) => {
   if (response.status==='reanalyzing') return '重新分析中'
   if (response.status==='creating_bug') return '提单中'
   if (response.status==='expired') return '已过期'
+  if (response.status==='failed') return '失败'
   if (response.decisionStatus==='expired') return '已过期'
   if (requiresSubmissionConfirmation(response)) return '待确认'
   if (response.decisionStatus==='reanalyzing') return '重新分析中'
-  if (response.decisionStatus==='created') return '已提单'
-  if (response.status==='failed') return '失败'
-  return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
+  if (verifiedBugOutcome(response)) return '已提单'
+  if (response.outcome?.action==='create_bug' || response.decisionStatus==='created') return '提单结果待核实'
+  return response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
 }
 
 export const persistSubmissionTasks = (value:Record<string,SubmissionTask>) =>

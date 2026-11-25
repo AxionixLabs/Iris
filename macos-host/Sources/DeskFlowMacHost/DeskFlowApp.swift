@@ -1,0 +1,1092 @@
+import AppKit
+import Foundation
+import WebKit
+import Darwin
+import ServiceManagement
+import CoreGraphics
+import UniformTypeIdentifiers
+
+private let jsonOptions: JSONSerialization.WritingOptions = [.fragmentsAllowed]
+
+@MainActor
+final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private static let deviceMeshURL = URL(string: "http://192.168.2.85/#jobs")!
+    private let desktop = DesktopServices()
+    private let hotkeys = GlobalHotkeys()
+    private var configurationSaving = false
+    private var currentConfig: [String: Any] = [:]
+    private var screenshotProcess: Process?
+    private var screenshotURL: URL?
+    private var screenshotRequestID: String?
+    private var window: NSWindow?
+    private var webView: WKWebView?
+    private var deviceMeshWebView: WKWebView?
+    private var deviceMeshDisposeWorkItem: DispatchWorkItem?
+    private var worker: WorkerClient?
+    private var messageHandler: BridgeMessageHandler?
+    private var diagnosticsHandler: BridgeMessageHandler?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        HostLog.write("applicationDidFinishLaunching")
+        installMenus()
+        desktop.onClipboardChange = { [weak self] in
+            self?.deliver(eventJSON: "{\"kind\":\"clipboard-updated\"}")
+        }
+        desktop.start()
+        hotkeys.action = { [weak self] name in
+            guard let self else { return }
+            self.showMainWindow()
+            let callback = name == "screenshot_hotkey" ? "openScreenshot" : name == "clipboard_hotkey" ? "openClipboard" : "focusSearch"
+            self.webView?.evaluateJavaScript("window.\(callback)?.()", completionHandler: nil)
+        }
+        let worker = WorkerClient()
+        self.worker = worker
+        worker.setEventHandler { [weak self] eventJSON in
+            DispatchQueue.main.async {
+                self?.deliver(eventJSON: eventJSON)
+            }
+        }
+
+        let configuration = WKWebViewConfiguration()
+        let controller = WKUserContentController()
+        let bridgeScript = WKUserScript(
+            source: NativeBridge.script,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        controller.addUserScript(bridgeScript)
+        let handler = BridgeMessageHandler { [weak self] message in
+            self?.handleBridgeMessage(message)
+        }
+        controller.add(handler, name: "deskflow")
+        self.messageHandler = handler
+        let diagnosticsHandler = BridgeMessageHandler { message in
+            Self.handleDiagnosticsMessage(message)
+        }
+        controller.add(diagnosticsHandler, name: "deskflowDiagnostics")
+        self.diagnosticsHandler = diagnosticsHandler
+        configuration.userContentController = controller
+        configuration.websiteDataStore = .nonPersistent()
+
+        let webView = DeskFlowWebView(frame: .zero, configuration: configuration)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.navigationDelegate = self
+        self.webView = webView
+
+        let contentView = NSView(frame: .zero)
+        contentView.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "DeskFlow"
+        window.delegate = self
+        window.contentView = contentView
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.window = window
+
+        worker.start { [weak self] result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    HostLog.write("worker connected")
+                    self?.worker?.request(id: "initial-config", method: "get_config", args: []) { response in
+                        DispatchQueue.main.async {
+                            if let data = response.data(using: .utf8), let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let config = envelope["result"] as? [String: Any] {
+                                self?.applyConfiguration(config)
+                            }
+                            self?.loadFrontend()
+                        }
+                    }
+                case let .failure(error):
+                    HostLog.write("worker startup failed: \(error.localizedDescription)")
+                    self?.loadErrorPage(title: "Worker 启动失败", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindowMenu()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        HostLog.write("applicationWillTerminate: stopping worker")
+        deviceMeshDisposeWorkItem?.cancel()
+        deviceMeshWebView?.stopLoading()
+        screenshotProcess?.terminate()
+        if let url = screenshotURL { try? FileManager.default.removeItem(at: url) }
+        worker?.stop()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        HostLog.write("main window closed; Dock/menu/hotkeys remain available")
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        HostLog.write("main window minimized")
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        HostLog.write("main window restored")
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        updateFullScreenMenu(isFullScreen: true)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        updateFullScreenMenu(isFullScreen: false)
+    }
+
+    private func updateFullScreenMenu(isFullScreen: Bool) {
+        if let menu = NSApp.windowsMenu {
+            let index = menu.indexOfItem(withTarget: nil, andAction: #selector(NSWindow.toggleFullScreen(_:)))
+            if index >= 0 { menu.item(at: index)?.title = isFullScreen ? "退出全屏" : "进入全屏" }
+        }
+        HostLog.write("main window fullscreen=\(isFullScreen)")
+    }
+
+    private func handleBridgeMessage(_ message: [String: Any]) {
+        guard let kind = message["kind"] as? String else { return }
+        if kind == "host-message" {
+            let payload = message["message"] as? [String: Any] ?? [:]
+            if payload["kind"] as? String == "app-view" {
+                if payload["view"] as? String == "devicemesh" {
+                    showDeviceMesh(bounds: payload["bounds"] as? [String: Any])
+                } else {
+                    hideDeviceMesh()
+                }
+            } else if payload["kind"] as? String == "device-screen-control" {
+                let id = "screen-control-\(UUID().uuidString)"
+                worker?.request(id: id, method: "send_android_screen_control", args: [payload]) { responseJSON in
+                    HostLog.write("screen control response: \(responseJSON)")
+                }
+            } else {
+                HostLog.write("webview host-message: \(Self.describe(message["message"]))")
+            }
+            return
+        }
+        guard kind == "rpc" else {
+            HostLog.write("webview ignored message: \(Self.describe(message))")
+            return
+        }
+        guard let id = message["id"] as? String,
+              let method = message["method"] as? String else {
+            return
+        }
+        HostLog.write("bridge rpc request id=\(id) method=\(method)")
+        let args = message["args"] as? [Any] ?? []
+        if handleHostRPC(id: id, method: method, args: args) { return }
+        worker?.request(id: id, method: method, args: args) { [weak self] responseJSON in
+            Task { @MainActor [weak self] in
+                self?.deliverWorkerResponse(responseJSON, method: method)
+            }
+        }
+    }
+
+    private func handleHostRPC(id: String, method: String, args: [Any]) -> Bool {
+        switch method {
+        case "get_clipboard_history":
+            deliverHostResult(id: id, result: desktop.history(query: args.first as? String ?? ""))
+        case "copy_clipboard_item", "clear_clipboard_history":
+            do {
+                if method == "clear_clipboard_history" { try desktop.clear() }
+                else { try desktop.copyItem(id: args.first as? String ?? "") }
+                deliverHostResult(id: id, result: ["ok": true, "message": method == "clear_clipboard_history" ? "剪贴板历史已清空" : "已复制到剪贴板"])
+            } catch { deliverHostError(id: id, message: error.localizedDescription) }
+        case "copy_screenshot":
+            do {
+                try desktop.copyPNG(DesktopServices.imageData(args.first))
+                worker?.request(id: id, method: "mark_screenshot_copied", args: args) { [weak self] response in
+                    DispatchQueue.main.async { self?.deliver(responseJSON: response) }
+                }
+            } catch { deliverHostError(id: id, message: error.localizedDescription) }
+        case "take_screenshot":
+            takeScreenshot(id: id)
+        case "choose_submission_images":
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = true
+            panel.allowedContentTypes = [.png, .jpeg]
+            panel.prompt = "添加图片"
+            panel.message = "最多选择 5 张 PNG 或 JPEG 图片"
+            panel.begin { [weak self] response in
+                guard response == .OK else {
+                    self?.deliverHostResult(id: id, result: ["ok": false, "cancelled": true]); return
+                }
+                self?.worker?.request(id: id, method: "import_submission_images", args: [panel.urls.prefix(5).map(\.path)]) { [weak self] response in
+                    DispatchQueue.main.async { self?.deliver(responseJSON: response) }
+                }
+            }
+        case "choose_screenshot_output_dir":
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "选择截图目录"
+            panel.begin { [weak self] response in
+                guard response == .OK, let url = panel.url else {
+                    self?.deliverHostResult(id: id, result: ["ok": false, "cancelled": true]); return
+                }
+                self?.worker?.request(id: id, method: "save_config", args: [["screenshot_output_dir": url.path]]) { [weak self] response in
+                    DispatchQueue.main.async {
+                        guard let data = response.data(using: .utf8), let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any], result["ok"] as? Bool == true else { self?.deliver(responseJSON: response); return }
+                        self?.deliverHostResult(id: id, result: ["ok": true, "path": url.path])
+                    }
+                }
+            }
+        case "save_config":
+            guard let patch = args.first as? [String: Any] else { deliverHostError(id: id, message: "配置格式无效"); return true }
+            guard !configurationSaving else { deliverHostError(id: id, message: "配置正在保存，请稍后重试"); return true }
+            let allowed: Set<String> = ["hotkey", "screenshot_hotkey", "clipboard_hotkey", "startup_enabled", "clipboard_history_limit", "clipboard_history_width", "screenshot_history_height", "window_opacity", "theme", "theme_accent", "screenshot_output_dir", "android_log_apps", "adb_path", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode", "submission_recording_radius_seconds", "submission_echo", "font_app_title_size", "font_app_title_bold", "font_feature_title_size", "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold", "font_description_size", "font_description_bold"]
+            guard patch.keys.allSatisfy({ allowed.contains($0) }) else { deliverHostError(id: id, message: "配置中包含尚未支持的 macOS 功能"); return true }
+            let previous = currentConfig
+            let previousHotkeys = previous.compactMapValues { $0 as? String }
+            let changesStartup = patch["startup_enabled"] != nil
+            let startupWasEnabled = SMAppService.mainApp.status == .enabled
+            do {
+                try hotkeys.update(patch)
+                if let enabled = patch["startup_enabled"] as? Bool {
+                    if enabled && SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() }
+                    else if !enabled && SMAppService.mainApp.status != .notRegistered { try SMAppService.mainApp.unregister() }
+                }
+                configurationSaving = true
+                worker?.request(id: id, method: method, args: args) { [weak self] response in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.configurationSaving = false
+                        let envelope = response.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                        if envelope?["ok"] as? Bool != true {
+                            try? self.hotkeys.update(previousHotkeys)
+                            if changesStartup {
+                                if startupWasEnabled { try? SMAppService.mainApp.register() }
+                                else { try? SMAppService.mainApp.unregister() }
+                            }
+                        }
+                        self.deliverWorkerResponse(response, method: method)
+                    }
+                }
+            } catch {
+                try? hotkeys.update(previous)
+                deliverHostError(id: id, message: error.localizedDescription)
+            }
+        case "minimize_window":
+            window?.miniaturize(nil)
+            deliverHostResult(id: id, result: ["ok": true])
+        case "toggle_fullscreen":
+            window?.toggleFullScreen(nil)
+            deliverHostResult(id: id, result: ["ok": true, "fullscreen": window?.styleMask.contains(.fullScreen) ?? false])
+        case "close_window":
+            deliverHostResult(id: id, result: ["ok": true])
+            DispatchQueue.main.async { [weak self] in self?.window?.close() }
+        case "close_screenshot":
+            if let process = screenshotProcess, process.isRunning { process.terminate() }
+            deliverHostResult(id: id, result: ["ok": true])
+        case "open_url":
+            guard let value = args.first as? String,
+                  let url = URL(string: value),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" else {
+                deliverHostResult(id: id, result: ["ok": false, "message": "仅支持打开 HTTP/HTTPS 链接"])
+                return true
+            }
+            let opened = NSWorkspace.shared.open(url)
+            deliverHostResult(id: id, result: ["ok": opened, "message": opened ? "已打开链接" : "无法打开链接"])
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func deliverHostResult(id: String, result: Any) {
+        let response: [String: Any] = ["kind": "rpc-result", "id": id, "ok": true, "result": result]
+        guard let data = try? JSONSerialization.data(withJSONObject: response, options: jsonOptions),
+              let json = String(data: data, encoding: .utf8) else { return }
+        deliver(responseJSON: json)
+    }
+
+    private func deliver(responseJSON json: String) {
+        HostLog.write("bridge rpc response bytes=\(json.utf8.count)")
+        let escaped = json
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+        webView?.evaluateJavaScript("window.__deskflowNativeDeliver(JSON.parse('\(escaped)'));", completionHandler: nil)
+    }
+
+    private func deliver(eventJSON json: String) {
+        let escaped = json
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+        webView?.evaluateJavaScript("window.__deskflowNativeEvent(JSON.parse('\(escaped)'));", completionHandler: nil)
+    }
+
+    private func deliverHostError(id: String, message: String) {
+        let envelope: [String: Any] = ["kind": "rpc-result", "id": id, "ok": false, "error_code": "MACOS_OPERATION_FAILED", "error": message]
+        if let data = try? JSONSerialization.data(withJSONObject: envelope), let json = String(data: data, encoding: .utf8) { deliver(responseJSON: json) }
+    }
+
+    private func deliverWorkerResponse(_ json: String, method: String) {
+        guard ["get_config", "save_config"].contains(method), let data = json.data(using: .utf8),
+              var envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var config = envelope["result"] as? [String: Any], envelope["ok"] as? Bool == true else {
+            deliver(responseJSON: json); return
+        }
+        config["startup_enabled"] = SMAppService.mainApp.status == .enabled
+        config["startup_requires_approval"] = SMAppService.mainApp.status == .requiresApproval
+        applyConfiguration(config)
+        envelope["result"] = config
+        if let updated = try? JSONSerialization.data(withJSONObject: envelope), let text = String(data: updated, encoding: .utf8) { deliver(responseJSON: text) }
+    }
+
+    private func applyConfiguration(_ config: [String: Any]) {
+        currentConfig = config
+        window?.appearance = NSAppearance(named: config["theme"] as? String == "light" ? .aqua : .darkAqua)
+        desktop.historyLimit = min(500, max(10, config["clipboard_history_limit"] as? Int ?? 100))
+        do { try hotkeys.update(config) } catch { HostLog.write("hotkey registration: \(error.localizedDescription)") }
+    }
+
+    private func showDeviceMesh(bounds: [String: Any]?) {
+        guard let container = window?.contentView else { return }
+        deviceMeshDisposeWorkItem?.cancel()
+        deviceMeshDisposeWorkItem = nil
+        if deviceMeshWebView == nil {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .default()
+            let view = WKWebView(frame: .zero, configuration: configuration)
+            view.navigationDelegate = self
+            container.addSubview(view)
+            deviceMeshWebView = view
+            view.load(URLRequest(url: Self.deviceMeshURL))
+        }
+        guard let view = deviceMeshWebView else { return }
+        let containerBounds = container.bounds
+        func coordinate(_ key: String, fallback: CGFloat) -> CGFloat {
+            guard let number = bounds?[key] as? NSNumber, number.doubleValue.isFinite else { return fallback }
+            return CGFloat(number.doubleValue)
+        }
+        let x = min(max(0, coordinate("x", fallback: 0)), max(0, containerBounds.width - 1))
+        let y = min(max(0, coordinate("y", fallback: 0)), max(0, containerBounds.height - 1))
+        let width = max(1, min(coordinate("width", fallback: containerBounds.width), containerBounds.width - x))
+        let height = max(1, min(coordinate("height", fallback: containerBounds.height), containerBounds.height - y))
+        view.frame = NSRect(x: x, y: containerBounds.height - y - height, width: width, height: height)
+        view.pageZoom = min(1, max(0.8, width / 1280))
+        view.isHidden = false
+    }
+
+    private func hideDeviceMesh() {
+        guard let view = deviceMeshWebView, !view.isHidden else { return }
+        view.isHidden = true
+        window?.makeFirstResponder(webView)
+        let dispose = DispatchWorkItem { [weak self, weak view] in
+            guard let self, let view, view.isHidden else { return }
+            view.stopLoading()
+            view.navigationDelegate = nil
+            view.removeFromSuperview()
+            self.deviceMeshWebView = nil
+            self.deviceMeshDisposeWorkItem = nil
+            HostLog.write("DeviceMesh WKWebView disposed after inactivity")
+        }
+        deviceMeshDisposeWorkItem = dispose
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: dispose)
+    }
+
+    private func showDeviceMeshError(_ error: Error, in view: WKWebView) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        let message = Self.escapeHTML(error.localizedDescription)
+        HostLog.write("DeviceMesh navigation failed: \(error.localizedDescription)")
+        view.loadHTMLString("""
+        <!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
+        body{font:14px -apple-system,sans-serif;background:#171b24;color:#f2f4f7;padding:32px}
+        p{color:#b9c0cc;line-height:1.6}a{color:#8fb9ff}
+        </style><h2>DeviceMesh 暂时无法连接</h2><p>\(message)</p>
+        <a href="\(Self.deviceMeshURL.absoluteString)">重新连接</a>
+        """, baseURL: nil)
+    }
+
+    private func showMainWindow() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func captureMenu() {
+        showMainWindow()
+        webView?.evaluateJavaScript("window.openScreenshot?.()", completionHandler: nil)
+    }
+
+    @objc private func clipboardMenu() {
+        showMainWindow()
+        webView?.evaluateJavaScript("window.openClipboard?.()", completionHandler: nil)
+    }
+
+    @objc private func showWindowMenu() {
+        showMainWindow()
+        webView?.evaluateJavaScript("window.restoreMain?.()", completionHandler: nil)
+    }
+    private func installMenus() {
+        let menu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于 DeskFlow", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 DeskFlow", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "退出 DeskFlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+        let edit = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: "编辑")
+        for (title, selector, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
+            editMenu.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
+        }
+        let redo = editMenu.addItem(withTitle: "重做", action: NSSelectorFromString("redo:"), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.submenu = editMenu
+        menu.addItem(edit)
+        let windows = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        let toolsMenu = NSMenu(title: "工具")
+        let capture = toolsMenu.addItem(withTitle: "区域截图…", action: #selector(captureMenu), keyEquivalent: "")
+        capture.target = self
+        let clipboard = toolsMenu.addItem(withTitle: "剪贴板历史", action: #selector(clipboardMenu), keyEquivalent: "")
+        clipboard.target = self
+        let toolsItem = menu.addItem(withTitle: "工具", action: nil, keyEquivalent: "")
+        toolsItem.submenu = toolsMenu
+
+        let windowsMenu = NSMenu(title: "窗口")
+        let show = windowsMenu.addItem(withTitle: "显示 DeskFlow", action: #selector(showWindowMenu), keyEquivalent: "0")
+        show.target = self
+        // Use AppKit's responder chain so menus, shortcuts and traffic lights
+        // act on the native window, including while WKWebView has keyboard focus.
+        windowsMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowsMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        let fullscreen = windowsMenu.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullscreen.keyEquivalentModifierMask = [.control, .command]
+        windowsMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windows.submenu = windowsMenu
+        menu.addItem(windows)
+        NSApp.mainMenu = menu
+        NSApp.windowsMenu = windowsMenu
+    }
+
+    private func takeScreenshot(id: String) {
+        guard screenshotProcess == nil else { deliverHostError(id: id, message: "截图正在进行，请先完成或按 Esc 取消"); return }
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            deliverHostError(id: id, message: "请在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 DeskFlow，必要时重新启动应用"); return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("deskflow-capture-\(UUID().uuidString).png")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        // Native region/window selection supports every connected display, Retina, and Escape.
+        process.arguments = ["-i", "-x", "-t", "png", url.path]
+        process.terminationHandler = { [weak self] process in
+            let status = process.terminationStatus
+            DispatchQueue.main.async { self?.finishScreenshot(id: id, url: url, status: status) }
+        }
+        screenshotProcess = process
+        screenshotURL = url
+        screenshotRequestID = id
+        window?.orderOut(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            do { try process.run() }
+            catch {
+                self?.screenshotProcess = nil
+                self?.screenshotRequestID = nil
+                self?.showMainWindow()
+                self?.deliverHostError(id: id, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func finishScreenshot(id: String, url: URL, status: Int32) {
+        screenshotProcess = nil
+        screenshotURL = nil
+        screenshotRequestID = nil
+        showMainWindow()
+        defer { try? FileManager.default.removeItem(at: url) }
+        if !FileManager.default.fileExists(atPath: url.path), [0, 1, 15].contains(status) {
+            deliverHostResult(id: id, result: ["ok": false, "cancelled": true]); return
+        }
+        guard status == 0 else { deliverHostError(id: id, message: "系统截图失败，请检查屏幕录制权限（\(status)）"); return }
+        guard let data = try? Data(contentsOf: url) else { deliverHostResult(id: id, result: ["ok": false, "cancelled": true]); return }
+        worker?.request(id: id, method: "import_screenshot", args: ["data:image/png;base64," + data.base64EncodedString()]) { [weak self] response in
+            DispatchQueue.main.async { self?.deliver(responseJSON: response) }
+        }
+    }
+
+    private func loadFrontend() {
+        guard let directory = FrontendLocator.findDirectory() else {
+            HostLog.write("frontend directory not found")
+            loadErrorPage(title: "前端资源未找到", message: "请设置 DESKFLOW_FRONTEND_DIR，或从 DeskFlow 仓库根目录启动 macOS 宿主。")
+            return
+        }
+        HostLog.write("loading frontend: \(directory.path)")
+        let index = directory.appendingPathComponent("index.html")
+        do {
+            // WebKit treats Vite's crossorigin module markup differently under file://.
+            // Keep the bundled assets local, but load the HTML with the asset directory as base URL.
+            let html = try String(contentsOf: index, encoding: .utf8)
+                .replacingOccurrences(of: " crossorigin", with: "")
+                .replacingOccurrences(of: "type=\"module\"", with: "defer")
+            HostLog.write("loading frontend HTML with file base URL")
+            webView?.loadHTMLString(html, baseURL: directory)
+        } catch {
+            HostLog.write("frontend HTML read failed, falling back to file URL: \(error.localizedDescription)")
+            webView?.loadFileURL(index, allowingReadAccessTo: directory)
+        }
+    }
+
+    private static func handleDiagnosticsMessage(_ message: [String: Any]) {
+        let kind = message["kind"] as? String ?? "unknown"
+        let level = message["level"] as? String ?? "info"
+        HostLog.write("webview \(kind) [\(level)]: \(describe(message["message"]))")
+    }
+
+    private static func describe(_ value: Any?) -> String {
+        guard let value else { return "null" }
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+           let text = String(data: data, encoding: .utf8) {
+            return text
+        }
+        return String(describing: value)
+    }
+
+    private func loadErrorPage(title: String, message: String) {
+        HostLog.write("loading error page: \(title): \(message)")
+        let html = """
+        <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>DeskFlow</title>
+        <style>body{font:16px -apple-system,BlinkMacSystemFont,sans-serif;background:#171717;color:#eee;padding:48px}h1{font-size:24px}p{color:#bbb;line-height:1.6}</style>
+        <h1>\(Self.escapeHTML(title))</h1><p>\(Self.escapeHTML(message))</p>
+        """
+        webView?.loadHTMLString(html, baseURL: nil)
+    }
+
+    private static func escapeHTML(_ value: String) -> String {
+        value.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}
+
+@main
+struct DeskFlowMain {
+    @MainActor
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = DeskFlowApplication()
+        application.delegate = delegate
+        application.setActivationPolicy(.regular)
+        application.run()
+    }
+}
+
+private enum HostLog {
+    static let path: String = {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return (home as NSString).appendingPathComponent("Library/Application Support/DeskFlow/host.log")
+    }()
+
+    static func write(_ message: String) {
+        do {
+            let directory = (path as NSString).deletingLastPathComponent
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+            if FileManager.default.fileExists(atPath: path) {
+                let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data(line.utf8))
+                try handle.close()
+            } else {
+                try Data(line.utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+            }
+        } catch { }
+    }
+}
+
+extension DeskFlowApplication: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === deviceMeshWebView {
+            HostLog.write("DeviceMesh navigation completed: \(webView.url?.absoluteString ?? "<nil>")")
+            return
+        }
+        HostLog.write("webview didFinish: \(webView.url?.absoluteString ?? "<nil>")")
+        let diagnostics = """
+        (function(){return JSON.stringify({readyState:document.readyState,root:!!document.getElementById('root'),rootHTML:(document.getElementById('root')||{}).innerHTML||'',native:!!window.deskflowNative,api:!!(window.deskflowNative&&window.deskflowNative.api),body:document.body?document.body.innerHTML:''});})()
+        """
+        webView.evaluateJavaScript(diagnostics) { result, error in
+            if let error {
+                HostLog.write("webview diagnostics failed: \(error.localizedDescription)")
+            } else if let result {
+                HostLog.write("webview diagnostics: \(result)")
+            }
+        }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('deskflowready'));", completionHandler: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === deviceMeshWebView {
+            showDeviceMeshError(error, in: webView)
+            return
+        }
+        HostLog.write("webview didFail: \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === deviceMeshWebView {
+            showDeviceMeshError(error, in: webView)
+            return
+        }
+        HostLog.write("webview didFailProvisionalNavigation: \(error.localizedDescription)")
+    }
+}
+
+private enum NativeBridge {
+    static let script = """
+    (function(){
+      if(window.deskflowNative&&window.deskflowNative.api)return;
+      var pending={},sequence=0;
+      function invoke(method,args){
+        return new Promise(function(resolve,reject){
+          var id=String(++sequence);
+          pending[id]={resolve:resolve,reject:reject};
+          window.webkit.messageHandlers.deskflow.postMessage({kind:'rpc',id:id,method:method,args:args});
+        });
+      }
+      var api={};
+      ["get_zentao_config", "save_zentao_config", "validate_zentao_config", "check_zentao_session", "reconnect_zentao_session", "discard_android_monitor", "confirm_android_monitor_bug", "keep_android_monitor", "prepare_android_log_record_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis", "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data", "choose_submission_images", "choose_screenshot_output_dir", "clear_clipboard_history", "close_screenshot", "close_window", "copy_clipboard_item", "copy_screenshot", "delete_android_log_records", "delete_ios_log_records", "delete_screenshot_history", "get_android_devices", "get_android_log_apps", "get_android_log_records", "get_android_screen_mirror_state", "get_clipboard_history", "get_config", "get_connected_devices", "get_device_tool_state", "get_environment_status", "get_external_scrcpy_state", "get_ios_devices", "get_ios_log_records", "get_screenshot_history", "get_screenshot_history_item", "get_update_state", "minimize_window", "open_device_output_dir", "open_url", "save_config", "save_screenshot", "send_android_screen_control", "start_android_recording", "start_android_log", "start_android_monitor", "start_android_screen_mirror", "start_external_scrcpy", "start_ios_log", "start_ios_monitor", "stop_android_recording", "stop_android_log", "stop_android_monitor", "stop_android_screen_mirror", "stop_external_scrcpy", "stop_ios_log", "stop_ios_monitor", "take_screenshot", "toggle_android_screen_power", "toggle_fullscreen"].forEach(function(method){
+        api[method]=function(){return invoke(method,Array.prototype.slice.call(arguments));};
+      });
+      window.deskflowNative={api:api,platform:"macos"};
+      window.chrome=window.chrome||{};
+      window.chrome.webview=window.chrome.webview||{
+        postMessage:function(message){
+          window.webkit.messageHandlers.deskflow.postMessage({kind:'host-message',message:message});
+        },
+        addEventListener:function(type,listener){if(type==='message'&&typeof listener==='function')messageListeners.push(listener)},
+        removeEventListener:function(type,listener){if(type!=='message')return;var index=messageListeners.indexOf(listener);if(index>=0)messageListeners.splice(index,1)}
+      };
+      (function(){
+        function stringify(value){
+          try{return typeof value==='string'?value:JSON.stringify(value)}catch(_){return String(value)}
+        }
+        function report(level,args){
+          try{window.webkit.messageHandlers.deskflowDiagnostics.postMessage({kind:'console',level:level,message:Array.prototype.map.call(args,stringify).join(' ')})}catch(_){}
+        }
+        ['error','warn'].forEach(function(level){
+          var original=console[level];
+          console[level]=function(){report(level,arguments);if(original)original.apply(console,arguments)};
+        });
+        window.addEventListener('error',function(event){report('error',['window.error',event.message,event.filename+':'+event.lineno+':'+event.colno])});
+        window.addEventListener('unhandledrejection',function(event){report('error',['unhandledrejection',event.reason])});
+      })();
+      window.__deskflowNativeDeliver=function(message){
+        message=message||{};
+        if(message.kind!=='rpc-result')return;
+        var task=pending[String(message.id)];
+        if(!task)return;
+        delete pending[String(message.id)];
+        if(message.ok)task.resolve(message.result);
+        else task.reject(new Error((message.error_code?message.error_code+': ':'')+(message.error||'Native API error')));
+      };
+      var messageListeners=[];
+      window.__deskflowNativeEvent=function(message){
+        var event={data:message};
+        messageListeners.slice().forEach(function(listener){try{listener.call(window,event)}catch(error){console.error('message listener',error)}});
+      };
+      if(document.documentElement)document.documentElement.classList.add('native-host');
+      setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
+    })();
+    """
+}
+
+private final class BridgeMessageHandler: NSObject, WKScriptMessageHandler {
+    private let callback: ([String: Any]) -> Void
+
+    init(callback: @escaping ([String: Any]) -> Void) {
+        self.callback = callback
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        callback(body)
+    }
+}
+
+private enum FrontendLocator {
+    static func findDirectory() -> URL? {
+        let fileManager = FileManager.default
+        var candidates: [URL] = []
+        if let configured = ProcessInfo.processInfo.environment["DESKFLOW_FRONTEND_DIR"] {
+            candidates.append(URL(fileURLWithPath: configured, isDirectory: true))
+        }
+        let current = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
+        candidates.append(current.appendingPathComponent("frontend/dist"))
+        candidates.append(current.appendingPathComponent("dist"))
+        candidates.append(current.deletingLastPathComponent().appendingPathComponent("frontend/dist"))
+        if let resource = Bundle.main.resourceURL {
+            candidates.append(resource.appendingPathComponent("frontend/dist"))
+            candidates.append(resource)
+        }
+        return candidates.first { fileManager.fileExists(atPath: $0.appendingPathComponent("index.html").path) }
+    }
+}
+
+final class WorkerClient: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.deskflow.worker-client")
+    private let executableURL: URL?
+    private var process: Process?
+    private var socket: WorkerSocket?
+    private var connectionID: UUID?
+    private var buffer = Data()
+    private var pending: [String: @Sendable (String) -> Void] = [:]
+    private var timeoutItems: [String: DispatchWorkItem] = [:]
+    private var socketPath = ""
+    private var isStopping = false
+    private var restartWorkItem: DispatchWorkItem?
+    private var restartAttempts = 0
+    private var eventHandler: (@Sendable (String) -> Void)?
+
+    init(executableURL: URL? = nil) {
+        self.executableURL = executableURL
+    }
+
+    func setEventHandler(_ handler: @escaping @Sendable (String) -> Void) {
+        queue.async { self.eventHandler = handler }
+    }
+
+    func start(completion: @escaping @Sendable (Result<Void, Error>) -> Void) {
+        queue.async {
+            self.isStopping = false
+            do {
+                try self.launchWorkerLocked()
+                self.restartAttempts = 0
+                completion(.success(()))
+            } catch {
+                HostLog.write("worker start error: \(error.localizedDescription)")
+                self.stopLocked()
+                completion(.failure(error))
+            }
+        }
+    }
+
+    private func launchWorkerLocked() throws {
+        cleanupStaleWorkerSockets()
+        if socketPath.isEmpty {
+            socketPath = FileManager.default.temporaryDirectory
+                .appendingPathComponent("deskflow-\(ProcessInfo.processInfo.processIdentifier).sock").path
+        }
+        let executable = try executableURL ?? WorkerLocator.findExecutable()
+        HostLog.write("starting worker: \(executable.path), socket: \(socketPath)")
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--socket", socketPath]
+        process.standardOutput = FileHandle.standardOutput
+        process.standardError = FileHandle.standardError
+        process.terminationHandler = { [weak self] process in
+            guard let self else { return }
+            self.queue.async {
+                guard self.process === process else { return }
+                self.handleWorkerTerminationLocked(status: process.terminationStatus)
+            }
+        }
+        try process.run()
+        self.process = process
+        try connectWithRetry()
+        restartAttempts = 0
+        HostLog.write("worker IPC connected")
+    }
+
+    private func cleanupStaleWorkerSockets() {
+        let directory = FileManager.default.temporaryDirectory
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        for entry in entries where entry.lastPathComponent.hasPrefix("deskflow-") && entry.pathExtension == "sock" {
+            let name = entry.deletingPathExtension().lastPathComponent
+            let pidText = String(name.dropFirst("deskflow-".count))
+            guard let pid = Int32(pidText), pid > 0 else { continue }
+
+            // A live PID may own a valid socket. Only remove sockets whose owner
+            // is definitely gone, so unrelated processes are never disturbed.
+            errno = 0
+            if Darwin.kill(pid, 0) == 0 || errno == EPERM { continue }
+            guard errno == ESRCH else { continue }
+            do {
+                try FileManager.default.removeItem(at: entry)
+                HostLog.write("removed stale worker socket: \(entry.path)")
+            } catch {
+                HostLog.write("stale worker socket cleanup failed: \(entry.path): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func request(id: String, method: String, args: [Any], completion: @escaping @Sendable (String) -> Void) {
+        // Serialize on the caller before crossing queues; [Any] can contain
+        // mutable Foundation objects and is not Sendable.
+        let request: [String: Any] = ["id": id, "method": method, "args": args]
+        guard let data = try? JSONSerialization.data(withJSONObject: request, options: jsonOptions) else {
+            completion(Self.errorJSON(id: id, code: "INVALID_REQUEST", message: "请求参数无法序列化"))
+            return
+        }
+        queue.async {
+            guard let socket = self.socket else {
+                completion(Self.errorJSON(id: id, code: "WORKER_UNAVAILABLE", message: "Worker 尚未连接"))
+                return
+            }
+            self.pending[id] = completion
+            let timeout = DispatchWorkItem { [weak self] in
+                guard let self, let callback = self.pending.removeValue(forKey: id) else { return }
+                HostLog.write("ipc timeout id=\(id) method=\(method)")
+                callback(Self.errorJSON(id: id, code: "IPC_TIMEOUT", message: "Worker 请求超时"))
+            }
+            self.timeoutItems[id] = timeout
+            // Video finalization and submission include media processing before
+            // the network request. Polls may also queue behind local operations.
+            let timeoutSeconds: Double
+            switch method {
+            case "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_screenshot_ai_analysis":
+                timeoutSeconds = 900
+            case "stop_android_monitor", "prepare_android_log_record_analysis", "confirm_android_monitor_bug", "keep_android_monitor":
+                timeoutSeconds = 300
+            default:
+                timeoutSeconds = 90
+            }
+            self.queue.asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)
+            do {
+                var line = data
+                line.append(0x0A)
+                HostLog.write("ipc write start id=\(id) bytes=\(line.count)")
+                try socket.write(contentsOf: line)
+                HostLog.write("ipc write complete id=\(id)")
+            } catch {
+                self.handleTransportFailureLocked(code: "IPC_WRITE_FAILED", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func stop() {
+        queue.sync { stopLocked() }
+    }
+
+    private func connectWithRetry() throws {
+        var lastError: Error?
+        for _ in 0..<80 {
+            do {
+                let fd = try UnixSocket.connect(path: socketPath)
+                let connectionID = UUID()
+                let socket = try WorkerSocket(descriptor: fd, queue: queue, receive: { [weak self] data in
+                    guard let self, self.connectionID == connectionID else { return }
+                    self.processIncoming(data)
+                }, failure: { [weak self] code, message in
+                    guard let self, self.connectionID == connectionID else { return }
+                    self.handleTransportFailureLocked(code: code, message: message)
+                })
+                self.connectionID = connectionID
+                self.socket = socket
+                return
+            } catch {
+                lastError = error
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        throw lastError ?? WorkerError.message("无法连接 Worker IPC")
+    }
+
+    private func processIncoming(_ data: Data) {
+        buffer.append(data)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer.prefix(upTo: newline)
+            buffer.removeSubrange(...newline)
+            guard var response = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            if response["kind"] as? String == "event" {
+                var event = response["payload"] as? [String: Any] ?? [:]
+                event["kind"] = response["event"] as? String ?? event["kind"] ?? "event"
+                if let deliveredData = try? JSONSerialization.data(withJSONObject: event, options: jsonOptions),
+                   let deliveredJSON = String(data: deliveredData, encoding: .utf8) {
+                    eventHandler?(deliveredJSON)
+                }
+                continue
+            }
+            guard let id = response["id"] as? String,
+                  let callback = pending.removeValue(forKey: id),
+                  let deliveredData = { () -> Data? in
+                      response["kind"] = "rpc-result"
+                      return try? JSONSerialization.data(withJSONObject: response, options: jsonOptions)
+                  }(),
+                  let deliveredJSON = String(data: deliveredData, encoding: .utf8) else { continue }
+            timeoutItems.removeValue(forKey: id)?.cancel()
+            callback(deliveredJSON)
+        }
+    }
+
+    private static func errorJSON(id: String, code: String, message: String) -> String {
+        let value: [String: Any] = ["kind": "rpc-result", "id": id, "ok": false, "error_code": code, "error": message]
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: jsonOptions),
+              let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+
+    private func failAll(code: String, message: String) {
+        let callbacks = pending
+        pending.removeAll()
+        timeoutItems.values.forEach { $0.cancel() }
+        timeoutItems.removeAll()
+        callbacks.forEach { id, callback in
+            callback(Self.errorJSON(id: id, code: code, message: message))
+        }
+    }
+
+    private func handleWorkerTerminationLocked(status: Int32) {
+        guard !isStopping else { return }
+        HostLog.write("worker terminated unexpectedly: status=\(status)")
+        handleTransportFailureLocked(code: "WORKER_EXITED", message: "Worker 异常退出，正在恢复连接")
+    }
+
+    private func handleTransportFailureLocked(code: String, message: String) {
+        guard !isStopping else { return }
+        HostLog.write("worker transport failure: \(code): \(message)")
+        connectionID = nil
+        socket?.close()
+        socket = nil
+        buffer.removeAll(keepingCapacity: false)
+        failAll(code: code, message: message)
+        if let process, process.isRunning {
+            process.terminate()
+        }
+        self.process = nil
+        scheduleRestartLocked()
+    }
+
+    private func scheduleRestartLocked() {
+        guard !isStopping, restartWorkItem == nil, restartAttempts < 3 else {
+            if restartAttempts >= 3 { HostLog.write("worker restart abandoned after 3 attempts") }
+            return
+        }
+        restartAttempts += 1
+        let attempt = restartAttempts
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.restartWorkItem = nil
+            guard !self.isStopping else { return }
+            do {
+                try self.launchWorkerLocked()
+                HostLog.write("worker IPC recovered on attempt \(attempt)")
+            } catch {
+                HostLog.write("worker restart failed attempt \(attempt): \(error.localizedDescription)")
+                // A process may have launched but failed to establish IPC.
+                // Retire it before another attempt, ignoring its late callback.
+                let failedProcess = self.process
+                self.process = nil
+                if failedProcess?.isRunning == true { failedProcess?.terminate() }
+                self.scheduleRestartLocked()
+            }
+        }
+        restartWorkItem = item
+        queue.asyncAfter(deadline: .now() + 0.8, execute: item)
+    }
+
+    private func stopLocked() {
+        guard !isStopping else { return }
+        isStopping = true
+        restartWorkItem?.cancel()
+        restartWorkItem = nil
+        connectionID = nil
+        socket?.close()
+        socket = nil
+        process?.terminate()
+        process = nil
+        if !socketPath.isEmpty { try? FileManager.default.removeItem(atPath: socketPath) }
+        failAll(code: "WORKER_STOPPED", message: "Worker 已停止")
+    }
+}
+
+private enum WorkerLocator {
+    static func findExecutable() throws -> URL {
+        let environment = ProcessInfo.processInfo.environment
+        var candidates: [URL] = []
+        if let configured = environment["DESKFLOW_WORKER_PATH"] {
+            candidates.append(URL(fileURLWithPath: configured))
+        }
+        let current = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        candidates.append(current.appendingPathComponent("macos-worker/bin/DeskFlowWorker"))
+        candidates.append(current.appendingPathComponent("macos-worker/bin/Debug/net8.0/DeskFlowWorker"))
+        candidates.append(current.appendingPathComponent("macos-worker/bin/Release/net8.0/DeskFlowWorker"))
+        candidates.append(current.appendingPathComponent("macos-worker/DeskFlowWorker"))
+        let parent = current.deletingLastPathComponent()
+        candidates.append(parent.appendingPathComponent("macos-worker/bin/DeskFlowWorker"))
+        candidates.append(parent.appendingPathComponent("macos-worker/bin/Debug/net8.0/DeskFlowWorker"))
+        candidates.append(parent.appendingPathComponent("macos-worker/bin/Release/net8.0/DeskFlowWorker"))
+        if let resource = Bundle.main.resourceURL {
+            candidates.append(resource.appendingPathComponent("DeskFlowWorker"))
+        }
+        if let url = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
+            return url
+        }
+        throw WorkerError.message("未找到 DeskFlowWorker。请先发布 macos-worker，或设置 DESKFLOW_WORKER_PATH。当前环境没有可用的 .NET Worker 可执行文件。")
+    }
+}
+
+private enum UnixSocket {
+    static func connect(path: String) throws -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8) + [0]
+        let capacity = MemoryLayout.size(ofValue: address.sun_path)
+        guard pathBytes.count <= capacity else {
+            close(fd)
+            throw WorkerError.message("IPC socket 路径过长")
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { rawBuffer in
+            rawBuffer.initializeMemory(as: UInt8.self, repeating: 0)
+            for (index, byte) in pathBytes.enumerated() { rawBuffer[index] = byte }
+        }
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard result == 0 else {
+            let error = POSIXError(.init(rawValue: errno) ?? .EIO)
+            close(fd)
+            throw error
+        }
+        return fd
+    }
+}
+
+private enum WorkerError: LocalizedError {
+    case message(String)
+    var errorDescription: String? {
+        switch self { case let .message(value): return value }
+    }
+}
