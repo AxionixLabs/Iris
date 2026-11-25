@@ -210,10 +210,18 @@ $updateArchiveName = if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSp
 } else {
     "DeskFlow-$version-win-x64.zip"
 }
+$installerName = if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.installerFileName)) {
+    [string]$metadata.installerFileName
+} else {
+    'DeskFlow.exe'
+}
+if ($artifactType -ne 'update' -and -not ($allArtifacts | Where-Object Name -EQ $installerName)) {
+    throw "Installer referenced by Version.json is missing: $installerName"
+}
 $artifacts = switch ($artifactType) {
-    'installer' { @($allArtifacts | Where-Object Name -EQ 'DeskFlow.exe') }
+    'installer' { @($allArtifacts | Where-Object Name -EQ $installerName) }
     'update' { @($allArtifacts | Where-Object { $_.Name -eq 'Version.json' -or $_.Name -eq $updateArchiveName }) }
-    default { @($allArtifacts | Where-Object { $_.Name -in @('DeskFlow.exe', 'Version.json', $updateArchiveName) }) }
+    default { @($allArtifacts | Where-Object { $_.Name -in @($installerName, 'Version.json', $updateArchiveName) }) }
 }
 if (-not $artifacts.Count) { throw "No artifacts matched artifactType=$artifactType" }
 
@@ -322,13 +330,20 @@ if (-not $directPrefix.StartsWith('/')) { $directPrefix = '/' + $directPrefix }
 foreach ($file in $artifacts) {
     $fileSegment = ConvertTo-UrlSegment $file.Name
     $fileUri = "$packageBase/$fileSegment"
+    # Keep the latest-installer permalink stable while the downloaded filename
+    # identifies the exact installer content and version.
+    $directFileName = if ($file.Name -eq $installerName) { 'DeskFlow.exe' } else { $file.Name }
+    $directAssetPath = "$directPrefix/$directFileName"
     $linkBody = [ordered]@{
         name = $file.Name
         url = $fileUri
-        direct_asset_path = "$directPrefix/$($file.Name)"
+        direct_asset_path = $directAssetPath
         link_type = 'package'
     }
-    $existing = $existingLinks | Where-Object { $_.name -eq $file.Name } | Select-Object -First 1
+    $existing = $existingLinks | Where-Object {
+        $_.name -eq $file.Name -or ($file.Name -eq $installerName -and
+            ($_.name -eq 'DeskFlow.exe' -or ([string]$_.direct_asset_url).EndsWith($directAssetPath)))
+    } | Select-Object -First 1
     if ($null -eq $existing) {
         Invoke-GitLabJson -Method POST -Uri $linksUri -Headers $headers -Body $linkBody | Out-Null
         Write-Host "Created release link: $($file.Name)"

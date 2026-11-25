@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
@@ -101,6 +102,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly bool packagedApplication;
         private NotifyIcon trayIcon;
         private IDesktopNotificationService feedbackNotifications;
+        private IDesktopNotificationService deviceNotifications;
+        private bool notificationServiceUnavailable;
+        private string lastDeviceNotificationState = "";
         private bool ready;
         private bool quitting;
         private bool clipboardListenerRegistered;
@@ -150,8 +154,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             launcher = new LauncherService(platform);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
+            devices.RecordingInterrupted += OnRecordingInterrupted;
             devices.DevicesChanged += delegate(Dictionary<string, object> message)
             {
+                NotifyDeviceConnectionState(message);
                 message["kind"] = "android-devices-changed";
                 PostScreenMirrorMessage(message);
             };
@@ -306,6 +312,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             base.OnHandleDestroyed(e);
         }
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams value = base.CreateParams;
+                // Keep the custom title bar while allowing Explorer to minimize
+                // and restore this main window through its taskbar button.
+                const int WsSysMenu = 0x00080000;
+                const int WsMinimizeBox = 0x00020000;
+                value.Style |= WsSysMenu | WsMinimizeBox;
+                return value;
+            }
+        }
+
         protected override void WndProc(ref Message message)
         {
             if (message.Msg == WmEnterSizeMove)
@@ -339,12 +359,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             else if (message.Msg == WmSysCommand &&
-                (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize &&
-                separateScreenMode && !screenshotActive)
+                (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize)
             {
-                // Handle system/taskbar minimization before Windows can restore
-                // a visible main surface that then has to switch to the overlay.
-                HideDeskFlow();
+                MinimizeDeskFlow();
                 message.Result = IntPtr.Zero;
                 return;
             }
@@ -445,6 +462,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ApplyCurrentBackdrop();
             ReloadHotkeys();
             SetupTray();
+            QueueInitialDeviceNotification();
             clipboardTimer.Start();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
@@ -455,6 +473,19 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
             else RestoreStartupWindow();
             if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
+        }
+
+        private void QueueInitialDeviceNotification()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Dictionary<string, object> snapshot = devices.GetDevices() as Dictionary<string, object>;
+                    NotifyDeviceConnectionState(snapshot);
+                }
+                catch (Exception exception) { NativeLog.Write("initial device notification failed: " + exception.Message); }
+            });
         }
 
         private void RestoreStartupWindow()
@@ -583,6 +614,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "start_external_scrcpy", StringComparison.Ordinal) ||
+                    String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
                     String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
                     String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
@@ -883,6 +916,138 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 catch (InvalidOperationException) { }
             });
             return new Dictionary<string, object> { { "ok", shown } };
+        }
+
+        private IDesktopNotificationService EnsureDeviceNotifications()
+        {
+            if (deviceNotifications != null || notificationServiceUnavailable) return deviceNotifications;
+            try
+            {
+                deviceNotifications = platform.CreateNotificationService();
+            }
+            catch (Exception exception)
+            {
+                notificationServiceUnavailable = true;
+                NativeLog.Write("device notification unavailable: " + exception.Message);
+            }
+            return deviceNotifications;
+        }
+
+        private void NotifyDeviceConnectionState(Dictionary<string, object> snapshot)
+        {
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { NotifyDeviceConnectionState(snapshot); })); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            IDesktopNotificationService notifications = EnsureDeviceNotifications();
+            if (notifications == null || snapshot == null) return;
+            object rawDevices;
+            if (!snapshot.TryGetValue("devices", out rawDevices)) return;
+
+            List<Dictionary<string, object>> devices = new List<Dictionary<string, object>>();
+            IEnumerable values = rawDevices as IEnumerable;
+            if (values != null && !(rawDevices is string))
+                foreach (object value in values)
+                {
+                    Dictionary<string, object> device = value as Dictionary<string, object>;
+                    if (device != null) devices.Add(device);
+                }
+
+            Dictionary<string, object> online = devices.FirstOrDefault(item =>
+                String.Equals(JsonUtil.StringValue(item.ContainsKey("state") ? item["state"] : null, ""),
+                    "device", StringComparison.OrdinalIgnoreCase));
+            if (online != null)
+            {
+                lastDeviceNotificationState = "";
+                return;
+            }
+
+            Dictionary<string, object> candidate = devices.FirstOrDefault();
+            string state = candidate == null ? "waiting" :
+                JsonUtil.StringValue(candidate.ContainsKey("state") ? candidate["state"] : null, "error");
+            string serial = candidate == null ? "" :
+                JsonUtil.StringValue(candidate.ContainsKey("serial") ? candidate["serial"] : null, "");
+            string stateKey = state + ":" + serial;
+            if (String.Equals(lastDeviceNotificationState, stateKey, StringComparison.Ordinal)) return;
+
+            string title;
+            string message;
+            if (state == "waiting" || state == "disconnected")
+            {
+                title = "等待设备连接";
+                message = "未连接设备";
+            }
+            else
+            {
+                title = "设备连接异常";
+                message = JsonUtil.StringValue(
+                    candidate != null && candidate.ContainsKey("state_message") ? candidate["state_message"] : null,
+                    "设备暂不可用，请检查手机连接");
+            }
+
+            string revision = JsonUtil.StringValue(
+                snapshot.ContainsKey("revision") ? snapshot["revision"] : null, "0");
+            bool shown = notifications.ShowActions("device-state-" + stateKey + "-" + revision,
+                title, message,
+                new[] { new DesktopNotificationAction("查看详情 >", "device-details") },
+                delegate(string argument)
+                {
+                    if (!String.Equals(argument, "device-details", StringComparison.Ordinal)) return;
+                    try { BeginInvoke(new Action(ShowMainWindow)); } catch (InvalidOperationException) { }
+                });
+            if (shown) lastDeviceNotificationState = stateKey;
+        }
+
+        private void OnRecordingInterrupted(Dictionary<string, object> state)
+        {
+            if (quitting || state == null) return;
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { OnRecordingInterrupted(state); })); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            IDesktopNotificationService notifications = EnsureDeviceNotifications();
+            if (notifications == null) return;
+            string serial = JsonUtil.StringValue(state.ContainsKey("serial") ? state["serial"] : null, "");
+            string title = JsonUtil.StringValue(state.ContainsKey("title") ? state["title"] : null, "录屏已中断");
+            string message = JsonUtil.StringValue(state.ContainsKey("message") ? state["message"] : null,
+                "录屏任务异常结束，请选择后续操作");
+            bool canSave = JsonUtil.BoolValue(state.ContainsKey("can_save") ? state["can_save"] : null, true);
+            List<DesktopNotificationAction> actions = new List<DesktopNotificationAction>();
+            if (canSave) actions.Add(new DesktopNotificationAction("保留已录制视频", "recording-keep"));
+            actions.Add(new DesktopNotificationAction("重新开始录屏", "recording-restart"));
+            string key = "recording-interrupted-" + serial + "-" + Guid.NewGuid().ToString("N");
+            notifications.ShowActions(key, title, message, actions,
+                delegate(string argument)
+                {
+                    try
+                    {
+                        BeginInvoke(new Action(delegate { HandleRecordingNotificationAction(serial, argument); }));
+                    }
+                    catch (InvalidOperationException) { }
+                });
+        }
+
+        private void HandleRecordingNotificationAction(string serial, string argument)
+        {
+            if (quitting) return;
+            Dictionary<string, object> result;
+            if (String.Equals(argument, "recording-keep", StringComparison.Ordinal))
+                result = devices.StopRecording();
+            else if (String.Equals(argument, "recording-restart", StringComparison.Ordinal))
+                result = devices.RestartRecording(serial);
+            else return;
+            PostScreenMirrorMessage(new Dictionary<string, object> { { "kind", "device-tools-changed" } });
+            IDesktopNotificationService notifications = EnsureDeviceNotifications();
+            if (notifications == null) return;
+            bool ok = JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false);
+            string message = JsonUtil.StringValue(result.ContainsKey("message") ? result["message"] : null,
+                ok ? "录屏任务已更新" : "录屏任务处理失败");
+            notifications.ShowActions("recording-result-" + Guid.NewGuid().ToString("N"),
+                ok ? "录屏任务已更新" : "录屏处理失败", message, null, null);
         }
 
         private void OpenSubmissionFeedback(string submissionId, string analysisEndpoint)
@@ -1234,30 +1399,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void MinimizeDeskFlow()
         {
             if (screenshotActive || !Visible) return;
-            if (separateScreenMode)
-            {
-                HideDeskFlow();
-                return;
-            }
             autoHideOnDeactivate = false;
             TopMost = false;
             WindowState = FormWindowState.Minimized;
         }
 
-        private void ShowSeparateModeFloatingWindow()
+        private void ShowTrayWindow()
         {
-            if (!ready || screenshotActive || !separateScreenMode) return;
-            mainWindowShown = false;
-            autoHideOnDeactivate = false;
-            Hide();
-            separateModeFloatingWindow.ShowFromTaskbar(this);
-        }
-
-        private void ShowTaskbarWindow()
-        {
+            if (!ready || quitting || screenshotActive) return;
             if (separateScreenMode)
             {
-                ShowSeparateModeFloatingWindow();
+                // Device status and recovery are delivered through Windows Toasts.
+                // The tray therefore opens the details window instead of reviving
+                // the old custom floating status surface.
+                ShowMainWindow();
                 return;
             }
             ShowMainWindow();
@@ -1327,7 +1482,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 separateScreenMode = true;
                 target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
                 targetScreen = ScaleScreenBounds(sourceScreen, ClientSize, target.Size);
-                separateModeFloatingWindow.EnableMode(this);
+                // Windows Toast owns device waiting and recording recovery.
+                // Keep the old form hidden; it is no longer a status fallback.
+                separateModeFloatingWindow.DisableMode();
+                QueueInitialDeviceNotification();
             }
             else
             {
@@ -2073,10 +2231,44 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!Visible) return;
             TopMost = keepTopMost;
+            WindowState = FormWindowState.Normal;
             Activate();
             BringToFront();
-            NativeMethods.SetForegroundWindow(Handle);
             browser.Focus();
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            uint foregroundProcess = 0;
+            uint foregroundThread = foreground == IntPtr.Zero
+                ? 0 : NativeMethods.GetWindowThreadProcessId(foreground, out foregroundProcess);
+            uint currentThread = NativeMethods.GetCurrentThreadId();
+            bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
+                NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+            bool activated;
+            try
+            {
+                // A toast activation can arrive while Explorer or another app owns
+                // the foreground input queue. Connecting the queues for this short
+                // activation lets Windows accept the foreground request instead of
+                // only flashing DeskFlow's taskbar button.
+                NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
+                NativeMethods.BringWindowToTop(Handle);
+                NativeMethods.SetActiveWindow(Handle);
+                activated = NativeMethods.SetForegroundWindow(Handle);
+                if (!activated && !keepTopMost)
+                {
+                    // Some Windows builds still reject the first request after a
+                    // toast activation. A single topmost pulse gives the window a
+                    // valid Z-order transition; it is cleared immediately below.
+                    TopMost = true;
+                    NativeMethods.BringWindowToTop(Handle);
+                    activated = NativeMethods.SetForegroundWindow(Handle);
+                }
+            }
+            finally
+            {
+                if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            }
+            NativeLog.Write("main window activation foreground=" + activated +
+                " attached_input=" + attached + " previous=" + foreground);
             TopMost = keepTopMost;
         }
 
@@ -2228,7 +2420,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (trayIcon != null) return;
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("打开 DeskFlow", null, delegate { ShowTaskbarWindow(); });
+            menu.Items.Add("打开 DeskFlow", null, delegate { ShowMainWindow(); });
             menu.Items.Add("剪贴板历史", null, delegate { ShowClipboardWindow(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { QuitApplication(); });
@@ -2237,7 +2429,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             trayIcon.Text = "DeskFlow";
             trayIcon.ContextMenuStrip = menu;
             trayIcon.Visible = true;
-            trayIcon.DoubleClick += delegate { ShowTaskbarWindow(); };
+            trayIcon.MouseClick += delegate(object sender, MouseEventArgs args)
+            {
+                if (args.Button == MouseButtons.Left) ShowTrayWindow();
+            };
         }
 
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs args)
@@ -2286,6 +2481,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 feedbackNotifications.Dispose();
                 feedbackNotifications = null;
             }
+            if (deviceNotifications != null)
+            {
+                deviceNotifications.Dispose();
+                deviceNotifications = null;
+            }
             if (trayIcon != null)
             {
                 trayIcon.Visible = false;
@@ -2303,6 +2503,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             webViewDialogResultSent.Clear();
             separateModeFloatingWindow.DisableMode();
             separateModeFloatingWindow.Dispose();
+            devices.RecordingInterrupted -= OnRecordingInterrupted;
             devices.Dispose();
             NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);
             Close();

@@ -9,10 +9,18 @@ namespace DeskFlow.Native
     internal sealed class WindowsDeviceToolProvider : IDeviceToolProvider
     {
         private readonly IPlatformPaths paths;
+        private readonly Func<EnvironmentVariableTarget, string> pathProvider;
 
         internal WindowsDeviceToolProvider(IPlatformPaths platformPaths)
+            : this(platformPaths, target => Environment.GetEnvironmentVariable("PATH", target))
+        {
+        }
+
+        internal WindowsDeviceToolProvider(IPlatformPaths platformPaths,
+            Func<EnvironmentVariableTarget, string> getPath)
         {
             paths = platformPaths;
+            pathProvider = getPath;
         }
 
         public string FindAdb()
@@ -180,13 +188,29 @@ namespace DeskFlow.Native
             catch { }
         }
 
-        private static void AddPathCandidates(List<string> candidates, string executable)
+        private void AddPathCandidates(List<string> candidates, string executable)
         {
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            // A launcher may retain an old environment after a tool is installed
+            // or upgraded. Read persisted PATH values on every detection as well,
+            // without changing this process or its children's environment.
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (EnvironmentVariableTarget target in new[] { EnvironmentVariableTarget.Process,
+                EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
             {
-                try { candidates.Add(Path.Combine(folder.Trim().Trim('"'), executable)); }
-                catch { }
+                string path;
+                try { path = pathProvider(target) ?? ""; }
+                catch { continue; }
+                foreach (string folder in path.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    try
+                    {
+                        string expanded = Environment.ExpandEnvironmentVariables(folder.Trim().Trim('"'));
+                        if (String.IsNullOrWhiteSpace(expanded)) continue;
+                        string candidate = Path.Combine(expanded, executable);
+                        if (seen.Add(candidate)) candidates.Add(candidate);
+                    }
+                    catch { }
+                }
             }
         }
 

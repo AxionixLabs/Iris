@@ -31,8 +31,10 @@ namespace DeskFlow.Native
                 TestDiscoveryAndRecovery();
                 TestFallback();
                 TestMissingAdb();
+                TestScrcpyStartupSerialization();
+                TestExternalScrcpyRecovery();
                 TestBusinessLifecycle();
-                Console.WriteLine("PASS: framing, states, event deduplication, polling fallback, stale-query race, listener recovery, shutdown, capture startup/disconnect race, independent scrcpy process state, native automatic capture/reconnect, concurrent frozen reports, idempotent startup");
+                Console.WriteLine("PASS: framing, states, event deduplication, polling fallback, stale-query race, listener recovery, shutdown, serialized scrcpy startup, scrcpy failure retry/reconnect/user close/stale callbacks/cancellation, capture startup/disconnect race, native automatic capture/reconnect, concurrent frozen reports, idempotent startup");
                 return 0;
             }
             catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
@@ -166,6 +168,100 @@ namespace DeskFlow.Native
             }
         }
 
+        private static void TestScrcpyStartupSerialization()
+        {
+            WriteState("alpha\tdevice model:Phone\n");
+            Flag("hold-external-ready");
+            using (Process display = new Process { StartInfo = new ProcessStartInfo(executable, "--serial=alpha")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } })
+            using (Process recorder = new Process { StartInfo = new ProcessStartInfo(executable, "--serial=alpha --record=fixture")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } })
+            {
+                Task first = Task.Run(() => ScrcpyProcessStarter.Start(display, "alpha", null));
+                Wait(() => File.Exists(Path.Combine(root, "external-started")), "first scrcpy startup");
+                int recorders = Directory.GetFiles(root, "monitor-recorder-*").Length;
+                Task second = Task.Run(() => ScrcpyProcessStarter.Start(recorder, "alpha", null));
+                try
+                {
+                    Thread.Sleep(250);
+                    Require(!second.IsCompleted && Directory.GetFiles(root, "monitor-recorder-*").Length == recorders,
+                        "Recorder uploaded its server while the display was still starting");
+                    Unflag("hold-external-ready");
+                    Require(Task.WaitAll(new[] { first, second }, 3000), "Serialized scrcpy startup did not complete");
+                    Require(Directory.GetFiles(root, "monitor-recorder-*").Length == recorders + 1,
+                        "Recorder did not start after the display became ready");
+                }
+                finally
+                {
+                    Unflag("hold-external-ready");
+                    foreach (Process process in new[] { display, recorder })
+                        try { if (!process.HasExited) { process.Kill(); process.WaitForExit(1000); } } catch { }
+                }
+            }
+            Unflag("external-started");
+        }
+
+        private static void TestExternalScrcpyRecovery()
+        {
+            WriteState("alpha\tdevice model:Phone\n");
+            using (AndroidDeviceService service = new AndroidDeviceService(PhoneMonitorService.LocalSubmissionEndpoint, new FakePlatform()))
+            {
+                AdbDeviceManager manager = (AdbDeviceManager)typeof(AndroidDeviceService)
+                    .GetField("deviceManager", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                Wait(() => manager.Current.IsOnline("alpha"), "scrcpy recovery device discovery");
+                Flag("external-fail");
+                int starts = Directory.GetFiles(root, "external-instance-*").Length;
+                Require(!Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Phone")["ok"]), "Failed scrcpy startup reported success");
+                Wait(() => Convert.ToBoolean(service.GetExternalScrcpyState()["retrying"]), "failed server connection schedules retry");
+                Unflag("external-fail");
+                Wait(() => Directory.GetFiles(root, "external-instance-*").Length >= starts + 2 &&
+                    Convert.ToBoolean(service.GetExternalScrcpyState()["active"]), "native scrcpy retry without frontend RPC");
+
+                Flag("external-exit");
+                Wait(() => !Convert.ToBoolean(service.GetExternalScrcpyState()["active"]) &&
+                    !Convert.ToBoolean(service.GetExternalScrcpyState()["retrying"]), "normal scrcpy user close");
+                starts = Directory.GetFiles(root, "external-instance-*").Length;
+                typeof(AndroidDeviceService).GetMethod("QueueDeviceReconciliation", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(service, null);
+                Thread.Sleep(250);
+                Require(Directory.GetFiles(root, "external-instance-*").Length == starts,
+                    "Reconciliation reopened a normally closed window");
+
+                WriteState("");
+                Wait(() => !manager.Current.IsOnline("alpha"), "scrcpy unplug");
+                Unflag("external-exit");
+                // Wait until the native disconnect reconciliation has consumed
+                // this frame, then reconnect without any frontend start request.
+                Wait(() => !(bool)typeof(AndroidDeviceService).GetField("externalScrcpyClosedByUser",
+                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service), "scrcpy disconnect resets user close");
+                WriteState("alpha\tdevice model:Phone\n");
+                Wait(() => manager.Current.IsOnline("alpha") && Convert.ToBoolean(service.GetExternalScrcpyState()["active"]),
+                    "scrcpy reconnect without frontend RPC");
+
+                ExternalScrcpySession oldSession = (ExternalScrcpySession)typeof(AndroidDeviceService)
+                    .GetField("externalScrcpySession", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                service.StopExternalScrcpy();
+                service.StartExternalScrcpy("alpha", "Phone");
+                int newPid = Convert.ToInt32(service.GetExternalScrcpyState()["pid"]);
+                typeof(AndroidDeviceService).GetMethod("OnExternalScrcpyExited", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(service, new object[] { oldSession, 1 });
+                Thread.Sleep(250);
+                Require(Convert.ToInt32(service.GetExternalScrcpyState()["pid"]) == newPid &&
+                    !Convert.ToBoolean(service.GetExternalScrcpyState()["retrying"]), "Stale exit callback affected a new session");
+
+                service.StopExternalScrcpy();
+                Flag("external-fail");
+                service.StartExternalScrcpy("alpha", "Phone");
+                Wait(() => Convert.ToBoolean(service.GetExternalScrcpyState()["retrying"]), "scrcpy cancellation pending retry");
+                service.StopExternalScrcpy();
+                starts = Directory.GetFiles(root, "external-instance-*").Length;
+                Unflag("external-fail");
+                Thread.Sleep(1250);
+                Require(!Convert.ToBoolean(service.GetExternalScrcpyState()["active"]) &&
+                    Directory.GetFiles(root, "external-instance-*").Length == starts, "Explicit stop failed to cancel retry");
+            }
+        }
+
         private static void TestBusinessLifecycle()
         {
             WriteState("alpha\tdevice model:Phone\n");
@@ -263,10 +359,19 @@ namespace DeskFlow.Native
                 if (args.Any(arg => arg.StartsWith("--record=")))
                 {
                     File.WriteAllText(Path.Combine(root, "monitor-recorder-" + pid), "");
+                    Console.WriteLine("INFO: Recording started to mp4 file");
                     while (ReadState().Contains("\tdevice") && !File.Exists(Path.Combine(root, "finish-recorders"))) Thread.Sleep(10);
                     return 0;
                 }
+                File.WriteAllText(Path.Combine(root, "external-instance-" + pid), String.Join(" ", args));
                 File.WriteAllText(Path.Combine(root, "external-started"), String.Join(" ", args));
+                if (File.Exists(Path.Combine(root, "external-fail")))
+                {
+                    Console.Error.WriteLine("ERROR: Server connection failed");
+                    return 1;
+                }
+                while (File.Exists(Path.Combine(root, "hold-external-ready"))) Thread.Sleep(10);
+                Console.WriteLine("INFO: Texture: 1080x1920");
                 while (!File.Exists(Path.Combine(root, "external-exit"))) Thread.Sleep(10);
                 return 0;
             }

@@ -25,6 +25,7 @@ $payload = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Payload.' + [Guid]::N
 $versionFile = Join-Path $repoRoot 'version.json'
 $versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { [string]$versionInfo.version } else { $VersionOverride.Trim() }
+if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "Invalid package version: $version" }
 $normalizedReleaseNotes = @($ReleaseNotes | ForEach-Object {
     if (-not [string]::IsNullOrWhiteSpace($_)) { $_.Trim() }
 })
@@ -32,8 +33,9 @@ if (-not $normalizedReleaseNotes.Count) {
     throw 'ReleaseNotes is required. Provide at least one non-empty update note.'
 }
 $distRoot = Join-Path $distBase $version
-$output = Join-Path $distRoot 'DeskFlow.exe'
-$releasePackage = Join-Path $distRoot ("DeskFlow-{0}-win-x64.zip" -f $version)
+$output = $null
+$installerBinary = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Installer.' + [Guid]::NewGuid().ToString('N') + '.exe')
+$releasePackage = $null
 $updateResponse = Join-Path $distRoot 'Version.json'
 $versionCore = ($version -split '-', 2)[0]
 $assemblyVersion = ([version]$versionCore).ToString()
@@ -99,7 +101,10 @@ try {
         (Join-Path $binRoot 'frontend')
     )
     Compress-Archive -Path $packageInputs -DestinationPath $payload -CompressionLevel Optimal
-    $outputArgument = '/out:' + $output
+    $releaseHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hashSuffix = $releaseHash.Substring($releaseHash.Length - 6)
+    $releasePackage = Join-Path $distRoot ("DeskFlow-{0}-{1}.zip" -f $hashSuffix, $version)
+    $outputArgument = '/out:' + $installerBinary
     $resourceArgument = '/resource:' + $payload + ',DeskFlow.Payload.zip'
     $uninstallerResourceArgument = '/resource:' + $uninstallerBinary + ',DeskFlow.Uninstaller.exe'
     & $compiler `
@@ -121,12 +126,16 @@ try {
         "$launcherBuildSource"
     if ($LASTEXITCODE -ne 0) { throw "Package compilation failed with exit code $LASTEXITCODE" }
 
+    $installerHash = (Get-FileHash -LiteralPath $installerBinary -Algorithm SHA256).Hash.ToLowerInvariant()
+    $installerHashSuffix = $installerHash.Substring($installerHash.Length - 6)
+    $output = Join-Path $distRoot ("DeskFlow-{0}-{1}.exe" -f $installerHashSuffix, $version)
+    Copy-Item -LiteralPath $installerBinary -Destination $output -Force
     Copy-Item -LiteralPath $payload -Destination $releasePackage -Force
     $releaseFile = Get-Item -LiteralPath $releasePackage
-    $releaseHash = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash.ToLowerInvariant()
     $response = [ordered]@{
         updateAvailable = $true
         latestVersion = $version
+        installerFileName = [IO.Path]::GetFileName($output)
         downloadUrl = $releaseFile.Name
         sha256 = $releaseHash
         size = $releaseFile.Length
@@ -140,6 +149,7 @@ finally {
     if (Test-Path -LiteralPath $launcherBuildSource) { Remove-Item -LiteralPath $launcherBuildSource -Force }
     if (Test-Path -LiteralPath $uninstallerBuildSource) { Remove-Item -LiteralPath $uninstallerBuildSource -Force }
     if (Test-Path -LiteralPath $uninstallerBinary) { Remove-Item -LiteralPath $uninstallerBinary -Force }
+    if (Test-Path -LiteralPath $installerBinary) { Remove-Item -LiteralPath $installerBinary -Force }
 }
 
 $file = Get-Item -LiteralPath $output

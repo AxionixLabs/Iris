@@ -1282,10 +1282,7 @@ namespace DeskFlow.Native
                     {
                         if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
                     };
-                    if (!process.Start()) throw new InvalidOperationException("scrcpy 监听录屏启动失败");
-                    if (trackChildProcess != null) trackChildProcess(process);
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
+                    ScrcpyProcessStarter.Start(process, currentSerial, trackChildProcess);
                     IntPtr recorderWindow = WaitForMainWindow(process, 3000);
                     if (recorderWindow != IntPtr.Zero)
                         NativeMethods.ShowWindow(recorderWindow, NativeMethods.SW_HIDE);
