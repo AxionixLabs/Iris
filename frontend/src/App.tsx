@@ -2031,7 +2031,7 @@ export default function App() {
         })
       }
     } finally {
-      try { frame.close() } catch {}
+      try { if (typeof frame.close === 'function') frame.close() } catch {}
     }
   }
   const createScreenDecoder = (codec:string, width:number, height:number, serial:string) => {
@@ -2065,7 +2065,7 @@ export default function App() {
     if (!nativeWebView || !selectedDeviceSerial) return
     const onMessage = (event:MessageEvent) => {
       const message = event.data || {}
-      if (message.kind !== 'device-screen-state' && message.kind !== 'device-screen-packet') return
+      if (message.kind !== 'device-screen-state' && message.kind !== 'device-screen-packet' && message.kind !== 'device-screen-image') return
       if (message.serial && message.serial !== screenSerialRef.current) return
       if (message.kind === 'device-screen-state') {
         setScreenMirror({
@@ -2079,6 +2079,25 @@ export default function App() {
           height:Number(message.height || 0),
           codec:String(message.codec || ''),
         })
+        return
+      }
+      if (message.kind === 'device-screen-image') {
+        void (async () => {
+          try {
+            const bytes = decodeBase64(String(message.data || ''))
+            if (!bytes.length) return
+            const image = await createImageBitmap(new Blob([bytes], {type:'image/png'}))
+            drawScreenFrame(image,screenSerialRef.current)
+            setScreenMirror(current => current.serial === screenSerialRef.current
+              ? {...current,ok:true,active:true,ready:true,backend:'ios-screenshot',error:'',width:image.width,height:image.height}
+              : current)
+            image.close()
+          } catch (error) {
+            setScreenMirror(current => current.serial === screenSerialRef.current
+              ? {...current,ok:false,ready:false,error:`iOS 屏幕截图解码失败：${String(error)}`}
+              : current)
+          }
+        })()
         return
       }
       try {
@@ -2133,6 +2152,7 @@ export default function App() {
     const enabled = tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     if (!enabled) return
+    const stopMethod = selectedDeviceIsIos ? 'stop_ios_screen_mirror' : 'stop_android_screen_mirror'
 
     const pendingStopTimer = screenMirrorStopTimersRef.current.get(selectedDeviceSerial)
     if (pendingStopTimer) {
@@ -2156,18 +2176,15 @@ export default function App() {
       })
     }
     const start = async () => {
-      if (selectedDeviceIsIos) {
-        setScreenMirror({ok:true,active:false,ready:false,serial:selectedDeviceSerial,backend:'unavailable',error:'iOS 实时画面暂未支持',width:0,height:0,codec:''})
-        return
-      }
       const nativeApi = await waitForApi(1600)
-      if (cancelled || !hasApiMethod(nativeApi, 'start_android_screen_mirror')) return
+      const startMethod = selectedDeviceIsIos ? 'start_ios_screen_mirror' : 'start_android_screen_mirror'
+      if (cancelled || !hasApiMethod(nativeApi, startMethod)) return
       try {
         if (!reusedSession) closeScreenDecoder()
         setScreenMirror(current => reusedSession && current.serial === selectedDeviceSerial
           ? {...current,ok:true,active:true,error:''}
-          : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:'scrcpy-stream',error:''})
-        updateState(await nativeApi.start_android_screen_mirror(selectedDeviceSerial))
+          : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:selectedDeviceIsIos?'ios-screenshot':'scrcpy-stream',error:''})
+        updateState(await nativeApi[startMethod](selectedDeviceSerial))
       } catch (error) {
         updateState({ok:false,active:false,ready:false,error:String(error)})
       }
@@ -2182,11 +2199,11 @@ export default function App() {
         if (screenMirrorStopTimersRef.current.get(serial) !== timer) return
         screenMirrorStopTimersRef.current.delete(serial)
         const nativeApi = api()
-        if (hasApiMethod(nativeApi, 'stop_android_screen_mirror')) {
-          try { await nativeApi.stop_android_screen_mirror(serial) } catch {}
+        if (hasApiMethod(nativeApi, stopMethod)) {
+          try { await nativeApi[stopMethod](serial) } catch {}
         }
         setScreenMirror(current => current.serial === serial
-          ? {ok:true,active:false,ready:false,serial,backend:'scrcpy-stream',error:''}
+          ? {ok:true,active:false,ready:false,serial,backend:selectedDeviceIsIos?'ios-screenshot':'scrcpy-stream',error:''}
           : current)
       }, 900)
       screenMirrorStopTimersRef.current.set(serial,timer)
@@ -3778,8 +3795,8 @@ export default function App() {
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
                   {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
-                    <b>{!selectedDevice?'等待设备连接':selectedDeviceIsIos?'iOS 实时画面暂未支持':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
-                    <span title={screenMirrorMessage}>{!selectedDevice?'连接 Android 设备后将自动显示实时画面':selectedDeviceIsIos?'iOS 暂不支持屏幕镜像':screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
+                    <b>{!selectedDevice?'等待设备连接':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
+                    <span title={screenMirrorMessage}>{!selectedDevice?'连接设备后将自动显示实时画面':screenMirrorMessage||(selectedDeviceIsIos?'请保持 iPhone 解锁并信任此 Mac':'请保持手机解锁并允许 USB 调试')}</span>
                   </div>}
                 </div>
               </div>

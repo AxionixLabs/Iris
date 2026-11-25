@@ -11,7 +11,7 @@ AppKit + WKWebView 宿主，加载共享 React 前端，通过 Unix domain socke
 - 使用 SMAppService 管理登录启动，返回系统实际状态，可能需要系统设置批准。
 - 系统外观与共享主题同步；透明度设置控制前端面板，不降低整窗文字透明度。
 
-设备能力见 `../macos-worker/README.md`。已接入提单配置、Android AI 一键提单和历史记录提单，复用共享前端并在主窗口中展示提单弹窗；补充图片使用原生 NSOpenPanel。DeviceMesh 复用 Windows 的局域网服务地址，在主内容区使用独立 WKWebView 展示，离开页面 30 秒后释放；服务不可达时显示连接错误。Windows 分离窗口编排、AI 全局快捷键和自动更新尚未适配，未实现 RPC 返回错误。
+设备能力见 `../macos-worker/README.md`。已接入提单配置、Android AI 一键提单和历史记录提单，复用共享前端并在主窗口中展示提单弹窗；补充图片使用原生 NSOpenPanel。iOS 设备尝试通过 `idevicescreenshot` 在主窗口显示低帧率实时预览；若设备未挂载匹配的 Developer Disk Image，界面会在有限重试后显示原因和处理建议，触控控制仍不支持。DeviceMesh 复用 Windows 的局域网服务地址，在主内容区使用独立 WKWebView 展示，离开页面 30 秒后释放；服务不可达时显示连接错误。Windows 分离窗口编排、AI 全局快捷键和自动更新尚未适配，未实现 RPC 返回错误。
 
 ## 构建
 
