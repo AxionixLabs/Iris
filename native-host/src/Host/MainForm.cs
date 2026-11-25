@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
@@ -101,6 +102,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly bool packagedApplication;
         private NotifyIcon trayIcon;
         private IDesktopNotificationService feedbackNotifications;
+        private IDesktopNotificationService deviceNotifications;
+        private bool notificationServiceUnavailable;
+        private string lastDeviceNotificationState = "";
         private bool ready;
         private bool quitting;
         private bool clipboardListenerRegistered;
@@ -150,6 +154,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             launcher = new LauncherService(platform);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
+            devices.RecordingInterrupted += OnRecordingInterrupted;
+            devices.DevicesChanged += delegate(Dictionary<string, object> message)
+            {
+                NotifyDeviceConnectionState(message);
+                message["kind"] = "android-devices-changed";
+                PostScreenMirrorMessage(message);
+            };
+            devices.DeviceTasksChanged += delegate
+            {
+                PostScreenMirrorMessage(new Dictionary<string, object> { { "kind", "device-tools-changed" } });
+            };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
             separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
@@ -297,6 +312,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             base.OnHandleDestroyed(e);
         }
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams value = base.CreateParams;
+                // Keep the custom title bar while allowing Explorer to minimize
+                // and restore this main window through its taskbar button.
+                const int WsSysMenu = 0x00080000;
+                const int WsMinimizeBox = 0x00020000;
+                value.Style |= WsSysMenu | WsMinimizeBox;
+                return value;
+            }
+        }
+
         protected override void WndProc(ref Message message)
         {
             if (message.Msg == WmEnterSizeMove)
@@ -330,12 +359,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             else if (message.Msg == WmSysCommand &&
-                (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize &&
-                separateScreenMode && !screenshotActive)
+                (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize)
             {
-                // Handle system/taskbar minimization before Windows can restore
-                // a visible main surface that then has to switch to the overlay.
-                HideDeskFlow();
+                MinimizeDeskFlow();
                 message.Result = IntPtr.Zero;
                 return;
             }
@@ -366,7 +392,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     browserArguments.Add("--remote-debugging-port=" + debugPort);
                 }
                 environmentOptions.AdditionalBrowserArguments = String.Join(" ", browserArguments.ToArray());
-                webViewEnvironment = await CoreWebView2Environment.CreateAsync(null, userData, environmentOptions);
+                string bundledWebViewRuntime = ResolveBundledWebViewRuntime();
+                NativeLog.Write("WebView2 runtime=" + (String.IsNullOrWhiteSpace(bundledWebViewRuntime) ? "system" : bundledWebViewRuntime));
+                webViewEnvironment = await CoreWebView2Environment.CreateAsync(
+                    bundledWebViewRuntime,
+                    userData,
+                    environmentOptions
+                );
                 await browser.EnsureCoreWebView2Async(webViewEnvironment);
                 browser.DefaultBackgroundColor = Color.Transparent;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -405,6 +437,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
+        private static string ResolveBundledWebViewRuntime()
+        {
+            string candidate = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "WebView2Runtime",
+                "msedgewebview2.exe"
+            );
+            return File.Exists(candidate) ? Path.GetDirectoryName(candidate) : null;
+        }
+
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs args)
         {
             if (!args.IsSuccess)
@@ -420,6 +462,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ApplyCurrentBackdrop();
             ReloadHotkeys();
             SetupTray();
+            QueueInitialDeviceNotification();
             clipboardTimer.Start();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
@@ -428,8 +471,40 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Opacity = 0;
                 Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.deskflowNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
-            else if (showOnReady || externalActivationRequested) ShowMainWindow();
+            else RestoreStartupWindow();
             if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
+        }
+
+        private void QueueInitialDeviceNotification()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Dictionary<string, object> snapshot = devices.GetDevices() as Dictionary<string, object>;
+                    NotifyDeviceConnectionState(snapshot);
+                }
+                catch (Exception exception) { NativeLog.Write("initial device notification failed: " + exception.Message); }
+            });
+        }
+
+        private void RestoreStartupWindow()
+        {
+            // Decide which surface to reveal from the saved native config. React
+            // restores this setting asynchronously, after navigation completes;
+            // showing the main window first would flash it before separate mode
+            // hides it again. Explicit hotkey/second-instance requests still win.
+            bool activateMain = externalActivationRequested || startupActivationRequested;
+            externalActivationRequested = false;
+            startupActivationRequested = false;
+            if (ConfigBool("separate_screen_mode", true))
+            {
+                if (!separateScreenMode) PositionMainWindow();
+                SetSeparateScreenMode(true);
+            }
+            if (activateMain || (showOnReady && !separateScreenMode)) ShowMainWindow();
+            NativeLog.Write("startup window restored separate=" + separateScreenMode +
+                " explicit_activation=" + activateMain + " main_visible=" + Visible);
         }
 
         private async void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -563,7 +638,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     : router.Invoke(method, callArgs);
                 Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
                 if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
-                    PostClipboardConfigChanged(savedConfig);
+                    PostConfigChanged(savedConfig);
                 if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
                     router.ClearMonitorFrames();
             }
@@ -595,8 +670,25 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 WebViewDialogForm existing = webViewDialogs[existingId];
                 if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
                     existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
-                else existing.ShowAndActivate();
-                return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
+                else if (context == null || context.Count == 0)
+                {
+                    existing.ShowAndActivate();
+                    return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
+                }
+                else
+                {
+                    // A monitor dialog owns its context for the lifetime of
+                    // the WebView. Re-showing an existing report window here
+                    // would leave React reading the previous session, which
+                    // makes the video/frame preview spin against stale paths.
+                    // Close the old surface first and create a fresh dialog
+                    // with the context supplied by the current operation.
+                    CloseWebViewDialog(existingId, new Dictionary<string, object>
+                    {
+                        { "action", "replaced" }
+                    });
+                    NativeLog.Write("replaced stale WebView dialog type=" + type + " id=" + existingId);
+                }
             }
 
             WebViewDialogForm dialog = CreateWebViewDialog(type, context);
@@ -822,6 +914,139 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 catch (InvalidOperationException) { }
             });
             return new Dictionary<string, object> { { "ok", shown } };
+        }
+
+        private IDesktopNotificationService EnsureDeviceNotifications()
+        {
+            if (deviceNotifications != null || notificationServiceUnavailable) return deviceNotifications;
+            try
+            {
+                deviceNotifications = platform.CreateNotificationService();
+            }
+            catch (Exception exception)
+            {
+                notificationServiceUnavailable = true;
+                NativeLog.Write("device notification unavailable: " + exception.Message);
+            }
+            return deviceNotifications;
+        }
+
+        private void NotifyDeviceConnectionState(Dictionary<string, object> snapshot)
+        {
+            if (!ConfigBool("separate_screen_mode", true)) return;
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { NotifyDeviceConnectionState(snapshot); })); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            IDesktopNotificationService notifications = EnsureDeviceNotifications();
+            if (notifications == null || snapshot == null) return;
+            object rawDevices;
+            if (!snapshot.TryGetValue("devices", out rawDevices)) return;
+
+            List<Dictionary<string, object>> devices = new List<Dictionary<string, object>>();
+            IEnumerable values = rawDevices as IEnumerable;
+            if (values != null && !(rawDevices is string))
+                foreach (object value in values)
+                {
+                    Dictionary<string, object> device = value as Dictionary<string, object>;
+                    if (device != null) devices.Add(device);
+                }
+
+            Dictionary<string, object> online = devices.FirstOrDefault(item =>
+                String.Equals(JsonUtil.StringValue(item.ContainsKey("state") ? item["state"] : null, ""),
+                    "device", StringComparison.OrdinalIgnoreCase));
+            if (online != null)
+            {
+                lastDeviceNotificationState = "";
+                return;
+            }
+
+            Dictionary<string, object> candidate = devices.FirstOrDefault();
+            string state = candidate == null ? "waiting" :
+                JsonUtil.StringValue(candidate.ContainsKey("state") ? candidate["state"] : null, "error");
+            string serial = candidate == null ? "" :
+                JsonUtil.StringValue(candidate.ContainsKey("serial") ? candidate["serial"] : null, "");
+            string stateKey = state + ":" + serial;
+            if (String.Equals(lastDeviceNotificationState, stateKey, StringComparison.Ordinal)) return;
+
+            string title;
+            string message;
+            if (state == "waiting" || state == "disconnected")
+            {
+                title = "等待设备连接";
+                message = "未连接设备";
+            }
+            else
+            {
+                title = "设备连接异常";
+                message = JsonUtil.StringValue(
+                    candidate != null && candidate.ContainsKey("state_message") ? candidate["state_message"] : null,
+                    "设备暂不可用，请检查手机连接");
+            }
+
+            string revision = JsonUtil.StringValue(
+                snapshot.ContainsKey("revision") ? snapshot["revision"] : null, "0");
+            bool shown = notifications.ShowActions("device-state-" + stateKey + "-" + revision,
+                title, message,
+                new[] { new DesktopNotificationAction("查看详情 >", "device-details") },
+                delegate(string argument)
+                {
+                    if (!String.Equals(argument, "device-details", StringComparison.Ordinal)) return;
+                    try { BeginInvoke(new Action(ShowMainWindow)); } catch (InvalidOperationException) { }
+                });
+            if (shown) lastDeviceNotificationState = stateKey;
+        }
+
+        private void OnRecordingInterrupted(Dictionary<string, object> state)
+        {
+            if (quitting || state == null) return;
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { OnRecordingInterrupted(state); })); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            IDesktopNotificationService notifications = EnsureDeviceNotifications();
+            if (notifications == null) return;
+            string serial = JsonUtil.StringValue(state.ContainsKey("serial") ? state["serial"] : null, "");
+            string title = JsonUtil.StringValue(state.ContainsKey("title") ? state["title"] : null, "录屏已中断");
+            string message = JsonUtil.StringValue(state.ContainsKey("message") ? state["message"] : null,
+                "录屏任务异常结束，请选择后续操作");
+            bool canSave = JsonUtil.BoolValue(state.ContainsKey("can_save") ? state["can_save"] : null, true);
+            List<DesktopNotificationAction> actions = new List<DesktopNotificationAction>();
+            if (canSave) actions.Add(new DesktopNotificationAction("保留已录制视频", "recording-keep"));
+            actions.Add(new DesktopNotificationAction("重新开始录屏", "recording-restart"));
+            string key = "recording-interrupted-" + serial + "-" + Guid.NewGuid().ToString("N");
+            notifications.ShowActions(key, title, message, actions,
+                delegate(string argument)
+                {
+                    try
+                    {
+                        BeginInvoke(new Action(delegate { HandleRecordingNotificationAction(serial, argument); }));
+                    }
+                    catch (InvalidOperationException) { }
+                });
+        }
+
+        private void HandleRecordingNotificationAction(string serial, string argument)
+        {
+            if (quitting) return;
+            Dictionary<string, object> result;
+            if (String.Equals(argument, "recording-keep", StringComparison.Ordinal))
+                result = devices.StopRecording();
+            else if (String.Equals(argument, "recording-restart", StringComparison.Ordinal))
+                result = devices.RestartRecording(serial);
+            else return;
+            PostScreenMirrorMessage(new Dictionary<string, object> { { "kind", "device-tools-changed" } });
+            IDesktopNotificationService notifications = EnsureDeviceNotifications();
+            if (notifications == null) return;
+            bool ok = JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false);
+            string message = JsonUtil.StringValue(result.ContainsKey("message") ? result["message"] : null,
+                ok ? "录屏任务已更新" : "录屏任务处理失败");
+            notifications.ShowActions("recording-result-" + Guid.NewGuid().ToString("N"),
+                ok ? "录屏任务已更新" : "录屏处理失败", message, null, null);
         }
 
         private void OpenSubmissionFeedback(string submissionId, string analysisEndpoint)
@@ -1173,30 +1398,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void MinimizeDeskFlow()
         {
             if (screenshotActive || !Visible) return;
-            if (separateScreenMode)
-            {
-                HideDeskFlow();
-                return;
-            }
             autoHideOnDeactivate = false;
             TopMost = false;
             WindowState = FormWindowState.Minimized;
         }
 
-        private void ShowSeparateModeFloatingWindow()
+        private void ShowTrayWindow()
         {
-            if (!ready || screenshotActive || !separateScreenMode) return;
-            mainWindowShown = false;
-            autoHideOnDeactivate = false;
-            Hide();
-            separateModeFloatingWindow.ShowFromTaskbar(this);
-        }
-
-        private void ShowTaskbarWindow()
-        {
+            if (!ready || quitting || screenshotActive) return;
             if (separateScreenMode)
             {
-                ShowSeparateModeFloatingWindow();
+                // Device status and recovery are delivered through Windows Toasts.
+                // The tray therefore opens the details window instead of reviving
+                // the old custom floating status surface.
+                ShowMainWindow();
                 return;
             }
             ShowMainWindow();
@@ -1266,7 +1481,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 separateScreenMode = true;
                 target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
                 targetScreen = ScaleScreenBounds(sourceScreen, ClientSize, target.Size);
-                separateModeFloatingWindow.EnableMode(this);
+                // Windows Toast owns device waiting and recording recovery.
+                // Keep the old form hidden; it is no longer a status fallback.
+                separateModeFloatingWindow.DisableMode();
+                QueueInitialDeviceNotification();
             }
             else
             {
@@ -1308,7 +1526,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
-                { "duration", WindowAnimationDurationMs }
+                { "duration", LiquidGlassEnabled ? WindowAnimationDurationMs : 0 }
             };
         }
 
@@ -1333,7 +1551,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             StopWindowAnimation();
             Rectangle start = Bounds;
-            if (start == target || !Visible || WindowState == FormWindowState.Minimized)
+            if (!LiquidGlassEnabled || start == target || !Visible || WindowState == FormWindowState.Minimized)
             {
                 Bounds = target;
                 if (completed != null) completed();
@@ -1778,7 +1996,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             backdropRefreshPasses = 0;
             ApplyCurrentBackdropCore();
             RefreshBackdropSurface();
-            if (ready && Visible)
+            if (ready && Visible && nativeBackdropActive)
             {
                 // WebView2 and DWM commit on different compositor frames. Reapply across
                 // two frames so light-theme surfaces cannot retain the previous opaque bitmap.
@@ -1796,7 +2014,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         private void RefreshBackdropSurface()
         {
-            browser.DefaultBackgroundColor = Color.Transparent;
+            browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
             browser.Invalidate(true);
             Invalidate(true);
         }
@@ -1804,6 +2022,22 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
+            if (!LiquidGlassEnabled)
+            {
+                nativeBackdropActive = false;
+                bool light = String.Equals(JsonUtil.StringValue(ConfigValue("theme"), "dark"), "light", StringComparison.OrdinalIgnoreCase);
+                BackColor = light ? Color.FromArgb(243, 245, 248) : Color.FromArgb(16, 19, 30);
+                NativeMethods.Margins plainMargins = new NativeMethods.Margins();
+                NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref plainMargins);
+                int noBackdrop = DwmBackdropNone;
+                int plainCorner = fullScreen ? DwmDoNotRound : DwmRound;
+                int plainDark = light ? 0 : 1;
+                NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref noBackdrop, sizeof(int));
+                NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref plainCorner, sizeof(int));
+                NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref plainDark, sizeof(int));
+                SetAccent(NativeMethods.AccentState.Disabled, 0);
+                return;
+            }
             // Keep the native acrylic surface stable across web theme changes. The
             // WebView applies light/dark tinting; rebuilding DWM here exposes an
             // intermediate compositor frame through transparent controls.
@@ -1996,10 +2230,44 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!Visible) return;
             TopMost = keepTopMost;
+            WindowState = FormWindowState.Normal;
             Activate();
             BringToFront();
-            NativeMethods.SetForegroundWindow(Handle);
             browser.Focus();
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            uint foregroundProcess = 0;
+            uint foregroundThread = foreground == IntPtr.Zero
+                ? 0 : NativeMethods.GetWindowThreadProcessId(foreground, out foregroundProcess);
+            uint currentThread = NativeMethods.GetCurrentThreadId();
+            bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
+                NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+            bool activated;
+            try
+            {
+                // A toast activation can arrive while Explorer or another app owns
+                // the foreground input queue. Connecting the queues for this short
+                // activation lets Windows accept the foreground request instead of
+                // only flashing DeskFlow's taskbar button.
+                NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
+                NativeMethods.BringWindowToTop(Handle);
+                NativeMethods.SetActiveWindow(Handle);
+                activated = NativeMethods.SetForegroundWindow(Handle);
+                if (!activated && !keepTopMost)
+                {
+                    // Some Windows builds still reject the first request after a
+                    // toast activation. A single topmost pulse gives the window a
+                    // valid Z-order transition; it is cleared immediately below.
+                    TopMost = true;
+                    NativeMethods.BringWindowToTop(Handle);
+                    activated = NativeMethods.SetForegroundWindow(Handle);
+                }
+            }
+            finally
+            {
+                if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            }
+            NativeLog.Write("main window activation foreground=" + activated +
+                " attached_input=" + attached + " previous=" + foreground);
             TopMost = keepTopMost;
         }
 
@@ -2099,7 +2367,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
-        private void PostClipboardConfigChanged(Dictionary<string, object> configValue)
+        private bool LiquidGlassEnabled
+        {
+            get { return String.Equals(JsonUtil.StringValue(ConfigValue("visual_mode"), "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        private void PostConfigChanged(Dictionary<string, object> configValue)
         {
             if (configValue == null || quitting) return;
             string message = serializer.Serialize(new Dictionary<string, object>
@@ -2107,10 +2380,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 { "kind", "config-updated" },
                 { "config", configValue }
             });
-            foreach (WebViewDialogForm dialog in webViewDialogs.Values
-                .Where(item => String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase) ||
-                    String.Equals(item.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase))
-                .ToArray())
+            if (browser.CoreWebView2 != null) browser.CoreWebView2.PostWebMessageAsJson(message);
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
             {
                 try
                 {
@@ -2148,7 +2419,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (trayIcon != null) return;
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("打开 DeskFlow", null, delegate { ShowTaskbarWindow(); });
+            menu.Items.Add("打开 DeskFlow", null, delegate { ShowMainWindow(); });
             menu.Items.Add("剪贴板历史", null, delegate { ShowClipboardWindow(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { QuitApplication(); });
@@ -2157,7 +2428,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             trayIcon.Text = "DeskFlow";
             trayIcon.ContextMenuStrip = menu;
             trayIcon.Visible = true;
-            trayIcon.DoubleClick += delegate { ShowTaskbarWindow(); };
+            trayIcon.MouseClick += delegate(object sender, MouseEventArgs args)
+            {
+                if (args.Button == MouseButtons.Left) ShowTrayWindow();
+            };
         }
 
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs args)
@@ -2206,6 +2480,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 feedbackNotifications.Dispose();
                 feedbackNotifications = null;
             }
+            if (deviceNotifications != null)
+            {
+                deviceNotifications.Dispose();
+                deviceNotifications = null;
+            }
             if (trayIcon != null)
             {
                 trayIcon.Visible = false;
@@ -2223,6 +2502,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             webViewDialogResultSent.Clear();
             separateModeFloatingWindow.DisableMode();
             separateModeFloatingWindow.Dispose();
+            devices.RecordingInterrupted -= OnRecordingInterrupted;
             devices.Dispose();
             NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);
             Close();

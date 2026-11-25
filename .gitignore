@@ -8,6 +8,7 @@ frontend/node_modules/
 # Generated application and frontend builds
 output/
 dist/
+artifacts/
 frontend/dist/
 native-host/bin/
 native-host/tests/*.exe

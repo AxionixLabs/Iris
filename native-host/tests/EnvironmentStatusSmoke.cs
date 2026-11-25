@@ -45,6 +45,15 @@ internal static class EnvironmentStatusSmoke
             if (!command.Contains("Gyan.FFmpeg") || !command.Contains("& pause") ||
                 command.Contains("--silent"))
                 throw new InvalidOperationException("Visible environment install command is invalid");
+            MethodInfo buildVersionedCommand = serviceType.GetMethod("BuildEnvironmentInstallCommand",
+                BindingFlags.Static | BindingFlags.NonPublic, null,
+                new[] { typeof(string), typeof(string), typeof(string) }, null);
+            string scrcpyCommand = Convert.ToString(buildVersionedCommand.Invoke(null,
+                new object[] { @"C:\Program Files\WinGet\winget.exe", "Genymobile.scrcpy", "5.0.1" }));
+            string ffmpegCommand = Convert.ToString(buildVersionedCommand.Invoke(null,
+                new object[] { @"C:\Program Files\WinGet\winget.exe", "Gyan.FFmpeg", "9.0.2" }));
+            if (!scrcpyCommand.Contains("--version 5.0.1") || !ffmpegCommand.Contains("--version 9.0.2"))
+                throw new InvalidOperationException("Pinned environment tool versions are missing");
             Console.WriteLine("ENVIRONMENT_TOOLS=adb,scrcpy,ffmpeg");
             Console.WriteLine("WINGET_AVAILABLE=" + Convert.ToBoolean(result["winget_available"]));
             Console.WriteLine("ENVIRONMENT_INSTALL_UI=cmd+pause");

@@ -45,7 +45,7 @@ namespace DeskFlow.Native
                 try
                 {
                     ProcessStartInfo info = new ProcessStartInfo(executable,
-                        "--serial=" + Quote(serial) + " --window-title=" + Quote("DeskFlow - " + title))
+                        "--serial=" + Quote(serial) + " --no-audio --window-title=" + Quote("DeskFlow - " + title))
                     {
                         UseShellExecute = false,
                         CreateNoWindow = true,

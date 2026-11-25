@@ -13,6 +13,10 @@
 `v<version>` Release 及其资源链接。访问令牌不会写入发布配置，而是从 Git 已忽略的
 根目录 `.env` 读取。
 
+新包按 `DeskFlow-<hash6>-<version>.exe/.zip` 命名，`hash6` 为对应文件 SHA-256 后六位。
+上传脚本从 `Version.json.installerFileName` 和 `downloadUrl` 读取实际文件名，
+并兼容旧版本的 `DeskFlow.exe` 安装器。最新安装器的固定下载地址继续使用文末的链接。
+
 当前 GitLab 地址使用内网 HTTP，令牌会通过该网络连接传输。生产环境应将 GitLab
 配置为 HTTPS 后再使用长期有效令牌。
 

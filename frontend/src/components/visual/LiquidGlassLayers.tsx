@@ -1,4 +1,14 @@
 import { useEffect, useRef } from 'react'
+import { useLiquidGlass } from './DisplayMode'
+
+// React StrictMode replays effects on a connected canvas. Release its context
+// after actual removal so replay can safely reuse the canvas and context.
+const releaseCanvas = (canvas:HTMLCanvasElement, gl:WebGL2RenderingContext) => {
+  canvas.width=1;canvas.height=1
+  queueMicrotask(()=>{
+    if(!canvas.isConnected)gl.getExtension('WEBGL_lose_context')?.loseContext()
+  })
+}
 
 type Rgb = {r:number;g:number;b:number}
 const parseHexColor = (value:string):Rgb|null => {
@@ -16,7 +26,7 @@ const mixHexColor = (base:string, accent:string, amount:number) => {
 }
 
 type GlobalLiquidGlassBackdropProps = { light:boolean; accent:string }
-const GlobalLiquidGlassBackdrop = ({light,accent}:GlobalLiquidGlassBackdropProps) => {
+const GlobalLiquidGlassBackdropCanvas = ({light,accent}:GlobalLiquidGlassBackdropProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = canvasRef.current
@@ -56,15 +66,22 @@ const GlobalLiquidGlassBackdrop = ({light,accent}:GlobalLiquidGlassBackdropProps
     }
     const vertex=compile(gl.VERTEX_SHADER,vertexSource)
     const fragment=compile(gl.FRAGMENT_SHADER,fragmentSource)
-    if(!vertex||!fragment)return
+    if(!vertex||!fragment){if(vertex)gl.deleteShader(vertex);if(fragment)gl.deleteShader(fragment);releaseCanvas(canvas,gl);return}
     const program=gl.createProgram()
     const buffer=gl.createBuffer()
     const texture=gl.createTexture()
     const sceneCanvas=document.createElement('canvas')
     const sceneContext=sceneCanvas.getContext('2d')
-    if(!program||!buffer||!texture||!sceneContext)return
+    const releaseResources=()=>{
+      if(texture)gl.deleteTexture(texture)
+      if(buffer)gl.deleteBuffer(buffer)
+      if(program)gl.deleteProgram(program)
+      gl.deleteShader(vertex);gl.deleteShader(fragment)
+      sceneCanvas.width=1;sceneCanvas.height=1;releaseCanvas(canvas,gl)
+    }
+    if(!program||!buffer||!texture||!sceneContext){releaseResources();return}
     gl.attachShader(program,vertex);gl.attachShader(program,fragment);gl.linkProgram(program)
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS))return
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)){releaseResources();return}
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW)
     gl.bindTexture(gl.TEXTURE_2D,texture)
@@ -98,15 +115,17 @@ const GlobalLiquidGlassBackdrop = ({light,accent}:GlobalLiquidGlassBackdropProps
       for(let i=0;i<9;i++){const y=height*(.18+i*.09)+Math.sin(seconds*.52+i)*height*.015;const x=width*(.02+i*.08)+Math.cos(seconds*.35+i)*width*.018;const len=width*(.24+(i%3)*.08);const g=ctx.createLinearGradient(x,y,x+len,y);g.addColorStop(0,'rgba(255,255,255,0)');g.addColorStop(.5,i%2?'rgba(78,226,215,.7)':'rgba(155,128,255,.72)');g.addColorStop(1,'rgba(255,255,255,0)');ctx.strokeStyle=g;ctx.lineWidth=Math.max(2,width/260);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+len,y+Math.sin(i)*height*.03);ctx.stroke()}ctx.restore()
     }
     const observer=new ResizeObserver(resize);observer.observe(canvas);resize()
-    const render=(now:number)=>{if(stopped)return;const seconds=document.hidden?0:now/1000;drawTexture(seconds);gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,sceneCanvas);gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(positionLocation);gl.vertexAttribPointer(positionLocation,2,gl.FLOAT,false,0,0);gl.uniform1i(sceneLocation,0);gl.uniform2f(resolutionLocation,width,height);gl.uniform1f(timeLocation,seconds);gl.uniform3f(tintLocation,light?.76:.16,light?.86:.22,light?1:.5);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);frame=window.requestAnimationFrame(render)}
-    frame=window.requestAnimationFrame(render)
-    return()=>{stopped=true;window.cancelAnimationFrame(frame);observer.disconnect();gl.deleteTexture(texture);gl.deleteBuffer(buffer);gl.deleteProgram(program)}
+    const render=(now:number)=>{if(stopped||document.hidden){frame=0;return}const seconds=now/1000;drawTexture(seconds);gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,sceneCanvas);gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(positionLocation);gl.vertexAttribPointer(positionLocation,2,gl.FLOAT,false,0,0);gl.uniform1i(sceneLocation,0);gl.uniform2f(resolutionLocation,width,height);gl.uniform1f(timeLocation,seconds);gl.uniform3f(tintLocation,light?.76:.16,light?.86:.22,light?1:.5);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);frame=window.requestAnimationFrame(render)}
+    const onVisibility=()=>{if(document.hidden){window.cancelAnimationFrame(frame);frame=0}else if(!frame&&!stopped){frame=window.requestAnimationFrame(render)}}
+    document.addEventListener('visibilitychange',onVisibility)
+    onVisibility()
+    return()=>{stopped=true;window.cancelAnimationFrame(frame);observer.disconnect();document.removeEventListener('visibilitychange',onVisibility);releaseResources()}
   },[light,accent])
-  return <canvas ref={canvasRef} className="global-liquid-glass-canvas" aria-hidden="true" />
+  return <canvas ref={canvasRef} className="global-liquid-glass-canvas" aria-hidden="true"/>
 }
 type LiquidGlassSurfaceLayerProps = { light:boolean; accent:string }
 type LiquidGlassSurfaceBuffer = { rects:Float32Array; radii:Float32Array; count:number }
-const LiquidGlassSurfaceLayer = ({light,accent}:LiquidGlassSurfaceLayerProps) => {
+const LiquidGlassSurfaceCanvas = ({light,accent}:LiquidGlassSurfaceLayerProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = canvasRef.current
@@ -173,15 +192,22 @@ const LiquidGlassSurfaceLayer = ({light,accent}:LiquidGlassSurfaceLayerProps) =>
     }
     const vertex=compile(gl.VERTEX_SHADER,vertexSource)
     const fragment=compile(gl.FRAGMENT_SHADER,fragmentSource)
-    if(!vertex||!fragment)return
+    if(!vertex||!fragment){if(vertex)gl.deleteShader(vertex);if(fragment)gl.deleteShader(fragment);releaseCanvas(canvas,gl);return}
     const program=gl.createProgram()
     const buffer=gl.createBuffer()
     const texture=gl.createTexture()
     const sceneCanvas=document.createElement('canvas')
     const sceneContext=sceneCanvas.getContext('2d')
-    if(!program||!buffer||!texture||!sceneContext)return
+    const releaseResources=()=>{
+      if(texture)gl.deleteTexture(texture)
+      if(buffer)gl.deleteBuffer(buffer)
+      if(program)gl.deleteProgram(program)
+      gl.deleteShader(vertex);gl.deleteShader(fragment)
+      sceneCanvas.width=1;sceneCanvas.height=1;releaseCanvas(canvas,gl)
+    }
+    if(!program||!buffer||!texture||!sceneContext){releaseResources();return}
     gl.attachShader(program,vertex);gl.attachShader(program,fragment);gl.linkProgram(program)
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS))return
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)){releaseResources();return}
     gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW)
     gl.bindTexture(gl.TEXTURE_2D,texture)
@@ -237,10 +263,16 @@ const LiquidGlassSurfaceLayer = ({light,accent}:LiquidGlassSurfaceLayerProps) =>
       for(let i=0;i<8;i++){const y=height*(.18+i*.1)+Math.sin(seconds*.52+i)*height*.015;const x=width*(.04+i*.1)+Math.cos(seconds*.35+i)*width*.018;const len=width*(.22+(i%3)*.09);const g=ctx.createLinearGradient(x,y,x+len,y);g.addColorStop(0,'rgba(255,255,255,0)');g.addColorStop(.5,i%2?'rgba(78,226,215,.7)':'rgba(155,128,255,.7)');g.addColorStop(1,'rgba(255,255,255,0)');ctx.strokeStyle=g;ctx.lineWidth=Math.max(2,width/280);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+len,y+Math.sin(i)*height*.03);ctx.stroke()}ctx.restore()
     }
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA)
-    const render=(now:number)=>{if(stopped)return;const seconds=document.hidden?0:now/1000;drawTexture(seconds);gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,sceneCanvas);gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(positionLocation);gl.vertexAttribPointer(positionLocation,2,gl.FLOAT,false,0,0);gl.uniform1i(sceneLocation,0);gl.uniform2f(resolutionLocation,width,height);gl.uniform1f(timeLocation,seconds);gl.uniform3f(tintLocation,light?.76:.16,light?.86:.22,light?1:.5);gl.uniform1i(countLocation,surfaces.count);gl.uniform4fv(rectsLocation,surfaces.rects);gl.uniform1fv(radiiLocation,surfaces.radii);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);frame=window.requestAnimationFrame(render)}
-    frame=window.requestAnimationFrame(render)
-    return()=>{stopped=true;window.cancelAnimationFrame(frame);if(measureFrame)window.cancelAnimationFrame(measureFrame);observer.disconnect();mutationObserver.disconnect();window.removeEventListener('resize',requestMeasure);document.removeEventListener('scroll',onScroll,true);gl.deleteTexture(texture);gl.deleteBuffer(buffer);gl.deleteProgram(program)}
+    const render=(now:number)=>{if(stopped||document.hidden){frame=0;return}const seconds=now/1000;drawTexture(seconds);gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,sceneCanvas);gl.useProgram(program);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.enableVertexAttribArray(positionLocation);gl.vertexAttribPointer(positionLocation,2,gl.FLOAT,false,0,0);gl.uniform1i(sceneLocation,0);gl.uniform2f(resolutionLocation,width,height);gl.uniform1f(timeLocation,seconds);gl.uniform3f(tintLocation,light?.76:.16,light?.86:.22,light?1:.5);gl.uniform1i(countLocation,surfaces.count);gl.uniform4fv(rectsLocation,surfaces.rects);gl.uniform1fv(radiiLocation,surfaces.radii);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);frame=window.requestAnimationFrame(render)}
+    const onVisibility=()=>{if(document.hidden){window.cancelAnimationFrame(frame);frame=0}else if(!frame&&!stopped){frame=window.requestAnimationFrame(render)}}
+    document.addEventListener('visibilitychange',onVisibility)
+    onVisibility()
+    return()=>{stopped=true;window.cancelAnimationFrame(frame);if(measureFrame)window.cancelAnimationFrame(measureFrame);observer.disconnect();mutationObserver.disconnect();window.removeEventListener('resize',requestMeasure);document.removeEventListener('scroll',onScroll,true);document.removeEventListener('visibilitychange',onVisibility);releaseResources()}
   },[light,accent])
-  return <canvas ref={canvasRef} className="liquid-surface-gpu-canvas" aria-hidden="true" />
+  return <canvas ref={canvasRef} className="liquid-surface-gpu-canvas" aria-hidden="true"/>
 }
+const GlobalLiquidGlassBackdrop = (props:GlobalLiquidGlassBackdropProps) => useLiquidGlass()
+  ? <GlobalLiquidGlassBackdropCanvas key={`${props.light}-${props.accent}`} {...props}/> : null
+const LiquidGlassSurfaceLayer = (props:LiquidGlassSurfaceLayerProps) => useLiquidGlass()
+  ? <LiquidGlassSurfaceCanvas key={`${props.light}-${props.accent}`} {...props}/> : null
 export { GlobalLiquidGlassBackdrop, LiquidGlassSurfaceLayer }

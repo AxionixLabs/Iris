@@ -29,7 +29,7 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
             <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'?<Smartphone size={18}/>:<Video size={18}/>}</span>
             <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
             <em className={tool.available?'available':'missing'}>{tool.available?'已安装':'缺失'}</em>
-            {!tool.available&&!isMac&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
+            {!tool.available&&!isMac&&tool.key!=='adb'&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
           </div>)}
         </div>
         {isMac&&<p className="environment-platform-note">缺失的依赖请在终端通过 Homebrew 安装：<code>brew install --cask android-platform-tools</code>；<code>brew install scrcpy ffmpeg libimobiledevice</code>。安装后重新检测。</p>}

@@ -2,6 +2,11 @@
 
 原生宿主使用 WinForms 承载 WebView2，通过受控的 `window.deskflowNative.api` RPC 桥连接 React 界面与 Windows、文件和 Android 设备能力。
 
+任务栏按钮控制主页面的最小化与恢复，普通模式和分离模式都保留可恢复的任务栏按钮。
+通知区域（“显示隐藏的图标”中）的 DeskFlow 图标在分离模式下展开右下角设备状态浮窗，
+重复点击保持浮窗展开，不改变主页面当前的显示或最小化状态。托盘右键菜单的“打开 DeskFlow”
+打开主页面。浮窗沿用现有自动收起和关闭行为。
+
 源代码按职责放在 `src` 下：
 
 - `Host`：程序入口、主窗口和 RPC 路由。
@@ -33,6 +38,14 @@
 
 运行时仍使用系统安装的 WebView2 Runtime，不会重复打包浏览器内核。
 
+窗口入口回归使用隔离配置，不连接真实手机：
+
+```powershell
+.\native-host\tests\Run-MainWindowVisibilitySmoke.ps1
+```
+
+该测试覆盖普通/分离模式的主页面最小化与恢复、托盘重复点击展开浮窗、主页面状态保持和截图期间保护。
+
 ## 分发包
 
 ```powershell
@@ -50,12 +63,16 @@
 当前发布脚本同时生成：
 
 ```text
-dist\<version>\DeskFlow.exe
-dist\<version>\DeskFlow-<version>-win-x64.zip
+dist\<version>\DeskFlow-<hash6>-<version>.exe
+dist\<version>\DeskFlow-<hash6>-<version>.zip
 dist\<version>\Version.json
 ```
 
-`DeskFlow.exe` 是首次分发入口。首次运行后会在
+`hash6` 是各自文件 SHA-256 的后六位，安装器与 ZIP 的哈希分别计算。
+`Version.json` 的 `installerFileName` 和 `downloadUrl` 分别记录安装器与更新包文件名。
+调试便携包及其解压目录也使用 `DeskFlow-<hash6>-<version>`，版本号保留 `-debug` 标记。
+
+安装器 EXE 是首次分发入口。首次运行后会在
 用户选择的安装目录建立固定启动器、`current.json` 和版本目录。
 后续应用更新下载完整 ZIP，校验接口返回的 SHA-256 后释放到新版本目录，再由
 `DeskFlow.Updater.exe` 等待主程序退出、切换 `current.json` 并重启。用户配置、

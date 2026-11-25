@@ -1,0 +1,418 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace DeskFlow.Native
+{
+    internal static class AdbDeviceManagerSmoke
+    {
+        private static string root;
+        private static string executable;
+
+        private static int Main(string[] args)
+        {
+            root = Environment.GetEnvironmentVariable("DESKFLOW_DEVICE_TEST_ROOT");
+            if (args.Length > 0) return FakeAdb(args);
+            root = Path.Combine(Path.GetTempPath(), "DeskFlow.AdbManager." + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            executable = Process.GetCurrentProcess().MainModule.FileName;
+            Environment.SetEnvironmentVariable("DESKFLOW_DEVICE_TEST_ROOT", root);
+            NativeLog.Configure(root);
+            try
+            {
+                TestFrames();
+                TestDiscoveryAndRecovery();
+                TestFallback();
+                TestMissingAdb();
+                TestBusinessLifecycle();
+                Console.WriteLine("PASS: framing, states, event deduplication, polling fallback, stale-query race, listener recovery, shutdown, capture startup/disconnect race, independent scrcpy process state, native automatic capture/reconnect, concurrent frozen reports, idempotent startup");
+                return 0;
+            }
+            catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
+            finally
+            {
+                Environment.SetEnvironmentVariable("DESKFLOW_DEVICE_TEST_ROOT", null);
+                try { Directory.Delete(root, true); } catch { }
+            }
+        }
+
+        private static void TestFrames()
+        {
+            string payload = "phone\tdevice model:测试手机\n";
+            using (MemoryStream bytes = new MemoryStream())
+            {
+                WriteFrame(bytes, payload);
+                WriteFrame(bytes, "");
+                WriteFrame(bytes, "phone\toffline\n");
+                bytes.Position = 0;
+                using (Stream fragmented = new FragmentedStream(bytes))
+                {
+                    Require(AdbDeviceManager.ReadSnapshot(fragmented) == payload, "Fragmented UTF-8 frame was lost");
+                    Require(AdbDeviceManager.ReadSnapshot(fragmented) == "", "Empty snapshot was lost");
+                    Require(AdbDeviceManager.ReadSnapshot(fragmented).Contains("offline"), "Adjacent frames were mixed");
+                }
+            }
+            foreach (string malformed in new[] { "zzzz", "0010short", "00" })
+            {
+                bool rejected = false;
+                try { AdbDeviceManager.ReadSnapshot(new MemoryStream(Encoding.ASCII.GetBytes(malformed))); }
+                catch (InvalidDataException) { rejected = true; }
+                catch (IOException) { rejected = true; }
+                Require(rejected, "Malformed/truncated frame accepted");
+            }
+            Dictionary<string, object>[] parsed = AdbDeviceManager.ParseDevices(
+                "List of devices attached\r\na device model:Phone\r\nb unauthorized\r\nc offline\r\n" +
+                "d authorizing\r\ne recovery\r\nf no permissions (missing rules)\r\n");
+            Require(parsed.Length == 6, "Device list parsing failed");
+            Require((string)parsed[3]["state"] == "connecting", "Authorizing must wait for initialization");
+            Require((string)parsed[4]["state"] == "error" && (string)parsed[5]["state"] == "error", "Unsupported/permission states must block capture");
+        }
+
+        private static void TestDiscoveryAndRecovery()
+        {
+            WriteState("alpha\tunauthorized\nbeta\tdevice model:Phone\n");
+            List<Process> children = new List<Process>();
+            List<AdbDeviceSnapshot> updates = new List<AdbDeviceSnapshot>();
+            using (AdbDeviceManager manager = new AdbDeviceManager(() => executable,
+                process => { lock (children) children.Add(process); }, 60000, 80))
+            {
+                manager.Changed += update => { lock (updates) updates.Add(update); };
+                manager.Start();
+                Wait(() => manager.Current.Tracking && manager.Current.StateOf("alpha") == "unauthorized", "initial tracking");
+                Require(manager.Current.IsOnline("beta") && !manager.Current.IsOnline("alpha"), "Unauthorized phone allowed capture");
+                Thread.Sleep(200); // Let the initial fallback complete before measuring idle work.
+                int queries = QueryCount();
+                long revision = manager.Current.Revision;
+                for (int index = 0; index < 20; index++) manager.GetSnapshot();
+                Thread.Sleep(300);
+                Require(QueryCount() == queries, "Cached reads or idle tracking launched extra adb devices processes");
+                Require(manager.Current.Revision == revision, "Unchanged devices generated duplicate events");
+
+                WriteState("alpha\tconnecting\nbeta\tdevice model:Phone\n");
+                Wait(() => manager.Current.StateOf("alpha") == "connecting", "connecting state");
+                WriteState("alpha\tdevice model:Ready\nbeta\toffline\n");
+                Wait(() => manager.Current.IsOnline("alpha") && manager.Current.StateOf("beta") == "offline", "authorization and offline");
+                Dictionary<string, object>[] copy = manager.Current.Devices;
+                copy[0]["state"] = "offline";
+                Require(manager.Current.IsOnline("alpha"), "Consumer mutated the shared state cache");
+
+                WriteState("alpha\tdevice model:Ready\n");
+                Wait(() => manager.Current.StateOf("beta") == "disconnected", "device removal");
+                lock (updates) Require(updates.Any(update => ((Dictionary<string, object>[])update.ToDictionary()["changes"])
+                    .Any(change => (string)change["serial"] == "beta" && (string)change["state"] == "disconnected")), "Disconnect transition was not delivered");
+
+                // Pause a manual query after it captured the old state. The newer
+                // tracker event must survive when the stale command completes.
+                Flag("hold-query");
+                Task<AdbDeviceSnapshot> oldQuery = Task.Run(() => manager.GetSnapshot(true));
+                Wait(() => File.Exists(Path.Combine(root, "query-started")), "delayed query");
+                WriteState("alpha\toffline\n");
+                Wait(() => manager.Current.StateOf("alpha") == "offline", "event during query");
+                Unflag("hold-query");
+                Require(oldQuery.Wait(3000), "Delayed query did not complete");
+                Require(manager.Current.StateOf("alpha") == "offline", "Stale query overwrote a newer tracker event");
+
+                int trackers = Directory.GetFiles(root, "tracker-*").Length;
+                Flag("crash-track");
+                Wait(() => Directory.GetFiles(root, "tracker-*").Length > trackers && manager.Current.Tracking, "listener restart");
+                Require(manager.Current.StateOf("alpha") == "offline", "Listener restart changed device connectivity");
+            }
+            lock (children) foreach (Process child in children)
+            {
+                try { Require(child.HasExited, "Manager leaked an adb child process"); }
+                catch (InvalidOperationException) { } // A disposed Process has already been reaped.
+            }
+        }
+
+        private static void TestFallback()
+        {
+            Unflag("query-started");
+            WriteState("alpha\tdevice model:Phone\n");
+            using (AdbDeviceManager manager = new AdbDeviceManager(() => executable, null, 200, 80))
+            {
+                manager.Start();
+                Wait(() => manager.Current.Tracking && manager.Current.IsOnline("alpha"), "fallback startup");
+                Flag("hold-events");
+                WriteState("alpha\tunauthorized\n");
+                Wait(() => manager.Current.StateOf("alpha") == "unauthorized", "fallback repairs missed event");
+                Flag("query-fail");
+                manager.GetSnapshot(true);
+                Require(manager.Current.StateOf("alpha") == "error" && manager.Current.Error.Length > 0,
+                    "Failed ADB query was mistaken for a physical disconnect");
+                Unflag("query-fail");
+                WriteState("alpha\tdevice model:Recovered\n");
+                manager.GetSnapshot(true);
+                Require(manager.Current.IsOnline("alpha"), "Fallback did not recover from ADB failure");
+                Unflag("hold-events");
+                WriteState("");
+                Wait(() => manager.Current.Devices.Length == 0, "empty snapshot removes final device");
+            }
+        }
+
+        private static void TestMissingAdb()
+        {
+            using (AdbDeviceManager manager = new AdbDeviceManager(() => "", null, 60000, 80))
+            {
+                AdbDeviceSnapshot snapshot = manager.GetSnapshot();
+                Require(snapshot.Initialized && !snapshot.Available && !snapshot.IsOnline("alpha") && snapshot.Error.Length > 0,
+                    "Missing adb must report an environment error");
+            }
+        }
+
+        private static void TestBusinessLifecycle()
+        {
+            WriteState("alpha\tdevice model:Phone\n");
+            using (AndroidDeviceService service = new AndroidDeviceService(PhoneMonitorService.LocalSubmissionEndpoint, new FakePlatform()))
+            {
+                AdbDeviceManager manager = (AdbDeviceManager)typeof(AndroidDeviceService)
+                    .GetField("deviceManager", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                Wait(() => manager.Current.Tracking && manager.Current.IsOnline("alpha"), "business device discovery");
+                Require(Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Phone")["ok"]), "scrcpy did not start");
+                Wait(() => File.Exists(Path.Combine(root, "external-started")), "fake scrcpy process");
+                Require(File.ReadAllText(Path.Combine(root, "external-started")).Contains("--no-audio"), "scrcpy audio flag regressed");
+                Flag("external-exit");
+                Wait(() => !Convert.ToBoolean(service.GetExternalScrcpyState()["active"]), "independent scrcpy exit detection");
+                Require(manager.Current.IsOnline("alpha"), "scrcpy failure must not change ADB connection state");
+
+                // Hold process registration while startup owns the lifecycle lock.
+                // An offline event must still be consumed, then stop the new task.
+                Flag("hold-log-start");
+                Task<Dictionary<string, object>> starting = Task.Run(() => service.StartLog("alpha", ""));
+                Wait(() => File.Exists(Path.Combine(root, "log-start-reached")), "capture startup barrier");
+                WriteState("alpha\toffline\n");
+                Wait(() => manager.Current.StateOf("alpha") == "offline", "tracker remains responsive during capture startup");
+                Unflag("hold-log-start");
+                Require(starting.Wait(3000) && Convert.ToBoolean(starting.Result["ok"]), "Log startup failed before cleanup");
+                Wait(() => !Convert.ToBoolean(((Dictionary<string, object>)((Dictionary<string, object>)service.GetState())["log"])["active"]), "offline capture cleanup");
+                Require(File.Exists(Convert.ToString(starting.Result["path"])), "Disconnect cleanup deleted captured logs");
+                Require(!Convert.ToBoolean(service.StartLog("alpha", "")["ok"]), "Offline device started a capture");
+
+                WriteState("alpha\tunauthorized\n");
+                Wait(() => manager.Current.StateOf("alpha") == "unauthorized", "business authorization gate");
+                Require(Convert.ToString(service.StartExternalScrcpy("alpha", "Phone")["message"]).Contains("授权"), "Authorization prompt was lost");
+
+                WriteState("alpha\tdevice model:Phone\n");
+                Wait(() => manager.Current.IsOnline("alpha"), "monitor reconnection setup");
+                int recorderCount = Directory.GetFiles(root, "monitor-recorder-*").Length;
+                Dictionary<string, object> firstCapture = service.StartMonitor("alpha", "Phone", new string[0]);
+                Require(Convert.ToBoolean(firstCapture["ok"]), "Initial automatic capture failed");
+                string firstPath = Convert.ToString(firstCapture["session_path"]);
+                Wait(() => Directory.GetFiles(root, "monitor-recorder-*").Length > recorderCount, "monitor recorder startup");
+                WriteState("alpha\toffline\n");
+                Wait(() => manager.Current.StateOf("alpha") == "offline" && !Convert.ToBoolean(MonitorState(service)["active"]) &&
+                    !Convert.ToBoolean(MonitorState(service)["stopping"]) && !Convert.ToBoolean(MonitorState(service)["pending"]), "disconnect automatically archives capture");
+                Require(Directory.Exists(firstPath) && File.Exists(Path.Combine(firstPath, "confirmed-bug.txt")), "Disconnected capture was not retained in history");
+
+                service.ConfigureAutomaticMonitor(new string[0]);
+                WriteState("alpha\tdevice model:Phone\n");
+                Wait(() => manager.Current.IsOnline("alpha") && Convert.ToBoolean(MonitorState(service)["active"]), "native automatic capture on reconnect without frontend RPC");
+                string resumedId = Convert.ToString(MonitorState(service)["session_id"]);
+                Dictionary<string, object> duplicate = service.StartMonitor("alpha", "Phone", new string[0]);
+                Require(Convert.ToBoolean(duplicate["ok"]) && Convert.ToString(duplicate["session_id"]) == resumedId,
+                    "Repeated startup replaced the live session");
+                Flag("finish-recorders");
+                Dictionary<string, object> manualStop = service.StopMonitor();
+                Require(Convert.ToBoolean(manualStop["ok"]) && Convert.ToBoolean(MonitorState(service)["pending"]) &&
+                    Convert.ToBoolean(MonitorState(service)["active"]), "Frozen report paused background capture");
+                string reportId = Convert.ToString(manualStop["session_id"]);
+                string reportPath = Convert.ToString(manualStop["session_path"]);
+                Require(Convert.ToString(MonitorState(service)["session_id"]) != reportId, "Frozen and live capture share a session");
+                Dictionary<string, object> secondReport = service.StopMonitor();
+                string secondId = Convert.ToString(secondReport["session_id"]);
+                string secondPath = Convert.ToString(secondReport["session_path"]);
+                Require(Convert.ToBoolean(secondReport["ok"]) && secondId != reportId &&
+                    secondId != Convert.ToString(MonitorState(service)["session_id"]), "Rapid stops reused a session directory");
+                Require(Convert.ToBoolean(service.ConfirmMonitorBug(reportId)["ok"]) &&
+                    Convert.ToBoolean(service.ConfirmMonitorBug(secondId)["ok"]), "A new capture overwrote a frozen report");
+                WriteState("alpha\toffline\n");
+                Wait(() => manager.Current.StateOf("alpha") == "offline" && !Convert.ToBoolean(MonitorState(service)["active"]), "frozen report disconnect");
+                Unflag("finish-recorders");
+                WriteState("alpha\tdevice model:Phone\n");
+                Wait(() => manager.Current.IsOnline("alpha") && Convert.ToBoolean(MonitorState(service)["active"]), "reconnect while two reports are pending");
+                Require(Convert.ToBoolean(MonitorState(service)["pending"]) && Convert.ToBoolean(service.KeepMonitor(reportId)["ok"]),
+                    "Reconnect lost the first frozen report");
+                string livePath = Convert.ToString(MonitorState(service)["session_path"]);
+                Require(Convert.ToBoolean(service.DiscardMonitor(secondId)["ok"]) && !Directory.Exists(secondPath) &&
+                    Directory.Exists(reportPath) && Directory.Exists(livePath) && Convert.ToBoolean(MonitorState(service)["active"]),
+                    "Discarding one report affected another report or the live capture");
+                Require(!Convert.ToBoolean(MonitorState(service)["pending"]), "Completed reports left a pending reference");
+            }
+            Unflag("external-exit");
+        }
+
+        private static Dictionary<string, object> MonitorState(AndroidDeviceService service)
+        {
+            return (Dictionary<string, object>)((Dictionary<string, object>)service.GetState())["monitor"];
+        }
+
+        // The test executable doubles as an isolated ADB transport. It never
+        // connects to a phone or touches the user's running ADB server.
+        private static int FakeAdb(string[] args)
+        {
+            string command = args[0];
+            int pid = Process.GetCurrentProcess().Id;
+            if (command.StartsWith("--serial="))
+            {
+                if (args.Any(arg => arg.StartsWith("--record=")))
+                {
+                    File.WriteAllText(Path.Combine(root, "monitor-recorder-" + pid), "");
+                    while (ReadState().Contains("\tdevice") && !File.Exists(Path.Combine(root, "finish-recorders"))) Thread.Sleep(10);
+                    return 0;
+                }
+                File.WriteAllText(Path.Combine(root, "external-started"), String.Join(" ", args));
+                while (!File.Exists(Path.Combine(root, "external-exit"))) Thread.Sleep(10);
+                return 0;
+            }
+            if (command == "-s")
+            {
+                if (!args.Contains("logcat")) return 0;
+                while (true) { Console.WriteLine(DateTime.Now.ToString("MM-dd HH:mm:ss.fff") + " 1 1 I test: log line"); Thread.Sleep(20); }
+            }
+            if (command == "devices")
+            {
+                File.WriteAllText(Path.Combine(root, "query-" + pid), "");
+                string state = ReadState();
+                if (File.Exists(Path.Combine(root, "hold-query")))
+                {
+                    Flag("query-started");
+                    while (File.Exists(Path.Combine(root, "hold-query"))) Thread.Sleep(10);
+                }
+                if (File.Exists(Path.Combine(root, "query-fail"))) { Console.Error.WriteLine("fake adb unavailable"); return 1; }
+                Console.WriteLine("List of devices attached");
+                Console.Write(state);
+                return 0;
+            }
+            if (command != "track-devices") return 2;
+            File.WriteAllText(Path.Combine(root, "tracker-" + pid), "");
+            string previous = null;
+            using (Stream stdout = Console.OpenStandardOutput())
+            {
+                while (true)
+                {
+                    if (File.Exists(Path.Combine(root, "crash-track"))) { Unflag("crash-track"); return 3; }
+                    string current = ReadState();
+                    if (!File.Exists(Path.Combine(root, "hold-events")) && current != previous)
+                    {
+                        WriteFrame(stdout, current);
+                        stdout.Flush();
+                        previous = current;
+                    }
+                    Thread.Sleep(10);
+                }
+            }
+        }
+
+        private static void WriteFrame(Stream output, string payload)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(payload);
+            byte[] header = Encoding.ASCII.GetBytes(bytes.Length.ToString("x4", CultureInfo.InvariantCulture));
+            output.Write(header, 0, header.Length);
+            output.Write(bytes, 0, bytes.Length);
+        }
+        private static int QueryCount() { return Directory.GetFiles(root, "query-*").Length; }
+        private static string ReadState()
+        {
+            using (FileStream stream = new FileStream(Path.Combine(root, "snapshot"), FileMode.Open,
+                FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8)) return reader.ReadToEnd();
+        }
+        private static void WriteState(string state)
+        {
+            string pending = Path.Combine(root, "snapshot-new");
+            File.WriteAllText(pending, state, new UTF8Encoding(false));
+            string path = Path.Combine(root, "snapshot");
+            if (File.Exists(path)) File.Replace(pending, path, null);
+            else File.Move(pending, path);
+        }
+        private static void Flag(string name) { File.WriteAllText(Path.Combine(root, name), ""); }
+        private static void Unflag(string name) { string path = Path.Combine(root, name); if (File.Exists(path)) File.Delete(path); }
+        private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+        private static void Wait(Func<bool> condition, string label)
+        {
+            Stopwatch timer = Stopwatch.StartNew();
+            while (!condition())
+            {
+                if (timer.ElapsedMilliseconds > 5000) throw new TimeoutException(label);
+                Thread.Sleep(15);
+            }
+        }
+
+        private sealed class FragmentedStream : Stream
+        {
+            private readonly Stream inner;
+            internal FragmentedStream(Stream inner) { this.inner = inner; }
+            public override int Read(byte[] buffer, int offset, int count) { return inner.Read(buffer, offset, Math.Min(1, count)); }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { return inner.Length; } }
+            public override long Position { get { return inner.Position; } set { throw new NotSupportedException(); } }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+        }
+
+        private sealed class FakePlatform : IPlatformServices, IPlatformPaths, IDesktopIntegration,
+            IGlobalHotkeyService, IDeviceToolProvider, IProcessSupervisor
+        {
+            private readonly List<Process> children = new List<Process>();
+            public IPlatformPaths Paths { get { return this; } }
+            public IDesktopIntegration Desktop { get { return this; } }
+            public IGlobalHotkeyService Hotkeys { get { return this; } }
+            public IDeviceToolProvider DeviceTools { get { return this; } }
+            public IProcessSupervisor CreateProcessSupervisor() { return this; }
+            public IDesktopNotificationService CreateNotificationService() { throw new NotSupportedException(); }
+            public string UserDataDirectory { get { return root; } }
+            public string LocalDataDirectory { get { return root; } }
+            public string DeviceToolsDirectory { get { return Path.Combine(root, "capture"); } }
+            public string DefaultScreenshotDirectory { get { return root; } }
+            public string WebViewDataDirectory { get { return root; } }
+            public string PackagedApplicationDirectory { get { return root; } }
+            public string ApplicationInstallDirectory { get { return root; } }
+            public string UpdateCacheDirectory { get { return root; } }
+            public string StableLauncherPath { get { return ""; } }
+            public string ExecutablePath { get { return executable; } }
+            public IEnumerable<string> LauncherRoots { get { return new string[0]; } }
+            public string DownloadsDirectory { get { return root; } }
+            public string DesktopDirectory { get { return root; } }
+            public bool IsStartupEnabled() { return false; }
+            public void SetStartupEnabled(bool enabled) { }
+            public void OpenTarget(string target) { throw new NotSupportedException(); }
+            public void OpenCustomUri(string uri) { throw new NotSupportedException(); }
+            public bool IsLaunchableFile(string path) { return false; }
+            public bool Register(IntPtr window, int id, string expression) { return true; }
+            public void Unregister(IntPtr window, int id) { }
+            public string FindAdb() { return executable; }
+            public string FindAapt() { return ""; }
+            public string FindScrcpy() { return executable; }
+            public string FindFfmpeg() { return ""; }
+            public bool InstallerAvailable { get { return false; } }
+            public string InstallerUnavailableMessage { get { return "isolated test"; } }
+            public string PackageName(string tool) { return ""; }
+            public Process LaunchInstaller(string tool, string workingDirectory) { throw new NotSupportedException(); }
+            public bool Track(Process process)
+            {
+                lock (children) children.Add(process);
+                if (process.StartInfo.Arguments.Contains("logcat") && File.Exists(Path.Combine(root, "hold-log-start")))
+                {
+                    Flag("log-start-reached");
+                    while (File.Exists(Path.Combine(root, "hold-log-start"))) Thread.Sleep(10);
+                }
+                return true;
+            }
+            public void Dispose()
+            {
+                lock (children) foreach (Process process in children)
+                    try { if (!process.HasExited) { process.Kill(); process.WaitForExit(1000); } } catch { }
+            }
+        }
+    }
+}

@@ -1,0 +1,435 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace DeskFlow.Native
+{
+    internal sealed class AdbDeviceSnapshot
+    {
+        internal readonly long Revision;
+        internal readonly bool Initialized;
+        internal readonly bool Available;
+        internal readonly bool Tracking;
+        internal readonly string AdbPath;
+        internal readonly string Error;
+        internal readonly string TrackingError;
+        private readonly Dictionary<string, object>[] devices;
+        private readonly Dictionary<string, object>[] changes;
+
+        internal AdbDeviceSnapshot(long revision, bool initialized, bool available, bool tracking,
+            string adbPath, string error, string trackingError, IEnumerable<Dictionary<string, object>> devices,
+            IEnumerable<Dictionary<string, object>> changes)
+        {
+            Revision = revision;
+            Initialized = initialized;
+            Available = available;
+            Tracking = tracking;
+            AdbPath = adbPath;
+            Error = error;
+            TrackingError = trackingError;
+            this.devices = Copy(devices);
+            this.changes = Copy(changes);
+        }
+
+        internal Dictionary<string, object>[] Devices { get { return Copy(devices); } }
+        internal bool IsOnline(string serial) { return StateOf(serial) == "device"; }
+        internal string StateOf(string serial)
+        {
+            Dictionary<string, object> device = devices.FirstOrDefault(item =>
+                String.Equals((string)item["serial"], serial, StringComparison.OrdinalIgnoreCase));
+            return device == null ? "disconnected" : (string)device["state"];
+        }
+
+        internal Dictionary<string, object> ToDictionary()
+        {
+            return new Dictionary<string, object>
+            {
+                { "ok", Initialized && Error.Length == 0 }, { "initialized", Initialized },
+                { "adb_available", Available }, { "adb_path", AdbPath },
+                { "revision", Revision }, { "tracking", Tracking },
+                { "message", Error }, { "tracking_error", TrackingError },
+                { "devices", Devices }, { "changes", Copy(changes) }
+            };
+        }
+
+        private static Dictionary<string, object>[] Copy(IEnumerable<Dictionary<string, object>> source)
+        {
+            return source.Select(item => new Dictionary<string, object>(item)).ToArray();
+        }
+    }
+
+    // Owns device discovery for every business module. A quiet tracker is normal;
+    // it sends full, length-prefixed snapshots only when the device list changes.
+    internal sealed class AdbDeviceManager : IDisposable
+    {
+        private readonly object gate = new object();
+        private readonly object refreshGate = new object();
+        private readonly Func<string> adbProvider;
+        private readonly Action<Process> processTracker;
+        private readonly ManualResetEvent stop = new ManualResetEvent(false);
+        private readonly AutoResetEvent refreshRequested = new AutoResetEvent(false);
+        private readonly int validationIntervalMs;
+        private readonly int retryIntervalMs;
+        private Thread trackingThread;
+        private Thread validationThread;
+        private Process trackingProcess;
+        private Process validationProcess;
+        private bool started;
+        private bool disposed;
+        private bool initialized;
+        private bool available;
+        private bool tracking;
+        private string adbPath = "";
+        private string error = "";
+        private string trackingError = "";
+        private long revision;
+        private long streamEpoch;
+        private Dictionary<string, object>[] devices = new Dictionary<string, object>[0];
+        private AdbDeviceSnapshot snapshot = new AdbDeviceSnapshot(0, false, false, false, "", "", "",
+            new Dictionary<string, object>[0], new Dictionary<string, object>[0]);
+
+        internal event Action<AdbDeviceSnapshot> Changed;
+
+        internal AdbDeviceManager(Func<string> adbProvider, Action<Process> processTracker,
+            int validationIntervalMs = 60000, int retryIntervalMs = 1000)
+        {
+            this.adbProvider = adbProvider;
+            this.processTracker = processTracker;
+            this.validationIntervalMs = Math.Max(100, validationIntervalMs);
+            this.retryIntervalMs = Math.Max(50, retryIntervalMs);
+        }
+
+        internal AdbDeviceSnapshot Current { get { lock (gate) return snapshot; } }
+
+        internal void Start()
+        {
+            lock (gate)
+            {
+                if (started || disposed) return;
+                started = true;
+                trackingThread = new Thread(TrackLoop) { IsBackground = true, Name = "DeskFlow ADB events" };
+                validationThread = new Thread(ValidateLoop) { IsBackground = true, Name = "DeskFlow ADB validation" };
+                trackingThread.Start();
+                validationThread.Start();
+            }
+        }
+
+        internal AdbDeviceSnapshot GetSnapshot(bool forceRefresh = false)
+        {
+            Start();
+            if (forceRefresh) Refresh(false);
+            else if (!Current.Initialized) Refresh(true);
+            return Current;
+        }
+
+        private void ValidateLoop()
+        {
+            WaitHandle[] waits = { stop, refreshRequested };
+            do
+            {
+                Refresh(false);
+            } while (WaitHandle.WaitAny(waits, validationIntervalMs) != 0);
+        }
+
+        private void Refresh(bool onlyIfUninitialized)
+        {
+            lock (refreshGate)
+            {
+                long epoch;
+                lock (gate)
+                {
+                    if (disposed) return;
+                    // Coalesce initial readers with a tracker snapshot that arrived
+                    // while they were waiting for the single validation command.
+                    if (onlyIfUninitialized && initialized) return;
+                    epoch = streamEpoch;
+                }
+                string executable = "";
+                string failure = "";
+                string output = "";
+                try
+                {
+                    executable = adbProvider() ?? "";
+                    if (executable.Length == 0) failure = "未找到 adb，请先安装 Android Platform Tools";
+                    else
+                    {
+                        using (Process process = CreateProcess(executable, "devices -l"))
+                        {
+                            StringBuilder stdout = new StringBuilder();
+                            StringBuilder stderr = new StringBuilder();
+                            process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
+                            { if (args.Data != null) lock (stdout) { if (stdout.Length < 1024 * 1024) stdout.AppendLine(args.Data); } };
+                            process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+                            { if (args.Data != null) lock (stderr) { if (stderr.Length < 4096) stderr.AppendLine(args.Data); } };
+                            lock (gate)
+                            {
+                                if (disposed) return;
+                                if (!process.Start()) throw new IOException("无法启动 adb 设备校验");
+                                validationProcess = process;
+                                if (processTracker != null) processTracker(process);
+                            }
+                            process.BeginOutputReadLine();
+                            process.BeginErrorReadLine();
+                            if (!process.WaitForExit(6000))
+                            {
+                                Kill(process);
+                                failure = "连接 adb 超时，正在重试";
+                            }
+                            else
+                            {
+                                process.WaitForExit();
+                                lock (stdout) output = stdout.ToString();
+                                if (process.ExitCode != 0)
+                                    lock (stderr) failure = stderr.Length > 0 ? stderr.ToString().Trim() : "adb 无法读取设备，正在重试";
+                            }
+                        }
+                    }
+                }
+                catch (Exception exception) { failure = "adb 设备校验失败：" + exception.Message; }
+                finally { lock (gate) validationProcess = null; }
+
+                AdbDeviceSnapshot update;
+                lock (gate)
+                {
+                    // A late polling result must never undo a newer USB event.
+                    if (disposed || epoch != streamEpoch) return;
+                    adbPath = executable;
+                    available = executable.Length > 0;
+                    initialized = true;
+                    error = failure;
+                    Dictionary<string, object>[] next = failure.Length == 0 ? ParseDevices(output) : devices.Select(item =>
+                    {
+                        Dictionary<string, object> failed = new Dictionary<string, object>(item);
+                        failed["state"] = "error";
+                        failed["state_message"] = failure;
+                        return failed;
+                    }).ToArray();
+                    update = UpdateLocked(next);
+                }
+                Publish(update);
+            }
+        }
+
+        private void TrackLoop()
+        {
+            int retry = retryIntervalMs;
+            while (!stop.WaitOne(0))
+            {
+                Process process = null;
+                string failure = "ADB 设备监听已中断，正在重连";
+                StringBuilder diagnostics = new StringBuilder();
+                try
+                {
+                    string executable = adbProvider() ?? "";
+                    if (executable.Length == 0) throw new FileNotFoundException("未找到 adb");
+                    process = CreateProcess(executable, "track-devices -l");
+                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+                    { if (args.Data != null) lock (diagnostics) { if (diagnostics.Length < 4096) diagnostics.AppendLine(args.Data); } };
+                    lock (gate)
+                    {
+                        if (disposed) return;
+                        if (!process.Start()) throw new IOException("无法启动 ADB 设备监听");
+                        trackingProcess = process;
+                        if (processTracker != null) processTracker(process);
+                    }
+                    process.BeginErrorReadLine();
+                    while (!stop.WaitOne(0))
+                    {
+                        string payload = ReadSnapshot(process.StandardOutput.BaseStream);
+                        AdbDeviceSnapshot update;
+                        lock (gate)
+                        {
+                            if (disposed) return;
+                            streamEpoch++;
+                            adbPath = executable;
+                            available = initialized = tracking = true;
+                            error = trackingError = "";
+                            update = UpdateLocked(ParseDevices(payload));
+                        }
+                        retry = retryIntervalMs;
+                        Publish(update);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    lock (diagnostics) failure += "：" + (diagnostics.Length > 0 ? diagnostics.ToString().Trim() : exception.Message);
+                }
+                finally
+                {
+                    Kill(process);
+                    lock (gate) trackingProcess = null;
+                    try { if (process != null) process.Dispose(); } catch { }
+                }
+                AdbDeviceSnapshot interrupted;
+                lock (gate)
+                {
+                    if (disposed) return;
+                    tracking = false;
+                    trackingError = failure;
+                    interrupted = UpdateLocked(devices);
+                }
+                Publish(interrupted);
+                // Query once on loss of the listener; never kill/restart the ADB
+                // server, which may belong to another application.
+                refreshRequested.Set();
+                if (stop.WaitOne(retry)) return;
+                retry = Math.Min(retry * 2, 30000);
+            }
+        }
+
+        private AdbDeviceSnapshot UpdateLocked(Dictionary<string, object>[] next)
+        {
+            Dictionary<string, Dictionary<string, object>> before = devices.ToDictionary(item => (string)item["serial"], StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, Dictionary<string, object>> after = next.ToDictionary(item => (string)item["serial"], StringComparer.OrdinalIgnoreCase);
+            List<Dictionary<string, object>> changes = new List<Dictionary<string, object>>();
+            foreach (string serial in before.Keys.Union(after.Keys, StringComparer.OrdinalIgnoreCase))
+            {
+                string previous = before.ContainsKey(serial) ? (string)before[serial]["state"] : "disconnected";
+                string current = after.ContainsKey(serial) ? (string)after[serial]["state"] : "disconnected";
+                if (previous != current) changes.Add(new Dictionary<string, object>
+                { { "serial", serial }, { "previous_state", previous }, { "state", current } });
+            }
+            bool sameDevices = devices.Length == next.Length && devices.Zip(next, (left, right) =>
+                left.Count == right.Count && left.All(pair => right.ContainsKey(pair.Key) && Equals(pair.Value, right[pair.Key]))).All(equal => equal);
+            if (sameDevices && snapshot.Initialized == initialized && snapshot.Available == available &&
+                snapshot.Tracking == tracking && snapshot.AdbPath == adbPath && snapshot.Error == error && snapshot.TrackingError == trackingError)
+                return null;
+            devices = next;
+            snapshot = new AdbDeviceSnapshot(++revision, initialized, available, tracking, adbPath, error, trackingError, next, changes);
+            return snapshot;
+        }
+
+        private void Publish(AdbDeviceSnapshot update)
+        {
+            if (update == null) return;
+            lock (gate) if (disposed) return;
+            Action<AdbDeviceSnapshot> handler = Changed;
+            if (handler == null) return;
+            foreach (Action<AdbDeviceSnapshot> subscriber in handler.GetInvocationList())
+            {
+                try { subscriber(update); }
+                catch (Exception exception) { NativeLog.Write("device state subscriber failed: " + exception.Message); }
+            }
+        }
+
+        internal static Dictionary<string, object>[] ParseDevices(string output)
+        {
+            Dictionary<string, Dictionary<string, object>> parsed = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in (output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase) || line.StartsWith("*")) continue;
+                string[] parts = Regex.Split(line, @"\s+");
+                if (parts.Length < 2) continue;
+                string state = NormalizeState(parts[1]);
+                Dictionary<string, object> item = new Dictionary<string, object>
+                {
+                    { "serial", parts[0] }, { "state", state }, { "adb_state", parts[1] },
+                    { "state_message", StateMessage(state) },
+                    { "model", "" }, { "product", "" }, { "device", "" },
+                    { "manufacturer", "" }, { "brand", "" }, { "android_version", "" },
+                    { "sdk", "" }, { "resolution", "-" }, { "battery", "-" }, { "storage", "-" },
+                    { "connection", parts[0].Contains(":") ? "Wi-Fi" : "USB" }
+                };
+                for (int index = 2; index < parts.Length; index++)
+                {
+                    int separator = parts[index].IndexOf(':');
+                    if (separator <= 0) continue;
+                    string key = parts[index].Substring(0, separator);
+                    if (key == "model" || key == "product" || key == "device") item[key] = parts[index].Substring(separator + 1);
+                }
+                parsed[parts[0]] = item;
+            }
+            return parsed.Values.OrderBy(item => (string)item["serial"], StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        internal static string NormalizeState(string state)
+        {
+            switch ((state ?? "").ToLowerInvariant())
+            {
+                case "device": return "device";
+                case "unauthorized": return "unauthorized";
+                case "offline": return "offline";
+                case "connecting": case "authorizing": return "connecting";
+                case "disconnected": return "disconnected";
+                default: return "error";
+            }
+        }
+
+        internal static string StateMessage(string state)
+        {
+            switch (state)
+            {
+                case "device": return "设备已连接";
+                case "unauthorized": return "请在手机上确认 USB 调试授权";
+                case "connecting": return "正在连接设备，请等待 ADB 初始化";
+                case "offline": return "设备离线，请检查 USB 连接或重新连接设备";
+                case "disconnected": return "设备已断开，等待重新连接";
+                default: return "设备异常，请检查调试权限及设备运行模式";
+            }
+        }
+
+        internal static string ReadSnapshot(Stream stream)
+        {
+            byte[] header = ReadExact(stream, 4);
+            int length;
+            if (!Int32.TryParse(Encoding.ASCII.GetString(header), NumberStyles.AllowHexSpecifier,
+                CultureInfo.InvariantCulture, out length) || length < 0 || length > 65535)
+                throw new InvalidDataException("ADB 设备监听帧长度无效");
+            return Encoding.UTF8.GetString(ReadExact(stream, length));
+        }
+
+        private static byte[] ReadExact(Stream stream, int length)
+        {
+            byte[] buffer = new byte[length];
+            for (int offset = 0; offset < length; )
+            {
+                int read = stream.Read(buffer, offset, length - offset);
+                if (read == 0) throw new EndOfStreamException("ADB 设备监听连接已关闭");
+                offset += read;
+            }
+            return buffer;
+        }
+
+        private static Process CreateProcess(string executable, string arguments)
+        {
+            return new Process { StartInfo = new ProcessStartInfo(executable, arguments)
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true } };
+        }
+
+        private static void Kill(Process process)
+        {
+            try { if (process != null && !process.HasExited) { process.Kill(); process.WaitForExit(1000); } } catch { }
+        }
+
+        public void Dispose()
+        {
+            Process tracker;
+            Process validation;
+            lock (gate)
+            {
+                if (disposed) return;
+                disposed = true;
+                stop.Set();
+                tracker = trackingProcess;
+                validation = validationProcess;
+            }
+            Kill(tracker);
+            Kill(validation);
+            if (trackingThread != null && trackingThread != Thread.CurrentThread) trackingThread.Join(2500);
+            if (validationThread != null && validationThread != Thread.CurrentThread) validationThread.Join(2500);
+            if ((trackingThread == null || !trackingThread.IsAlive) &&
+                (validationThread == null || !validationThread.IsAlive))
+            {
+                stop.Dispose();
+                refreshRequested.Dispose();
+            }
+        }
+    }
+}

@@ -69,6 +69,16 @@ namespace DeskFlow.Native
             internal double MediaDurationSeconds;
         }
 
+        private sealed class PendingSession
+        {
+            internal string Id;
+            internal string Directory;
+            internal string DeviceName;
+            internal DateTime StartedAt;
+            internal DateTime StoppedAt;
+            internal List<VideoSegment> Videos;
+        }
+
         private sealed class MediaDurationCacheEntry
         {
             internal long Length;
@@ -144,11 +154,8 @@ namespace DeskFlow.Native
         private DateTime startedAt;
         private DateTime stoppedAt;
         private string videoError = "";
-        private string pendingSessionId = "";
-        private string pendingSessionDirectory = "";
-        private DateTime pendingStartedAt;
-        private DateTime pendingStoppedAt;
-        private List<VideoSegment> pendingSegments = new List<VideoSegment>();
+        private readonly Dictionary<string, PendingSession> pendingSessions =
+            new Dictionary<string, PendingSession>(StringComparer.Ordinal);
         private int disposed;
 
 #if !MACOS
@@ -203,7 +210,7 @@ namespace DeskFlow.Native
                 // A stopped session can remain pending while the user decides
                 // whether it contains a bug. Clearing the cache also clears
                 // that in-memory reference before removing its files.
-                ClearPendingSession();
+                pendingSessions.Clear();
             }
             return Result(true, "可以清空手机监听数据");
         }
@@ -226,18 +233,15 @@ namespace DeskFlow.Native
                     }
                     catch (SynchronizationLockException) { return Result(false, "手机监听状态切换失败，请稍后重试"); }
                 }
-                // A stop produces a pending session that must be confirmed, kept,
-                // or discarded before a new recorder can be started. This also
-                // prevents a stale auto-start request from replacing its paths.
-                if (pendingSessionId.Length > 0)
-                    return Result(false, "存在待处理的监听会话，请先完成当前操作");
+                // Frozen submission sessions own their paths independently of
+                // the live recorder, so reporting never pauses background capture.
                 if (active) return Result(false, "手机监听已在运行");
 
                 serial = targetSerial;
                 deviceName = SafePart(String.IsNullOrWhiteSpace(targetDeviceName) ? targetSerial : targetDeviceName);
                 startedAt = LogcatTimeFilter.Normalize(DateTime.Now);
                 stoppedAt = DateTime.MinValue;
-                sessionId = startedAt.ToString("yyyy-MM-dd_HH-mm-ss");
+                sessionId = startedAt.ToString("yyyy-MM-dd_HH-mm-ss-fff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
                 sessionDirectory = Path.Combine(monitorRoot, deviceName, sessionId);
                 logsDirectory = Path.Combine(sessionDirectory, "logs");
                 videosDirectory = Path.Combine(sessionDirectory, "videos");
@@ -425,10 +429,6 @@ namespace DeskFlow.Native
 
                 lock (gate)
                 {
-                    pendingSessionId = stoppedSessionId;
-                    pendingSessionDirectory = stoppedSessionDirectory;
-                    pendingStartedAt = stoppedSessionStartedAt;
-                    pendingStoppedAt = stoppedAt;
                     List<VideoSegment> availableSegments = finalizedSegments.Count > 0
                         ? finalizedSegments
                         : segments
@@ -441,18 +441,22 @@ namespace DeskFlow.Native
                             MediaDurationSeconds = item.MediaDurationSeconds
                         })
                         .ToList();
-                    pendingSegments = availableSegments;
+                    pendingSessions[stoppedSessionId] = new PendingSession
+                    {
+                        Id = stoppedSessionId, Directory = stoppedSessionDirectory, DeviceName = deviceName,
+                        StartedAt = stoppedSessionStartedAt, StoppedAt = stoppedAt, Videos = availableSegments
+                    };
                     double duration = PreciseDuration(stoppedAt - stoppedSessionStartedAt);
                     Dictionary<string, object> result = State(true, "监听已停止，请确认本次是否发现 Bug");
                     result["stopping"] = false;
                     result["duration_seconds"] = duration;
-                    result["session_id"] = pendingSessionId;
-                    result["session_path"] = pendingSessionDirectory;
-                    result["segment_count"] = pendingSegments.Count;
-                    result["preview_segments"] = BuildPreviewSegments(pendingSegments, pendingStartedAt);
+                    result["session_id"] = stoppedSessionId;
+                    result["session_path"] = stoppedSessionDirectory;
+                    result["segment_count"] = availableSegments.Count;
+                    result["preview_segments"] = BuildPreviewSegments(availableSegments, stoppedSessionStartedAt);
                     ClearCurrentSession();
-                    NativeLog.Write("phone monitor stopped pending=" + pendingSessionDirectory +
-                        " videos=" + pendingSegments.Count);
+                    NativeLog.Write("phone monitor stopped pending=" + stoppedSessionDirectory +
+                        " videos=" + availableSegments.Count);
                     return result;
                 }
             }
@@ -466,19 +470,31 @@ namespace DeskFlow.Native
             }
         }
 
+        internal Dictionary<string, object> StopForDisconnect()
+        {
+            Dictionary<string, object> stopped = Stop();
+            if (!JsonUtil.BoolValue(stopped["ok"], false)) return stopped;
+            string stoppedSessionId = Convert.ToString(stopped["session_id"]);
+            // Archive only this automatic stop. Other frozen reports stay usable.
+            Dictionary<string, object> kept = Keep(stoppedSessionId);
+            NativeLog.Write("phone monitor disconnect archive session=" + stoppedSessionId +
+                " ok=" + JsonUtil.BoolValue(kept["ok"], false));
+            return kept;
+        }
+
         internal Dictionary<string, object> Discard(string requestedSessionId)
         {
             string path;
             lock (gate)
             {
                 if (!MatchesPending(requestedSessionId)) return Result(false, "未找到待处理的监听会话");
-                path = pendingSessionDirectory;
+                path = pendingSessions[requestedSessionId].Directory;
             }
             try
             {
                 if (!IsWithinMonitorRoot(path)) throw new InvalidOperationException("监听目录范围无效");
                 if (Directory.Exists(path)) Directory.Delete(path, true);
-                lock (gate) ClearPendingSession();
+                lock (gate) pendingSessions.Remove(requestedSessionId);
                 return Result(true, "本次监听数据已删除");
             }
             catch (Exception exception) { return Result(false, "删除监听数据失败：" + exception.Message); }
@@ -490,7 +506,7 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (!MatchesPending(requestedSessionId)) return Result(false, "未找到待确认的监听会话");
-                path = pendingSessionDirectory;
+                path = pendingSessions[requestedSessionId].Directory;
             }
             try
             {
@@ -506,14 +522,14 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (!MatchesPending(requestedSessionId)) return Result(false, "未找到待处理的监听会话");
-                path = pendingSessionDirectory;
+                path = pendingSessions[requestedSessionId].Directory;
             }
             try
             {
                 MarkBugConfirmed(path);
                 lock (gate)
                 {
-                    if (MatchesPending(requestedSessionId)) ClearPendingSession();
+                    pendingSessions.Remove(requestedSessionId);
                 }
                 return Result(true, "本次监听数据已保留", path);
             }
@@ -528,14 +544,17 @@ namespace DeskFlow.Native
             string sessionPath;
             DateTime sessionStart;
             DateTime sessionEnd;
+            string sessionDeviceName;
             List<VideoSegment> sourceVideos;
             lock (gate)
             {
                 if (!MatchesPending(requestedSessionId)) return Result(false, "未找到待处理的监听会话");
-                sessionPath = pendingSessionDirectory;
-                sessionStart = pendingStartedAt;
-                sessionEnd = pendingStoppedAt;
-                sourceVideos = pendingSegments.Select(item => new VideoSegment
+                PendingSession pending = pendingSessions[requestedSessionId];
+                sessionPath = pending.Directory;
+                sessionStart = pending.StartedAt;
+                sessionEnd = pending.StoppedAt;
+                sessionDeviceName = pending.DeviceName;
+                sourceVideos = pending.Videos.Select(item => new VideoSegment
                 {
                     Path = item.Path,
                     StartedAt = item.StartedAt,
@@ -550,7 +569,7 @@ namespace DeskFlow.Native
             string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-" : "deskflow-ai-";
             return SubmitAnalysisCore(submissionPrefix + safeSessionId, requestedSessionId, sessionPath,
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
-                Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, deviceName, sourceVideos, true,
+                Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, sessionDeviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
                 promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo);
         }
@@ -850,7 +869,7 @@ namespace DeskFlow.Native
                 }
                 if (clearPending) lock (gate)
                 {
-                    if (MatchesPending(requestedSessionId)) ClearPendingSession();
+                    pendingSessions.Remove(requestedSessionId);
                 }
                 NativeLog.Write("captured log submitted id=" + submissionId);
                 result["path"] = sessionPath;
@@ -884,11 +903,11 @@ namespace DeskFlow.Native
             List<CapturedLogRecord> records = new List<CapturedLogRecord>();
             if (targetSerial.Length == 0) return records;
             string activeSession;
-            string pendingSession;
+            HashSet<string> frozenSessions;
             lock (gate)
             {
                 activeSession = active ? sessionDirectory : "";
-                pendingSession = pendingSessionDirectory;
+                frozenSessions = new HashSet<string>(pendingSessions.Values.Select(item => item.Directory), StringComparer.OrdinalIgnoreCase);
             }
 
             if (Directory.Exists(outputRoot))
@@ -951,7 +970,7 @@ namespace DeskFlow.Native
                     StartedAt = started,
                     EndedAt = ended,
                     Size = log.Length,
-                    Active = PathEquals(sessionPath, activeSession) || PathEquals(sessionPath, pendingSession),
+                    Active = PathEquals(sessionPath, activeSession) || frozenSessions.Contains(sessionPath),
                     Videos = videos
                 });
             }
@@ -2540,6 +2559,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> State(bool ok, string message)
         {
+            PendingSession pending = pendingSessions.Values.OrderByDescending(item => item.StoppedAt).FirstOrDefault();
             DateTime end = active ? DateTime.Now : (stoppedAt == DateTime.MinValue ? startedAt : stoppedAt);
             bool captureHealthy = active && logProcess != null && !HasExited(logProcess) &&
                 recordingThread != null && recordingThread.IsAlive;
@@ -2548,19 +2568,19 @@ namespace DeskFlow.Native
                 { "ok", ok }, { "message", message }, { "active", active },
                 { "stopping", stopping },
                 { "capture_healthy", captureHealthy },
-                { "pending", pendingSessionId.Length > 0 }, { "device", serial }, { "device_name", deviceName },
+                { "pending", pendingSessions.Count > 0 }, { "device", serial }, { "device_name", deviceName },
                 { "path", sessionDirectory }, { "started_at", startedAt == DateTime.MinValue ? "" : startedAt.ToString("HH:mm:ss") },
                 { "duration_seconds", startedAt == DateTime.MinValue ? 0 : PreciseDuration(end - startedAt) },
                 { "segment_seconds", SegmentSeconds }, { "segment_count", segments.Count(item => IsUsableVideo(item.Path)) },
                 { "max_recording_seconds", MaxRecordingSeconds }, { "max_log_bytes", MaxMonitorLogBytes },
-                { "video_error", videoError }, { "session_id", active ? sessionId : pendingSessionId },
-                { "session_path", active ? sessionDirectory : pendingSessionDirectory }
+                { "video_error", videoError }, { "session_id", active ? sessionId : pending == null ? "" : pending.Id },
+                { "session_path", active ? sessionDirectory : pending == null ? "" : pending.Directory }
             };
         }
 
         private bool MatchesPending(string requestedSessionId)
         {
-            return pendingSessionId.Length > 0 && String.Equals(pendingSessionId, requestedSessionId, StringComparison.Ordinal);
+            return requestedSessionId != null && pendingSessions.ContainsKey(requestedSessionId);
         }
 
         private void ClearCurrentSession()
@@ -2584,15 +2604,6 @@ namespace DeskFlow.Native
             videoError = "";
             startedAt = DateTime.MinValue;
             stoppedAt = DateTime.MinValue;
-        }
-
-        private void ClearPendingSession()
-        {
-            pendingSessionId = "";
-            pendingSessionDirectory = "";
-            pendingStartedAt = DateTime.MinValue;
-            pendingStoppedAt = DateTime.MinValue;
-            pendingSegments.Clear();
         }
 
         private void CleanupLogProcess()

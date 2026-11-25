@@ -38,8 +38,23 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 优先使用 `frontend/src/styles.css` 已有的语义变量：
 
 - 品牌和交互强调：`--df-accent`、`--df-accent-hover`、`--df-accent-soft`、`--df-accent-border`、`--df-accent-bg`、`--df-accent-foreground`。
-- 控件和界面语义：`--df-ui-accent-text`、`--df-ui-accent-border`、`--df-ui-accent-hover-bg`、`--df-ui-surface`、`--df-ui-text`、`--df-ui-muted`、`--df-ui-strong`。
+- 控件和界面语义：`--df-ui-accent-icon`、`--df-ui-accent-border`、`--df-ui-accent-hover-bg`、`--df-ui-surface`、`--df-ui-text`、`--df-ui-muted`、`--df-ui-strong`。
+
+主题色用于图标、边框、背景和交互反馈，不给文字染色。标题、正文、描述及其悬停和选中状态使用亮暗主题的中性文字变量；图标使用 `--df-ui-accent-icon`。主按钮保留中性的 `--df-accent-foreground` 以确保对比度，成功、警告和错误文字可以沿用状态色。文字流光只能使用中性色，不能混入主题色。
 - 尺寸和字体：沿用 `--df-button-size-*`、`--df-button-radius`、`--df-button-padding-inline`、`--df-button-gap` 以及现有字体变量。
+
+### 文字层级与样式限制
+
+界面文字只允许使用以下四类，新增文案必须归入其中一类，不得创建第五类文字或在组件内临时定义文字层级：
+
+- **应用标题**：产品名称、品牌标识和应用级标题，使用 `--df-app-title-size`、`--df-app-title-weight`。
+- **功能标题**：页面标题、功能区标题、弹窗标题和主要分组标题，使用 `--df-feature-title-size`、`--df-feature-title-weight`。
+- **功能正文**：按钮文字、表单标签、字段值、列表主信息和主要交互内容，使用 `--df-feature-body-size`、`--df-feature-body-weight`。
+- **描述文本**：辅助说明、状态、提示、时间、元数据和页脚信息，使用 `--df-description-size`、`--df-description-weight`。
+
+四类文字的字号、字重、字体、行高、字间距和其他排版属性由全局文字系统统一决定。组件只能选择所属类别，不能通过局部 `font-size`、`font-weight`、`font-family`、`line-height`、`letter-spacing`、`calc()` 或内联样式创建变体；语义相同的文字必须使用同一类别。文字的唯一可定制属性是颜色，颜色应使用主题语义变量或已定义的状态颜色，并同时检查暗色和亮色对比度。
+
+修改文字相关代码时，必须确认每个文字节点属于上述四类之一，移除无法归类的独立字号和字重，并检查设置页的四类文字配置仍然只映射到对应的全局变量。
 
 组件 CSS 不得为某一个主题色硬编码橙色、紫色等强调色。需要的新语义颜色应先在主题变量区域补齐，再让组件消费变量。成功、警告、错误、离线等状态可以使用固定的语义色，但要同时提供暗色和亮色可读性。
 

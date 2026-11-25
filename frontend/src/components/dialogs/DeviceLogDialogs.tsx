@@ -1,6 +1,8 @@
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, Bug, Check, FileText, LoaderCircle, Sparkles, Trash2, Video, X, ChevronRight } from 'lucide-react'
 import { requiresSubmissionConfirmation, submissionStatusLabel, verifiedBugOutcome } from '../../domain/submissions'
+import {submissionWaitView} from '../../domain/submissionWait'
+import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
 
 type DeviceLogDialogsModel = Record<string, any>
 
@@ -22,6 +24,8 @@ export function DeviceLogDialogs({model}:{model:DeviceLogDialogsModel}) {
               : '全部日志'
             const submissionTask = submissionTaskByRecordId[record.id]
             const submission = submissionTask?.response
+            const wait = submissionTask&&submissionWaitView(submissionTask)
+            const waitNotice = wait&&wait.kind!=='waiting'?wait:undefined
             const bugOutcome = submission ? verifiedBugOutcome(submission) : null
             const noTicketOutcome = submission?.outcome?.action==='notify_dingtalk' ? submission.outcome : null
             const awaitingConfirmation = !!submission&&requiresSubmissionConfirmation(submission)
@@ -29,11 +33,11 @@ export function DeviceLogDialogs({model}:{model:DeviceLogDialogsModel}) {
             return <div className={`device-log-record-item${record.active?' active':''}`} key={record.id}>
               <label className="device-log-record-check" title={record.active?'当前日志不可选择':'选择日志'}><input type="checkbox" aria-label={`选择${recordTitle}`} checked={selectedLogRecordIds.includes(record.id)} disabled={record.active||!!logRecordsBusy} onChange={event=>toggleLogRecord(record.id,event.target.checked)}/><span aria-hidden="true"><Check size={11}/></span></label>
               <div className="device-log-record-copy">
-                <span>{noTicketOutcome?<button type="button" className="device-log-title-button" title="查看未提单原因" onClick={()=>setNoTicketDetail({recordId:record.id,title:recordTitle,startedAt:record.started_at,response:submission})}><span>{recordTitle}</span><ChevronRight size={12}/></button>:<b>{recordTitle}</b>}{record.active&&<em>进行中</em>}{submission&&<em className={`analysis-status ${submission.status}`}>{submissionStatusLabel(submission)}</em>}{record.has_video&&<Video size={13}/>}</span>
+                <span>{noTicketOutcome?<button type="button" className="device-log-title-button" title="查看未提单原因" onClick={()=>setNoTicketDetail({recordId:record.id,title:recordTitle,startedAt:record.started_at,response:submission})}><span>{recordTitle}</span><ChevronRight size={12}/></button>:<b>{recordTitle}</b>}{record.active&&<em>进行中</em>}{submission&&<em className={`analysis-status ${waitNotice?'warning':submission.status}`}>{wait?.label||submissionStatusLabel(submission)}</em>}{record.has_video&&<Video size={13}/>}</span>
                 <small title={record.path}>{record.started_at} · {formatElapsed(record.duration_seconds)} · {formatFileSize(record.size_bytes)}</small>
-                {submission&&<small className={`device-log-analysis-result ${submission.status}`}>{bugOutcome?<button type="button" title={bugOutcome.bugUrl} onClick={()=>void call('open_url',bugOutcome.bugUrl)}>BUG #{bugOutcome.bugId} · {bugOutcome.title}<ArrowUpRight size={11}/></button>:awaitingConfirmation?<button type="button" title="查看分析结果并确认提单" onClick={()=>openSubmissionDecision(record,submission)}>查看分析结果并确认提单<ArrowUpRight size={11}/></button>:submission.outcome?.action==='notify_dingtalk'?submission.outcome.reason:submission.status==='failed'?(submission.failure?.message||submission.error||submission.message||'分析失败'):submission.status==='expired'?'禅道分析数据已过期，请重新发起提单':submission.status==='creating_bug'?'分析完成，正在创建禅道 BUG':submission.status==='analyzing'||submission.status==='reanalyzing'?'AI 正在分析日志':'等待分析服务处理'}</small>}
+                {submission&&<small className={`device-log-analysis-result ${submission.status}`}>{waitNotice?waitNotice.message:bugOutcome?<button type="button" title={bugOutcome.bugUrl} onClick={()=>void call('open_url',bugOutcome.bugUrl)}>BUG #{bugOutcome.bugId} · {bugOutcome.title}<ArrowUpRight size={11}/></button>:awaitingConfirmation?<button type="button" title="查看分析结果并确认提单" onClick={()=>openSubmissionDecision(record,submission)}>查看分析结果并确认提单<ArrowUpRight size={11}/></button>:submission.outcome?.action==='notify_dingtalk'?submission.outcome.reason:submission.status==='failed'?(submission.failure?.message||submission.error||submission.message||'分析失败'):submission.status==='expired'?'禅道分析数据已过期，请重新发起提单':submission.status==='creating_bug'?'分析完成，正在创建禅道 BUG':submission.status==='analyzing'||submission.status==='reanalyzing'?'AI 正在分析日志':'等待分析服务处理'}</small>}
               </div>
-              <button type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)}>{logRecordsBusy==='prepare'?<LoaderCircle className="spinning" size={13}/>:<Sparkles size={13}/>}<span>AI 一键提单</span></button>
+              {wait?<SubmissionRefreshButton submissionId={submission.submissionId} busy={model.submissionRefreshBusy.has(submission.submissionId)} onRefresh={model.refreshSubmissionTask}/>:<button type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)}>{logRecordsBusy==='prepare'?<LoaderCircle className="spinning" size={13}/>:<Sparkles size={13}/>}<span>AI 一键提单</span></button>}
             </div>
           }):<div className="device-operation-empty">当前设备还没有日志记录</div>}
         </div>
