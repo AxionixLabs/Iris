@@ -1,4 +1,5 @@
 import type { PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
+import {reconcileSubmissionWait} from './submissionWait.ts'
 
 export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','reanalyzing','creating_bug'])
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
@@ -57,6 +58,8 @@ export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefine
   if (previous && Number(incoming.analysisRevision)>0 &&
     Number(incoming.analysisRevision)<Number(previous.analysisRevision))
     return {response:previous,pendingDecision,stale:true}
+  if (previous && Number(incoming.stateVersion)>0 && Number(incoming.stateVersion)<Number(previous.stateVersion))
+    return {response:previous,pendingDecision,stale:true}
   const status = raw?.analysis_status||raw?.status ? incoming.status : previous?.status||incoming.status
   const response = normalizeSubmissionResponse({...previous,...raw,
     submissionId:incoming.submissionId||previous?.submissionId||'',status,analysis_status:status,
@@ -84,7 +87,8 @@ export const loadSubmissionTasks = () => Object.fromEntries(Object.entries(loadR
   .filter(([,task])=>!!task?.response?.submissionId)
   .map(([id,task])=>{
     const {response,pendingDecision} = reconcileSubmissionResponse(undefined,task.response,task.pendingDecision)
-    return [id,{...task,response,pendingDecision}]
+    const restored = {...task,response,pendingDecision}
+    return [id,{...restored,clientWait:reconcileSubmissionWait(task,restored)}]
   })) as Record<string,SubmissionTask>
 export const loadSubmissionDrafts = () => loadRecord<SubmissionDraft>(submissionDraftStorageKey)
 export const normalizedFilePath = (value:string) => String(value||'').replace(/\//g,'\\').replace(/\\+$/,'').toLocaleLowerCase('en-US')
@@ -118,7 +122,8 @@ export const submissionStatusLabel = (response:SubmissionResponse) => {
   if (requiresSubmissionConfirmation(response)) return '待确认'
   if (response.decisionStatus==='reanalyzing') return '重新分析中'
   if (response.decisionStatus==='created') return '已提单'
-  if (response.status==='failed') return '失败'
+  if (response.status==='failed') return ({QUEUE_TIMEOUT:'排队超时',ANALYSIS_TIMEOUT:'分析超时',
+    BUG_CREATE_RESULT_UNKNOWN:'结果待核实'} as Record<string,string>)[response.failure?.code||'']||'失败'
   return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
 }
 

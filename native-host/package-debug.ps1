@@ -16,13 +16,15 @@ $outputBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
 } else {
     [IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
 }
-$packageName = "DeskFlow-$version-portable"
-$staging = Join-Path $outputBase $packageName
-$archive = Join-Path $outputBase ($packageName + '.zip')
+$outputBase = [IO.Path]::GetFullPath($outputBase)
+$outputPrefix = $outputBase.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+$staging = Join-Path $outputBase ('.DeskFlow-staging-' + [Guid]::NewGuid().ToString('N'))
+$archive = Join-Path ([IO.Path]::GetTempPath()) ("DeskFlow.DebugPayload." + [Guid]::NewGuid().ToString('N') + '.zip')
 
 if ([string]::IsNullOrWhiteSpace($version)) {
     throw 'A debug package version is required.'
 }
+if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "Invalid package version: $version" }
 
 if (-not $SkipBuild) {
     & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version -DebugBuild
@@ -78,25 +80,20 @@ if (-not $runtimeSource) {
     throw 'A local WebView2 Runtime was not found. Install WebView2 Runtime before creating a complete portable package.'
 }
 
-if (Test-Path -LiteralPath $staging) {
-    Remove-Item -LiteralPath $staging -Recurse -Force
-}
-if (Test-Path -LiteralPath $archive) {
-    Remove-Item -LiteralPath $archive -Force
-}
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 
-foreach ($file in $requiredFiles) {
-    Copy-Item -LiteralPath (Join-Path $binRoot $file) -Destination (Join-Path $staging $file) -Force
-}
-New-Item -ItemType Directory -Force -Path (Join-Path $staging 'frontend') | Out-Null
-Copy-Item -LiteralPath (Join-Path $binRoot 'frontend\dist') -Destination (Join-Path $staging 'frontend\dist') -Recurse -Force
-Copy-Item -LiteralPath $runtimeSource -Destination (Join-Path $staging 'WebView2Runtime') -Recurse -Force
+try {
+    foreach ($file in $requiredFiles) {
+        Copy-Item -LiteralPath (Join-Path $binRoot $file) -Destination (Join-Path $staging $file) -Force
+    }
+    New-Item -ItemType Directory -Force -Path (Join-Path $staging 'frontend') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $binRoot 'frontend\dist') -Destination (Join-Path $staging 'frontend\dist') -Recurse -Force
+    Copy-Item -LiteralPath $runtimeSource -Destination (Join-Path $staging 'WebView2Runtime') -Recurse -Force
 
-@('@echo off', 'setlocal', 'cd /d "%~dp0"', 'if not exist "DeskFlow.Native.exe" (', '  echo DeskFlow.Native.exe is missing.', '  pause', '  exit /b 1', ')', 'start "DeskFlow Debug" "%~dp0DeskFlow.Native.exe"', 'endlocal'
-) | Set-Content -LiteralPath (Join-Path $staging 'Run-DeskFlow-Debug.cmd') -Encoding ascii
+    @('@echo off', 'setlocal', 'cd /d "%~dp0"', 'if not exist "DeskFlow.Native.exe" (', '  echo DeskFlow.Native.exe is missing.', '  pause', '  exit /b 1', ')', 'start "DeskFlow Debug" "%~dp0DeskFlow.Native.exe"', 'endlocal'
+    ) | Set-Content -LiteralPath (Join-Path $staging 'Run-DeskFlow-Debug.cmd') -Encoding ascii
 
-@"
+    @"
 DeskFlow $version portable Debug package
 =======================================
 
@@ -111,7 +108,30 @@ Android 设备功能仍需要 adb、scrcpy 和 ffmpeg。可将这些工具放在
 用户配置、日志和设备数据继续保存到当前 Windows 用户目录，不会写入程序目录。
 "@ | Set-Content -LiteralPath (Join-Path $staging 'README.txt') -Encoding utf8
 
-Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $archive -CompressionLevel Optimal
-$archiveFile = Get-Item -LiteralPath $archive
-$stagingSize = (Get-ChildItem -LiteralPath $staging -Recurse -File | Measure-Object -Property Length -Sum).Sum
-Write-Host ("Portable Debug package: {0} ({1:N2} MB compressed, {2:N2} MB unpacked)" -f $archiveFile.FullName, ($archiveFile.Length / 1MB), ($stagingSize / 1MB))
+    Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $archive -CompressionLevel Optimal
+    $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hashSuffix = $archiveHash.Substring($archiveHash.Length - 6)
+    $packageName = "DeskFlow-$hashSuffix-$version"
+    $finalStaging = Join-Path $outputBase $packageName
+    $finalArchive = Join-Path $outputBase ($packageName + '.zip')
+    foreach ($target in @($staging, $finalStaging, $finalArchive)) {
+        if (-not [IO.Path]::GetFullPath($target).StartsWith($outputPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Package output is outside the output directory: $target"
+        }
+    }
+    if (Test-Path -LiteralPath $finalStaging) { Remove-Item -LiteralPath $finalStaging -Recurse -Force }
+    Move-Item -LiteralPath $staging -Destination $finalStaging
+    Move-Item -LiteralPath $archive -Destination $finalArchive -Force
+    $archiveFile = Get-Item -LiteralPath $finalArchive
+    $stagingSize = (Get-ChildItem -LiteralPath $finalStaging -Recurse -File | Measure-Object -Property Length -Sum).Sum
+    Write-Host ("Portable Debug package: {0} ({1:N2} MB compressed, {2:N2} MB unpacked)" -f $archiveFile.FullName, ($archiveFile.Length / 1MB), ($stagingSize / 1MB))
+}
+finally {
+    if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+    if (Test-Path -LiteralPath $staging) {
+        if (-not [IO.Path]::GetFullPath($staging).StartsWith($outputPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Package staging is outside the output directory: $staging"
+        }
+        Remove-Item -LiteralPath $staging -Recurse -Force
+    }
+}

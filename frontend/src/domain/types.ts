@@ -10,7 +10,7 @@ export type DeviceTask = { active:boolean; device:string; path:string; started_a
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
 export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
 export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
-export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; analysisEndpoint?:string; status:'success'|'error'|'info' }
+export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; refreshSubmissionId?:string; statusLabel?:string; analysisEndpoint?:string; status:'success'|'error'|'info'|'warning' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
 export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
 export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
@@ -43,14 +43,20 @@ export type SubmissionResponse = {
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
   attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';fileName:string;mediaType:string;size:number;sha256:string}>
   receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
+  queuedAt?:string; phaseStartedAt?:string; queueDeadlineAt?:string; runDeadlineAt?:string; creationDeadlineAt?:string; serverNow?:string
+  attempt?:number; stateVersion?:number
   editedSteps?:string[]; editedExpectedResult?:string; editedActualResult?:string
   outcome?:SubmissionOutcome; failure?:{code?:string;message?:string;retryable?:boolean}
   error?:string; message?:string; http_status?:number
   submission_id?:string; analysis_status?:SubmissionStatus; path?:string; screenshot_path?:string; video_path?:string
   analysis_endpoint?:string
 }
-export type PendingSubmissionDecision = { action:'create_bug'|'reanalyze'; analysisRevision:number; requestId:string }
-export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number; pendingDecision?:PendingSubmissionDecision }
+export type PendingSubmissionDecision = { action:'create_bug'|'reanalyze'; analysisRevision:number; requestId:string; startedAt?:number }
+export type SubmissionClientWait = {
+  phase:SubmissionStatus; phaseKey:string; startedAt:number; deadlineAt:number; clockOffsetMs:number
+  lastCheckedAt?:number; syncError?:string
+}
+export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number; pendingDecision?:PendingSubmissionDecision; clientWait?:SubmissionClientWait }
 export type SubmissionDraft = {
   recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
   templateId:string; systemPrompt:string; additionalContext:string

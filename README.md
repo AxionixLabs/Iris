@@ -65,8 +65,9 @@ native-host\bin\DeskFlow.Native.exe
 .\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出到 `dist\<version>\`。例如 `0.2.0` 的单文件安装器为
-`dist\0.2.0\DeskFlow.exe`。首次运行会显示安装向导，用户可以选择安装目录；
+输出到 `dist\<version>\`，安装器和更新包分别命名为
+`DeskFlow-<hash6>-<version>.exe` 和 `DeskFlow-<hash6>-<version>.zip`；
+`hash6` 是对应文件 SHA-256 的后六位。首次运行会显示安装向导，用户可以选择安装目录；
 安装时可选择是否创建桌面快捷方式。安装完成后由该目录中的固定启动器启动应用，
 并注册到 Windows“已安装的应用”；卸载程序会移除程序文件、快捷方式和启动项，
 默认保留用户配置、日志与缓存。目标机器不需要 Node.js 或开发工具。

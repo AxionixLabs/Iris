@@ -153,7 +153,6 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async start_external_scrcpy(serial:string) { return {ok:true,active:true,serial,pid:0,message:'演示分离画面已打开'} },
     async get_external_scrcpy_state() { return {ok:true,active:false,serial:'',pid:0,message:'演示分离画面'} },
     async stop_external_scrcpy() { return {ok:true,active:false,message:'演示分离画面已停止'} },
-    async update_separate_screen_overlay(serial:string) { return {ok:true,visible:!!config.separate_screen_mode,serial} },
     async toggle_android_screen_power() { return {ok:true,message:'演示模式：已切换屏幕电源'} },
     async get_screenshot_history() { return [] },
     async open_submission_image() { return {ok:false,message:'请在 Windows 桌面应用中使用系统图片查看器'} },

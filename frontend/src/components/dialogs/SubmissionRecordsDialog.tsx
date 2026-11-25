@@ -1,6 +1,8 @@
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, FileText, X } from 'lucide-react'
 import { submissionStatusLabel } from '../../domain/submissions'
+import {submissionWaitView} from '../../domain/submissionWait'
+import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
 
 type SubmissionRecordsDialogModel = Record<string, any>
 
@@ -20,7 +22,7 @@ const formatSubmissionRecordTime = (task:any) => {
 }
 
 export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogModel}) {
-  const { submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, call, activeTheme, activeThemeAccent, styleVariables } = model as any
+  const { submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables } = model as any
   if (!submissionRecordsOpen) return null
   const sortedSubmissionHistory=[...submissionHistory].sort((left:any,right:any)=>submissionRecordTimestamp(right)-submissionRecordTimestamp(left))
   return createPortal(
@@ -38,13 +40,17 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
             const source=task.sessionPath?'设备提单':'截图提单'
             const title=response.analysis?.title||task.feature||'AI 一键提单'
             const time=formatSubmissionRecordTime(task)
-            const outcome=response.outcome?.action==='create_bug'?`BUG #${response.outcome.bugId}`:submissionStatusLabel(response)
+            const wait=submissionWaitView(task)
+            const notice=wait&&wait.kind!=='waiting'?wait:undefined
+            const outcome=response.outcome?.action==='create_bug'?`BUG #${response.outcome.bugId}`:wait?.label||submissionStatusLabel(response)
+            const statusClass=notice?'warning':response.status
+            const detail=notice?.message||(response.status==='failed'?(response.failure?.message||response.error||response.message):'')
             const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
             const open=()=>{if(!canOpen)return;submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false);void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
-            return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
-              <i className={`submission-record-status-mark status-${response.status}`} aria-hidden="true" />
-              <div className="submission-record-copy"><div className="submission-record-title-row"><b title={title}>{title}</b><em className="submission-record-source">{source}</em></div><div className="submission-record-meta"><em className={`submission-record-status status-${response.status}`}>{outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small></div></div>
-              {bugOutcome&&<button type="button" className="submission-record-link" title="打开禅道 Bug" aria-label="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></button>}
+            return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(event.target===event.currentTarget&&canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
+              <i className={`submission-record-status-mark status-${statusClass}`} aria-hidden="true" />
+              <div className="submission-record-copy"><div className="submission-record-title-row"><b title={title}>{title}</b><em className="submission-record-source">{source}</em></div><div className="submission-record-meta"><em className={`submission-record-status status-${statusClass}`}>{outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small></div>{detail&&<p className="submission-wait-message">{detail}</p>}</div>
+              <div className="submission-record-actions">{wait&&<SubmissionRefreshButton submissionId={response.submissionId} busy={submissionRefreshBusy.has(response.submissionId)} onRefresh={refreshSubmissionTask}/>}{bugOutcome&&<button type="button" className="submission-record-link" title="打开禅道 Bug" aria-label="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></button>}</div>
             </article>
           })}
         </div>
