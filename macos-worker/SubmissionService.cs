@@ -40,7 +40,7 @@ internal sealed partial class DeskFlowService
             "prepare_android_log_record_analysis" => _phoneMonitor.PrepareLogRecordAnalysis(S(0), S(1), _logPath),
             "submit_android_monitor_ai_analysis" => _phoneMonitor.SubmitAiAnalysis(S(0), D(1), I(2), S(3), S(4), S(5), S(6), Images(7), S(8), _zentao.GetAccessToken(), echo),
             "submit_android_log_record_ai_analysis" => _phoneMonitor.SubmitLogRecordAiAnalysis(S(0), S(1), _logPath, D(2), I(3), S(4), S(5), S(6), S(7), Images(8), S(9), _zentao.GetAccessToken(), echo),
-            "submit_ios_log_ai_analysis" => _phoneMonitor.SubmitIosLogAiAnalysis(S(0), S(1), D(2), S(3), S(4), S(5), S(6), Images(7), S(8), _zentao.GetAccessToken(), echo),
+            "submit_ios_log_ai_analysis" => _phoneMonitor.SubmitIosLogAiAnalysis(S(0), S(1), D(2), S(3), S(4), S(5), S(6), Images(7), S(8), _zentao.GetAccessToken(), echo, Optional(9) ?? ""),
             "submit_screenshot_ai_analysis" => _phoneMonitor.SubmitScreenshotAiAnalysis(ResolveSubmissionImage(S(0)), S(1), S(2), S(3), Images(4), _zentao.GetAccessToken(), echo),
             "get_android_monitor_analysis" => _phoneMonitor.GetAnalysisStatus(S(0), S(1)),
             "confirm_android_monitor_analysis" => _phoneMonitor.ConfirmAnalysis(S(0), S(1), S(2), I(3), S(4), _zentao.GetAccessToken(), S(5), args.GetArrayLength() > 6 && args[6].ValueKind == JsonValueKind.Array ? GetStringArrayArg(args, 6) : null, Optional(7), Optional(8)),

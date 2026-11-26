@@ -601,7 +601,7 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitIosLogAiAnalysis(string udid, string logPath,
             double defectSecond, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken, bool echo = true)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true, string videoPath = "")
         {
             udid = (udid ?? "").Trim();
             logPath = (logPath ?? "").Trim();
@@ -613,16 +613,33 @@ namespace DeskFlow.Native
             DateTime sessionStart = info.CreationTime;
             DateTime sessionEnd = info.LastWriteTime < sessionStart ? sessionStart : info.LastWriteTime;
             string sessionPath = Path.GetDirectoryName(logPath) ?? outputRoot;
+            List<VideoSegment> videos = new List<VideoSegment>();
+            if (!String.IsNullOrWhiteSpace(videoPath))
+            {
+                try { videoPath = Path.GetFullPath(videoPath); }
+                catch { return Result(false, "iPhone 录屏路径无效"); }
+                string root = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                FileInfo videoInfo = new FileInfo(videoPath);
+                if (!videoPath.StartsWith(root, StringComparison.Ordinal) ||
+                    !videoInfo.Name.StartsWith("ios_monitor_", StringComparison.Ordinal) ||
+                    !videoInfo.Exists || videoInfo.LinkTarget != null || !IsUsableVideo(videoPath))
+                    return Result(false, "iPhone 录屏不存在或无法解析，请重新监听");
+                VideoSegment video = new VideoSegment { Path = videoPath, StartedAt = videoInfo.CreationTime };
+                video.MediaDurationSeconds = ResolveMediaDurationSeconds(video);
+                video.EndedAt = video.StartedAt.AddSeconds(video.MediaDurationSeconds);
+                videos.Add(video);
+            }
             string submissionId = "deskflow-ai-ios-" + SafePart(udid) + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
             Dictionary<string, object> result = SubmitAnalysisCore(submissionId, submissionId, sessionPath,
-                logPath, "", sessionPath, sessionStart, sessionEnd, udid, new List<VideoSegment>(), false,
+                logPath, "", sessionPath, sessionStart, sessionEnd, udid, videos, false,
                 defectSecond, 15, "ai_one_click", previousSubmissionId, zentaoToken, promptTitle,
                 systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo, "iOS");
             result["platform"] = "ios";
             result["submission_id"] = submissionId;
             result["session_path"] = sessionPath;
             result["log_path"] = logPath;
-            result["video_available"] = false;
+            result["video_available"] = result.ContainsKey("video_path") &&
+                !String.IsNullOrEmpty(result["video_path"] as string);
             return result;
         }
 

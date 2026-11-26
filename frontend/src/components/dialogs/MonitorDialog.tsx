@@ -42,7 +42,7 @@ export function MonitorDialog({model}:{model:MonitorDialogModel}) {
                     {monitorPreviewMounted&&<video key={monitorPreviewSegment.url} ref={monitorPreviewRef} src={monitorPreviewSegment.url} crossOrigin="anonymous" muted playsInline preload="metadata" onLoadStart={monitorFrames.onLoadStart} onLoadedMetadata={event=>{updateMonitorPreviewWidth(event.currentTarget);monitorFrames.queueSeek(event.currentTarget)}} onSeeked={event=>monitorFrames.onSeeked(event.currentTarget)} onLoadedData={event=>{updateMonitorPreviewWidth(event.currentTarget);monitorFrames.queueSeek(event.currentTarget)}} onError={monitorFrames.onError}/>}
                     {monitorPreviewState!=='ready'&&monitorPreviewState!=='error'&&<div className="monitor-preview-overlay"><LoaderCircle className="spinning" size={20}/><span>{monitorPreviewMounted?'正在定位画面':'正在准备录屏预览'}</span></div>}
                     {monitorPreviewState==='error'&&<div className="monitor-preview-overlay error"><Video size={20}/><span>录屏预览加载失败</span></div>}
-                  </>:<div className="monitor-preview-empty"><Video size={25}/><span>本次监听没有可用录屏</span></div>}
+                  </>:<div className="monitor-preview-empty"><Video size={25}/><span>{monitorSession.video_error||'本次监听没有可用录屏'}</span></div>}
                 </div>
               </>}
             </div>

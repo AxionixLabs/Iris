@@ -8,11 +8,18 @@ import UniformTypeIdentifiers
 
 private let jsonOptions: JSONSerialization.WritingOptions = [.fragmentsAllowed]
 
+private struct IosMonitorHostError: LocalizedError {
+    let errorDescription: String?
+    init(_ description: String) { errorDescription = description }
+}
+
 @MainActor
 final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let deviceMeshURL = URL(string: "http://192.168.2.85/#jobs")!
     private let desktop = DesktopServices()
     private let hotkeys = GlobalHotkeys()
+    private let iosMirror = NativeIosMirror()
+    private let iosMonitorRecorder = IosMonitorRecorder()
     private var configurationSaving = false
     private var currentConfig: [String: Any] = [:]
     private var screenshotProcess: Process?
@@ -29,6 +36,14 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         HostLog.write("applicationDidFinishLaunching")
+        iosMirror.onEvent = { [weak self] event, completion in
+            guard let data = try? JSONSerialization.data(withJSONObject: event),
+                  let json = String(data: data, encoding: .utf8) else { completion?(); return }
+            guard let self else { completion?(); return }
+            self.deliver(eventJSON: json, completion: completion)
+        }
+        iosMirror.onLog = { HostLog.write($0) }
+        iosMonitorRecorder.onLog = { HostLog.write($0) }
         installMenus()
         desktop.onClipboardChange = { [weak self] in
             self?.deliver(eventJSON: "{\"kind\":\"clipboard-updated\"}")
@@ -176,9 +191,18 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                     hideDeviceMesh()
                 }
             } else if payload["kind"] as? String == "device-screen-control" {
-                let id = "screen-control-\(UUID().uuidString)"
-                worker?.request(id: id, method: "send_android_screen_control", args: [payload]) { responseJSON in
-                    HostLog.write("screen control response: \(responseJSON)")
+                if payload["backend"] as? String == "ios-native-window" {
+                    if let error = iosMirror.sendControl(payload), iosMirror.shouldReportControlError(error) {
+                        HostLog.write("iOS mirror control: \(error)")
+                        let event: [String: Any] = ["kind": "device-screen-control-error", "error": error]
+                        if let data = try? JSONSerialization.data(withJSONObject: event),
+                           let json = String(data: data, encoding: .utf8) { deliver(eventJSON: json) }
+                    }
+                } else {
+                    let id = "screen-control-\(UUID().uuidString)"
+                    worker?.request(id: id, method: "send_android_screen_control", args: [payload]) { responseJSON in
+                        HostLog.write("screen control response: \(responseJSON)")
+                    }
                 }
             } else {
                 HostLog.write("webview host-message: \(Self.describe(message["message"]))")
@@ -205,6 +229,99 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func handleHostRPC(id: String, method: String, args: [Any]) -> Bool {
         switch method {
+        case "start_ios_monitor":
+            let serial = args.first as? String ?? ""
+            Task { @MainActor in
+                do {
+                    if let active = await activeIosMonitor(serial: serial) {
+                        let path = try await iosMonitorRecorder.start(serial: serial)
+                        var response = active
+                        response["video_path"] = path
+                        response["message"] = "iOS 日志监听和镜像录屏正在运行"
+                        deliverHostResult(id: id, result: response)
+                        return
+                    }
+                    let path = try await iosMonitorRecorder.start(serial: serial)
+                    let result: [String: Any]
+                    do { result = try await requestWorkerResult(method: method, args: args) }
+                    catch {
+                        if let active = await activeIosMonitor(serial: serial) {
+                            var response = active
+                            response["video_path"] = path
+                            response["message"] = "iOS 日志监听和镜像录屏正在运行"
+                            deliverHostResult(id: id, result: response)
+                            return
+                        }
+                        _ = try? await iosMonitorRecorder.stop()
+                        throw error
+                    }
+                    guard result["ok"] as? Bool == true else {
+                        _ = try? await iosMonitorRecorder.stop()
+                        deliverHostResult(id: id, result: result)
+                        return
+                    }
+                    var response = result
+                    response["video_path"] = path
+                    response["message"] = "已开始 iOS 日志监听和镜像录屏"
+                    deliverHostResult(id: id, result: response)
+                } catch {
+                    _ = try? await iosMonitorRecorder.stop()
+                    deliverHostResult(id: id, result: ["ok": false, "message": "iOS 监听启动失败：\(error.localizedDescription)"])
+                }
+            }
+        case "stop_ios_monitor":
+            Task { @MainActor in
+                let recording: (path: String, frames: Int, duration: Double)?
+                let recordingError: String?
+                do {
+                    recording = try await iosMonitorRecorder.stop()
+                    recordingError = nil
+                } catch {
+                    recording = nil
+                    recordingError = error.localizedDescription
+                    HostLog.write("iOS monitor recording failed: \(error.localizedDescription)")
+                }
+                do {
+                    var result = try await requestWorkerResult(method: method, args: [])
+                    if let recording, result["ok"] as? Bool == true {
+                        do {
+                            let media = try await requestWorkerResult(method: "register_ios_monitor_video", args: [recording.path])
+                            guard media["ok"] as? Bool == true, let url = media["url"] as? String else {
+                                throw IosMonitorHostError(media["message"] as? String ?? "录屏预览注册失败")
+                            }
+                            result["preview_segments"] = [["url": url, "start_second": 0,
+                                                            "duration_seconds": max(0.1, recording.duration)]]
+                            result["segment_count"] = 1
+                            result["video_path"] = recording.path
+                            result["recorded_frames"] = recording.frames
+                            result["message"] = "iOS 监听及录屏已保存"
+                        } catch { result["video_error"] = error.localizedDescription }
+                    } else if let recordingError { result["video_error"] = recordingError }
+                    deliverHostResult(id: id, result: result)
+                } catch { deliverHostError(id: id, message: error.localizedDescription) }
+            }
+        case "start_ios_screen_mirror", "reconnect_ios_screen_mirror":
+            let serial = args.first as? String ?? ""
+            Task { @MainActor in
+                do {
+                    let result = try await (method == "reconnect_ios_screen_mirror"
+                        ? iosMirror.reconnect(serial: serial) : iosMirror.start(serial: serial))
+                    deliverHostResult(id: id, result: result)
+                }
+                catch {
+                    let message = error.localizedDescription
+                    deliverHostResult(id: id, result: ["ok": false, "active": false,
+                        "ready": false, "serial": serial, "backend": "ios-native-window", "error": message])
+                }
+            }
+        case "get_ios_screen_mirror_state":
+            deliverHostResult(id: id, result: iosMirror.state(for: args.first as? String ?? ""))
+        case "stop_ios_screen_mirror":
+            Task { @MainActor in
+                await iosMirror.stop()
+                deliverHostResult(id: id, result: ["ok": true, "active": false,
+                    "ready": false, "serial": args.first as? String ?? "", "backend": "ios-native-window"])
+            }
         case "get_clipboard_history":
             deliverHostResult(id: id, result: desktop.history(query: args.first as? String ?? ""))
         case "copy_clipboard_item", "clear_clipboard_history":
@@ -319,6 +436,33 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         return true
     }
 
+    private func requestWorkerResult(method: String, args: [Any]) async throws -> [String: Any] {
+        guard let worker else { throw IosMonitorHostError("Worker 未连接") }
+        let response: String = await withCheckedContinuation { continuation in
+            worker.request(id: UUID().uuidString, method: method, args: args) { json in
+                continuation.resume(returning: json)
+            }
+        }
+        guard let data = response.data(using: .utf8),
+              let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw IosMonitorHostError("Worker 返回了无效响应")
+        }
+        guard envelope["ok"] as? Bool == true, let result = envelope["result"] as? [String: Any] else {
+            throw IosMonitorHostError(envelope["error"] as? String ?? "Worker 请求失败")
+        }
+        return result
+    }
+
+    private func activeIosMonitor(serial: String) async -> [String: Any]? {
+        guard let state = try? await requestWorkerResult(method: "get_device_tool_state", args: []),
+              var monitor = state["monitor"] as? [String: Any],
+              monitor["active"] as? Bool == true,
+              monitor["platform"] as? String == "ios",
+              monitor["device"] as? String == serial else { return nil }
+        monitor["ok"] = true
+        return monitor
+    }
+
     private func deliverHostResult(id: String, result: Any) {
         let response: [String: Any] = ["kind": "rpc-result", "id": id, "ok": true, "result": result]
         guard let data = try? JSONSerialization.data(withJSONObject: response, options: jsonOptions),
@@ -336,13 +480,19 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         webView?.evaluateJavaScript("window.__deskflowNativeDeliver(JSON.parse('\(escaped)'));", completionHandler: nil)
     }
 
-    private func deliver(eventJSON json: String) {
+    private func deliver(eventJSON json: String, completion: (() -> Void)? = nil) {
         let escaped = json
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "'", with: "\\'")
             .replacingOccurrences(of: "\n", with: "\\n")
             .replacingOccurrences(of: "\r", with: "\\r")
-        webView?.evaluateJavaScript("window.__deskflowNativeEvent(JSON.parse('\(escaped)'));", completionHandler: nil)
+        guard let webView else { completion?(); return }
+        webView.evaluateJavaScript("window.__deskflowNativeEvent(JSON.parse('\(escaped)'));", completionHandler: { _, error in
+            if let error, json.contains("device-screen-image") {
+                HostLog.write("iOS mirror WebView frame delivery failed: \(error.localizedDescription)")
+            }
+            completion?()
+        })
     }
 
     private func deliverHostError(id: String, message: String) {
@@ -681,6 +831,7 @@ private enum NativeBridge {
       ["get_zentao_config", "save_zentao_config", "validate_zentao_config", "check_zentao_session", "reconnect_zentao_session", "discard_android_monitor", "confirm_android_monitor_bug", "keep_android_monitor", "prepare_android_log_record_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis", "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data", "choose_submission_images", "choose_screenshot_output_dir", "clear_clipboard_history", "close_screenshot", "close_window", "copy_clipboard_item", "copy_screenshot", "delete_android_log_records", "delete_ios_log_records", "delete_screenshot_history", "get_android_devices", "get_android_log_apps", "get_android_log_records", "get_android_screen_mirror_state", "get_ios_screen_mirror_state", "get_clipboard_history", "get_config", "get_connected_devices", "get_device_tool_state", "get_environment_status", "get_external_scrcpy_state", "get_ios_devices", "get_ios_log_records", "get_screenshot_history", "get_screenshot_history_item", "get_update_state", "minimize_window", "open_device_output_dir", "open_url", "save_config", "save_screenshot", "send_android_screen_control", "start_android_recording", "start_android_log", "start_android_monitor", "start_android_screen_mirror", "start_external_scrcpy", "start_ios_log", "start_ios_monitor", "start_ios_screen_mirror", "stop_android_recording", "stop_android_log", "stop_android_monitor", "stop_android_screen_mirror", "stop_external_scrcpy", "stop_ios_log", "stop_ios_monitor", "stop_ios_screen_mirror", "take_screenshot", "toggle_android_screen_power", "toggle_fullscreen"].forEach(function(method){
         api[method]=function(){return invoke(method,Array.prototype.slice.call(arguments));};
       });
+      api.reconnect_ios_screen_mirror=function(){return invoke("reconnect_ios_screen_mirror",Array.prototype.slice.call(arguments));};
       window.deskflowNative={api:api,platform:"macos"};
       window.chrome=window.chrome||{};
       window.chrome.webview=window.chrome.webview||{

@@ -29,7 +29,7 @@ swift test --package-path macos-host
 open macos-host/dist/DeskFlow.app
 ```
 
-脚本将已构建前端和自包含 Worker 放入应用并进行本地 ad-hoc 签名；不是 Developer ID 签名或 Apple 公证的发布包。
+脚本将已构建前端和自包含 Worker 放入应用，并使用本机有效的 Apple Development 证书签名。也可通过 `DESKFLOW_CODESIGN_IDENTITY` 指定其他有效签名身份。屏幕录制授权依赖稳定的签名要求，因此缺少证书时打包会失败，不再退回每次构建都改变身份的 ad-hoc 签名。本地开发包不是 Developer ID 签名或 Apple 公证的发布包。
 
 开发时可通过 `DESKFLOW_WORKER_PATH`、`DESKFLOW_FRONTEND_DIR` 指定资源。配置和日志在 `~/Library/Application Support/DeskFlow/`；Worker 支持 `DESKFLOW_DATA_DIR` 隔离测试数据。
 
