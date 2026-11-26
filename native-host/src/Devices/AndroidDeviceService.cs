@@ -669,11 +669,11 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken, bool echo = true)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true)
         {
             return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
                 systemPrompt, additionalContext, previousSubmissionId, supplementalImages,
-                annotatedScreenshotData, zentaoToken, echo);
+                annotatedScreenshotData, zentaoToken, echo, includeDefectFrame);
         }
 
         internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
@@ -711,11 +711,11 @@ namespace DeskFlow.Native
             double defectSecond, int videoRadius, string promptTitle, string systemPrompt,
             string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
-            string zentaoToken, bool echo = true)
+            string zentaoToken, bool echo = true, bool includeDefectFrame = true)
         {
             return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
                 videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
-                supplementalImages, annotatedScreenshotData, zentaoToken, echo);
+                supplementalImages, annotatedScreenshotData, zentaoToken, echo, includeDefectFrame);
         }
 
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,

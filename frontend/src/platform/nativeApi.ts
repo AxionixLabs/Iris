@@ -2,6 +2,9 @@ import { createBrowserMockApi } from './browserMock'
 import type { MainTab } from '../domain/types'
 
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
+// Optional final boolean for device submission RPCs. False explicitly omits the
+// default video frame; the native host must not regenerate it as a fallback.
+export type DeviceSubmissionFrameChoice = boolean
 export type HostVisibilityState = {visible:boolean;revision?:number}
 export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 

@@ -60,7 +60,7 @@ export type SubmissionTask = { response:SubmissionResponse; feature:string; sess
 export type SubmissionDraft = {
   recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
   templateId:string; systemPrompt:string; additionalContext:string
-  supplementalImages:SupplementalImage[]; updatedAt:number
+  supplementalImages:SupplementalImage[]; includeDefectFrame?:boolean; updatedAt:number
 }
 export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }

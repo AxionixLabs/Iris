@@ -15,15 +15,16 @@ import {
   submissionDraftKey, submissionStatusLabel, submissionFeedbackKey, reconcileSubmissionResponse,
   requiresSubmissionConfirmation, submissionConfirmationErrors,
 } from './domain/submissions'
-import { api, hasApiMethod, waitForApi, type NativeApi } from './platform/nativeApi'
+import { api, hasApiMethod, waitForApi, type NativeApi, type DeviceSubmissionFrameChoice } from './platform/nativeApi'
 import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
-import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
+import {captureFrameSnapshot,encodeFrameSnapshot,releaseFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
 import {MonitorElapsed} from './features/monitor/MonitorElapsed'
 import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
+import {actualResultImageCount,actualResultImageRequiredMessage} from './domain/submissionImages'
 import {submissionActivityTime} from './domain/submissions'
 import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWait'
 import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
@@ -122,6 +123,7 @@ export default function App() {
   const [monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs] = useState(false)
   const [monitorAiSupplement, setMonitorAiSupplement] = useState('')
   const [monitorSupplementalImages, setMonitorSupplementalImages] = useState<SupplementalImage[]>([])
+  const [monitorIncludeDefectFrame,setMonitorIncludeDefectFrame]=useState<DeviceSubmissionFrameChoice>(true)
   const [monitorAiTemplateId, setMonitorAiTemplateId] = useState(defaultAiPromptTemplate.id)
   const [monitorTemplateMenuOpen, setMonitorTemplateMenuOpen] = useState(false)
   const [monitorSystemPromptDraft, setMonitorSystemPromptDraft] = useState('')
@@ -1117,6 +1119,7 @@ export default function App() {
   const monitorFrames = useMonitorFramePreview({
     videoRef:monitorPreviewRef,
     enabled:monitorDialog==='ai-report'&&monitorPreviewMounted&&!monitorPreparingReport,
+    snapshotEnabled:monitorIncludeDefectFrame,
     sessionKey:monitorFrameSessionKey,segment:monitorPreviewSegment,
     second:monitorDefectSecond,confirmedSecond:monitorConfirmedSecond,
     interacting:monitorTimelineInteracting,
@@ -1125,6 +1128,9 @@ export default function App() {
   const currentMonitorDefectFrame=monitorFrames.snapshot?.key.startsWith(`${monitorFrameSessionKey}|`)
     ? monitorFrames.snapshot : null
   const monitorActualImages = monitorSupplementalImages.filter(item=>item.role==='defect_screenshot')
+  const monitorActualImageCount=actualResultImageCount(monitorSupplementalImages,
+    monitorIncludeDefectFrame&&!monitorSession?.screenshot_only,!!monitorPreviewSegment)
+  const monitorActualImagesMissing=monitorActualImageCount===0
   const monitorExpectedImages = monitorSupplementalImages.filter(item=>item.role==='expected_screenshot')
   const monitorScreenshotPreview = monitorActualImages.find(item=>item.path===monitorSession?.screenshot_path) || monitorActualImages[0] || null
   const updateMonitorPreviewWidth = (video: HTMLVideoElement) => {
@@ -1134,16 +1140,23 @@ export default function App() {
     setMonitorPreviewWidth(Math.round(Math.max(260, Math.min(520, naturalWidth))))
   }
   const openMonitorFrameInViewer = async () => {
-    const snapshot=currentMonitorDefectFrame
-    if(!snapshot||snapshot.key!==monitorFrameKey||monitorTimelineInteracting){
+    const video=monitorPreviewRef.current
+    if(monitorTimelineInteracting||monitorPreviewState!=='ready'||
+      (monitorIncludeDefectFrame?(!currentMonitorDefectFrame||currentMonitorDefectFrame.key!==monitorFrameKey):
+        (!video||video.seeking||video.readyState<2))){
       showToast('当前帧仍在定位，请稍后重试')
       return
     }
+    let temporary:ReturnType<typeof captureFrameSnapshot>|null=null
     try{
+      // Viewing a deleted frame is temporary and never adds it to attachments.
+      const snapshot=monitorIncludeDefectFrame?currentMonitorDefectFrame!:
+        (temporary=captureFrameSnapshot(video!,monitorFrameKey,monitorConfirmedSecond,video!.currentTime))
       const data=await encodeFrameSnapshot(snapshot)
       const result=await call('open_monitor_frame',data,snapshot.second)
       if(result&&result.ok===false)showToast(result.message||'无法用系统图片查看器打开当前帧','error')
     }catch(error){showToast(error instanceof Error?error.message:'无法生成当前帧','error')}
+    finally{releaseFrameSnapshot(temporary)}
   }
   useEffect(() => {
     if (monitorDialog !== 'ai-report') {
@@ -1240,7 +1253,10 @@ export default function App() {
         setDialogDeviceName(String(context.device_name || device?.model || device?.product || ''))
         if (Array.isArray(context.android_log_apps))
           setConfig(current => ({...current,android_log_apps:context.android_log_apps}))
-        if (context.session) setMonitorSession(context.session as MonitorTask)
+        if (context.session) {
+          setMonitorSession(context.session as MonitorTask)
+          setMonitorIncludeDefectFrame(context.include_defect_frame!==false)
+        }
         if (context.analysis_record_id !== undefined)
           setMonitorAnalysisRecordId(String(context.analysis_record_id || ''))
         if (context.previous_submission_id !== undefined)
@@ -2491,6 +2507,7 @@ export default function App() {
       const duration = Math.max(0, Number(snapshot.duration_seconds) || 0)
       const previewDuration = monitorPreviewDuration(snapshot)
       setMonitorSession(snapshot)
+      setMonitorIncludeDefectFrame(true)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
       setMonitorTimelinePosition(normalizeMonitorSecond(previewDuration||duration))
@@ -2543,7 +2560,7 @@ export default function App() {
       recordId,sessionPath,defectSecond:monitorConfirmedSecond,
       radius:normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds),
       templateId:monitorAiTemplate.id,systemPrompt,additionalContext,
-      supplementalImages:supplementalImages.map(item=>({...item})),updatedAt:Date.now(),
+      supplementalImages:supplementalImages.map(item=>({...item})),includeDefectFrame:monitorIncludeDefectFrame,updatedAt:Date.now(),
     }
     setSubmissionDrafts(current=>Object.fromEntries(
       Object.entries({...current,[key]:draft})
@@ -2593,11 +2610,13 @@ export default function App() {
       system_prompt:savedDraft?.systemPrompt||'',
       additional_context:savedDraft?.additionalContext||'',
       supplemental_images:restoredImages,
+      include_defect_frame:savedDraft?.includeDefectFrame!==false,
     })
     setLogRecordsDialog(false)
     if (!opened?.ok) {
       monitorRestoredSystemPromptRef.current=savedDraft?.systemPrompt||null
       setMonitorSession(snapshot)
+      setMonitorIncludeDefectFrame(savedDraft?.includeDefectFrame!==false)
       setMonitorAnalysisRecordId(record.id)
       setMonitorPreviousSubmissionId(previousSubmissionId)
       setMonitorTimelinePosition(defectSecond)
@@ -2746,6 +2765,11 @@ export default function App() {
   }
   const submitPhoneMonitorAiAnalysis = async () => {
     if (!monitorSession||monitorBusy) return
+    if (monitorActualImagesMissing) {
+      setSubmissionNotice(actualResultImageRequiredMessage)
+      showToast(actualResultImageRequiredMessage,'error')
+      return
+    }
     if (!monitorAiTemplate) {
       setSubmissionNotice('请选择提示词模板')
       return
@@ -2760,11 +2784,18 @@ export default function App() {
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
     const screenshotOnly = !!session.screenshot_only
+    const screenshotPath=screenshotOnly
+      ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||''
+      : ''
     const analysisRecordId = monitorAnalysisRecordId
     const previousSubmissionId = monitorPreviousSubmissionId
     const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
     const snapshot=currentMonitorDefectFrame
-    if(!screenshotOnly&&monitorPreviewSegment&&(monitorTimelineInteracting||!snapshot||snapshot.key!==monitorFrameKey)){
+    if(!screenshotOnly&&monitorTimelineInteracting){
+      setSubmissionNotice('请先完成缺陷发生节点的选择')
+      return
+    }
+    if(!screenshotOnly&&monitorIncludeDefectFrame&&monitorPreviewSegment&&(monitorTimelineInteracting||!snapshot||snapshot.key!==monitorFrameKey)){
       setSubmissionNotice(monitorFrames.snapshotError||'缺陷节点画面正在更新，请等待实际结果更新后再提交')
       return
     }
@@ -2772,7 +2803,7 @@ export default function App() {
     let defectFrameData=''
     setMonitorBusy(true)
     try{
-      if(!screenshotOnly&&monitorPreviewSegment&&snapshot)defectFrameData=await encodeFrameSnapshot(snapshot)
+      if(!screenshotOnly&&monitorIncludeDefectFrame&&monitorPreviewSegment&&snapshot)defectFrameData=await encodeFrameSnapshot(snapshot)
     }catch(error){
       setMonitorBusy(false)
       setSubmissionNotice(error instanceof Error?error.message:'无法生成缺陷截图')
@@ -2799,20 +2830,20 @@ export default function App() {
     }
     const result = screenshotOnly
       ? await callSubmission(
-          'submit_screenshot_ai_analysis', session.screenshot_path || '',
+          'submit_screenshot_ai_analysis', screenshotPath,
           monitorAiTemplate.name, systemPrompt, supplementalPrompt,
-          supplementalImages.filter(item=>item.path!==session.screenshot_path),
+          supplementalImages.filter(item=>item.path!==screenshotPath),
         )
       : analysisRecordId
       ? await callSubmission(
           'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
           defectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
-          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData,
+          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
           defectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
-          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData,
+          supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame,
         )
     if (!result?.ok && !analysisRecordId && !screenshotOnly) {
       await call('keep_android_monitor',session.session_id)
@@ -3702,7 +3733,7 @@ export default function App() {
     {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy}} />
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
-    <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
+    <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
     <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><button type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></button>

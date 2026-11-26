@@ -561,7 +561,7 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitAiAnalysis(string requestedSessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken, bool echo = true)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true)
         {
             string sessionPath;
             DateTime sessionStart;
@@ -593,14 +593,14 @@ namespace DeskFlow.Native
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, sessionDeviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
-                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo);
+                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo, includeDefectFrame);
         }
 
         internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string targetSerial, string recordId,
             string activeLogPath, double defectSecond, int videoRadius, string promptTitle,
             string systemPrompt, string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
-            string zentaoToken, bool echo = true)
+            string zentaoToken, bool echo = true, bool includeDefectFrame = true)
         {
             CapturedLogRecord record = FindLogRecord(targetSerial, recordId, activeLogPath);
             if (record == null) return Result(false, "日志记录不存在或已被删除");
@@ -617,7 +617,7 @@ namespace DeskFlow.Native
                 processMap, outputDirectory, record.StartedAt, record.EndedAt, record.DeviceName,
                 record.Videos, false, defectSecond, videoRadius, submissionSource,
                 previousSubmissionId, zentaoToken, promptTitle, systemPrompt, additionalContext,
-                supplementalImages, annotatedScreenshotData, echo);
+                supplementalImages, annotatedScreenshotData, echo, includeDefectFrame);
         }
 
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,
@@ -718,7 +718,7 @@ namespace DeskFlow.Native
             bool clearPending, double defectSecond, int videoRadius, string submissionSource,
             string previousSubmissionId, string zentaoToken, string promptTitle, string systemPrompt,
             string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, bool echo)
+            string annotatedScreenshotData, bool echo, bool includeDefectFrame = true)
         {
             submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
             if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
@@ -750,12 +750,24 @@ namespace DeskFlow.Native
                 DateTime defectTime = sessionStart.AddSeconds(defectSecond);
                 string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android", promptTitle,
                     systemPrompt, additionalContext);
-                string screenshotPath = SaveAnnotatedDefectScreenshot(annotatedScreenshotData, sessionPath,
-                    defectTime, submissionId);
+                List<SubmissionAttachment> supplementalAttachments = new List<SubmissionAttachment>();
+                string supplementalError = AddSupplementalImages(supplementalAttachments, supplementalImages);
+                if (supplementalError.Length > 0) return Result(false, supplementalError, sessionPath);
+                string defaultScreenshotPath = "";
+                if (includeDefectFrame)
+                {
+                    defaultScreenshotPath = SaveAnnotatedDefectScreenshot(annotatedScreenshotData, sessionPath,
+                        defectTime, submissionId);
+                    if (defaultScreenshotPath.Length == 0)
+                        defaultScreenshotPath = SaveDefectScreenshot(sourceVideos, sessionPath, defectTime, submissionId);
+                }
+                SubmissionAttachment firstActual = supplementalAttachments.FirstOrDefault(item => item.Role == "defect_screenshot");
+                string screenshotPath = defaultScreenshotPath.Length > 0 ? defaultScreenshotPath :
+                    firstActual == null ? "" : firstActual.Path;
                 if (screenshotPath.Length == 0)
-                    screenshotPath = SaveDefectScreenshot(sourceVideos, sessionPath, defectTime, submissionId);
-                string referenceScreenshotPath = screenshotPath.Length > 0
-                    ? CreateReferenceScreenshot(screenshotPath) : "";
+                    return Result(false, "请添加至少一张实际结果图片", sessionPath);
+                string referenceScreenshotPath = WriteReferenceScreenshot(screenshotPath,
+                    Path.Combine(sessionPath, "submissions", SafePart(submissionId), "actual_reference_240x533.jpg"));
                 if (screenshotPath.Length > 0 && referenceScreenshotPath.Length == 0)
                     return Result(false, "未能生成 240 × 533 参考截图，请重试", sessionPath);
                 string videoPath = "";
@@ -770,8 +782,6 @@ namespace DeskFlow.Native
                     if (clipEnd > clipStart && CreateVideoClip(sourceVideos, submissionDirectory, clipStart, clipEnd))
                         videoPath = Path.Combine(submissionDirectory, "defect_clip.mp4");
                 }
-                if (submissionSource == "ai_one_click" && screenshotPath.Length == 0)
-                    return Result(false, "未能从录屏生成缺陷截图，请向前调整缺陷发生节点后重试", sessionPath);
                 if (submissionSource == "ai_one_click" && videoPath.Length == 0)
                     return Result(false, "未能生成缺陷录屏，请确认该日志记录包含录屏后重试", sessionPath);
                 string fileName = "phone_log_" + sessionStart.ToString("yyyyMMdd_HHmmss") + "_all.log";
@@ -812,17 +822,20 @@ namespace DeskFlow.Native
                         ContentType = "text/plain"
                     }
                 };
-                if (screenshotPath.Length > 0)
+                if (defaultScreenshotPath.Length > 0)
                 {
                     attachments.Add(new SubmissionAttachment
                     {
-                        Path = screenshotPath,
-                        FileName = Path.GetFileName(screenshotPath),
+                        Path = defaultScreenshotPath,
+                        FileName = Path.GetFileName(defaultScreenshotPath),
                         Category = "screenshot",
                         Role = "defect_screenshot",
-                        ContentType = String.Equals(Path.GetExtension(screenshotPath), ".png",
+                        ContentType = String.Equals(Path.GetExtension(defaultScreenshotPath), ".png",
                             StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg"
                     });
+                }
+                if (referenceScreenshotPath.Length > 0)
+                {
                     attachments.Add(new SubmissionAttachment
                     {
                         Path = referenceScreenshotPath,
@@ -841,8 +854,7 @@ namespace DeskFlow.Native
                         Role = "defect_recording",
                         ContentType = "video/mp4"
                     });
-                string supplementalError = AddSupplementalImages(attachments, supplementalImages);
-                if (supplementalError.Length > 0) return Result(false, supplementalError, sessionPath);
+                attachments.AddRange(supplementalAttachments);
                 string attachmentError = ValidateSubmissionAttachments(attachments);
                 if (attachmentError.Length > 0) return Result(false, attachmentError, sessionPath);
 
@@ -1609,8 +1621,14 @@ namespace DeskFlow.Native
             if (String.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return "";
             string destination = Path.Combine(Path.GetDirectoryName(sourcePath),
                 Path.GetFileNameWithoutExtension(sourcePath) + "_reference_240x533.jpg");
+            return WriteReferenceScreenshot(sourcePath, destination);
+        }
+
+        private static string WriteReferenceScreenshot(string sourcePath, string destination)
+        {
             try
             {
+                Directory.CreateDirectory(Path.GetDirectoryName(destination));
                 TryDeleteFile(destination);
                 using (Image source = Image.FromFile(sourcePath))
                 using (Bitmap output = new Bitmap(ReferenceScreenshotWidth, ReferenceScreenshotHeight,

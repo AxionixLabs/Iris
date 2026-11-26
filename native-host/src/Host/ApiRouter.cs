@@ -148,7 +148,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
                     DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 9) == null || BoolArg(args, 9));
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
@@ -159,7 +159,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 10) == null || BoolArg(args, 10));
                 case "submit_screenshot_ai_analysis": return devices.SubmitScreenshotAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3),
                     DictionaryListArg(args, 4), zentao.GetAccessToken(),
