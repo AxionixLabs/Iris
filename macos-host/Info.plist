@@ -29,5 +29,7 @@
 	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>DeskFlow 需要采集已打开的 iPhone 镜像窗口，以在设备页面显示实时画面。</string>
 </dict>
 </plist>

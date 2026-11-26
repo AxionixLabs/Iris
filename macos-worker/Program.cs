@@ -364,6 +364,7 @@ internal sealed partial class DeskFlowService : IDisposable
             "stop_ios_log" => Task.FromResult<object?>(StopIosLog()),
             "start_ios_monitor" => Task.FromResult<object?>(StartIosMonitor(GetStringArg(args, 0), GetStringArg(args, 1))),
             "stop_ios_monitor" => Task.FromResult<object?>(StopIosMonitor()),
+            "register_ios_monitor_video" => Task.FromResult<object?>(RegisterIosMonitorVideo(GetStringArg(args, 0))),
             "get_ios_log_records" => Task.FromResult<object?>(GetIosLogRecords(GetStringArg(args, 0))),
             "delete_ios_log_records" => Task.FromResult<object?>(DeleteIosLogRecords(GetStringArg(args, 0), GetStringArrayArg(args, 1))),
             "start_android_screen_mirror" => Task.FromResult<object?>(StartAndroidScreenMirror(GetStringArg(args, 0))),
@@ -1422,6 +1423,20 @@ internal sealed partial class DeskFlowService : IDisposable
             result["message"] = "iOS 日志监听已停止";
             return result;
         }
+    }
+
+    private Dictionary<string, object?> RegisterIosMonitorVideo(string path)
+    {
+        var root = Path.GetFullPath(_deviceToolsDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(path);
+        var info = new FileInfo(full);
+        if (!full.StartsWith(root, StringComparison.Ordinal) ||
+            !info.Name.StartsWith("ios_monitor_", StringComparison.Ordinal) ||
+            !string.Equals(info.Extension, ".mp4", StringComparison.OrdinalIgnoreCase) ||
+            !info.Exists || info.Length < 1024 || info.LinkTarget is not null)
+            throw new WorkerException("IOS_MONITOR_VIDEO_INVALID", "iPhone 录屏文件不存在或无效");
+        return new Dictionary<string, object?> { ["ok"] = true, ["url"] = _submissionMedia.Value.Register(full),
+            ["path"] = full, ["size_bytes"] = info.Length };
     }
 
     private Dictionary<string, object?> GetIosLogRecords(string udid)
