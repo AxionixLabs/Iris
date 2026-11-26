@@ -13,7 +13,7 @@ using System.Windows.Forms;
 using DeskFlow.Native;
 using Microsoft.Web.WebView2.WinForms;
 
-internal static class MainWindowVisibilitySmoke
+internal static partial class MainWindowVisibilitySmoke
 {
     [STAThread]
     private static int Main(string[] args)
@@ -24,7 +24,11 @@ internal static class MainWindowVisibilitySmoke
                 "..", "bin", new AssemblyName(resolveArgs.Name).Name + ".dll"));
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
-        try { return args.Length > 0 && args[0] == "--webview" ? RunWebView(args) : Run(); }
+        try
+        {
+            if (args.Length > 0 && args[0] == "--hotkey-stress") return RunHotkeyStress(args);
+            return args.Length > 0 && args[0] == "--webview" ? RunWebView(args) : Run();
+        }
         catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
     }
 
@@ -296,7 +300,8 @@ internal static class MainWindowVisibilitySmoke
                     string mounted = await browser.CoreWebView2.ExecuteScriptAsync(
                         "!!document.querySelector('.sidebar-primary-nav')&&!!document.querySelector('.app-shell.separate-screen-mode')===" +
                         (separated ? "true" : "false"));
-                    Require(mounted == "true", name + ": React did not mount the matching layout");
+                    Require(mounted == "true", name + ": React did not mount the matching layout: " +
+                        await browser.CoreWebView2.ExecuteScriptAsync("JSON.stringify({shell:document.querySelector('.app-shell')?.className,sidebar:!!document.querySelector('.sidebar-primary-nav'),text:document.body.innerText.slice(0,200),url:location.href})"));
                     if (name == "standard") await CheckExternalScrcpyFeedback(browser);
                     if (!expectedMain)
                     {
@@ -305,6 +310,14 @@ internal static class MainWindowVisibilitySmoke
                         Require(form.Visible && form.Opacity > 0, name + ": main activation failed after separate startup");
                     }
                     System.Drawing.Rectangle restoredBounds = form.Bounds;
+                    string backdropMarker = "backdrop initialized theme=neutral window=" + form.Handle + " ";
+                    Func<int> backdropInitializations = delegate
+                    {
+                        return File.ReadAllLines(Path.Combine(root, "native.log")).Count(line => line.Contains(backdropMarker));
+                    };
+                    Require(backdropInitializations() == 1, name + ": main HWND initialized its backdrop more than once");
+                    for (int pass = 0; pass < 4; pass++) form.ApplyCurrentBackdrop();
+                    if (name == "standard") await CheckBackdropThemes(browser);
                     form.MinimizeDeskFlow();
                     await Task.Delay(80);
                     Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle),
@@ -320,6 +333,8 @@ internal static class MainWindowVisibilitySmoke
                         Require(form.Visible && !overlay.Visible && form.Bounds == restoredBounds,
                             name + ": tray did not restore the main window for native notifications");
                     }
+                    await Task.Delay(350);
+                    Require(backdropInitializations() == 1, name + ": showing/restoring the main window rebuilt its backdrop");
                     await CheckDeviceNotificationDetails(form, browser, platform);
                     await CheckRpcDiagnosticLog(browser);
                     if (name == "standard") await CheckDeviceTaskSynchronization(form, browser);
@@ -339,6 +354,27 @@ internal static class MainWindowVisibilitySmoke
         }
         try { Directory.Delete(root, true); } catch { }
         return result;
+    }
+
+    private static async Task CheckBackdropThemes(WebView2 browser)
+    {
+        await browser.CoreWebView2.ExecuteScriptAsync("Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(b=>b.textContent.trim()==='设置').click()");
+        await Task.Delay(150);
+        foreach (string theme in new[] { "light", "dark" })
+        {
+            await browser.CoreWebView2.ExecuteScriptAsync("Array.from(document.querySelectorAll('.theme-switch button')).find(b=>b.textContent.trim()==='" +
+                (theme == "light" ? "亮色" : "暗色") + "').click()");
+            await Task.Delay(350);
+            foreach (string accent in new[] { "#F596AA", "#813C85" })
+            {
+                await browser.CoreWebView2.ExecuteScriptAsync("Array.from(document.querySelectorAll('.theme-accent-picker button')).find(b=>b.title.endsWith('" + accent + "')).click()");
+                await Task.Delay(150);
+                Require(await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('.app-shell').classList.contains('theme-" + theme +
+                    "')&&document.querySelector('.app-shell').dataset.themeAccent==='" + accent + "'") == "true", "Theme/accent did not update on the stable native backdrop");
+                Require(browser.DefaultBackgroundColor.A == 0, "Theme change made the native WebView background opaque");
+            }
+        }
+        Console.WriteLine("PASS real-webview=dark/light and contrasting accents keep the same native backdrop");
     }
 
     private static async Task CheckDeviceNotificationDetails(MainForm form, WebView2 browser, IsolatedPlatform platform)

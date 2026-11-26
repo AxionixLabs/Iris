@@ -81,7 +81,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
-        private readonly System.Windows.Forms.Timer backdropRefreshTimer;
+        private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
         private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
         private readonly bool showOnReady;
         private readonly bool selfTest;
@@ -107,8 +107,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool fullScreen;
         private bool separateScreenMode;
         private bool separateOverlayWasVisibleBeforeScreenshot;
-        private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
-        private int backdropRefreshPasses;
+        private bool nativeBackdropActive;
         private bool externalActivationRequested;
         private bool startupActivationRequested;
         private bool deviceToolsActivationRequested;
@@ -190,25 +189,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (deviceConnectionNotifications != null) deviceConnectionNotifications.Tick();
             };
 
-            // React applies the new theme after the save RPC returns. Reapply the
-            // native backdrop on the following composed frame so WebView2 cannot
-            // keep the pre-theme acrylic surface cached until the window is hidden.
-            backdropRefreshTimer = new System.Windows.Forms.Timer();
-            backdropRefreshTimer.Interval = 120;
-            backdropRefreshTimer.Tick += delegate
-            {
-                if (!IsHandleCreated || screenshotActive || quitting || !Visible)
-                {
-                    backdropRefreshTimer.Stop();
-                    backdropRefreshPasses = 0;
-                    return;
-                }
-                ApplyCurrentBackdropCore();
-                RefreshBackdropSurface();
-                backdropRefreshPasses--;
-                if (backdropRefreshPasses <= 0) backdropRefreshTimer.Stop();
-            };
-
             deviceMeshDisposeTimer = new System.Windows.Forms.Timer();
             deviceMeshDisposeTimer.Interval = 30000;
             deviceMeshDisposeTimer.Tick += delegate
@@ -222,8 +202,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             VisibleChanged += delegate
             {
                 NotifyWindowVisibility();
-                if (!Visible || !ready || screenshotActive || quitting) return;
-                BeginInvoke(new Action(ApplyCurrentBackdrop));
             };
             Resize += delegate { NotifyWindowVisibility(); };
             Deactivate += OnWindowDeactivated;
@@ -310,6 +288,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void OnHandleCreated(EventArgs e)
         {
+            backdrop.Reset();
             base.OnHandleCreated(e);
             try { clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle); }
             catch { clipboardListenerRegistered = false; }
@@ -327,6 +306,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 try { NativeMethods.RemoveClipboardFormatListener(Handle); } catch { }
                 clipboardListenerRegistered = false;
             }
+            backdrop.Reset();
+            nativeBackdropActive = false;
             base.OnHandleDestroyed(e);
         }
 
@@ -1228,9 +1209,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
             TopMost = keepTopMost;
             Opacity = 1.0;
+            ApplyCurrentBackdrop();
             if (!Visible) Show();
             Execute(script);
-            ApplyCurrentBackdrop();
             // The static surface is ready immediately; no delayed activation may
             // take focus back from an editor opened after this request.
             if (activate) ActivateWindow(keepTopMost);
@@ -1895,38 +1876,28 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void ApplyCurrentBackdrop()
         {
             if (!IsHandleCreated || screenshotActive) return;
-            backdropRefreshTimer.Stop();
-            backdropRefreshPasses = 0;
             ApplyCurrentBackdropCore();
             RefreshBackdropSurface();
-            if (ready && Visible && nativeBackdropActive)
-            {
-                // WebView2 and DWM commit on different compositor frames. Reapply across
-                // two frames so light-theme surfaces cannot retain the previous opaque bitmap.
-                backdropRefreshPasses = 2;
-                backdropRefreshTimer.Start();
-            }
         }
 
         private void RefreshBackdropSurface()
         {
-            browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
-            browser.Invalidate(true);
-            Invalidate(true);
+            Color background = nativeBackdropActive ? Color.Transparent : BackColor;
+            if (browser.DefaultBackgroundColor != background) browser.DefaultBackgroundColor = background;
         }
 
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
             BackColor = Color.FromArgb(44, 46, 52);
-            nativeBackdropActive = WindowsAcrylicBackdrop.Apply(Handle, !fullScreen);
+            nativeBackdropActive = backdrop.Apply(Handle, !fullScreen);
         }
 
         private void ApplyScreenshotBackdrop()
         {
             nativeBackdropActive = false;
             BackColor = Color.Black;
-            WindowsAcrylicBackdrop.Disable(Handle);
+            backdrop.Disable(Handle);
         }
 
         private void PositionMainWindow()
@@ -2280,8 +2251,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer.Stop();
             deviceNotificationTimer.Stop();
             deviceNotificationTimer.Dispose();
-            backdropRefreshTimer.Stop();
-            backdropRefreshTimer.Dispose();
             deviceMeshDisposeTimer.Stop();
             ShowInTaskbar = false;
             Hide();

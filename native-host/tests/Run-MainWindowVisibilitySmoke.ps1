@@ -1,4 +1,4 @@
-param([switch]$SkipWebView)
+param([switch]$SkipWebView, [string]$HotkeyStressReportRoot)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $sdk = & (Join-Path $repo 'native-host\resolve-webview2.ps1')
@@ -23,6 +23,7 @@ $arguments += $references | ForEach-Object { "/reference:$_" }
 $arguments += Get-ChildItem -LiteralPath (Join-Path $repo 'native-host\src') -Filter '*.cs' -Recurse |
     Sort-Object FullName | ForEach-Object { $_.FullName }
 $arguments += Join-Path $PSScriptRoot 'MainWindowVisibilitySmoke.cs'
+$arguments += Join-Path $PSScriptRoot 'HotkeyActivationStress.cs'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Window visibility smoke compilation failed' }
 Copy-Item -LiteralPath (Join-Path $repo 'config.json') -Destination $output -Force
@@ -31,6 +32,14 @@ Copy-Item -LiteralPath (Join-Path $sdk.ManagedPath 'Microsoft.Web.WebView2.Core.
 Copy-Item -LiteralPath (Join-Path $sdk.ManagedPath 'Microsoft.Web.WebView2.WinForms.dll') -Destination $output -Force
 Copy-Item -LiteralPath $sdk.LoaderPath -Destination $output -Force
 $smoke = Join-Path $output 'MainWindowVisibilitySmoke.exe'
+if ($HotkeyStressReportRoot) {
+    $frontendOutput = Join-Path $output 'frontend'
+    New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'frontend\dist') -Destination $frontendOutput -Recurse -Force
+    & $smoke --hotkey-stress $HotkeyStressReportRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Hotkey stress failed' }
+    return
+}
 & $smoke
 if ($LASTEXITCODE -ne 0) { throw 'Window visibility state smoke failed' }
 if (-not $SkipWebView) {

@@ -79,7 +79,10 @@ internal static class DialogWindowFocusSmoke
             {
                 host.Dialogs.Add(dialog);
                 dialog.ShowAndActivate();
-                Require(dialog.Opacity == 0, type + " exposed an unpainted native background");
+                Require(IsCloaked(dialog) && dialog.Opacity == 1, type + " exposed an unpainted native background");
+                Require((NativeMethods.GetWindowLong(dialog.Handle, NativeMethods.GWL_EXSTYLE) & 0x00080000) == 0,
+                    type + " uses layered-window opacity during preparation");
+                int backdropInitializations = NativeLog.BackdropInitializations;
                 Require(dialog.Owner == null && !dialog.TopMost, type + " was created as an owned/topmost window");
                 Require(dialog.ShowInTaskbar && dialog.Icon != null && dialog.Icon.Handle == host.Icon.Handle,
                     type + " did not share the main window's icon or expose its own preview");
@@ -97,17 +100,24 @@ internal static class DialogWindowFocusSmoke
                 int unsolicitedActivations = 0;
                 EventHandler trackActivation = delegate { unsolicitedActivations++; };
                 dialog.Activated += trackActivation;
-                await WaitFor(delegate { return dialog.Opacity == 1 || host.Failure != null; });
+                await WaitFor(delegate { return !IsCloaked(dialog) || host.Failure != null; });
                 await Task.Delay(350);
                 if (host.Failure != null) throw host.Failure;
                 dialog.Activated -= trackActivation;
                 Require(unsolicitedActivations == 0, type + " stole focus when WebView2 finished loading");
                 Require(host.HiddenBeforeReady.Contains(type), type + " revealed before frontend content was ready");
+                Require(dialog.Opacity == 1 && NativeLog.BackdropInitializations == backdropInitializations,
+                    type + " rebuilt its background while revealing the first frame");
+                for (int pass = 0; pass < 4; pass++) dialog.ApplyNativeWindowChrome();
+                Require(NativeLog.BackdropInitializations == backdropInitializations,
+                    type + " reinitialized Acrylic on an unchanged window");
                 Require(IsAbove(host, dialog), type + " remained above the focused main window");
 
                 dialog.ShowAndActivate();
                 await Task.Delay(80);
-                Require(Form.ActiveForm == dialog && IsAbove(dialog, host), type + " did not activate on explicit reopening");
+                Require(Form.ActiveForm == dialog && IsAbove(dialog, host), type + " did not activate on explicit reopening" +
+                    " active=" + (Form.ActiveForm == null ? "null" : Form.ActiveForm.Text) + " foreground=" + NativeMethods.GetForegroundWindow() +
+                    " dialog=" + dialog.Handle + " above=" + IsAbove(dialog, host) + " cloaked=" + IsCloaked(dialog));
                 host.Activate();
                 host.BringToFront();
                 await Task.Delay(80);
@@ -145,6 +155,9 @@ internal static class DialogWindowFocusSmoke
                 host.BringToFront();
                 await Task.Delay(350);
                 Require(Form.ActiveForm == host && IsAbove(host, dialog), type + " reuse did not restore normal focus order");
+                Require(NativeLog.BackdropInitializations == backdropInitializations && !IsCloaked(dialog) &&
+                    (NativeMethods.GetWindowLong(dialog.Handle, NativeMethods.GWL_EXSTYLE) & 0x00080000) == 0,
+                    type + " changed its composition mode while reopening");
                 dialog.HideForBackgroundWork();
                 Require(!dialog.Visible && dialog.CoreWebView != null, type + " did not hide while keeping its background worker alive");
                 await dialog.CoreWebView.ExecuteScriptAsync("setTimeout(function(){window.chrome.webview.postMessage('fixture-background-done')},20)");
@@ -185,6 +198,13 @@ internal static class DialogWindowFocusSmoke
         System.Text.StringBuilder text = new System.Text.StringBuilder(128);
         GetWindowText(form.Handle, text, text.Capacity);
         return text.ToString();
+    }
+
+    private static bool IsCloaked(Form form)
+    {
+        int cloaked;
+        return NativeMethods.DwmGetWindowAttribute(form.Handle, NativeMethods.DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 &&
+            (cloaked & 1) != 0;
     }
 
     private static void Require(bool condition, string message)
@@ -228,7 +248,9 @@ namespace DeskFlow.Native
                         continue;
                     }
                     if (message != "fixture-ready") continue;
-                    if (dialog.Opacity == 0) HiddenBeforeReady.Add(dialog.DialogId);
+                    int cloaked;
+                    if (NativeMethods.DwmGetWindowAttribute(dialog.Handle, NativeMethods.DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 &&
+                        (cloaked & 1) != 0) HiddenBeforeReady.Add(dialog.DialogId);
                     dialog.NotifyContentReady();
                 }
         }
@@ -237,6 +259,11 @@ namespace DeskFlow.Native
     }
     internal static class NativeLog
     {
-        internal static void Write(string message) { Console.WriteLine(message); }
+        internal static int BackdropInitializations;
+        internal static void Write(string message)
+        {
+            if (message.StartsWith("backdrop initialized ")) BackdropInitializations++;
+            Console.WriteLine(message);
+        }
     }
 }

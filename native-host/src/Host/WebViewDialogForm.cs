@@ -14,8 +14,7 @@ namespace DeskFlow.Native
         private readonly string frontendDirectory;
         private readonly string bridgeScript;
         private readonly WebView2 browser;
-        private readonly Timer backdropRefreshTimer;
-        private int backdropRefreshPasses;
+        private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
         private bool nativeBackdropActive;
         private bool initialized;
         private bool closing;
@@ -60,13 +59,10 @@ namespace DeskFlow.Native
                 Bounds = owner.GetScreenshotWindowBounds();
             else
                 ClientSize = SizeFor(type);
-            // Normal dialogs stay transparent until their first render. The
-            // fullscreen screenshot surface keeps an opaque native window for
-            // its whole lifetime and uses DWM cloaking while it is prepared.
-            // Toggling Form.Opacity would switch WS_EX_LAYERED on reveal and
-            // make DWM recompose the entire desktop, which is visible as a
-            // one-frame flash when the hotkey is pressed.
-            Opacity = IsScreenshotWindow ? 1.0 : 0.0;
+            // Keep the native composition mode stable for every dialog. DWM
+            // cloaking hides preparation without switching WS_EX_LAYERED when
+            // the first frame is revealed.
+            Opacity = 1.0;
 
             browser = new WebView2
             {
@@ -80,17 +76,6 @@ namespace DeskFlow.Native
                 RevealContent();
             };
             Controls.Add(browser);
-            backdropRefreshTimer = new Timer { Interval = 120 };
-            backdropRefreshTimer.Tick += delegate
-            {
-                if (closing || IsDisposed || !Visible || !UsesNativeBackdrop)
-                {
-                    backdropRefreshTimer.Stop();
-                    return;
-                }
-                ApplyNativeWindowChromeCore();
-                if (--backdropRefreshPasses <= 0) backdropRefreshTimer.Stop();
-            };
             Shown += async delegate { await PreloadAsync(); };
             Deactivate += delegate
             {
@@ -169,7 +154,7 @@ namespace DeskFlow.Native
             screenshotRequestId = requestId;
             screenshotRequested = true;
             contentReady = false;
-            SetScreenshotCloaked(true);
+            SetContentCloaked(true);
             ShowAndActivate();
             RequestScreenshotFrame();
         }
@@ -205,7 +190,7 @@ namespace DeskFlow.Native
                 // The first visible frame is already painted in WebView2.
                 // Uncloak before activating so DWM presents that frame in the
                 // same composition pass instead of revealing an old surface.
-                SetScreenshotCloaked(false);
+                SetContentCloaked(false);
                 try { NativeMethods.DwmFlush(); } catch { }
                 RemoveScreenshotNoActivateStyle();
                 ShowAndActivate();
@@ -214,8 +199,8 @@ namespace DeskFlow.Native
             else
             {
                 bool hadFocus = Form.ActiveForm == this;
-                Opacity = 1.0;
                 ApplyNativeWindowChrome();
+                SetContentCloaked(false);
                 // React has mounted the dialog and applied its theme, not just
                 // loaded index.html. Respect focus changes made during that work.
                 if (hadFocus && Form.ActiveForm == this) browser.Focus();
@@ -237,7 +222,7 @@ namespace DeskFlow.Native
             Hide();
             if (IsScreenshotWindow)
             {
-                SetScreenshotCloaked(true);
+                SetContentCloaked(true);
                 contentReady = false;
                 screenshotRequested = false;
                 screenshotRequestId = "";
@@ -279,9 +264,9 @@ namespace DeskFlow.Native
             NativeMethods.SetWindowLong(Handle, NativeMethods.GWL_EXSTYLE, style & ~0x08000000);
         }
 
-        private void SetScreenshotCloaked(bool cloaked)
+        private void SetContentCloaked(bool cloaked)
         {
-            if (!IsScreenshotWindow || !IsHandleCreated) return;
+            if (!IsHandleCreated) return;
             try
             {
                 int value = cloaked ? 1 : 0;
@@ -348,13 +333,6 @@ namespace DeskFlow.Native
         internal void ApplyNativeWindowChrome()
         {
             ApplyNativeWindowChromeCore();
-            if (UsesNativeBackdrop && Visible && contentReady && !closing && nativeBackdropActive)
-            {
-                // Match the main window's compositor refresh after revealing a
-                // transparent WebView. These passes never activate the window.
-                backdropRefreshPasses = 2;
-                backdropRefreshTimer.Start();
-            }
         }
 
         private void ApplyNativeWindowChromeCore()
@@ -362,16 +340,17 @@ namespace DeskFlow.Native
             if (!IsHandleCreated || closing || IsDisposed) return;
             try
             {
-                // Apply Acrylic after the first painted frame is revealed.
-                if (UsesNativeBackdrop && Opacity >= 1.0)
+                // Prepare the backdrop while the HWND is still cloaked. Its
+                // state survives hide/show, CSS theme changes and activation.
+                if (UsesNativeBackdrop)
                 {
                     BackColor = Color.FromArgb(44, 46, 52);
-                    nativeBackdropActive = WindowsAcrylicBackdrop.Apply(Handle, true);
-                    browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
-                    browser.Invalidate(true);
-                    Invalidate(true);
+                    nativeBackdropActive = backdrop.Apply(Handle, true);
+                    Color background = nativeBackdropActive ? Color.Transparent : BackColor;
+                    if (browser.DefaultBackgroundColor != background) browser.DefaultBackgroundColor = background;
                     return;
                 }
+                if (WindowsAcrylicBackdrop.WindowsBuild < 22000) return;
                 int dark = 1;
                 int round = IsScreenshotWindow ? 1 : 2;
                 NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
@@ -417,18 +396,21 @@ namespace DeskFlow.Native
 
         protected override void OnHandleCreated(EventArgs eventArgs)
         {
+            backdrop.Reset();
             base.OnHandleCreated(eventArgs);
+            SetContentCloaked(!contentReady);
             ApplyNativeWindowChrome();
-            if (IsScreenshotWindow) SetScreenshotCloaked(true);
+        }
+
+        protected override void OnHandleDestroyed(EventArgs eventArgs)
+        {
+            backdrop.Reset();
+            nativeBackdropActive = false;
+            base.OnHandleDestroyed(eventArgs);
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && backdropRefreshTimer != null)
-            {
-                backdropRefreshTimer.Stop();
-                backdropRefreshTimer.Dispose();
-            }
             if (disposing && browser != null)
             {
                 try
