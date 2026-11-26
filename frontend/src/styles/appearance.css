@@ -3,9 +3,11 @@
 html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) {
   --df-normal-background: #10131e;
   --df-normal-panel: var(--df-ui-surface);
+  --df-theme-transition-background: #10131e;
 }
 html :is(.app-shell, .themed-dialog-root, .screenshot-overlay).theme-light {
   --df-normal-background: #f3f5f8;
+  --df-theme-transition-background: #f3f5f8;
 }
 html .app-shell:not(.dialog-shell),
 html .app-shell.theme-light:not(.dialog-shell) {

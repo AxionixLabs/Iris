@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from 'lucide-react'
 import { defaultAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents, uiFeatureVisibility } from './app/config'
 import type {
@@ -14,14 +14,16 @@ import {
   normalizedFilePath, pendingSubmissionStatuses, persistSubmissionDrafts, persistSubmissionTasks,
   submissionDraftKey, submissionStatusLabel, submissionFeedbackKey, reconcileSubmissionResponse,
   requiresSubmissionConfirmation, submissionConfirmationErrors,
+  submissionTaskStorageKey, submissionDraftStorageKey,
 } from './domain/submissions'
-import { api, hasApiMethod, waitForApi, type NativeApi, type DeviceSubmissionFrameChoice } from './platform/nativeApi'
+import { api, hasApiMethod, waitForApi, type NativeApi, type DeviceSubmissionFrameChoice, type RecordsDialogMode, type WorkflowEvent } from './platform/nativeApi'
 import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
 import {captureFrameSnapshot,encodeFrameSnapshot,releaseFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
 import {MonitorElapsed} from './features/monitor/MonitorElapsed'
 import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
+import {transitionTheme} from './features/theme/themeTransition'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
 import {actualResultImageCount,actualResultImageRequiredMessage} from './domain/submissionImages'
@@ -68,13 +70,17 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
-type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'
+type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|RecordsDialogMode
 
 export default function App() {
   const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
   const clipboardDialog = dialogMode === 'clipboard'
   const screenshotDialog = dialogMode === 'screenshot'
+  const submissionRecordsWindow = dialogMode === 'submission-records'
+  const deviceLogsWindow = dialogMode === 'device-logs'
+  const recordsWindow = submissionRecordsWindow || deviceLogsWindow
+  const nativeRecordsAvailable = !!window.deskflowNative && hasApiMethod(api(),'open_webview_dialog')
   const dialogId = dialogParams.get('dialogId') || ''
   const [configReady, setConfigReady] = useState(false)
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
@@ -241,6 +247,7 @@ export default function App() {
   const monitorTemplateSelectRef = useRef<HTMLDivElement>(null)
   const logAppsRequestRef = useRef(0)
   const logAppsLoadedSerialRef = useRef('')
+  const logRecordsRequestRef = useRef(0)
   const deviceRefreshPromiseRef = useRef<Promise<void>|null>(null)
   const deviceSnapshotRevisionRef = useRef(-1)
   const deviceRefreshPendingRef = useRef<'silent'|'manual'|null>(null)
@@ -254,6 +261,7 @@ export default function App() {
   const submissionFeedbackOpenRequestRef = useRef(0)
   const submissionDecisionRemarksRef = useRef<Record<string,string>>({})
   const submissionRecordsRestoreRef = useRef(false)
+  const submissionRecordsWindowIdRef = useRef('')
   if (!notifiedSubmissionFeedbackRef.current)
     notifiedSubmissionFeedbackRef.current = new Set(Object.values(submissionTasks)
       .map(task=>submissionFeedbackKey(task.response)).filter(Boolean))
@@ -517,11 +525,26 @@ export default function App() {
       analysisEndpoint:response.analysis_endpoint,
       time:time.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:task.updatedAt})
   }
+  const commitSubmissionTask = (task:SubmissionTask) => {
+    // The main WebView is the only shared task-store writer. Child windows send
+    // their updates to it so an in-flight poll cannot race a confirmation write.
+    if (dialogMode&&hasApiMethod(api(),'publish_workflow_event')) {
+      submissionTasksRef.current={...submissionTasksRef.current,[task.response.submissionId]:task}
+      setSubmissionTasks(submissionTasksRef.current)
+      void call('publish_workflow_event',{kind:'submission-task-changed',task} satisfies WorkflowEvent)
+      return
+    }
+    const entries=Object.entries({...submissionTasksRef.current,...loadSubmissionTasks(),[task.response.submissionId]:task})
+      .sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
+    submissionTasksRef.current=Object.fromEntries(entries)
+    setSubmissionTasks(submissionTasksRef.current)
+    try {persistSubmissionTasks(submissionTasksRef.current)} catch {}
+  }
   const updateSubmissionTask = (raw:any, feature:string, sessionPath:string,
     pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string;operationId?:string}) => {
     const submissionId = normalizeSubmissionResponse(raw).submissionId
     if (!submissionId) return normalizeSubmissionResponse(raw)
-    const previous = submissionTasksRef.current[submissionId]
+    const previous = loadSubmissionTasks()[submissionId] || submissionTasksRef.current[submissionId]
     const reconciled = reconcileSubmissionResponse(previous?.response,raw,
       pendingDecision===undefined?previous?.pendingDecision:pendingDecision||undefined)
     if (reconciled.stale) {
@@ -545,15 +568,9 @@ export default function App() {
     presentSubmissionTask(task)
     if (observation?.operationId && observation.operationId!==operationId)
       setDeviceOperations(current=>current.filter(item=>item.id!==observation.operationId))
-    const entries = Object.entries({...submissionTasksRef.current,[response.submissionId]:task})
-      .sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
-    submissionTasksRef.current = Object.fromEntries(entries)
-    setSubmissionTasks(submissionTasksRef.current)
+    commitSubmissionTask(task)
     return response
   }
-  useEffect(() => {
-    try { persistSubmissionTasks(submissionTasks) } catch {}
-  },[submissionTasks])
   useEffect(() => {
     if (dialogMode) return
     for (const task of Object.values(submissionTasks)) {
@@ -571,9 +588,6 @@ export default function App() {
       }).catch(()=>{})
     }
   },[submissionTasks,dialogMode])
-  useEffect(() => {
-    try { persistSubmissionDrafts(submissionDrafts) } catch {}
-  },[submissionDrafts])
   const resetClipboardScroll = () => {
     const grid = clipGridRef.current
     if (!grid) return
@@ -849,15 +863,15 @@ export default function App() {
     return () => window.removeEventListener('keydown',onAnnotationShortcut)
   },[screenshotActive])
   useEffect(() => {
-    if (!logRecordsDialog) return
+    if (!logRecordsDialog || recordsWindow) return
     const closeLogRecords = (event:KeyboardEvent) => {
-      if (event.key !== 'Escape' || logRecordsBusy) return
+      if (event.key !== 'Escape' || logRecordsBusy || submissionDecisionDialog || noTicketDetail) return
       event.preventDefault()
       setLogRecordsDialog(false)
     }
     window.addEventListener('keydown',closeLogRecords)
     return () => window.removeEventListener('keydown',closeLogRecords)
-  },[logRecordsDialog,logRecordsBusy])
+  },[logRecordsDialog,logRecordsBusy,recordsWindow,submissionDecisionDialog,noTicketDetail])
   useEffect(() => {
     if (!textEditorPoint) return
     window.requestAnimationFrame(() => {
@@ -1214,6 +1228,17 @@ export default function App() {
       }
     }
     if (screenshotDialog) return
+    if (recordsWindow) {
+      if (!(submissionRecordsWindow?submissionRecordsOpen:logRecordsDialog)) return
+      let paintedFrame=0
+      const frame=window.requestAnimationFrame(()=>{
+        paintedFrame=window.requestAnimationFrame(()=>{
+          if(document.querySelector('.records-window-backdrop .device-log-record-panel'))
+            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
+        })
+      })
+      return ()=>{window.cancelAnimationFrame(frame);window.cancelAnimationFrame(paintedFrame)}
+    }
     if (!monitorDialog || !monitorSession) return
     let secondFrame = 0
     const firstFrame = window.requestAnimationFrame(()=>{
@@ -1226,7 +1251,7 @@ export default function App() {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,configReady,monitorDialog,!!monitorSession])
+  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog])
   const beginDialogDrag = () => {
     if (!dialogMode || !dialogId) return
     if (window.chrome?.webview) {
@@ -1249,6 +1274,9 @@ export default function App() {
           setAndroidDevices([device])
           selectedDeviceSerialRef.current = device.serial
           setSelectedDeviceSerial(device.serial)
+        } else if (context.selected_device_serial) {
+          selectedDeviceSerialRef.current=String(context.selected_device_serial)
+          setSelectedDeviceSerial(String(context.selected_device_serial))
         }
         setDialogDeviceName(String(context.device_name || device?.model || device?.product || ''))
         if (Array.isArray(context.android_log_apps))
@@ -1271,7 +1299,11 @@ export default function App() {
         }
         if (context.defect_second !== undefined)
           setMonitorTimelinePosition(normalizeMonitorSecond(Number(context.defect_second) || 0))
-        if (dialogMode === 'monitor-confirm') {
+        if (submissionRecordsWindow) {
+          setSubmissionRecordsOpen(true)
+        } else if (deviceLogsWindow) {
+          setLogRecordsDialog(true)
+        } else if (dialogMode === 'monitor-confirm') {
           setMonitorDeleteUnusedLogs(false)
           setMonitorDialog('confirm')
         } else if (dialogMode === 'monitor-report') {
@@ -1292,6 +1324,7 @@ export default function App() {
       if (message.kind !== 'webview-dialog-result' && message.kind !== 'webview-dialog-progress') return
       const result = message.result || {}
       if (dialogMode) return
+      if (message.dialog_type === 'submission-records'&&message.dialog_id===submissionRecordsWindowIdRef.current) setSubmissionRecordsOpen(false)
       if (message.dialog_type === 'monitor-confirm' || message.dialog_type === 'monitor-report') {
         if (message.kind==='webview-dialog-progress') {
           if (result.operation_id) upsertDeviceOperation({
@@ -1432,6 +1465,15 @@ export default function App() {
     submissionRecordsRestoreRef.current = false
     setSubmissionDecisionDialog(null)
     if (restoreRecords) setSubmissionRecordsOpen(true)
+  }
+  const openSubmissionRecords = async () => {
+    if (!nativeRecordsAvailable) {setSubmissionRecordsOpen(current=>!current);return}
+    const opened=await call('open_webview_dialog','submission-records',{})
+    if (opened?.ok) {
+      submissionRecordsWindowIdRef.current=String(opened.dialog_id||'')
+      setSubmissionRecordsOpen(true)
+    }
+    else showToast(opened?.message||'无法打开提单记录','error')
   }
   const openSubmissionDecision = (record:DeviceLogRecord, response:SubmissionResponse) => {
     if (response.echo===false) return
@@ -1735,13 +1777,16 @@ export default function App() {
     },
   })
   const refreshDeviceLogRecords = async (serial=selectedDeviceSerial) => {
+    const request=++logRecordsRequestRef.current
     if (!serial) {
       setDeviceLogRecords([])
       setSelectedLogRecordIds([])
+      setLogRecordsLoading(false)
       return
     }
     setLogRecordsLoading(true)
     const result = await call('get_android_log_records',serial)
+    if(request!==logRecordsRequestRef.current||serial!==selectedDeviceSerialRef.current) return
     setLogRecordsLoading(false)
     if (!result?.ok || !Array.isArray(result.records)) {
       setDeviceLogRecords([])
@@ -1755,6 +1800,15 @@ export default function App() {
   }
   const openDeviceLogRecords = async () => {
     const serial = selectedDeviceSerial || selectedDeviceSerialRef.current || selectedDevice?.serial || ''
+    if (!serial) {showToast('当前没有可用的设备');return}
+    if (nativeRecordsAvailable) {
+      const opened=await call('open_webview_dialog','device-logs',{
+        selected_device:selectedDevice,selected_device_serial:serial,
+        device_name:selectedDeviceName,android_log_apps:androidLogApps,
+      })
+      if(!opened?.ok)showToast(opened?.message||'无法打开日志记录','error')
+      return
+    }
     setNoTicketDetail(null)
     setSelectedLogRecordIds([])
     setDeviceLogRecords([])
@@ -1765,6 +1819,13 @@ export default function App() {
     }
     void refreshDeviceLogRecords(serial)
   }
+  useEffect(()=>{
+    if(!deviceLogsWindow||!selectedDeviceSerial) return
+    void refreshDeviceLogRecords(selectedDeviceSerial)
+    const refresh=()=>void refreshDeviceLogRecords(selectedDeviceSerial)
+    window.addEventListener('focus',refresh)
+    return ()=>window.removeEventListener('focus',refresh)
+  },[deviceLogsWindow,selectedDeviceSerial])
   const clearExternalScrcpyError = () => {
     const previous = externalScrcpyErrorRef.current
     externalScrcpyErrorRef.current = ''
@@ -2538,7 +2599,7 @@ export default function App() {
     showToast(result?.message||'删除日志记录失败')
     addDeviceOperation('日志记录',result?.message||'删除日志记录失败',result?.ok?'success':'error')
     if (result?.ok) setSelectedLogRecordIds([])
-    await refreshDeviceLogRecords()
+    if (!deviceLogsWindow) await refreshDeviceLogRecords()
   }
   const findSubmissionDraft = (record:DeviceLogRecord) => {
     const direct = submissionDrafts[submissionDraftKey(record.id,'')]
@@ -2562,10 +2623,10 @@ export default function App() {
       templateId:monitorAiTemplate.id,systemPrompt,additionalContext,
       supplementalImages:supplementalImages.map(item=>({...item})),includeDefectFrame:monitorIncludeDefectFrame,updatedAt:Date.now(),
     }
-    setSubmissionDrafts(current=>Object.fromEntries(
-      Object.entries({...current,[key]:draft})
-        .sort((left,right)=>right[1].updatedAt-left[1].updatedAt).slice(0,20),
-    ))
+    const next=Object.fromEntries(Object.entries({...loadSubmissionDrafts(),[key]:draft})
+      .sort((left,right)=>right[1].updatedAt-left[1].updatedAt).slice(0,20))
+    setSubmissionDrafts(next)
+    try {persistSubmissionDrafts(next)} catch {}
   }
   const analyzeDeviceLogRecord = async (record:DeviceLogRecord) => {
     if (!selectedDeviceSerial||record.active) return
@@ -2612,7 +2673,11 @@ export default function App() {
       supplemental_images:restoredImages,
       include_defect_frame:savedDraft?.includeDefectFrame!==false,
     })
-    setLogRecordsDialog(false)
+    if (deviceLogsWindow&&!opened?.ok) {
+      showToast(opened?.message||'无法打开一键提单窗口','error')
+      return
+    }
+    if(!deviceLogsWindow) setLogRecordsDialog(false)
     if (!opened?.ok) {
       monitorRestoredSystemPromptRef.current=savedDraft?.systemPrompt||null
       setMonitorSession(snapshot)
@@ -2915,6 +2980,10 @@ export default function App() {
     })
   }
   const pollPhoneMonitorAnalysis = async (submissionId:string, sessionPath:string, feature='手机监听', analysisEndpoint='') => {
+    if (dialogMode) {
+      await call('publish_workflow_event',{kind:'submission-refresh-requested',submission_id:submissionId} satisfies WorkflowEvent)
+      return
+    }
     if (!submissionId) {
       addDeviceOperation(feature, '日志分析任务缺少任务标识', 'error', sessionPath)
       return
@@ -2929,8 +2998,7 @@ export default function App() {
       const clientWait = task.clientWait||reconcileSubmissionWait(undefined,task)
       if (!clientWait) return
       const next = {...task,clientWait:{...clientWait,syncError:message}}
-      submissionTasksRef.current = {...submissionTasksRef.current,[submissionId]:next}
-      setSubmissionTasks(submissionTasksRef.current)
+      commitSubmissionTask(next)
       presentSubmissionTask(next)
     }
     try {
@@ -2981,6 +3049,60 @@ export default function App() {
     submissionPollsRef.current.delete(submissionId)
     void pollPhoneMonitorAnalysis(submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
   }
+  useEffect(()=>{
+    let recordsRefreshTimer=0
+    const receiveTasks=()=>{
+      const next=loadSubmissionTasks(),previous=submissionTasksRef.current
+      submissionTasksRef.current=next
+      setSubmissionTasks(next)
+      if (dialogMode) return
+      for (const task of Object.values(next)) {
+        const id=task.response.submissionId
+        if (previous[id]?.pendingDecision?.requestId!==task.pendingDecision?.requestId ||
+            !pendingSubmissionStatuses.has(task.response.status)) submissionPollsRef.current.delete(id)
+        presentSubmissionTask(task)
+        if (pendingSubmissionStatuses.has(task.response.status))
+          void pollPhoneMonitorAnalysis(id,task.sessionPath,task.feature,task.response.analysis_endpoint)
+      }
+    }
+    const onStorage=(event:StorageEvent)=>{
+      if (event.key===submissionTaskStorageKey) receiveTasks()
+      if (event.key===submissionDraftStorageKey) setSubmissionDrafts(loadSubmissionDrafts())
+    }
+    const onWorkflow=(event:MessageEvent)=>{
+      const message=(event.data||{}) as WorkflowEvent
+      if (message.kind==='submission-task-changed'&&!dialogMode&&message.task?.response?.submissionId) {
+        const task=message.task,id=task.response.submissionId
+        submissionPollsRef.current.delete(id)
+        const response=updateSubmissionTask(task.response,task.feature,task.sessionPath,task.pendingDecision||null,
+          {operationId:task.operationId})
+        if(pendingSubmissionStatuses.has(response.status))
+          void pollPhoneMonitorAnalysis(id,task.sessionPath,task.feature,response.analysis_endpoint)
+      }
+      if (message.kind==='submission-refresh-requested'&&!dialogMode) {
+        refreshSubmissionTask(message.submission_id)
+        void call('publish_workflow_event',{kind:'submission-refresh-state',submission_ids:[...submissionQueryCountsRef.current.keys()]} satisfies WorkflowEvent)
+      }
+      if (message.kind==='submission-refresh-state'&&recordsWindow) setSubmissionRefreshBusy(new Set(message.submission_ids))
+      if (message.kind==='device-log-records-changed'&&(deviceLogsWindow||!dialogMode) &&
+          selectedDeviceSerialRef.current&&(!message.device_serial||message.device_serial===selectedDeviceSerialRef.current))
+        {
+          window.clearTimeout(recordsRefreshTimer)
+          recordsRefreshTimer=window.setTimeout(()=>void refreshDeviceLogRecords(selectedDeviceSerialRef.current),100)
+        }
+    }
+    window.addEventListener('storage',onStorage)
+    window.chrome?.webview?.addEventListener('message',onWorkflow)
+    return ()=>{
+      window.clearTimeout(recordsRefreshTimer)
+      window.removeEventListener('storage',onStorage)
+      window.chrome?.webview?.removeEventListener('message',onWorkflow)
+    }
+  },[dialogMode,recordsWindow,deviceLogsWindow])
+  useEffect(()=>{
+    if (!dialogMode&&hasApiMethod(api(),'publish_workflow_event'))
+      void call('publish_workflow_event',{kind:'submission-refresh-state',submission_ids:[...submissionRefreshBusy]} satisfies WorkflowEvent)
+  },[dialogMode,submissionRefreshBusy])
   useEffect(() => {
     if (dialogMode) return
     if (resumedSubmissionTasksRef.current) return
@@ -3279,10 +3401,15 @@ export default function App() {
     if (nextTheme===config.theme||themeSaveBusyRef.current) return
     themeSaveBusyRef.current=true
     try {
-      document.body.classList.toggle('theme-light',nextTheme==='light')
-      setConfig(current=>({...current,theme:nextTheme}))
-      const result = await call('save_config',{theme:nextTheme})
-      if (result) setConfig(current=>({...current,...result}))
+      await Promise.all([
+        transitionTheme(nextTheme,()=>{
+          document.body.classList.toggle('theme-light',nextTheme==='light')
+          flushSync(()=>setConfig(current=>({...current,theme:nextTheme})))
+        }),
+        call('save_config',{theme:nextTheme}).then(result=>{
+          if (result) setConfig(current=>({...current,...result}))
+        }),
+      ])
     } finally { themeSaveBusyRef.current=false }
   }
   const saveDebugVersion = async () => {
@@ -3351,16 +3478,30 @@ export default function App() {
     } finally { setCacheClearBusy(false) }
   }
   useEffect(() => {
+    if (!recordsWindow) return
+    const closeRecordSurface=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||logRecordsBusy||submissionDecisionBusy) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if(submissionDecisionDialog) closeSubmissionDecision()
+      else if(noTicketDetail) setNoTicketDetail(null)
+      else void closeNativeDialog({action:'closed'})
+    }
+    window.addEventListener('keydown',closeRecordSurface)
+    return ()=>window.removeEventListener('keydown',closeRecordSurface)
+  },[recordsWindow,logRecordsBusy,submissionDecisionBusy,submissionDecisionDialog,noTicketDetail])
+  useEffect(() => {
+    if (recordsWindow) return
     if (!environmentDialog&&!cacheClearDialog&&!submissionRecordsOpen) return
     const closeDialog = (event:KeyboardEvent) => {
       if (event.key!=='Escape') return
       if (environmentDialog) setEnvironmentDialog(false)
       else if (!cacheClearBusy) setCacheClearDialog(false)
-      if (submissionRecordsOpen) setSubmissionRecordsOpen(false)
+      if (submissionRecordsOpen&&!nativeRecordsAvailable) setSubmissionRecordsOpen(false)
     }
     window.addEventListener('keydown',closeDialog)
     return () => window.removeEventListener('keydown',closeDialog)
-  },[environmentDialog,cacheClearDialog,cacheClearBusy,submissionRecordsOpen])
+  },[environmentDialog,cacheClearDialog,cacheClearBusy,submissionRecordsOpen,recordsWindow,nativeRecordsAvailable])
   const selectAiTemplateEditor = (template:AiPromptTemplate) => {
     setAiTemplateEditorId(template.id)
     setAiTemplateDraftName(template.name)
@@ -3618,8 +3759,8 @@ export default function App() {
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
     }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
 
-    <AppHeader model={{zentaoConnection, submissionRecordsOpen, setSubmissionRecordsOpen, call, windowFullscreen, toggleWindowFullscreen}} />
-    <SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables}} />
+    <AppHeader model={{zentaoConnection, submissionRecordsOpen, openSubmissionRecords, call, windowFullscreen, toggleWindowFullscreen}} />
+
     <div className="body">
       <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings}} />
       <main className="main">
@@ -3730,8 +3871,9 @@ export default function App() {
        </div>
        <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
-    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy}} />
+    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    {(!nativeRecordsAvailable||submissionRecordsWindow)&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
+    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
     <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, activeThemeAccent, styleVariables, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorPreviewWidth, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, updateMonitorPreviewWidth, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
     <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />

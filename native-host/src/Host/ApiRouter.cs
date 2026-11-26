@@ -97,6 +97,8 @@ namespace DeskFlow.Native
                 case "open_webview_dialog": return form.OpenWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "get_webview_dialog_context": return form.GetWebViewDialogContext(StringArg(args, 0));
+                case "minimize_webview_dialog": return form.MinimizeWebViewDialog(StringArg(args, 0));
+                case "publish_workflow_event": return form.PublishWorkflowEvent(DictionaryArg(args, 0));
                 case "close_webview_dialog": return form.CloseWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "hide_webview_dialog": return form.HideWebViewDialog(
@@ -122,7 +124,7 @@ namespace DeskFlow.Native
                 case "get_window_visibility": return form.GetWindowVisibility();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
-                case "delete_android_log_records": return devices.DeleteLogRecords(
+                case "delete_android_log_records": return DeleteLogRecords(
                     StringArg(args, 0), StringListArg(args, 1));
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
@@ -194,6 +196,16 @@ namespace DeskFlow.Native
                 case "quit_app": form.QuitApplication(); return Ok();
                 default: throw new MissingMethodException("Unknown API method: " + method);
             }
+        }
+
+        private object DeleteLogRecords(string serial, IEnumerable<string> ids)
+        {
+            Dictionary<string, object> result = devices.DeleteLogRecords(serial, ids);
+            if (JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                form.PublishWorkflowEvent(new Dictionary<string, object> {
+                    { "kind", "device-log-records-changed" }, { "device_serial", serial }
+                });
+            return result;
         }
 
         private Dictionary<string, object> GetConfig()

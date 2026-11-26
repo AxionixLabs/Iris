@@ -108,6 +108,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool separateScreenMode;
         private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive;
+        private bool nativeWindowMoveActive;
         private bool externalActivationRequested;
         private bool startupActivationRequested;
         private bool deviceToolsActivationRequested;
@@ -156,6 +157,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 {
                     { "kind", "device-tools-changed" },
                     { "state", state }, { "external_scrcpy", state["external_scrcpy"] }
+                });
+                PublishWorkflowEvent(new Dictionary<string, object> {
+                    { "kind", "device-log-records-changed" }, { "device_serial", "" }
                 });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
@@ -308,6 +312,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
             backdrop.Reset();
             nativeBackdropActive = false;
+            nativeWindowMoveActive = false;
             base.OnHandleDestroyed(e);
         }
 
@@ -327,7 +332,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == NativeMethods.WM_HOTKEY)
+            if (message.Msg == NativeMethods.WM_ENTERSIZEMOVE)
+            {
+                SetNativeWindowMoveMode(true);
+            }
+            else if (message.Msg == NativeMethods.WM_EXITSIZEMOVE)
+            {
+                SetNativeWindowMoveMode(false);
+            }
+            else if (message.Msg == NativeMethods.WM_HOTKEY)
             {
                 int id = message.WParam.ToInt32();
                 if (id == HotkeyMain) RequestMainWindowActivation();
@@ -353,6 +366,27 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             base.WndProc(ref message);
+        }
+
+        private void SetNativeWindowMoveMode(bool moving)
+        {
+            if (nativeWindowMoveActive == moving) return;
+            nativeWindowMoveActive = moving;
+            backdrop.SetMoving(Handle, moving);
+            // The page-level blurred accent layer is also expensive on the
+            // Windows 10 transparent WebView surface. Keep layout and colors
+            // intact while removing only that large filtered layer.
+            if (WindowsAcrylicBackdrop.WindowsBuild < 22000 &&
+                browser.CoreWebView2 != null)
+            {
+                try
+                {
+                    browser.CoreWebView2.ExecuteScriptAsync(
+                        "document.documentElement.classList.toggle('native-window-moving-w10'," +
+                        (moving ? "true" : "false") + ");");
+                }
+                catch { }
+            }
         }
 
         private async Task InitializeWebViewAsync()
@@ -669,7 +703,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return new Dictionary<string, object> { { "ok", false }, { "message", "没有待编辑的截图" } };
 
             string existingId = webViewDialogs.Values
-                .Where(item => String.Equals(item.DialogType, type, StringComparison.OrdinalIgnoreCase))
+                .Where(item => item.CanReuse && String.Equals(item.DialogType, type, StringComparison.OrdinalIgnoreCase))
                 .Select(item => item.DialogId)
                 .FirstOrDefault();
             if (!String.IsNullOrWhiteSpace(existingId))
@@ -680,7 +714,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
                 }
-                else if (context == null || context.Count == 0)
+                else if (context == null || context.Count == 0 || type == "submission-records" ||
+                    (type == "device-logs" && JsonUtil.StringValue(Get(context, "selected_device_serial"), "") ==
+                        JsonUtil.StringValue(Get(webViewDialogContexts[existingId], "selected_device_serial"), "")))
                 {
                     existing.ShowAndActivate();
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
@@ -748,6 +784,45 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Dictionary<string, object> result = new Dictionary<string, object>(context);
             result["ok"] = true;
             return result;
+        }
+
+        internal Dictionary<string, object> MinimizeWebViewDialog(string id)
+        {
+            WebViewDialogForm dialog;
+            if (!webViewDialogs.TryGetValue(id ?? "", out dialog))
+                return new Dictionary<string, object> { { "ok", false }, { "message", "弹窗不存在" } };
+            dialog.WindowState = FormWindowState.Minimized;
+            return new Dictionary<string, object> { { "ok", true } };
+        }
+
+        internal Dictionary<string, object> PublishWorkflowEvent(Dictionary<string, object> value)
+        {
+            if (quitting || IsDisposed) return new Dictionary<string, object> { { "ok", false } };
+            string kind = JsonUtil.StringValue(Get(value, "kind"), "");
+            Dictionary<string, object> message = new Dictionary<string, object> { { "kind", kind } };
+            if (kind == "submission-task-changed")
+                message["task"] = Get(value, "task");
+            else if (kind == "submission-refresh-requested")
+                message["submission_id"] = JsonUtil.StringValue(Get(value, "submission_id"), "");
+            else if (kind == "submission-refresh-state")
+                message["submission_ids"] = Get(value, "submission_ids") ?? new string[0];
+            else if (kind == "device-log-records-changed")
+                message["device_serial"] = JsonUtil.StringValue(Get(value, "device_serial"), "");
+            else return new Dictionary<string, object> { { "ok", false }, { "message", "不支持的窗口事件" } };
+            Action publish = delegate
+            {
+                if (quitting) return;
+                string json = serializer.Serialize(message);
+                try { if (browser.CoreWebView2 != null) browser.CoreWebView2.PostWebMessageAsJson(json); } catch { }
+                foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
+                    try { if (dialog.CoreWebView != null) dialog.CoreWebView.PostWebMessageAsJson(json); } catch { }
+            };
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(publish); } catch (InvalidOperationException) { }
+            }
+            else publish();
+            return new Dictionary<string, object> { { "ok", true } };
         }
 
         internal Dictionary<string, object> CloseWebViewDialog(string id, Dictionary<string, object> result)

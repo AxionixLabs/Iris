@@ -96,9 +96,11 @@ namespace DeskFlow.Native
         internal string DialogId { get; private set; }
         internal string DialogType { get; private set; }
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
+        internal bool CanReuse { get { return !closing && !backgroundWork && !IsDisposed; } }
         private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
         private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
-        private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report"; } }
+        private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report" ||
+            DialogType == "submission-records" || DialogType == "device-logs"; } }
         private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow; } }
 
         protected override void OnPaintBackground(PaintEventArgs args)
@@ -428,13 +430,16 @@ namespace DeskFlow.Native
         {
             if (type == "monitor-confirm") return "DeskFlow - 是否发现 Bug";
             if (type == "monitor-report") return "DeskFlow - 一键提单";
+            if (type == "submission-records") return "DeskFlow - 提单记录";
+            if (type == "device-logs") return "DeskFlow - 日志记录";
             return "DeskFlow";
         }
 
         private static Size SizeFor(string type)
         {
+            if (type == "submission-records" || type == "device-logs") return new Size(630, 544);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
-                return new Size(520, 240);
+                return new Size(520, 168);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
                 return new Size(1180, 900);
             if (String.Equals(type, "monitor-frame-editor", StringComparison.Ordinal))
@@ -444,8 +449,9 @@ namespace DeskFlow.Native
 
         private static Size MinimumSizeFor(string type)
         {
+            if (type == "submission-records" || type == "device-logs") return new Size(620, 420);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
-                return new Size(420, 210);
+                return new Size(420, 147);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
                 return new Size(760, 620);
             if (String.Equals(type, "monitor-frame-editor", StringComparison.Ordinal))

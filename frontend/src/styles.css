@@ -1288,6 +1288,7 @@ html.native-host .app-shell.theme-light footer{
 .app-shell:not(.dialog-shell) .sidebar::after{content:"";position:absolute;z-index:2;top:0;right:-1px;width:1px;height:100%;pointer-events:none;background:linear-gradient(180deg,color-mix(in srgb,var(--df-accent) 8%,transparent),color-mix(in srgb,var(--df-accent) 24%,transparent),color-mix(in srgb,var(--df-accent) 10%,transparent))}
 .app-shell.theme-light:not(.dialog-shell)::before{filter:blur(26px) saturate(112%);opacity:.42}
 @media(prefers-reduced-motion:reduce){.app-shell:not(.dialog-shell)::before{background-position:50% 50%}}
+html.native-host.native-window-moving-w10 .app-shell:not(.dialog-shell)::before{filter:none!important;opacity:.3!important}
 
 /* The application chrome is separated by spacing and translucency, not divider lines. */
 .app-shell:not(.dialog-shell){border:0;box-shadow:0 18px 54px rgba(2,6,15,.22)}

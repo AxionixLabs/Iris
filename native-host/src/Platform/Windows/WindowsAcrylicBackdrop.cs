@@ -11,6 +11,7 @@ namespace DeskFlow.Native
         private bool initialized;
         private bool active;
         private bool rounded;
+        private bool moving;
 
         internal WindowsAcrylicBackdrop() : this(WindowsBuild) { }
         internal WindowsAcrylicBackdrop(int build) { windowsBuild = build; }
@@ -77,11 +78,26 @@ namespace DeskFlow.Native
             Reset();
         }
 
+        // Windows 10's Accent Acrylic recomputes the blur surface for every
+        // position in the native move loop. Use a lightweight gradient while
+        // moving so slow drags do not queue expensive DWM recompositions.
+        // Windows 11 keeps its existing compositor path.
+        internal void SetMoving(IntPtr window, bool isMoving)
+        {
+            if (!initialized || !active || appliedWindow != window || windowsBuild >= 22000 ||
+                moving == isMoving) return;
+            int result = SetAccent(window,
+                isMoving ? NativeMethods.AccentState.Gradient : NativeMethods.AccentState.Acrylic,
+                0x664A4642u);
+            if (result != 0) moving = isMoving;
+        }
+
         internal void Reset()
         {
             appliedWindow = IntPtr.Zero;
             initialized = false;
             active = false;
+            moving = false;
         }
 
         private int ApplyCorners(IntPtr window, bool useRoundedCorners)

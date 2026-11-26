@@ -27,6 +27,22 @@ internal static class AcrylicBackdropSmoke
                 Require(NativeMethods.Calls.Contains("attribute:39") == (build >= 26100), "Redirection alpha capability gate is incorrect");
                 backdrop.Apply(window, false);
                 Require(NativeMethods.Calls.Count(call => call == "accent:Acrylic") == 1, "Changing corners rebuilt Acrylic");
+                if (build < 22000)
+                {
+                    int beforeMove = NativeMethods.Calls.Count;
+                    backdrop.SetMoving(window, true);
+                    Require(NativeMethods.Calls.Count == beforeMove + 1 && NativeMethods.Calls.Contains("accent:Gradient"),
+                        "Windows 10 move mode did not switch to the lightweight gradient");
+                    backdrop.SetMoving(window, false);
+                    Require(NativeMethods.Calls.Contains("accent:Acrylic"),
+                        "Windows 10 move mode did not restore Acrylic");
+                }
+                else
+                {
+                    int beforeMove = NativeMethods.Calls.Count;
+                    backdrop.SetMoving(window, true);
+                    Require(NativeMethods.Calls.Count == beforeMove, "Windows 11 move mode changed Acrylic");
+                }
                 backdrop.Disable(window);
                 int disabledCount = NativeMethods.Calls.Count;
                 backdrop.Disable(window);
@@ -34,7 +50,9 @@ internal static class AcrylicBackdropSmoke
                 Require(backdrop.Apply(window, true), "Acrylic did not resume after screenshot mode");
                 backdrop.Reset();
                 Require(backdrop.Apply(window, true), "Recreated HWND did not initialize");
-                Require(NativeMethods.Calls.Count(call => call == "accent:Acrylic") == 3, "Handle/screenshot recovery did not initialize exactly once");
+                int expectedAcrylicApplications = build < 22000 ? 4 : 3;
+                Require(NativeMethods.Calls.Count(call => call == "accent:Acrylic") == expectedAcrylicApplications,
+                    "Handle/screenshot recovery did not initialize exactly once");
                 Console.WriteLine("PASS build=" + build + " stable show/theme/corners, version gates, screenshot and handle recovery");
             }
             foreach (int build in new[] { 19045, 22621 })
@@ -61,7 +79,7 @@ namespace DeskFlow.Native
     {
         internal static readonly List<string> Calls = new List<string>();
         internal static bool AccentSucceeds;
-        internal enum AccentState { Disabled, Acrylic = 4 }
+        internal enum AccentState { Disabled, Gradient = 1, Acrylic = 4 }
         internal enum WindowCompositionAttribute { AccentPolicy = 19 }
         internal struct Margins { internal int Left, Right, Top, Bottom; }
         internal struct AccentPolicy { internal AccentState State; internal int Flags; internal uint GradientColor; internal int AnimationId; }

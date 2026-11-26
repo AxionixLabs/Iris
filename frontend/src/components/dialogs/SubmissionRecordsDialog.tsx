@@ -3,6 +3,7 @@ import { ArrowUpRight, FileText, X } from 'lucide-react'
 import { submissionStatusLabel } from '../../domain/submissions'
 import {submissionWaitView} from '../../domain/submissionWait'
 import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
+import {RecordsWindowActions} from './RecordsWindowActions'
 
 type SubmissionRecordsDialogModel = Record<string, any>
 
@@ -22,15 +23,15 @@ const formatSubmissionRecordTime = (task:any) => {
 }
 
 export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogModel}) {
-  const { submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables } = model as any
+  const { submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone, beginDialogDrag, closeRecordsWindow, minimizeRecordsWindow } = model as any
   if (!submissionRecordsOpen) return null
   const sortedSubmissionHistory=[...submissionHistory].sort((left:any,right:any)=>submissionRecordTimestamp(right)-submissionRecordTimestamp(left))
   return createPortal(
-<div className={`device-log-dialog-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setSubmissionRecordsOpen(false)}}>
+<div className={`device-log-dialog-backdrop themed-dialog-root workflow-dialog-root ${standalone?'records-window-backdrop':'embedded-dialog-root'} theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(!standalone&&event.target===event.currentTarget)setSubmissionRecordsOpen(false)}}>
       <section className="device-log-record-panel device-log-record-dialog submission-records-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-records-dialog-title" onMouseDown={event=>event.stopPropagation()}>
-        <div className="device-log-record-heading submission-records-heading">
+        <div className={`device-log-record-heading submission-records-heading${standalone?' dialog-drag-region':''}`} onMouseDown={event=>{if(standalone&&event.button===0&&!((event.target as HTMLElement).closest('button,input,label')))beginDialogDrag()}}>
           <span className="submission-records-heading-main"><i className="submission-records-heading-icon"><FileText size={17}/></i><span><b id="submission-records-dialog-title">提单记录</b><small>AI 分析与禅道提交历史</small></span><em className="submission-records-count">{submissionHistory.length}</em></span>
-          <button type="button" className="device-log-close" title="关闭提单记录" aria-label="关闭提单记录" onClick={()=>setSubmissionRecordsOpen(false)}><X size={16}/></button>
+          {standalone?<RecordsWindowActions close={closeRecordsWindow} minimize={minimizeRecordsWindow}/>:<button type="button" className="device-log-close" title="关闭提单记录" aria-label="关闭提单记录" onClick={()=>setSubmissionRecordsOpen(false)}><X size={16}/></button>}
         </div>
         <div className="device-log-record-list submission-records-list">
           {!submissionHistory.length&&<div className="submission-records-empty"><b>还没有提单记录</b><span>完成一次 AI 一键提单后，记录会显示在这里。</span></div>}
@@ -46,7 +47,7 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
             const statusClass=notice?'warning':response.status
             const detail=notice?.message||(response.status==='failed'?(response.failure?.message||response.error||response.message):'')
             const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
-            const open=()=>{if(!canOpen)return;submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false);void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
+            const open=()=>{if(!canOpen)return;if(!standalone){submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false)}void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
             return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(event.target===event.currentTarget&&canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
               <i className={`submission-record-status-mark status-${statusClass}`} aria-hidden="true" />
               <div className="submission-record-copy"><div className="submission-record-title-row"><b title={title}>{title}</b><em className="submission-record-source">{source}</em></div><div className="submission-record-meta"><em className={`submission-record-status status-${statusClass}`}>{outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small></div>{detail&&<p className="submission-wait-message">{detail}</p>}</div>

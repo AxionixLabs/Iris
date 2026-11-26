@@ -12,7 +12,7 @@ using DeskFlow.Native;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-internal static class DisplayModeSmoke
+internal static partial class DisplayModeSmoke
 {
     [DllImport("user32.dll")]
     private static extern IntPtr GetDC(IntPtr window);
@@ -44,7 +44,8 @@ internal static class DisplayModeSmoke
                 timer.Stop();
                 try
                 {
-                    await Run(form, !args.Contains("--skip-screen-capture"));
+                    if (args.Contains("--records-only")) await RunRecordWindows(form);
+                    else await Run(form, !args.Contains("--skip-screen-capture"));
                     result = 0;
                 }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
@@ -91,11 +92,12 @@ internal static class DisplayModeSmoke
               const second=colors(),nextIcon=getComputedStyle(document.querySelector('.settings-category>svg')).color;
               if(JSON.stringify(first)!==JSON.stringify(second))throw Error('Text color changed with accent: '+theme);
               if(icon===nextIcon)throw Error('Icon accent stopped following palette: '+theme);
-              if(document.querySelector('.theme-transition-layer'))throw Error('Decorative theme animation remains');
+              if(document.querySelector('.theme-transition-layer'))throw Error('Config synchronization unexpectedly animated the theme');
             }
             return true;
           }finally{await apply({theme:original.theme,theme_accent:original.theme_accent,window_opacity:original.window_opacity})}
         })()", "legacy config maps to static mode; text stays neutral and icons use accents in both themes");
+        await CheckThemeTransition(web, form);
         await CheckNormal(web, view, form);
         await Capture(web, "appearance-static-dark.png");
         await CaptureNativeWindow(form, "native-acrylic-dark.png");
@@ -136,6 +138,105 @@ internal static class DisplayModeSmoke
         await RequireJs(web, "document.querySelector('.app-shell.theme-light')", "theme survives reload after legacy mode migration");
         await CheckWorkflowDialogs(form, web);
         Console.WriteLine("PASS native Acrylic with transparent WebView and shell; no liquid renderer; legacy config migration; themes/accents; narrow layout; clipboard/submission/screenshot windows; reload");
+    }
+
+    private static async Task CheckThemeTransition(CoreWebView2 web, MainForm form)
+    {
+        foreach (string accent in new[] { "#F596AA", "#813C85" })
+        {
+            await web.ExecuteScriptAsync("deskflowNative.api.save_config({theme_accent:'" + accent + "'})");
+            await Task.Delay(100);
+            foreach (string theme in new[] { "light", "dark" })
+            {
+                await RequireJs(web, @"(async()=>{
+                  const next='" + theme + @"',previous=next==='light'?'dark':'light';
+                  const root=document.querySelector('.app-shell:not(.dialog-shell)');
+                  const buttons=[...root.querySelectorAll('.theme-switch[aria-label=主题] button')];
+                  const current=buttons.find(e=>e.classList.contains('active'));
+                  current.click();
+                  if(document.querySelector('.theme-transition-layer'))throw Error('Same theme animated');
+                  const main=root.querySelector('.main');main.scrollTop=64;
+                  const scroll=main.scrollTop;
+                  const button=buttons.find(e=>e.textContent.trim()===(next==='light'?'亮色':'暗色'));
+                  button.focus();button.click();
+                  const layer=document.querySelector('.theme-transition-layer');
+                  if(!layer||!layer.inert||layer.getAttribute('aria-hidden')!=='true')throw Error('Missing inert outgoing theme');
+                  const mirror=layer.querySelector('.app-shell');
+                  if(!root.classList.contains('theme-'+next)||!mirror.classList.contains('theme-'+previous))throw Error('Wrong theme in live/copy roots');
+                  if(mirror.dataset.themeAccent!=='" + accent + @"')throw Error('Lost accent');
+                  if(layer.querySelector('[id]'))throw Error('Duplicate IDs in transition copy');
+                  if(mirror.querySelector('.main').scrollTop!==scroll||main.scrollTop!==scroll)throw Error('Scroll position changed');
+                  const rect=root.getBoundingClientRect(),copyRect=mirror.getBoundingClientRect();
+                  if(Math.abs(rect.width-copyRect.width)>1||Math.abs(rect.height-copyRect.height)>1)throw Error('Copy changed shell geometry');
+                  if(document.activeElement!==button)throw Error('Transition stole keyboard focus');
+                  const animation=layer.getAnimations().find(a=>a.animationName==='deskflow-theme-reveal');
+                  if(!animation||animation.effect.getTiming().duration!==700)throw Error('Missing 700ms circular animation');
+                  animation.pause();animation.currentTime=180;
+                  const style=getComputedStyle(layer),radius=parseFloat(style.getPropertyValue('--df-theme-reveal-radius'));
+                  if(!(radius>0)||style.maskImage==='none')throw Error('Reveal mask did not progress');
+                  const origin=next==='light'?'100%':'0%';
+                  if(style.getPropertyValue('--df-theme-reveal-x').trim()!==origin)throw Error('Wrong reveal origin');
+                  buttons.find(e=>e!==button).click();
+                  if(document.querySelectorAll('.theme-transition-layer').length!==1||!root.classList.contains('theme-'+next))throw Error('Rapid click overlapped transitions');
+                  layer.dispatchEvent(new AnimationEvent('animationend',{animationName:'unrelated'}));
+                  mirror.dispatchEvent(new AnimationEvent('animationend',{animationName:'deskflow-theme-reveal',bubbles:true}));
+                  await Promise.resolve();
+                  if(!layer.isConnected)throw Error('Unrelated animation removed the transition');
+                  window.__themeSmoke={layer,animation,button,root,scroll};
+                  return true;
+                })()", "theme transition start, geometry, scroll, focus, mask and repeated click in " + theme + "/" + accent);
+                await Capture(web, "theme-transition-" + theme + "-" + accent.Substring(1) + ".png");
+                await RequireJs(web, @"(async()=>{
+                  const {animation,root,scroll}=window.__themeSmoke;animation.play();
+                  const deadline=Date.now()+2000;
+                  while(document.querySelector('.theme-transition-layer')&&Date.now()<deadline)await new Promise(r=>setTimeout(r,20));
+                  if(document.querySelector('.theme-transition-layer'))throw Error('Transition leaked');
+                  if(root.querySelector('.main').scrollTop!==scroll)throw Error('Scroll jumped after transition');
+                  const config=await deskflowNative.api.get_config();
+                  if(config.theme!=='" + theme + @"')throw Error('Theme was not saved');
+                  delete window.__themeSmoke;
+                  return true;
+                })()", "theme transition finishes and persists in " + theme + "/" + accent);
+            }
+        }
+        System.Drawing.Size originalSize = form.Size;
+        form.Size = new System.Drawing.Size(740, 700);
+        await Task.Delay(100);
+        await RequireJs(web, @"(async()=>{
+          for(const mode of ['cancel','timeout']){
+            const root=document.querySelector('.app-shell:not(.dialog-shell)'),main=root.querySelector('.main');
+            main.scrollTop=64;
+            const scroll=main.scrollTop;if(!scroll)throw Error('Narrow fixture did not scroll');
+            const next=mode==='cancel'?'light':'dark';
+            [...root.querySelectorAll('.theme-switch[aria-label=主题] button')].find(e=>e.textContent.trim()===(next==='light'?'亮色':'暗色')).click();
+            const layer=document.querySelector('.theme-transition-layer'),copy=layer?.querySelector('.main');
+            if(!copy||copy.scrollTop!==scroll)throw Error('Narrow transition lost scroll');
+            const animation=layer.getAnimations().find(a=>a.animationName==='deskflow-theme-reveal');
+            animation.pause();animation.currentTime=180;
+            if(mode==='cancel')animation.cancel();
+            const start=performance.now();
+            while(document.querySelector('.theme-transition-layer')&&performance.now()-start<1800)await new Promise(r=>setTimeout(r,20));
+            if(document.querySelector('.theme-transition-layer')||main.scrollTop!==scroll)throw Error(mode+' failed to clean up or preserve scroll');
+            if(mode==='timeout'&&performance.now()-start<600)throw Error('Paused transition did not exercise timeout');
+            await new Promise(r=>setTimeout(r,50));
+          }
+          return true;
+        })()", "narrow window retains nonzero scroll and cleans up cancelled and timed-out transitions");
+        form.Size = originalSize;
+        await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia", "{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"reduce\"}]}");
+        await RequireJs(web, @"(async()=>{
+              if(!matchMedia('(prefers-reduced-motion: reduce)').matches)throw Error('Reduced motion not emulated');
+              for(const theme of ['light','dark']){
+                const root=document.querySelector('.app-shell:not(.dialog-shell)');
+                [...root.querySelectorAll('.theme-switch[aria-label=主题] button')].find(e=>e.textContent.trim()===(theme==='light'?'亮色':'暗色')).click();
+                if(document.querySelector('.theme-transition-layer')||!root.classList.contains('theme-'+theme))throw Error('Reduced motion did not switch immediately');
+                for(let i=0;i<50;i++){if((await deskflowNative.api.get_config()).theme===theme)break;await new Promise(r=>setTimeout(r,20))}
+                await new Promise(r=>setTimeout(r,50));
+              }
+              return true;
+            })()", "reduced motion switches immediately without a transition layer");
+        await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia", "{\"features\":[]}");
+        Console.WriteLine("PASS theme animation: 2 directions x 2 accents, 700ms circular mask, geometry, nonzero narrow scroll, focus, repeated click, finish/cancel/timeout cleanup, persisted config and reduced motion");
     }
 
     private static async Task CheckScreenshotReuse(MainForm form)
