@@ -1463,6 +1463,9 @@ html.native-host .app-shell.theme-light.clipboard-popup{
 .submission-decision-remark.submission-decision-field textarea{width:100%;box-sizing:border-box;min-height:86px;padding:0;resize:none;border:0;background:transparent;color:var(--df-ui-text);font:inherit;font-size:var(--df-feature-body-size);line-height:1.55;outline:0}.submission-decision-remark.submission-decision-field textarea:focus{border:0;box-shadow:none}.submission-decision-remark.submission-decision-field:focus-within{border-color:var(--df-accent);box-shadow:0 0 0 2px var(--df-accent-soft)}
 .themed-dialog-root:is(.theme-light,.theme-dark) .submission-decision-remark.submission-decision-field{background:var(--df-dialog-control);border-color:var(--df-ui-accent-border)}
 .submission-decision-field textarea::placeholder{color:var(--df-ui-muted);opacity:1;font:inherit}.themed-dialog-root:is(.theme-light,.theme-dark) .submission-decision-field textarea::placeholder{color:var(--df-ui-muted);opacity:1}
+.submission-decision-validation{margin-bottom:20px;color:#f08b91;font-size:var(--df-description-size);font-weight:var(--df-description-weight)}
+.submission-decision-validation p{margin:0 0 6px;overflow-wrap:anywhere}
+.themed-dialog-root.theme-light .submission-decision-validation{color:#bc4e58}
 /* Analysis field content and auxiliary values use one readable text color. */
 .submission-decision-field-title>small,.submission-decision-edit-field>small{color:var(--df-ui-text)!important;opacity:1}.submission-decision-field textarea{color:var(--df-ui-text)}
 /* Disabled analysis fields remain readable and use the same text tone as editable fields. */

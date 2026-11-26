@@ -11,6 +11,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..')
 const temporary=await mkdtemp(join(tmpdir(),'deskflow-feedback-'))
 const frontend=join(root,'frontend/dist')
 const edge=process.env.DESKFLOW_TEST_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+const confirmationOnly=process.argv.includes('--confirmation-validation')
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 let browser,socket,server,evaluate
 try{
@@ -103,6 +104,10 @@ try{
   await send('Emulation.setDeviceMetricsOverride',{width:1325,height:979,deviceScaleFactor:1,mobile:false})
   await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/index.html`})
   await waitFor(`typeof window.openSubmissionFeedback==='function'&&!!document.querySelector('.device-operation-list')`,'Application did not mount')
+  const click=async selector=>{await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);await delay(80)}
+  const setRemark=async text=>evaluate(`(()=>{const input=document.querySelector('.submission-decision-remark textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+  const stored=id=>`(JSON.parse(localStorage.getItem('deskflow.submission-tasks.v1')||'{}')[${JSON.stringify(id)}]||{response:{}})`
+  if(!confirmationOnly){
   assert.equal(await evaluate('window.__notifications.length'),0,'Cached results must not notify again at startup')
   await evaluate(`window.__emit({ok:true,submissionId:'first',status:'queued'})`)
   await delay(80)
@@ -114,11 +119,11 @@ try{
   assert.equal(await evaluate('window.__notifications.length'),1,'Repeated polls emitted duplicate notifications')
   await evaluate(`window.__emit(window.__makeResponse('second',1,true))`)
   await waitFor('window.__notifications.length===2','Created BUG did not notify')
-  const click=async selector=>{await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);await delay(80)}
   await click('.device-operation-history.has-submission-feedback')
   assert.equal(await evaluate(`document.querySelector('#submission-decision-title')?.textContent`),'first 第1版','History opened another submission')
-  const labels=await evaluate(`Array.from(document.querySelectorAll('.submission-decision-dialog header>div>span,.submission-decision-steps>span,.submission-decision-facts>div>span')).map(x=>x.textContent)`)
-  assert.deepEqual(labels,['缺陷标题','操作步骤','预期结果','实际结果','指派给'])
+  const labels=await evaluate(`Array.from(document.querySelectorAll('.submission-decision-dialog header>div>span,.submission-decision-field-title>span,.submission-decision-facts>div>span')).map(x=>x.textContent)`)
+  assert.deepEqual(labels,['缺陷标题','操作步骤','预期结果','实际结果'])
+  assert.equal(await evaluate(`document.querySelector('.submission-decision-field-title>small').textContent`),'指派给：测试人员')
   assert.equal(await evaluate(`document.querySelector('.submission-decision-dialog').textContent.includes('不应展示的摘要')`),false)
   const rect=await evaluate(`(()=>{const r=document.querySelector('.submission-decision-dialog').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   assert.ok(Math.abs(rect.x-1325/2)<1&&Math.abs(rect.y-979/2)<1,'Feedback dialog must be centered')
@@ -128,7 +133,8 @@ try{
   assert.deepEqual(await evaluate('window.__openedUrls'),['https://example.invalid/bug/42'])
   await click('.device-operation-latest.has-submission-feedback')
   assert.equal(await evaluate(`document.querySelector('#submission-decision-title').textContent`),'second 第1版')
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.submission-decision-dialog footer button')).every(x=>x.disabled)`),true)
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.submission-decision-dialog textarea')).every(x=>x.disabled)`),true)
+  assert.equal(await evaluate(`document.querySelector('.submission-decision-dialog footer button:last-child').disabled`),false,'Created BUG details must remain accessible')
   await click('[aria-label="关闭分析结果"]')
   await evaluate(`window.openSubmissionFeedback('first')`)
   await waitFor(`document.querySelector('#submission-decision-title')?.textContent==='first 第1版'`,'Notification callback did not open its own result')
@@ -145,8 +151,6 @@ try{
   assert.deepEqual(await evaluate(`window.__lookups.filter(x=>x[0]==='older-evicted')`),[['older-evicted','http://example.invalid']])
   assert.equal(await evaluate('window.__notifications.length'),3,'Opening an old result must not emit another notification')
   await click('[aria-label="关闭分析结果"]')
-  const setRemark=async text=>evaluate(`(()=>{const input=document.querySelector('.submission-decision-remark textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
-  const stored=id=>`(JSON.parse(localStorage.getItem('deskflow.submission-tasks.v1')||'{}')[${JSON.stringify(id)}]||{response:{}})`
 
   // Hold an older request across the decision to reproduce stale-poll races.
   await evaluate(`window.__holdNextLookupId='reanalysis-test';window.__emit({ok:true,submissionId:'reanalysis-test',status:'queued'})`)
@@ -166,12 +170,13 @@ try{
   assert.equal(request[0],'reanalysis-test');assert.equal(request[1],'reanalyze');assert.equal(request[3],1)
   assert.equal(request[4],'重新检查设备连接后的实际结果')
   const beforeReanalysis=await evaluate('window.__notifications.length')
-  await evaluate(`window.__pollPlans['reanalysis-test']=[window.__makeResponse('reanalysis-test'),window.__makeResponse('reanalysis-test',2)];
+  await evaluate(`window.__pollPlans['reanalysis-test']=[window.__makeResponse('reanalysis-test')];
     window.__decisionResolvers['reanalysis-test']({...window.__makeResponse('reanalysis-test'),http_status:202,decisionStatus:'reanalyzing'});
     window.__lookupResolvers['reanalysis-test'](window.__makeResponse('reanalysis-test'))`)
   await delay(1200)
   assert.equal(await evaluate(`${stored('reanalysis-test')}.response.status`),'reanalyzing','Stale first-revision poll ended reanalysis')
   assert.equal(await evaluate('window.__notifications.length'),beforeReanalysis,'Old revision emitted another notification')
+  await evaluate(`window.__pollPlans['reanalysis-test']=[window.__makeResponse('reanalysis-test',2)]`)
   await waitFor(`${stored('reanalysis-test')}.response.analysisRevision===2&&${stored('reanalysis-test')}.response.status==='analyzed'`,'Polling did not reach the new analysis revision')
   assert.equal(await evaluate('window.__notifications.length'),beforeReanalysis+1)
   assert.equal(await evaluate(`${stored('reanalysis-test')}.pendingDecision===undefined`),true)
@@ -185,10 +190,11 @@ try{
   assert.equal(await evaluate(`!!document.querySelector('.submission-decision-dialog')`),false,'Confirmation waited for HTTP completion before closing')
   assert.equal(await evaluate(`${stored('confirmation-test')}.response.status`),'creating_bug')
   assert.ok(await evaluate(`document.querySelector('.device-operation-latest').textContent.includes('正在创建禅道 BUG')`))
-  await evaluate(`window.__pollPlans['confirmation-test']=[window.__makeResponse('confirmation-test'),window.__makeResponse('confirmation-test',1,true)];
+  await evaluate(`window.__pollPlans['confirmation-test']=[window.__makeResponse('confirmation-test')];
     window.__decisionResolvers['confirmation-test']({ok:true,submissionId:'confirmation-test',http_status:202,status:'queued'})`)
   await delay(1200)
   assert.equal(await evaluate(`${stored('confirmation-test')}.response.status`),'creating_bug','Awaiting-confirmation snapshot stopped BUG creation tracking')
+  await evaluate(`window.__pollPlans['confirmation-test']=[window.__makeResponse('confirmation-test',1,true)]`)
   await waitFor(`${stored('confirmation-test')}.response.decisionStatus==='created'`,'BUG creation did not complete in operations')
   assert.ok(await evaluate(`document.querySelector('.device-operation-latest').textContent.includes('BUG #42 已创建')`))
 
@@ -280,12 +286,54 @@ try{
   await evaluate(`window.__decisionResolvers['echo-new-status']({ok:false,http_status:410,message:'analysis_expired'})`)
   await waitFor(`${stored('echo-new-status')}.response.status==='expired'`,'Expired confirmation did not stop the flow')
   assert.equal(await evaluate(`!!document.querySelector('.submission-decision-dialog')`),false,'Expired confirmation reopened the modal')
+  }
+
+  for(const theme of ['dark','light'])for(const accent of ['#F596AA','#813C85']){
+    await evaluate(`window.deskflowNative.api.save_config({theme:${JSON.stringify(theme)},theme_accent:${JSON.stringify(accent)}})`)
+    await evaluate(`localStorage.removeItem('deskflow.submission-tasks.v1')`)
+    await send('Page.reload')
+    await waitFor(`typeof window.openSubmissionFeedback==='function'`,'Reload did not mount')
+    await evaluate(`(()=>{const result=window.__makeResponse('missing-assignee');delete result.analysis.assignedTo;window.__emit(result)})();window.openSubmissionFeedback('missing-assignee')`)
+    await waitFor(`document.querySelector('.submission-decision-validation')?.textContent.includes('指派人')`,'Missing assignee was not explained')
+    assert.equal(await evaluate(`document.querySelector('.submission-decision-dialog footer button:last-child').disabled`),true)
+    assert.equal(await evaluate(`document.querySelector('.submission-decision-dialog footer button:first-child').disabled`),false,'Missing assignee blocked reanalysis')
+    assert.equal(await evaluate(`document.querySelector('[aria-label="操作步骤"]').disabled`),false,'Missing assignee blocked content edits')
+    const appearance=await evaluate(`(()=>{const p=document.querySelector('.submission-decision-validation p');const s=getComputedStyle(p);return {color:s.color,size:parseFloat(s.fontSize),description:parseFloat(getComputedStyle(p.closest('.themed-dialog-root')).getPropertyValue('--df-description-size'))}})()`)
+    assert.equal(appearance.size,appearance.description,'Validation must use the description text category')
+    assert.equal(appearance.color,theme==='light'?'rgb(188, 78, 88)':'rgb(240, 139, 145)')
+    // Invoke the action directly to verify the guard independently of disabled UI.
+    await evaluate(`(()=>{const button=document.querySelector('.submission-decision-dialog footer button:last-child');button[Object.keys(button).find(key=>key.startsWith('__reactProps$'))].onClick()})()`)
+    await delay(80)
+    assert.equal(await evaluate('window.__decisionRequests.length'),0,'Incomplete analysis reached the confirm API')
+    assert.equal(await evaluate(`${stored('missing-assignee')}.response.status`),'analyzed','Validation changed task state')
+    assert.ok(await evaluate(`!!document.querySelector('.submission-decision-dialog')`),'Validation closed the dialog')
+    await setRemark('请重新确定缺陷指派人')
+    await click('.submission-decision-dialog footer button:first-child')
+    assert.equal(await evaluate('window.__decisionRequests.at(-1)[1]'),'reanalyze')
+    await evaluate(`window.__decisionResolvers['missing-assignee'](window.__makeResponse('missing-assignee',2))`)
+    await waitFor(`${stored('missing-assignee')}.response.analysisRevision===2&&!${stored('missing-assignee')}.pendingDecision`,'Reanalysis did not restore the assignee')
+    await evaluate(`window.openSubmissionFeedback('missing-assignee')`)
+    await waitFor(`!!document.querySelector('.submission-decision-dialog')`,'Updated analysis did not open')
+    assert.equal(await evaluate(`document.querySelector('.submission-decision-dialog footer button:last-child').disabled`),false,'Complete reanalysis did not enable confirmation')
+    // Clearing and then restoring editable required content updates the button live.
+    for(const selector of ['[aria-label="操作步骤"]','[aria-label="预期结果"]','.submission-decision-edit-field textarea']){
+      await evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});window.__originalValue=input.value;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'   ');input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+      await waitFor(`document.querySelector('.submission-decision-dialog footer button:last-child').disabled`,'Blank edited content did not block confirmation')
+      await evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,window.__originalValue);input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+      await waitFor(`!document.querySelector('.submission-decision-dialog footer button:last-child').disabled`,'Restoring required content did not enable confirmation')
+    }
+    await click('[aria-label="关闭分析结果"]')
+  }
   assert.equal(exceptions.length,0,JSON.stringify(exceptions))
-  console.log(JSON.stringify({result:'passed',checks:['cached results stay silent','pending results stay silent','poll deduplication',
+  console.log(JSON.stringify({result:'passed',checks:confirmationOnly?[
+    'missing assignee blocks confirmation and API calls','incomplete analysis can be reanalyzed',
+    'required edits update validation live','validation follows dark/light themes and description typography',
+  ]:['cached results stay silent','pending results stay silent','poll deduplication',
     'latest and history row feedback','five result fields','dialog centered','BUG link propagation isolated','created result read-only',
     'notification ID routes to matching feedback','live revision refresh','new revision notification','lookup after operations cleared','evicted result fetch',
     'reanalysis closes before HTTP response','decisionStatus-only reanalysis','stale in-flight polls ignored','wait for newer revision',
     'confirmation closes before HTTP response','asynchronous BUG creation progress','request failure in operations','failed remark and idempotency key retained',
+    'missing assignee blocks confirmation and API calls','incomplete analysis can be reanalyzed','required edits update validation live','validation follows dark/light themes and description typography',
     'synchronous result handling','reanalysis resumes after reload','echo defaults enabled','echo setting survives reload',
     'failed save rolls back','settings categories stay isolated','old tasks retain their mode','echo=false polls to automatic outcome',
     'automatic flow has no confirmation or echo notification','awaiting_confirmation stops polling',

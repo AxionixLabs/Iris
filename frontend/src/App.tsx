@@ -13,7 +13,7 @@ import {
   loadSubmissionDrafts, loadSubmissionTasks, normalizeSubmissionResponse, normalizeSupplementalImage,
   normalizedFilePath, pendingSubmissionStatuses, persistSubmissionDrafts, persistSubmissionTasks,
   submissionDraftKey, submissionStatusLabel, submissionFeedbackKey, reconcileSubmissionResponse,
-  requiresSubmissionConfirmation,
+  requiresSubmissionConfirmation, submissionConfirmationErrors,
 } from './domain/submissions'
 import { api, hasApiMethod, waitForApi, type NativeApi } from './platform/nativeApi'
 import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
@@ -1483,8 +1483,18 @@ export default function App() {
     if (!current || submissionDecisionBusy) return
     const response = current.response
     if (!requiresSubmissionConfirmation(response)) return
-    const analysisRevision = Math.max(0,Number(response.analysisRevision)||0)
-    if (!response.submissionId || analysisRevision<=0) {
+    if (action==='create_bug') {
+      const errors = submissionConfirmationErrors(response, {
+        steps:submissionDecisionSteps, expectedResult:submissionDecisionExpectedResult,
+        actualResult:submissionDecisionActualResult,
+      })
+      if (errors.length) {
+        showToast(`无法确认提单：${errors.join('；')}`,'error')
+        return
+      }
+    }
+    const analysisRevision = Number(response.analysisRevision)
+    if (!response.submissionId || !Number.isInteger(analysisRevision) || analysisRevision<=0) {
       showToast('分析结果缺少有效版本，无法确认提单','error')
       return
     }
@@ -1504,28 +1514,8 @@ export default function App() {
       const draftSteps = submissionDecisionSteps.map(step=>String(step ?? ''))
       const normalizedSteps = draftSteps.map(step=>step.trim())
       while (normalizedSteps.length>0 && !normalizedSteps[normalizedSteps.length-1]) normalizedSteps.pop()
-      if (normalizedSteps.length>8) {
-        showToast('操作步骤最多只能保留 8 项','error')
-        return
-      }
-      if (normalizedSteps.some(step=>!step)) {
-        showToast('操作步骤不能为空','error')
-        return
-      }
-      if (normalizedSteps.some(step=>step.length>300)) {
-        showToast('每项操作步骤最多 300 个字符','error')
-        return
-      }
       const normalizedActualResult = String(submissionDecisionActualResult||'')
-      if (normalizedActualResult.length>800) {
-        showToast('实际结果最多 800 个字符','error')
-        return
-      }
       const normalizedExpectedResult = String(submissionDecisionExpectedResult||'')
-      if (normalizedExpectedResult.length>800) {
-        showToast('预期结果最多 800 个字符','error')
-        return
-      }
       // Compare the untouched draft first. Trimming before this comparison
       // would turn harmless AI whitespace into a false manual edit and add
       // editedSteps to an otherwise original confirmation request.

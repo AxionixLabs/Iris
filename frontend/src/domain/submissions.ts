@@ -9,6 +9,36 @@ export const requiresSubmissionConfirmation = (response:SubmissionResponse):bool
   response.echo!==false && (response.status==='analyzed'||response.status==='awaiting_confirmation') &&
   (response.status==='awaiting_confirmation'||response.decisionStatus==='awaiting_confirmation')
 
+export type SubmissionConfirmationDraft = {steps:string[]; expectedResult:string; actualResult:string}
+
+// Validate the current editable draft, while keeping server-owned fields such
+// as the title and assignee mandatory. Reanalysis must remain available even
+// when the analysis is not complete enough to create a BUG.
+export const submissionConfirmationErrors = (response:SubmissionResponse, draft:SubmissionConfirmationDraft):string[] => {
+  const errors:string[] = []
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(response.submissionId||''))
+    errors.push('缺少有效的提单编号，请重新获取分析结果')
+  const revision = Number(response.analysisRevision)
+  if (!Number.isInteger(revision) || revision<=0)
+    errors.push('缺少有效的分析版本，请重新获取分析结果')
+  const hasText = (value:unknown) => typeof value==='string' && !!value.trim()
+  const steps = draft.steps.map(step=>step.trim())
+  while (steps.length>0 && !steps[steps.length-1]) steps.pop()
+  const missing = [
+    !hasText(response.analysis?.title) && '缺陷标题',
+    !hasText(response.analysis?.assignedTo) && '指派人',
+    (!steps.length || steps.some(step=>!step)) && '操作步骤',
+    !hasText(draft.expectedResult) && '预期结果',
+    !hasText(draft.actualResult) && '实际结果',
+  ].filter(Boolean)
+  if (missing.length) errors.push(`缺少必填项：${missing.join('、')}`)
+  if (steps.length>8) errors.push('操作步骤最多只能保留 8 项')
+  if (steps.some(step=>step.length>300)) errors.push('每项操作步骤最多 300 个字符')
+  if (draft.expectedResult.length>800) errors.push('预期结果最多 800 个字符')
+  if (draft.actualResult.length>800) errors.push('实际结果最多 800 个字符')
+  return errors
+}
+
 // A ready analysis and a subsequently created BUG are separate feedback events.
 // Pending responses may retain an older analysis; they must not notify again.
 export const submissionFeedbackKey = (response:SubmissionResponse):string => {
