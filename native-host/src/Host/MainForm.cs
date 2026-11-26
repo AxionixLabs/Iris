@@ -588,8 +588,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (kind != "rpc") return;
             object requestId = Get(request, "id");
             string method = JsonUtil.StringValue(Get(request, "method"), "");
-            NativeLog.Write("RPC " + method);
             object[] callArgs = ToArray(Get(request, "args"));
+            Stopwatch rpcTimer = Stopwatch.StartNew();
+            NativeLog.Event("rpc.start", new Dictionary<string, object>
+            {
+                { "id", requestId }, { "method", method }, { "args", LogRedactor.RpcArguments(method, callArgs) }
+            });
             Dictionary<string, object> response = new Dictionary<string, object>
             {
                 { "kind", "rpc-result" }, { "id", requestId }
@@ -637,8 +641,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 response["ok"] = false;
                 response["error"] = exception.InnerException != null ? exception.InnerException.Message : exception.Message;
             }
+            NativeLog.Event("rpc.complete", new Dictionary<string, object>
+            {
+                { "id", requestId }, { "method", method }, { "elapsed_ms", rpcTimer.ElapsedMilliseconds },
+                { "response", LogRedactor.Sanitize(response, method.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0) }
+            });
             try { source.PostWebMessageAsJson(serializer.Serialize(response)); }
-            catch { }
+            catch (Exception exception) { NativeLog.Write("rpc.response.delivery_failed method=" + method + " error=" + exception); }
         }
 
         internal Dictionary<string, object> OpenWebViewDialog(string type, Dictionary<string, object> context)
@@ -658,7 +667,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 WebViewDialogForm existing = webViewDialogs[existingId];
                 if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
+                {
                     existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
+                    return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
+                }
                 else if (context == null || context.Count == 0)
                 {
                     existing.ShowAndActivate();

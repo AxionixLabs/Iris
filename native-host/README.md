@@ -108,3 +108,7 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 - 配置和历史：`%APPDATA%\DeskFlow`
 - WebView2 Profile：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
 - 原生日志：`%LOCALAPPDATA%\DeskFlow\native.log`
+- 更新助手日志：`%LOCALAPPDATA%\DeskFlow\update.log`
+- 历史日志归档：`%LOCALAPPDATA%\DeskFlow\Logs\`，达到 10 MiB 后滚动归档，不自动删除历史文件。
+
+诊断日志在写盘前统一脱敏，包含 RPC 请求/结果/耗时，以及更新检测、HTTP 响应、下载、校验和应用更新过程。排查关键词和自测记录见 [日志说明](../docs/logging.md)。

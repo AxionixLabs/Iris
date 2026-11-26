@@ -320,6 +320,7 @@ internal static class MainWindowVisibilitySmoke
                             name + ": tray did not restore the main window for native notifications");
                     }
                     await CheckDeviceNotificationDetails(form, browser, platform);
+                    await CheckRpcDiagnosticLog(browser);
                     Console.WriteLine("PASS real-webview=" + name + " startup_main_reveals=" +
                         (expectedMain ? 1 : 0) + " activation_ok=True taskbar_minimize_restore=True tray_show_only=True");
                     result = 0;
@@ -405,6 +406,23 @@ internal static class MainWindowVisibilitySmoke
     }
 
     private static FieldInfo Field(string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+    private static async Task CheckRpcDiagnosticLog(WebView2 browser)
+    {
+        // Empty address fails local validation without a login request or save.
+        await browser.CoreWebView2.ExecuteScriptAsync("window.__rpcLogProbe=false;window.deskflowNative.api.validate_zentao_config('', 'rpc-log-private-account', 'rpc-log-private-password').then(function(){window.__rpcLogProbe=true;});");
+        for (int index = 0; index < 100; index++)
+        {
+            if (await browser.CoreWebView2.ExecuteScriptAsync("window.__rpcLogProbe===true") == "true") break;
+            await Task.Delay(30);
+        }
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("window.__rpcLogProbe===true") == "true", "RPC logging probe did not finish");
+        string log = File.ReadAllText(NativeLog.PathName);
+        Require(log.Contains("rpc.start") && log.Contains("rpc.complete") && log.Contains("validate_zentao_config") &&
+            log.Contains("elapsed_ms") && !log.Contains("rpc-log-private-account") && !log.Contains("rpc-log-private-password"),
+            "Actual WebView RPC diagnostics were incomplete or leaked credentials");
+        Console.WriteLine("PASS real-webview=RPC start/result/timing with credential redaction");
+    }
+
     private static void SendSystemCommand(MainForm form, int command)
     {
         NativeMethods.SendMessage(form.Handle, 0x0112, new IntPtr(command), IntPtr.Zero);

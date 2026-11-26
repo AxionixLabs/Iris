@@ -128,14 +128,7 @@ internal static class DisplayModeSmoke
         foreach (WebViewDialogForm dialog in dialogs.Where(dialog => dialog.DialogType != "screenshot"))
             form.CloseWebViewDialog(dialog.DialogId, new Dictionary<string, object> { { "action", "cancelled" } });
         if (captureScreen)
-        {
-            NativeMethods.SendMessage(form.Handle, NativeMethods.WM_HOTKEY, new IntPtr(101), IntPtr.Zero);
-            await Task.Delay(800);
-            WebViewDialogForm screenshot = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs")).Values.First(dialog => dialog.DialogType == "screenshot");
-            Require(screenshot.Visible && screenshot.Opacity == 1, "screenshot hotkey did not reveal its painted surface");
-            await RequireJs(screenshot.CoreWebView, "!!document.querySelector('.screenshot-overlay')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')", "screenshot hotkey uses opaque static surfaces");
-            form.CloseWebViewDialog(screenshot.DialogId, new Dictionary<string, object> { { "action", "cancelled" } });
-        }
+            await CheckScreenshotReuse(form);
         else Console.WriteLine("SKIP actual desktop capture (explicit --skip-screen-capture)");
         web.Reload();
         await Task.Delay(1500);
@@ -143,6 +136,46 @@ internal static class DisplayModeSmoke
         await RequireJs(web, "document.querySelector('.app-shell.theme-light')", "theme survives reload after legacy mode migration");
         await CheckWorkflowDialogs(form, web);
         Console.WriteLine("PASS native Acrylic with transparent WebView and shell; no liquid renderer; legacy config migration; themes/accents; narrow layout; clipboard/submission/screenshot windows; reload");
+    }
+
+    private static async Task CheckScreenshotReuse(MainForm form)
+    {
+        WebViewDialogForm screenshot = null;
+        string previousCaptureId = "";
+        for (int capture = 1; capture <= 3; capture++)
+        {
+            int logStart = File.ReadAllLines(NativeLog.PathName).Length;
+            NativeMethods.SendMessage(form.Handle, NativeMethods.WM_HOTKEY, new IntPtr(101), IntPtr.Zero);
+            WebViewDialogForm[] windows = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs"))
+                .Values.Where(dialog => dialog.DialogType == "screenshot").ToArray();
+            Require(windows.Length == 1, "Screenshot hotkey created " + windows.Length + " windows on capture " + capture);
+            Require(screenshot == null || ReferenceEquals(screenshot, windows[0]), "Screenshot hotkey replaced the cached window");
+            screenshot = windows[0];
+            string captureId = Convert.ToString(form.GetPendingScreenshot()["capture_id"]);
+            Require(captureId != previousCaptureId, "Screenshot hotkey reused a stale capture");
+            Stopwatch startup = (Stopwatch)Get(form, "screenshotStartupTimer");
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (startup.IsRunning && DateTime.UtcNow < deadline) await Task.Delay(50);
+            Require(!startup.IsRunning && screenshot.Visible && screenshot.Opacity == 1,
+                "Screenshot hotkey did not reveal its painted surface");
+            await Task.Delay(400);
+            Require(((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs"))
+                .Values.Count(dialog => dialog.DialogType == "screenshot") == 1, "A second screenshot window appeared after rendering");
+            string[] log = File.ReadAllLines(NativeLog.PathName).Skip(logStart).ToArray();
+            Require(log.Count(line => line.Contains("RPC get_pending_screenshot") ||
+                (line.Contains("rpc.start ") && line.Contains("\"method\":\"get_pending_screenshot\""))) == 1,
+                "A hotkey capture was fetched by multiple screenshot renderers");
+            Require(log.Count(line => line.Contains("WebView dialog content ready type=screenshot")) == 1,
+                "A hotkey capture revealed more than one screenshot surface");
+            await RequireJs(screenshot.CoreWebView,
+                "!!document.querySelector('.screenshot-overlay')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')",
+                "Screenshot hotkey uses opaque static surfaces");
+            form.CloseScreenshot(true);
+            Require(!screenshot.Visible, "Screenshot close left its surface visible");
+            previousCaptureId = captureId;
+            Console.WriteLine("PASS screenshot hotkey capture=" + capture + ": one cached window, one image read and one reveal");
+        }
+        form.CloseWebViewDialog(screenshot.DialogId, new Dictionary<string, object> { { "action", "cancelled" } });
     }
 
     private static async Task CheckWorkflowDialogs(MainForm form, CoreWebView2 mainWeb)

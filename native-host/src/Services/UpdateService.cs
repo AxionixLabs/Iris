@@ -61,9 +61,19 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> CheckForUpdate()
         {
             string endpoint = UpdateEndpoint();
+            string checkId = Guid.NewGuid().ToString("N");
+            Stopwatch timer = Stopwatch.StartNew();
+            NativeLog.Event("update.check.start", new Dictionary<string, object>
+            {
+                { "check_id", checkId }, { "endpoint", endpoint }, { "current_version", ApplicationVersion.Current }
+            });
             lock (sync)
             {
-                if (downloadRunning) return Snapshot();
+                if (downloadRunning)
+                {
+                    NativeLog.Write("update.check.skipped check_id=" + checkId + " reason=download_running");
+                    return Snapshot();
+                }
                 status = "checking";
                 message = "正在检查更新";
                 bytesReceived = 0;
@@ -74,7 +84,7 @@ namespace DeskFlow.Native
             {
                 if (String.IsNullOrWhiteSpace(endpoint))
                     throw new InvalidOperationException("尚未配置更新服务地址");
-                string json = ReadText(BuildCheckSource(endpoint));
+                string json = ReadText(BuildCheckSource(endpoint), checkId);
                 Dictionary<string, object> response = serializer.Deserialize<Dictionary<string, object>>(json);
                 if (response == null) throw new InvalidDataException("更新接口返回格式无效");
                 object dataRaw;
@@ -98,6 +108,7 @@ namespace DeskFlow.Native
                         readyDirectory = "";
                         status = "up_to_date";
                         message = "当前已是最新版本";
+                        LogCheckResult(checkId, timer);
                         return Snapshot();
                     }
                 }
@@ -125,29 +136,51 @@ namespace DeskFlow.Native
                     readyDirectory = "";
                     status = comparison > 0 ? "available" : "up_to_date";
                     message = comparison > 0 ? "发现新版本 " + nextVersion : "当前已是最新版本";
+                    LogCheckResult(checkId, timer);
                     return Snapshot();
                 }
             }
             catch (Exception exception)
             {
+                NativeLog.Event("update.check.failed", new Dictionary<string, object>
+                {
+                    { "check_id", checkId }, { "elapsed_ms", timer.ElapsedMilliseconds }, { "endpoint", endpoint },
+                    { "exception", exception.ToString() }
+                });
                 return Fail("检查更新失败：" + exception.Message);
             }
         }
 
+        private void LogCheckResult(string checkId, Stopwatch timer)
+        {
+            NativeLog.Event("update.check.complete", new Dictionary<string, object>
+            {
+                { "check_id", checkId }, { "elapsed_ms", timer.ElapsedMilliseconds }, { "state", Snapshot() },
+                { "download_url", packageUrl }, { "sha256", packageSha256 }
+            });
+        }
+
         internal Dictionary<string, object> StartDownload()
         {
+            NativeLog.Write("update.download.requested");
             lock (sync)
             {
-                if (downloadRunning) return Snapshot();
+                if (downloadRunning)
+                {
+                    NativeLog.Write("update.download.skipped reason=already_running");
+                    return Snapshot();
+                }
                 if (status != "available" && status != "failed")
                 {
                     message = "当前没有可下载的更新";
+                    NativeLog.Event("update.download.skipped", Snapshot());
                     return Snapshot();
                 }
                 if (String.IsNullOrWhiteSpace(availableVersion) || String.IsNullOrWhiteSpace(packageUrl))
                 {
                     status = "failed";
                     message = "更新包信息不完整，请重新检查";
+                    NativeLog.Event("update.download.skipped", Snapshot());
                     return Snapshot();
                 }
                 downloadRunning = true;
@@ -161,12 +194,16 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> BeginApply(int processId)
         {
+            NativeLog.Write("update.apply.requested pid=" + processId);
             string target;
             string version;
             lock (sync)
             {
                 if (status != "ready" || !Directory.Exists(readyDirectory))
+                {
+                    NativeLog.Write("update.apply.skipped reason=not_ready");
                     return Result(false, "更新尚未准备完成");
+                }
                 target = readyDirectory;
                 version = availableVersion;
                 status = "applying";
@@ -186,6 +223,7 @@ namespace DeskFlow.Native
                     " --launcher " + Quote(paths.StableLauncherPath) +
                     " --previous-version " + Quote(ApplicationVersion.Current) +
                     " --previous-path " + Quote(AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+                NativeLog.Write("update.apply.launch helper=" + helper + " args=" + arguments);
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = helper,
@@ -195,22 +233,28 @@ namespace DeskFlow.Native
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 });
+                NativeLog.Write("update.apply.helper_started version=" + version);
                 return Result(true, "更新助手已启动");
             }
             catch (Exception exception)
             {
+                NativeLog.Write("update.apply.failed " + exception);
                 return Fail("无法应用更新：" + exception.Message);
             }
         }
 
         internal Dictionary<string, object> ScheduleApply()
         {
+            NativeLog.Write("update.schedule.requested");
             string target;
             string version;
             lock (sync)
             {
                 if (status != "ready" || !Directory.Exists(readyDirectory))
+                {
+                    NativeLog.Write("update.schedule.skipped reason=not_ready");
                     return Result(false, "更新尚未准备完成");
+                }
                 target = readyDirectory;
                 version = availableVersion;
             }
@@ -228,6 +272,7 @@ namespace DeskFlow.Native
                     { "updatedAt", DateTime.UtcNow.ToString("o") }
                 };
                 WriteAtomic(currentFile, serializer.Serialize(pointer));
+                NativeLog.Event("update.schedule.saved", pointer);
                 lock (sync)
                 {
                     status = "scheduled";
@@ -237,6 +282,7 @@ namespace DeskFlow.Native
             }
             catch (Exception exception)
             {
+                NativeLog.Write("update.schedule.failed " + exception);
                 return Fail("无法安排更新：" + exception.Message);
             }
         }
@@ -244,6 +290,12 @@ namespace DeskFlow.Native
         private void DownloadAndStage()
         {
             string partial = "";
+            Stopwatch timer = Stopwatch.StartNew();
+            NativeLog.Event("update.download.start", new Dictionary<string, object>
+            {
+                { "version", availableVersion }, { "source", packageUrl }, { "expected_sha256", packageSha256 },
+                { "expected_bytes", totalBytes }, { "cache_dir", paths.UpdateCacheDirectory }
+            });
             try
             {
                 Directory.CreateDirectory(paths.UpdateCacheDirectory);
@@ -251,6 +303,11 @@ namespace DeskFlow.Native
                 partial = Path.Combine(paths.UpdateCacheDirectory, "DeskFlow-" + safeVersion + ".zip.partial");
                 DownloadFile(packageUrl, partial);
                 string actualHash = HashFile(partial);
+                NativeLog.Event("update.download.hash", new Dictionary<string, object>
+                {
+                    { "actual_sha256", actualHash }, { "expected_sha256", packageSha256 },
+                    { "bytes", new FileInfo(partial).Length }
+                });
                 if (!String.Equals(actualHash, packageSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("更新包校验失败");
                 string staged = ExtractPackage(partial, safeVersion, actualHash.Substring(0, 8));
@@ -260,10 +317,15 @@ namespace DeskFlow.Native
                     status = "ready";
                     message = "版本 " + availableVersion + " 已准备完成";
                     downloadRunning = false;
+                    NativeLog.Event("update.download.ready", new Dictionary<string, object>
+                    {
+                        { "elapsed_ms", timer.ElapsedMilliseconds }, { "directory", staged }, { "state", Snapshot() }
+                    });
                 }
             }
             catch (Exception exception)
             {
+                NativeLog.Write("update.download.failed elapsed_ms=" + timer.ElapsedMilliseconds + " error=" + exception);
                 lock (sync) downloadRunning = false;
                 Fail("下载更新失败：" + exception.Message);
             }
@@ -271,13 +333,15 @@ namespace DeskFlow.Native
             {
                 if (partial.Length > 0 && File.Exists(partial))
                 {
-                    try { File.Delete(partial); } catch { }
+                    try { File.Delete(partial); NativeLog.Write("update.download.partial_removed path=" + partial); }
+                    catch (Exception exception) { NativeLog.Write("update.download.cleanup_failed " + exception); }
                 }
             }
         }
 
         private void DownloadFile(string source, string destination)
         {
+            NativeLog.Write("update.download.transfer source=" + source + " destination=" + destination);
             Uri uri;
             if (Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.IsFile)
             {
@@ -302,13 +366,24 @@ namespace DeskFlow.Native
             request.UserAgent = "DeskFlow/" + ApplicationVersion.Current;
             request.Timeout = 30000;
             request.ReadWriteTimeout = 30000;
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-            using (Stream input = response.GetResponseStream())
+            Stopwatch timer = Stopwatch.StartNew();
+            LogRequest("download", request);
+            try
             {
-                long length = response.ContentLength;
-                if (length > MaximumPackageBytes) throw new InvalidDataException("更新包超过 512 MiB 限制");
-                lock (sync) if (length > 0) totalBytes = length;
-                CopyWithProgress(input, destination, length);
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                using (Stream input = response.GetResponseStream())
+                {
+                    LogResponse("download", response, timer);
+                    long length = response.ContentLength;
+                    if (length > MaximumPackageBytes) throw new InvalidDataException("更新包超过 512 MiB 限制");
+                    lock (sync) if (length > 0) totalBytes = length;
+                    CopyWithProgress(input, destination, length);
+                }
+            }
+            catch (WebException exception)
+            {
+                LogHttpFailure("download", source, exception, timer);
+                throw;
             }
         }
 
@@ -316,6 +391,7 @@ namespace DeskFlow.Native
         {
             byte[] buffer = new byte[128 * 1024];
             long received = 0;
+            int lastProgress = -1;
             using (FileStream output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 int count;
@@ -329,8 +405,15 @@ namespace DeskFlow.Native
                         bytesReceived = received;
                         if (expectedLength > 0) totalBytes = expectedLength;
                     }
+                    int progress = expectedLength > 0 ? (int)Math.Min(100, received * 100L / expectedLength) : -1;
+                    if (progress != lastProgress)
+                    {
+                        NativeLog.Write("update.download.progress bytes=" + received + " total_bytes=" + expectedLength + " percent=" + progress);
+                        lastProgress = progress;
+                    }
                 }
                 output.Flush(true);
+                NativeLog.Write("update.download.transfer_complete bytes=" + received + " expected_bytes=" + expectedLength);
             }
         }
 
@@ -339,7 +422,12 @@ namespace DeskFlow.Native
             string applications = Path.Combine(paths.ApplicationInstallDirectory, "App");
             Directory.CreateDirectory(applications);
             string target = Path.Combine(applications, safeVersion + "-" + hashPrefix);
-            if (File.Exists(Path.Combine(target, "DeskFlow.Native.exe"))) return target;
+            NativeLog.Write("update.extract.start archive=" + archivePath + " target=" + target);
+            if (File.Exists(Path.Combine(target, "DeskFlow.Native.exe")))
+            {
+                NativeLog.Write("update.extract.reused target=" + target);
+                return target;
+            }
             string temporary = Path.Combine(applications, ".install-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temporary);
             try
@@ -349,6 +437,7 @@ namespace DeskFlow.Native
                 {
                     foreach (ZipArchiveEntry entry in archive.Entries)
                     {
+                        NativeLog.Write("update.extract.entry name=" + entry.FullName + " bytes=" + entry.Length);
                         string relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
                         string destination = Path.GetFullPath(Path.Combine(temporary, relative));
                         if (!destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
@@ -375,13 +464,15 @@ namespace DeskFlow.Native
                 {
                     if (!File.Exists(Path.Combine(target, "DeskFlow.Native.exe"))) throw;
                 }
+                NativeLog.Write("update.extract.complete target=" + target);
                 return target;
             }
             finally
             {
                 if (Directory.Exists(temporary))
                 {
-                    try { Directory.Delete(temporary, true); } catch { }
+                    try { Directory.Delete(temporary, true); }
+                    catch (Exception exception) { NativeLog.Write("update.extract.cleanup_failed " + exception); }
                 }
             }
         }
@@ -411,6 +502,7 @@ namespace DeskFlow.Native
             {
                 status = "failed";
                 message = value;
+                NativeLog.Event("update.state.failed", Snapshot());
                 return Snapshot();
             }
         }
@@ -430,18 +522,96 @@ namespace DeskFlow.Native
             return endpoint + separator + "currentVersion=" + Uri.EscapeDataString(ApplicationVersion.Current);
         }
 
-        private static string ReadText(string source)
+        private static string ReadText(string source, string checkId)
         {
+            Stopwatch timer = Stopwatch.StartNew();
+            NativeLog.Write("update.manifest.read check_id=" + checkId + " source=" + source);
             Uri uri;
+            string body;
             if (Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.IsFile)
-                return File.ReadAllText(uri.LocalPath);
-            if (Path.IsPathRooted(source)) return File.ReadAllText(source);
-            using (WebClient client = new WebClient())
+                body = File.ReadAllText(uri.LocalPath);
+            else if (Path.IsPathRooted(source)) body = File.ReadAllText(source);
+            else using (WebClient client = new UpdateWebClient(checkId))
             {
                 client.Headers[HttpRequestHeader.UserAgent] = "DeskFlow Update Client";
                 client.Encoding = Encoding.UTF8;
-                return client.DownloadString(source);
+                body = client.DownloadString(source);
             }
+            NativeLog.Event("update.manifest.body", new Dictionary<string, object>
+            {
+                { "check_id", checkId }, { "elapsed_ms", timer.ElapsedMilliseconds }, { "characters", body.Length }, { "body", body }
+            });
+            return body;
+        }
+
+        private sealed class UpdateWebClient : WebClient
+        {
+            private readonly string checkId;
+            internal UpdateWebClient(string id) { checkId = id; }
+            protected override WebResponse GetWebResponse(WebRequest request)
+            {
+                Stopwatch timer = Stopwatch.StartNew();
+                LogRequest(checkId, request);
+                try
+                {
+                    WebResponse response = base.GetWebResponse(request);
+                    LogResponse(checkId, response, timer);
+                    return response;
+                }
+                catch (WebException exception)
+                {
+                    LogHttpFailure(checkId, request.RequestUri.ToString(), exception, timer);
+                    throw;
+                }
+            }
+        }
+
+        private static void LogRequest(string operation, WebRequest request)
+        {
+            NativeLog.Event("update.http.request", new Dictionary<string, object>
+            {
+                { "operation", operation }, { "method", request.Method }, { "url", request.RequestUri.ToString() },
+                { "timeout_ms", request.Timeout }, { "headers", HeaderValues(request.Headers) }
+            });
+        }
+
+        private static void LogResponse(string operation, WebResponse response, Stopwatch timer)
+        {
+            HttpWebResponse http = response as HttpWebResponse;
+            NativeLog.Event("update.http.response", new Dictionary<string, object>
+            {
+                { "operation", operation }, { "url", response.ResponseUri.ToString() },
+                { "status", http == null ? 0 : (int)http.StatusCode }, { "elapsed_ms", timer.ElapsedMilliseconds },
+                { "content_length", response.ContentLength }, { "headers", HeaderValues(response.Headers) }
+            });
+        }
+
+        private static Dictionary<string, object> HeaderValues(WebHeaderCollection headers)
+        {
+            Dictionary<string, object> values = new Dictionary<string, object>();
+            if (headers != null) foreach (string key in headers.AllKeys) values[key] = headers[key];
+            return values;
+        }
+
+        private static void LogHttpFailure(string operation, string source, WebException exception, Stopwatch timer)
+        {
+            string body = "";
+            try
+            {
+                if (exception.Response != null)
+                {
+                    LogResponse(operation, exception.Response, timer);
+                    using (WebResponse response = exception.Response)
+                    using (Stream stream = response.GetResponseStream())
+                    using (StreamReader reader = new StreamReader(stream, Encoding.UTF8)) body = reader.ReadToEnd();
+                }
+            }
+            catch (Exception readError) { body = "Unable to read error response: " + readError; }
+            NativeLog.Event("update.http.failed", new Dictionary<string, object>
+            {
+                { "operation", operation }, { "url", source }, { "elapsed_ms", timer.ElapsedMilliseconds },
+                { "web_status", exception.Status.ToString() }, { "body", body }, { "exception", exception.ToString() }
+            });
         }
 
         private static string ResolveUrl(string manifestUrl, string package)

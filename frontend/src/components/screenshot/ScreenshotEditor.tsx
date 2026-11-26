@@ -1,5 +1,5 @@
 import { type CSSProperties } from 'react'
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleAlert, ClipboardCopy, Eraser, History as HistoryIcon, Image as ImageIcon, LoaderCircle, PencilLine, Redo2, RotateCcw, Save, Scan, Sparkles, Square, Type, Undo2, X } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleAlert, ClipboardCopy, Clock, Eraser, History as HistoryIcon, Image as ImageIcon, LoaderCircle, PencilLine, Redo2, RotateCcw, Save, Scan, Sparkles, Square, Type, Undo2, X } from 'lucide-react'
 
 type ScreenshotEditorModel = Record<string, any>
 
@@ -18,7 +18,10 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
     {screenshotActive&&<div className={`screenshot-overlay theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
       <div className="screenshot-editor-stage"><canvas ref={canvasRef} className="screenshot-canvas" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}/></div>
       <aside className={`screenshot-history-panel${screenshotHistoryCollapsed?' collapsed':''}`} onPointerDown={e=>e.stopPropagation()}>
-        {screenshotHistoryCollapsed?<button className="screenshot-history-expand" title="展开截图历史" aria-label="展开截图历史" onClick={()=>setScreenshotHistoryCollapsed(false)}><HistoryIcon size={17}/><ChevronRight size={14}/></button>:<>
+        {screenshotHistoryCollapsed?<button className="screenshot-history-expand" type="button" title="展开截图历史" aria-label="展开截图历史" aria-expanded={false} onClick={()=>setScreenshotHistoryCollapsed(false)}>
+          <Clock className="screenshot-history-expand-clock" size={17} aria-hidden="true"/>
+          <ChevronRight className="screenshot-history-expand-arrow" size={17} aria-hidden="true"/>
+        </button>:<>
           <div className="screenshot-history-heading"><div><HistoryIcon size={16}/><div><b>截图历史</b><span>选择原图重新标注</span></div></div><div className="screenshot-history-actions"><em>{screenshotHistory.length}</em><button title="收起截图历史" aria-label="收起截图历史" onClick={()=>setScreenshotHistoryCollapsed(true)}><ChevronLeft size={15}/></button></div></div>
           <div className="screenshot-history-list">
             {screenshotHistoryLoading&&<div className="screenshot-history-empty">正在读取历史…</div>}

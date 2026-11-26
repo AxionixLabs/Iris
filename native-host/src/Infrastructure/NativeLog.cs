@@ -23,17 +23,12 @@ namespace DeskFlow.Native
 
         internal static void Write(string message)
         {
-            try
-            {
-                lock (Gate)
-                {
-                    Directory.CreateDirectory(directoryPath);
-                    if (File.Exists(logPath) && new FileInfo(logPath).Length > 1024 * 1024)
-                        File.WriteAllText(logPath, "");
-                    File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine);
-                }
-            }
-            catch { }
+            lock (Gate) DiagnosticLog.Write(logPath, message);
+        }
+
+        internal static void Event(string name, object details)
+        {
+            Write(name + " " + LogRedactor.Serialize(details));
         }
     }
 }
