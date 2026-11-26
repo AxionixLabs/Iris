@@ -81,6 +81,7 @@ namespace DeskFlow.Native
         private readonly IDesktopIntegration desktop;
         private readonly PhoneMonitorService phoneMonitor;
         private readonly AdbDeviceManager deviceManager;
+        private readonly DeviceTaskStatePublisher taskStatePublisher;
         private int deviceReconciliationQueued;
         private Timer monitorRecoveryTimer;
         private bool automaticMonitorEnabled;
@@ -96,7 +97,7 @@ namespace DeskFlow.Native
         internal event Action<Dictionary<string, object>> DevicesChanged;
         internal event Action<AdbDeviceSnapshot> DeviceConnectionChanged;
         internal event Action<string, string, long> DeviceRecordingStarted;
-        internal event Action DeviceTasksChanged;
+        internal event Action<Dictionary<string, object>> DeviceTasksChanged;
 
         internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
             : this(analysisEndpoint, new WindowsPlatformServices())
@@ -122,7 +123,13 @@ namespace DeskFlow.Native
                 TrackChildProcess,
                 analysisEndpoint);
             phoneMonitor.RecordingStarted += PublishDeviceRecordingStarted;
+            phoneMonitor.StateChanged += QueueTaskStateChanged;
             deviceManager = new AdbDeviceManager(EnsureAdb, TrackChildProcess);
+            taskStatePublisher = new DeviceTaskStatePublisher(ReadTaskState, delegate(Dictionary<string, object> state)
+            {
+                Action<Dictionary<string, object>> handler = DeviceTasksChanged;
+                if (handler != null) handler(state);
+            });
             deviceManager.Changed += OnDeviceSnapshotChanged;
             deviceManager.Start();
         }
@@ -225,8 +232,7 @@ namespace DeskFlow.Native
                         EnsureAutomaticMonitor();
                         EnsureExternalScrcpy();
                     }
-                    Action handler = DeviceTasksChanged;
-                    if (handler != null) handler();
+                    QueueTaskStateChanged();
                 }
                 catch (Exception exception) { NativeLog.Write("device task reconciliation failed: " + exception); }
                 finally
@@ -493,8 +499,16 @@ namespace DeskFlow.Native
             return phoneMonitor.IsRecording(serial);
         }
 
-        internal object GetState()
+        private void QueueTaskStateChanged()
         {
+            if (Volatile.Read(ref disposed) == 0 && taskStatePublisher != null) taskStatePublisher.Request();
+        }
+
+        internal object GetState() { return taskStatePublisher.Read(); }
+
+        private Dictionary<string, object> ReadTaskState()
+        {
+            Dictionary<string, object> external = GetExternalScrcpyState();
             Dictionary<string, object> monitorState = phoneMonitor.GetState();
             lock (gate)
             {
@@ -503,6 +517,7 @@ namespace DeskFlow.Native
                 return new Dictionary<string, object>
                 {
                     { "ok", true },
+                    { "external_scrcpy", external },
                     { "adb_available", !String.IsNullOrWhiteSpace(EnsureAdb()) },
                     { "output_dir", outputDirectory },
                     { "log", new Dictionary<string, object>
@@ -793,17 +808,21 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StartExternalScrcpy(string serial, string deviceName)
         {
-            lock (deviceLifecycleGate)
+            try
             {
-                if (!String.Equals(requestedExternalScrcpySerial, serial, StringComparison.OrdinalIgnoreCase))
-                    ResetExternalScrcpyRetry();
-                requestedExternalScrcpySerial = serial ?? "";
-                requestedExternalScrcpyName = deviceName ?? "";
-                externalScrcpyClosedByUser = false;
-                if (externalScrcpyRetryExhausted || externalScrcpyRetryAt > DateTime.UtcNow)
-                    return GetExternalScrcpyState();
-                return StartExternalScrcpyCore(serial, deviceName);
+                lock (deviceLifecycleGate)
+                {
+                    if (!String.Equals(requestedExternalScrcpySerial, serial, StringComparison.OrdinalIgnoreCase))
+                        ResetExternalScrcpyRetry();
+                    requestedExternalScrcpySerial = serial ?? "";
+                    requestedExternalScrcpyName = deviceName ?? "";
+                    externalScrcpyClosedByUser = false;
+                    if (externalScrcpyRetryExhausted || externalScrcpyRetryAt > DateTime.UtcNow)
+                        return GetExternalScrcpyState();
+                    return StartExternalScrcpyCore(serial, deviceName);
+                }
             }
+            finally { QueueTaskStateChanged(); }
         }
 
         private Dictionary<string, object> StartExternalScrcpyCore(string serial, string deviceName)
@@ -882,7 +901,8 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopExternalScrcpy()
         {
-            lock (deviceLifecycleGate) return StopExternalScrcpyCore();
+            try { lock (deviceLifecycleGate) return StopExternalScrcpyCore(); }
+            finally { QueueTaskStateChanged(); }
         }
 
         private Dictionary<string, object> StopExternalScrcpyCore(bool clearRequested = true)
@@ -986,8 +1006,7 @@ namespace DeskFlow.Native
                 }
                 NativeLog.Write("external scrcpy exit classified serial=" + serial +
                     " exit_code=" + exitCode + " device_online=" + deviceOnline);
-                Action tasksChanged = DeviceTasksChanged;
-                if (tasksChanged != null) tasksChanged();
+                QueueTaskStateChanged();
                 if (exitCode != 0) return;
                 Action<string, bool, long> handler = ExternalScrcpyExited;
                 if (handler != null) handler(serial, deviceOnline, connectionRevision);
@@ -1072,7 +1091,8 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StartLog(string serial, string targetPackage)
         {
-            lock (deviceLifecycleGate) return StartLogCore(serial, targetPackage);
+            try { lock (deviceLifecycleGate) return StartLogCore(serial, targetPackage); }
+            finally { QueueTaskStateChanged(); }
         }
 
         private Dictionary<string, object> StartLogCore(string serial, string targetPackage)
@@ -1116,6 +1136,7 @@ namespace DeskFlow.Native
                     writer.WriteLine();
                     process = CreateProcess(executable, DeviceArgs(serial, logcatCommand), true);
                     process.EnableRaisingEvents = true;
+                    process.Exited += delegate { QueueTaskStateChanged(); };
                     process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
                     {
                         if (!LogcatTimeFilter.IsAtOrAfter(args.Data, captureStartedAt)) return;
@@ -1149,7 +1170,8 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> StopLog()
         {
-            lock (deviceLifecycleGate) return StopLogCore();
+            try { lock (deviceLifecycleGate) return StopLogCore(); }
+            finally { QueueTaskStateChanged(); }
         }
 
         private Dictionary<string, object> StopLogCore()
@@ -1176,6 +1198,7 @@ namespace DeskFlow.Native
                 Dictionary<string, object> result = StartRecordingCore(serial);
                 if (JsonUtil.BoolValue(result["ok"], false))
                     PublishDeviceRecordingStarted(serial, serial, connectionRevision);
+                QueueTaskStateChanged();
                 return result;
             }
         }
@@ -1283,6 +1306,7 @@ namespace DeskFlow.Native
             lock (gate) serial = recordingSerial;
             Dictionary<string, object> result;
             lock (deviceLifecycleGate) result = StopRecordingCore();
+            QueueTaskStateChanged();
             if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                 NotifyRecordingInterrupted(
                     serial, "录屏保存失败", Value(result, "message", "录屏未能保存"), false);
@@ -1299,7 +1323,8 @@ namespace DeskFlow.Native
                     !String.Equals(current, serial, StringComparison.OrdinalIgnoreCase))
                     return Result(false, "另一台设备仍有录屏任务待处理");
                 if (current.Length > 0) lock (gate) ClearRecordingState(false, "");
-                return StartRecordingCore(serial);
+                try { return StartRecordingCore(serial); }
+                finally { QueueTaskStateChanged(); }
             }
         }
 
@@ -1468,12 +1493,15 @@ namespace DeskFlow.Native
             finally
             {
                 lock (gate) deviceToolCacheClearing = false;
+                QueueTaskStateChanged();
             }
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            taskStatePublisher.Dispose();
+            phoneMonitor.StateChanged -= QueueTaskStateChanged;
             if (monitorRecoveryTimer != null) monitorRecoveryTimer.Dispose();
             deviceManager.Changed -= OnDeviceSnapshotChanged;
             deviceManager.Dispose();
@@ -1665,6 +1693,7 @@ namespace DeskFlow.Native
 
         private void OnRecordingProcessExited(Process process)
         {
+            QueueTaskStateChanged();
             string serial;
             string detail;
             lock (gate)

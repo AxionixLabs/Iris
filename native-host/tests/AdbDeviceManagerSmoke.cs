@@ -35,6 +35,7 @@ namespace DeskFlow.Native
                 TestScrcpyStartupSerialization();
                 TestExternalScrcpyRecovery();
                 TestExternalScrcpyRetryLimit();
+                TestTaskStateEvents();
                 TestBusinessLifecycle();
                 Console.WriteLine("PASS: device notification timing/stale events/recording readiness, framing, states, event deduplication, polling fallback, stale-query race, listener recovery, shutdown, serialized scrcpy startup, scrcpy failure retry/three-retry limit/reconnect/user close/stale callbacks/cancellation, capture startup/disconnect race, native automatic capture/reconnect, concurrent frozen reports, idempotent startup");
                 return 0;
@@ -285,9 +286,9 @@ namespace DeskFlow.Native
                 Flag("external-fail");
                 int starts = Directory.GetFiles(root, "external-instance-*").Length;
                 int exhaustedNotifications = 0;
-                service.DeviceTasksChanged += delegate
+                service.DeviceTasksChanged += delegate(Dictionary<string, object> state)
                 {
-                    if (Convert.ToBoolean(service.GetExternalScrcpyState()["retry_exhausted"]))
+                    if (Convert.ToBoolean(((Dictionary<string, object>)state["external_scrcpy"])["retry_exhausted"]))
                         Interlocked.Increment(ref exhaustedNotifications);
                 };
                 Stopwatch elapsed = Stopwatch.StartNew();
@@ -310,7 +311,9 @@ namespace DeskFlow.Native
                 int previousNotifications = Volatile.Read(ref exhaustedNotifications);
                 typeof(AndroidDeviceService).GetMethod("QueueDeviceReconciliation", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(service, null);
-                Wait(() => Volatile.Read(ref exhaustedNotifications) > previousNotifications, "health check observes exhausted retries");
+                WaitForTaskEvents(service);
+                Require(Volatile.Read(ref exhaustedNotifications) == previousNotifications,
+                    "An unchanged health check repeated the exhausted-retry event");
                 Require(Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Renamed Phone")["retry_exhausted"]),
                     "Repeated startup reset the failed device's retry budget");
                 Require(Directory.GetFiles(root, "external-instance-*").Length == starts + 4,
@@ -324,6 +327,79 @@ namespace DeskFlow.Native
                     "reconnect starts a new retry cycle");
                 Require(Convert.ToInt32(service.GetExternalScrcpyState()["retry_attempt"]) == 0,
                     "Reconnected device retained the old failure count");
+            }
+        }
+
+        private static void WaitForTaskEvents(AndroidDeviceService service)
+        {
+            Wait(() => (int)typeof(AndroidDeviceService).GetField("deviceReconciliationQueued", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(service) == 0, "device reconciliation completes");
+            object publisher = typeof(AndroidDeviceService).GetField("taskStatePublisher", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+            Wait(() => (int)publisher.GetType().GetField("queued", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(publisher) == 0,
+                "task event queue drains");
+        }
+
+        private static void TestTaskStateEvents()
+        {
+            WriteState("alpha\tdevice model:Phone\n");
+            using (AndroidDeviceService service = new AndroidDeviceService(PhoneMonitorService.LocalSubmissionEndpoint, new FakePlatform()))
+            {
+                var events = new System.Collections.Concurrent.ConcurrentQueue<Dictionary<string, object>>();
+                service.DeviceTasksChanged += state => events.Enqueue(state);
+                Wait(() => service.CurrentDeviceSnapshot.IsOnline("alpha"), "event test device discovery");
+                Require(Convert.ToBoolean(service.StartLog("alpha", "")["ok"]), "event test log startup");
+                Wait(() => events.Any(state => Convert.ToBoolean(((Dictionary<string, object>)state["log"])["active"])), "log start pushed without a state query");
+                Process log = (Process)typeof(AndroidDeviceService).GetField("logProcess", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                log.Kill();
+                Wait(() => events.Any(state => !Convert.ToBoolean(((Dictionary<string, object>)state["log"])["active"]) &&
+                    !String.IsNullOrEmpty(Convert.ToString(((Dictionary<string, object>)state["log"])["path"]))), "log exit pushed without polling");
+                Require(Convert.ToBoolean(service.StartRecording("alpha")["ok"]), "event test manual recording startup");
+                Wait(() => events.Any(state => Convert.ToBoolean(((Dictionary<string, object>)state["recording"])["running"])), "manual recorder running pushed");
+                Process recorder = (Process)typeof(AndroidDeviceService).GetField("recordingProcess", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                recorder.Kill();
+                Wait(() => events.Any(state => Convert.ToBoolean(((Dictionary<string, object>)state["recording"])["awaiting_save"])), "manual recorder interruption pushed");
+                long beforeStop = Convert.ToInt64(events.Last()["revision"]);
+                service.StopRecording();
+                Wait(() => events.Any(state => !Convert.ToBoolean(((Dictionary<string, object>)state["recording"])["active"]) &&
+                    Convert.ToInt64(state["revision"]) > beforeStop), "manual recorder cleanup pushed");
+                Require(Convert.ToBoolean(service.StartMonitor("alpha", "Phone", new string[0])["ok"]), "event test monitor startup");
+                Wait(() => events.Any(state => Convert.ToBoolean(((Dictionary<string, object>)state["monitor"])["recording_ready"])), "monitor recorder ready pushed");
+                PhoneMonitorService monitor = (PhoneMonitorService)typeof(AndroidDeviceService).GetField("phoneMonitor", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                FieldInfo monitorGate = typeof(PhoneMonitorService).GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic);
+                FieldInfo writerField = typeof(PhoneMonitorService).GetField("logWriter", BindingFlags.Instance | BindingFlags.NonPublic);
+                lock (monitorGate.GetValue(monitor)) ((StreamWriter)writerField.GetValue(monitor)).Dispose();
+                Wait(() => events.Any(state => !String.IsNullOrEmpty(Convert.ToString(((Dictionary<string, object>)state["monitor"])["log_error"])) &&
+                    !Convert.ToBoolean(((Dictionary<string, object>)state["monitor"])["capture_healthy"])), "monitor log write failure pushed");
+                long logErrorRevision = Convert.ToInt64(events.Last()["revision"]);
+                lock (monitorGate.GetValue(monitor))
+                    writerField.SetValue(monitor, new StreamWriter(Path.Combine(root, "recovered-monitor.log")) { AutoFlush = true });
+                Wait(() => events.Any(state => Convert.ToInt64(state["revision"]) > logErrorRevision &&
+                    String.IsNullOrEmpty(Convert.ToString(((Dictionary<string, object>)state["monitor"])["log_error"])) &&
+                    Convert.ToBoolean(((Dictionary<string, object>)state["monitor"])["capture_healthy"])), "monitor log recovery pushed");
+                Process video = (Process)typeof(PhoneMonitorService).GetField("videoProcess", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(monitor);
+                video.Kill();
+                Wait(() => events.Any(state => !String.IsNullOrEmpty(Convert.ToString(((Dictionary<string, object>)state["monitor"])["video_error"]))), "segment failure pushed");
+                long errorRevision = Convert.ToInt64(events.Last(state => !String.IsNullOrEmpty(Convert.ToString(((Dictionary<string, object>)state["monitor"])["video_error"])))["revision"]);
+                Wait(() => events.Any(state => Convert.ToInt64(state["revision"]) > errorRevision &&
+                    Convert.ToBoolean(((Dictionary<string, object>)state["monitor"])["recording_ready"]) &&
+                    String.IsNullOrEmpty(Convert.ToString(((Dictionary<string, object>)state["monitor"])["video_error"]))), "recorder recovery clears stale error");
+                WriteState("");
+                Wait(() => events.Any(state => Convert.ToInt64(state["revision"]) > errorRevision &&
+                    !Convert.ToBoolean(((Dictionary<string, object>)state["monitor"])["active"]) &&
+                    !Convert.ToBoolean(((Dictionary<string, object>)state["monitor"])["stopping"])), "disconnect cleanup pushed");
+                WaitForTaskEvents(service);
+                long previous = 0;
+                foreach (Dictionary<string, object> state in events)
+                {
+                    long revision = Convert.ToInt64(state["revision"]);
+                    Require(revision > previous, "Task events were not ordered by revision");
+                    previous = revision;
+                }
+                int before = events.Count;
+                typeof(AndroidDeviceService).GetMethod("QueueTaskStateChanged", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(service, null);
+                WaitForTaskEvents(service);
+                Require(events.Count == before, "Unchanged task state emitted a duplicate event");
+                Console.WriteLine("PASS task events=log start/exit, manual recorder start/interruption/cleanup, monitor ready/failure/recovery/disconnect, ordered full snapshots and deduplication");
             }
         }
 

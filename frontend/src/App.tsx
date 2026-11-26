@@ -20,6 +20,8 @@ import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatP
 import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
+import {MonitorElapsed} from './features/monitor/MonitorElapsed'
+import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
 import {submissionActivityTime} from './domain/submissions'
@@ -1715,10 +1717,17 @@ export default function App() {
     if (Array.isArray(r)) setScreenshotHistory(r)
     setScreenshotHistoryLoading(false)
   }
-  const refreshDeviceToolState = async () => {
-    const result = await call('get_device_tool_state')
-    if (result?.ok) setDeviceToolState(result as DeviceToolState)
-  }
+  const {refresh:refreshDeviceToolState,visible:devicePageVisible}=useDeviceToolStateSync({
+    enabled:!dialogMode&&tab==='device',
+    read:async()=>{
+      if(!dialogMode)void refreshAndroidDevices(true)
+      return await call('get_device_tool_state') as DeviceToolState|null
+    },
+    apply:state=>{
+      setDeviceToolState(state)
+      if(state.external_scrcpy)applyExternalScrcpyState(state.external_scrcpy)
+    },
+  })
   const refreshDeviceLogRecords = async (serial=selectedDeviceSerial) => {
     if (!serial) {
       setDeviceLogRecords([])
@@ -1827,9 +1836,8 @@ export default function App() {
         // reads the manager snapshot and does not launch adb devices.
         void refreshAndroidDevices(true)
       }
-      if (message.kind === 'device-tools-changed') {
+      if (message.kind === 'device-tools-changed' && !message.state) {
         if (message.external_scrcpy) applyExternalScrcpyState(message.external_scrcpy)
-        void refreshDeviceToolState()
       }
     }
     webview.addEventListener('message',onDevicesChanged)
@@ -1848,23 +1856,6 @@ export default function App() {
     logAppsLoadedSerialRef.current = serial
     setConfig(current => ({...current, android_log_apps:applications}))
   }
-  useEffect(() => {
-    if (dialogMode || tab !== 'device') return
-    let pollTimer = 0
-    let devicePollTimer = 0
-    const activationTimer = window.setTimeout(() => {
-      void refreshAndroidDevices(true)
-      void refreshDeviceToolState()
-      pollTimer = window.setInterval(() => void refreshDeviceToolState(), 1200)
-      // UI resynchronization only; native discovery has its own 60-second fallback.
-      devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 60000)
-    }, 140)
-    return () => {
-      window.clearTimeout(activationTimer)
-      window.clearInterval(pollTimer)
-      window.clearInterval(devicePollTimer)
-    }
-  }, [dialogMode,tab])
   useEffect(() => {
     if (dialogMode || tab !== 'device') return
     if (!selectedDeviceSerial || !deviceReady) {
@@ -3661,7 +3652,7 @@ export default function App() {
             <div className="device-action-grid">
               <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
                 <div className="device-action-compact">
-                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>{monitorState.active?`常驻抓取 ${formatElapsed(monitorState.duration_seconds)}`:'设备连接后自动开始常驻抓取'}</small></div></div>
+                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
                   <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
               </section>

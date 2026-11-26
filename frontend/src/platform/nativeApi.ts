@@ -2,6 +2,8 @@ import { createBrowserMockApi } from './browserMock'
 import type { MainTab } from '../domain/types'
 
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
+export type HostVisibilityState = {visible:boolean;revision?:number}
+export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 
 declare global {
   interface Window {

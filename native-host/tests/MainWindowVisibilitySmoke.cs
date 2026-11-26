@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -321,6 +322,7 @@ internal static class MainWindowVisibilitySmoke
                     }
                     await CheckDeviceNotificationDetails(form, browser, platform);
                     await CheckRpcDiagnosticLog(browser);
+                    if (name == "standard") await CheckDeviceTaskSynchronization(form, browser);
                     Console.WriteLine("PASS real-webview=" + name + " startup_main_reveals=" +
                         (expectedMain ? 1 : 0) + " activation_ok=True taskbar_minimize_restore=True tray_show_only=True");
                     result = 0;
@@ -406,6 +408,67 @@ internal static class MainWindowVisibilitySmoke
     }
 
     private static FieldInfo Field(string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+    private static async Task CheckDeviceTaskSynchronization(MainForm form, WebView2 browser)
+    {
+        await browser.CoreWebView2.ExecuteScriptAsync("window.focusSearch(false,'device')");
+        await Task.Delay(250);
+        AndroidDeviceService service = (AndroidDeviceService)Field("devices").GetValue(form);
+        Dictionary<string, object> state = (Dictionary<string, object>)service.GetState();
+        state["revision"] = 1000000L;
+        Dictionary<string, object> monitor = (Dictionary<string, object>)state["monitor"];
+        monitor["active"] = true;
+        monitor["capture_healthy"] = true;
+        monitor["duration_seconds"] = 10;
+        monitor["session_id"] = "fixture-live";
+        monitor["device"] = "fixture-clock";
+        // The action panel is mounted only when a device is selected. An offline
+        // fixture exercises the display without starting ADB or scrcpy clients.
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"android-devices-changed\",\"revision\":1000000,\"adb_available\":true,\"devices\":[{\"serial\":\"fixture-clock\",\"state\":\"offline\",\"model\":\"Fixture\",\"manufacturer\":\"Fixture\",\"state_message\":\"fixture\"}]}");
+        Action emit = delegate
+        {
+            browser.CoreWebView2.PostWebMessageAsJson(JsonUtil.CreateSerializer().Serialize(new Dictionary<string, object>
+                { { "kind", "device-tools-changed" }, { "state", state } }));
+        };
+        emit();
+        await Task.Delay(150);
+        const string label = "document.querySelector('.device-monitor-panel .device-action-copy small')?.textContent";
+        Func<Task<string>> readLabel = async () => JsonUtil.CreateSerializer().Deserialize<string>(await browser.CoreWebView2.ExecuteScriptAsync(label)) ?? "";
+        string first = await readLabel();
+        Require(first.StartsWith("常驻抓取 "), "Pushed monitor state did not render: " + first);
+        int before = StateQueryCount();
+        await Task.Delay(2600);
+        Require(await readLabel() != first && StateQueryCount() == before,
+            "Monitor duration did not advance locally or the old 1.2-second RPC polling remains");
+        form.HideDeskFlow();
+        await Task.Delay(150);
+        Require(!(bool)form.GetWindowVisibility()["visible"], "Hidden main window was reported visible");
+        first = await readLabel();
+        before = StateQueryCount();
+        await Task.Delay(2200);
+        Require(await readLabel() == first && StateQueryCount() == before,
+            "Hidden window retained its local display timer or queried device state");
+        state["revision"] = 999999L;
+        monitor["active"] = false;
+        emit();
+        await Task.Delay(100);
+        Require((await readLabel()).StartsWith("常驻抓取 "), "A stale task event replaced a newer state");
+        form.ShowMainWindow();
+        await Task.Delay(250);
+        Require((bool)form.GetWindowVisibility()["visible"] && StateQueryCount() > before,
+            "Restoring the main window did not immediately synchronize device state");
+        state["revision"] = 1000001L;
+        monitor["active"] = false;
+        emit();
+        await Task.Delay(100);
+        Require(await readLabel() == "设备连接后自动开始常驻抓取", "A newer stopped state was not applied");
+        Console.WriteLine("PASS real-webview=task push, local duration, no 1.2-second RPC polling, hidden pause, immediate restore sync, stale-event rejection");
+    }
+
+    private static int StateQueryCount()
+    {
+        return File.ReadLines(NativeLog.PathName).Count(line => line.Contains("rpc.start") && line.Contains("\"method\":\"get_device_tool_state\""));
+    }
+
     private static async Task CheckRpcDiagnosticLog(WebView2 browser)
     {
         // Empty address fails local validation without a login request or save.

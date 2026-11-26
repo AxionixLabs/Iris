@@ -151,10 +151,20 @@ namespace DeskFlow.Native
         private DateTime startedAt;
         private DateTime stoppedAt;
         private string videoError = "";
+        private string logError = "";
         private readonly Dictionary<string, PendingSession> pendingSessions =
             new Dictionary<string, PendingSession>(StringComparer.Ordinal);
         private int disposed;
         internal event Action<string, string, long> RecordingStarted;
+        internal event Action StateChanged;
+
+        private void NotifyStateChanged()
+        {
+            Action handler = StateChanged;
+            if (handler != null)
+                try { handler(); }
+                catch (Exception exception) { NativeLog.Write("monitor state notification failed: " + exception.Message); }
+        }
 
         internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, string outputDirectory,
             Action<Process> registerChildProcess, string analysisEndpoint = LocalSubmissionEndpoint)
@@ -214,6 +224,7 @@ namespace DeskFlow.Native
                 // whether it contains a bug. Clearing the cache also clears
                 // that in-memory reference before removing its files.
                 pendingSessions.Clear();
+                NotifyStateChanged();
             }
             return Result(true, "可以清空手机监听数据");
         }
@@ -254,6 +265,7 @@ namespace DeskFlow.Native
                 previousLogPath = Path.Combine(logsDirectory, "all.previous.log");
                 processMapPath = Path.Combine(logsDirectory, "processes.tsv");
                 videoError = "";
+                logError = "";
                 segments.Clear();
                 trackedPackages.Clear();
                 if (packages != null)
@@ -282,6 +294,7 @@ namespace DeskFlow.Native
                     processMapThread.Name = "DeskFlow phone monitor process map";
                     processMapThread.Start();
                     NativeLog.Write("phone monitor started serial=" + serial + " path=" + sessionDirectory);
+                    NotifyStateChanged();
                     return State(true, "手机监听已开始");
                 }
                 catch (Exception exception)
@@ -406,6 +419,7 @@ namespace DeskFlow.Native
                 if (!active) return Result(false, "手机监听当前未运行");
                 active = false;
                 stopping = true;
+                NotifyStateChanged();
                 stoppedAt = DateTime.Now;
                 stoppedSessionId = sessionId;
                 stoppedSessionDirectory = sessionDirectory;
@@ -471,6 +485,7 @@ namespace DeskFlow.Native
                 {
                     stopping = false;
                     Monitor.PulseAll(gate);
+                    NotifyStateChanged();
                 }
             }
         }
@@ -500,6 +515,7 @@ namespace DeskFlow.Native
                 if (!IsWithinMonitorRoot(path)) throw new InvalidOperationException("监听目录范围无效");
                 if (Directory.Exists(path)) Directory.Delete(path, true);
                 lock (gate) pendingSessions.Remove(requestedSessionId);
+                NotifyStateChanged();
                 return Result(true, "本次监听数据已删除");
             }
             catch (Exception exception) { return Result(false, "删除监听数据失败：" + exception.Message); }
@@ -535,6 +551,7 @@ namespace DeskFlow.Native
                 lock (gate)
                 {
                     pendingSessions.Remove(requestedSessionId);
+                    NotifyStateChanged();
                 }
                 return Result(true, "本次监听数据已保留", path);
             }
@@ -1145,6 +1162,7 @@ namespace DeskFlow.Native
             Process process = CreateProcess(adb,
                 DeviceArgs(serial, LogcatTimeFilter.BuildCommand(startedAt, "")), true);
             process.EnableRaisingEvents = true;
+            process.Exited += delegate { NotifyStateChanged(); };
             process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
             {
                 if (!LogcatTimeFilter.IsAtOrAfter(args.Data, startedAt)) return;
@@ -1191,9 +1209,19 @@ namespace DeskFlow.Native
                 {
                     if (logWriter.BaseStream.Length >= MonitorLogChunkBytes) RotateMonitorLogLocked();
                     logWriter.WriteLine(line);
+                    if (logError.Length > 0)
+                    {
+                        logError = "";
+                        NotifyStateChanged();
+                    }
                 }
                 catch (Exception exception)
                 {
+                    if (logError != exception.Message)
+                    {
+                        logError = exception.Message;
+                        NotifyStateChanged();
+                    }
                     NativeLog.Write("phone monitor log write failed: " + exception.Message);
                 }
             }
@@ -1290,6 +1318,7 @@ namespace DeskFlow.Native
                 {
                     process = CreateProcess(scrcpyProvider(), ScrcpyRecordingArgs(currentSerial, path), true);
                     process.EnableRaisingEvents = true;
+                    process.Exited += delegate { NotifyStateChanged(); };
                     process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
                     {
                         if (args.Data != null) lock (diagnostics) diagnostics.AppendLine(args.Data);
@@ -1310,6 +1339,7 @@ namespace DeskFlow.Native
                         {
                             videoProcess = process;
                             videoWindowHandle = recorderWindow;
+                            videoError = "";
                         }
                     }
                     if (cancelledBeforeWindow)
@@ -1338,6 +1368,7 @@ namespace DeskFlow.Native
                         CloseRecorderForShutdown(process, recorderWindow);
                         return;
                     }
+                    NotifyStateChanged();
                     if (!HasExited(process) && !recordingReadyNotified)
                     {
                         recordingReadyNotified = true;
@@ -1358,14 +1389,25 @@ namespace DeskFlow.Native
                     segmentCompleted = IsUsableVideo(path);
                     if (segmentCompleted) segment.MediaDurationSeconds = ResolveMediaDurationSeconds(segment);
                     if (!segmentCompleted) TryDeleteFile(path);
+                    lock (gate)
+                    {
+                        if (active && currentGeneration == generation && !segmentCompleted)
+                        {
+                            videoError = Diagnostics(diagnostics);
+                            if (videoError.Length == 0) videoError = "录屏进程已退出，尚未生成可用片段";
+                        }
+                    }
                 }
                 catch (Exception exception)
                 {
                     segment.EndedAt = DateTime.Now;
                     lock (gate)
                     {
-                        videoError = Diagnostics(diagnostics);
-                        if (videoError.Length == 0) videoError = exception.Message;
+                        if (currentGeneration == generation)
+                        {
+                            videoError = Diagnostics(diagnostics);
+                            if (videoError.Length == 0) videoError = exception.Message;
+                        }
                         if (videoProcess == process)
                         {
                             videoProcess = null;
@@ -1377,6 +1419,7 @@ namespace DeskFlow.Native
                 finally
                 {
                     try { if (process != null) process.Dispose(); } catch { }
+                    NotifyStateChanged();
                 }
                 if (stopEvent.WaitOne(segmentCompleted ? 0 : 750)) return;
             }
@@ -2512,7 +2555,7 @@ namespace DeskFlow.Native
         {
             PendingSession pending = pendingSessions.Values.OrderByDescending(item => item.StoppedAt).FirstOrDefault();
             DateTime end = active ? DateTime.Now : (stoppedAt == DateTime.MinValue ? startedAt : stoppedAt);
-            bool captureHealthy = active && logProcess != null && !HasExited(logProcess) &&
+            bool captureHealthy = active && logError.Length == 0 && logProcess != null && !HasExited(logProcess) &&
                 recordingThread != null && recordingThread.IsAlive;
             return new Dictionary<string, object>
             {
@@ -2526,7 +2569,7 @@ namespace DeskFlow.Native
                 { "duration_seconds", startedAt == DateTime.MinValue ? 0 : PreciseDuration(end - startedAt) },
                 { "segment_seconds", SegmentSeconds }, { "segment_count", segments.Count(item => IsUsableVideo(item.Path)) },
                 { "max_recording_seconds", MaxRecordingSeconds }, { "max_log_bytes", MaxMonitorLogBytes },
-                { "video_error", videoError }, { "session_id", active ? sessionId : pending == null ? "" : pending.Id },
+                { "video_error", videoError }, { "log_error", logError }, { "session_id", active ? sessionId : pending == null ? "" : pending.Id },
                 { "session_path", active ? sessionDirectory : pending == null ? "" : pending.Directory }
             };
         }
@@ -2556,7 +2599,9 @@ namespace DeskFlow.Native
             trackedPackages.Clear();
             videoError = "";
             startedAt = DateTime.MinValue;
+            logError = "";
             stoppedAt = DateTime.MinValue;
+            NotifyStateChanged();
         }
 
         private void CleanupLogProcess()

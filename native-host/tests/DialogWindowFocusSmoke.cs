@@ -16,6 +16,8 @@ internal static class DialogWindowFocusSmoke
     private static extern IntPtr GetTopWindow(IntPtr parent);
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int length);
 
     private static int exitCode = 1;
 
@@ -66,6 +68,11 @@ internal static class DialogWindowFocusSmoke
         finally { if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false); }
         Require(Form.ActiveForm == host, "Dialog focus fixture could not activate");
         CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(root, "profile"));
+        foreach (string type in new[] { "clipboard", "screenshot", "monitor-frame-editor" })
+        {
+            using (WebViewDialogForm utility = new WebViewDialogForm(host, environment, root, "", type, type))
+                Require(!utility.ShowInTaskbar, type + " unexpectedly gained a taskbar preview");
+        }
         foreach (string type in new[] { "monitor-confirm", "monitor-report" })
         {
             using (WebViewDialogForm dialog = new WebViewDialogForm(host, environment, root, "", type, type))
@@ -74,6 +81,17 @@ internal static class DialogWindowFocusSmoke
                 dialog.ShowAndActivate();
                 Require(dialog.Opacity == 0, type + " exposed an unpainted native background");
                 Require(dialog.Owner == null && !dialog.TopMost, type + " was created as an owned/topmost window");
+                Require(dialog.ShowInTaskbar && dialog.Icon != null && dialog.Icon.Handle == host.Icon.Handle,
+                    type + " did not share the main window's icon or expose its own preview");
+                Require((NativeMethods.GetWindowLong(dialog.Handle, -16) & 0x000A0000) == 0x000A0000 &&
+                    (NativeMethods.GetWindowLong(dialog.Handle, NativeMethods.GWL_EXSTYLE) & 0x00040000) != 0,
+                    type + " lacks taskbar/minimize styles");
+                uint hostProcess, dialogProcess;
+                NativeMethods.GetWindowThreadProcessId(host.Handle, out hostProcess);
+                NativeMethods.GetWindowThreadProcessId(dialog.Handle, out dialogProcess);
+                Require(hostProcess == dialogProcess, type + " does not inherit the main process's shell identity");
+                string expectedTitle = type == "monitor-confirm" ? "DeskFlow - 是否发现 Bug" : "DeskFlow - 一键提单";
+                Require(Caption(dialog) == expectedTitle, type + " has an ambiguous native preview caption");
                 host.Activate();
                 host.BringToFront();
                 int unsolicitedActivations = 0;
@@ -94,6 +112,26 @@ internal static class DialogWindowFocusSmoke
                 host.BringToFront();
                 await Task.Delay(80);
                 Require(Form.ActiveForm == host && IsAbove(host, dialog), type + " remained pinned above the main window");
+
+                NativeMethods.SendMessage(dialog.Handle, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
+                await Task.Delay(80);
+                Require(dialog.Visible && dialog.WindowState == FormWindowState.Minimized &&
+                    NativeMethods.IsIconic(dialog.Handle) && host.WindowState == FormWindowState.Normal,
+                    type + " did not minimize independently from the main window");
+                NativeMethods.SendMessage(dialog.Handle, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+                await Task.Delay(80);
+                Require(!NativeMethods.IsIconic(dialog.Handle) && dialog.WindowState == FormWindowState.Normal,
+                    type + " did not restore from its taskbar preview");
+                host.WindowState = FormWindowState.Minimized;
+                await Task.Delay(80);
+                Require(dialog.Visible && !NativeMethods.IsIconic(dialog.Handle),
+                    type + " minimized together with the main window");
+                host.WindowState = FormWindowState.Normal;
+                string changedType = type == "monitor-confirm" ? "monitor-report" : "monitor-confirm";
+                dialog.ResizeForType(changedType);
+                Require(Caption(dialog) == (changedType == "monitor-report" ? "DeskFlow - 一键提单" : "DeskFlow - 是否发现 Bug"),
+                    type + " retained its old preview title after switching workflow steps");
+                dialog.ResizeForType(type);
 
                 host.Hide();
                 Require(dialog.Visible, type + " hid together with the main window");
@@ -117,7 +155,7 @@ internal static class DialogWindowFocusSmoke
                 dialog.CloseFromHost();
                 Require(!dialog.Visible, type + " close did not synchronously hide the window");
                 await WaitFor(delegate { return host.ClosedDialogs.Contains(type); });
-                Console.WriteLine("PASS=" + type + ": painted-content reveal, independent Z-order, focus switching, background hide, no late reopen, synchronous close, lifecycle callback");
+                Console.WriteLine("PASS=" + type + ": shared process/icon, distinct preview caption, independent minimize/restore and focus, background hide, no late reopen, synchronous close");
             }
         }
     }
@@ -142,6 +180,13 @@ internal static class DialogWindowFocusSmoke
         return false;
     }
 
+    private static string Caption(Form form)
+    {
+        System.Text.StringBuilder text = new System.Text.StringBuilder(128);
+        GetWindowText(form.Handle, text, text.Capacity);
+        return text.ToString();
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
@@ -162,6 +207,7 @@ namespace DeskFlow.Native
         {
             outputDirectory = directory;
             Text = "DeskFlow dialog focus test";
+            Icon = SystemIcons.Application;
             ClientSize = new Size(600, 420);
         }
         internal bool DialogDevToolsEnabled { get { return false; } }

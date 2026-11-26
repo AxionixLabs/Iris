@@ -119,6 +119,7 @@ namespace DeskFlow.Native
                 case "get_android_devices": return devices.GetDevices(
                     StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
+                case "get_window_visibility": return form.GetWindowVisibility();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
                 case "delete_android_log_records": return devices.DeleteLogRecords(

@@ -40,12 +40,16 @@ namespace DeskFlow.Native
             DialogId = id ?? "";
             DialogType = type ?? "";
 
-            Text = "DeskFlow";
+            Text = WindowTitleFor(DialogType);
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
                 String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
                 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
-            ShowInTaskbar = false;
+            // Workflow windows share the main process's Windows application
+            // identity, so Explorer groups their previews under DeskFlow.
+            // Keep them unowned for independent focus and minimize behavior.
+            ShowInTaskbar = IsWorkflowWindow;
+            if (IsWorkflowWindow) Icon = owner.Icon;
             TopMost = IsClipboardWindow;
             KeyPreview = true;
             BackColor = Color.FromArgb(16, 19, 30);
@@ -127,6 +131,8 @@ namespace DeskFlow.Native
             get
             {
                 CreateParams value = base.CreateParams;
+                if (IsWorkflowWindow)
+                    value.Style |= 0x00080000 | 0x00020000; // WS_SYSMENU | WS_MINIMIZEBOX
                 if (IsScreenshotWindow && String.IsNullOrEmpty(screenshotRequestId))
                     value.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE during preload
                 return value;
@@ -303,6 +309,7 @@ namespace DeskFlow.Native
         internal void ResizeForType(string type)
         {
             if (IsDisposed || String.IsNullOrWhiteSpace(type)) return;
+            Text = WindowTitleFor(type);
             Point center = new Point(Left + Width / 2, Top + Height / 2);
             Screen screen = Screen.FromControl(this);
             Rectangle area = screen.WorkingArea;
@@ -433,6 +440,13 @@ namespace DeskFlow.Native
                 try { browser.Dispose(); } catch { }
             }
             base.Dispose(disposing);
+        }
+
+        private static string WindowTitleFor(string type)
+        {
+            if (type == "monitor-confirm") return "DeskFlow - 是否发现 Bug";
+            if (type == "monitor-report") return "DeskFlow - 一键提单";
+            return "DeskFlow";
         }
 
         private static Size SizeFor(string type)

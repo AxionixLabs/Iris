@@ -130,6 +130,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       return {ok:true,records}
     },
     async get_device_tool_state() { return deviceToolState() },
+    async get_window_visibility() { return {ok:true,visible:document.visibilityState!=='hidden'} },
     async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
     async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
     async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },

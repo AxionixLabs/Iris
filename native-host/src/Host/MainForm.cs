@@ -92,6 +92,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool notificationServiceUnavailable;
         private DeviceConnectionNotifications deviceConnectionNotifications;
         private bool ready;
+        private bool? reportedWindowVisibility;
+        private long windowVisibilityRevision;
         private bool quitting;
         private bool clipboardListenerRegistered;
         private bool screenshotActive;
@@ -149,12 +151,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 message["kind"] = "android-devices-changed";
                 PostScreenMirrorMessage(message);
             };
-            devices.DeviceTasksChanged += delegate
+            devices.DeviceTasksChanged += delegate(Dictionary<string, object> state)
             {
                 PostScreenMirrorMessage(new Dictionary<string, object>
                 {
                     { "kind", "device-tools-changed" },
-                    { "external_scrcpy", devices.GetExternalScrcpyState() }
+                    { "state", state }, { "external_scrcpy", state["external_scrcpy"] }
                 });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
@@ -219,9 +221,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Shown += async delegate { await InitializeWebViewAsync(); };
             VisibleChanged += delegate
             {
+                NotifyWindowVisibility();
                 if (!Visible || !ready || screenshotActive || quitting) return;
                 BeginInvoke(new Action(ApplyCurrentBackdrop));
             };
+            Resize += delegate { NotifyWindowVisibility(); };
             Deactivate += OnWindowDeactivated;
             FormClosing += OnFormClosing;
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -238,6 +242,30 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         }
 
         internal bool PackagedApplication { get { return packagedApplication; } }
+
+        internal Dictionary<string, object> GetWindowVisibility()
+        {
+            bool visible = Visible && WindowState != FormWindowState.Minimized;
+            if (reportedWindowVisibility != visible)
+            {
+                reportedWindowVisibility = visible;
+                windowVisibilityRevision++;
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "visible", visible }, { "revision", windowVisibilityRevision }
+            };
+        }
+
+        private void NotifyWindowVisibility()
+        {
+            if (!IsHandleCreated || quitting) return;
+            long previous = windowVisibilityRevision;
+            Dictionary<string, object> state = GetWindowVisibility();
+            if (previous == windowVisibilityRevision) return;
+            state["kind"] = "host-visibility-changed";
+            PostScreenMirrorMessage(state);
+        }
 
         internal string AnalysisEndpointSelection
         {
