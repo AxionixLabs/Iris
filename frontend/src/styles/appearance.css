@@ -14,6 +14,12 @@ html .app-shell.theme-light:not(.dialog-shell) {
   background: var(--df-normal-background) !important;
   box-shadow: none;
 }
+
+/* The native main HWND is rectangular. A CSS radius here would reveal the
+   transparent Acrylic frame at the four corners instead of filling the page. */
+html.native-host .app-shell:not(.dialog-shell):not(.window-fullscreen) {
+  border-radius: 0;
+}
 html .app-shell:not(.dialog-shell)::before,
 html .workflow-dialog-root :is(.monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog, .submission-records-dialog, .environment-dialog)::before,
 html .workflow-dialog-root :is(.monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog, .submission-records-dialog, .environment-dialog)::after {
@@ -28,7 +34,9 @@ html .app-shell.theme-light:not(.dialog-shell)>footer {
 html:not(.native-host) .app-shell .main {
   background: transparent !important;
 }
-html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) :is(
+/* Screenshot controls have their own translucent material over captured pixels;
+   native Acrylic behind the window cannot blur this in-page canvas. */
+html :is(.app-shell, .themed-dialog-root) :is(
   .settings-group, .about-card, .searchbox, .clip-card, .result, .tip, .hotkey-card,
   .device-selector-bar, .device-info-grid>div, .device-action-panel, .device-operation-panel,
   .monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog,

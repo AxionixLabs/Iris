@@ -44,7 +44,8 @@ internal static partial class DisplayModeSmoke
                 timer.Stop();
                 try
                 {
-                    if (args.Contains("--records-only")) await RunRecordWindows(form);
+                    if (args.Contains("--screenshot-toolbar-only")) await RunScreenshotToolbarTheme(form);
+                    else if (args.Contains("--records-only")) await RunRecordWindows(form);
                     else await Run(form, !args.Contains("--skip-screen-capture"));
                     result = 0;
                 }
@@ -117,7 +118,7 @@ internal static partial class DisplayModeSmoke
         WebViewDialogForm[] dialogs = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs")).Values.ToArray();
         Require(dialogs.Length >= 2, "independent dialogs did not open");
         foreach (WebViewDialogForm dialog in dialogs)
-            if (dialog.CoreWebView != null) await RequireJs(dialog.CoreWebView,
+            if (dialog.CoreWebView != null && dialog.DialogType != "screenshot") await RequireJs(dialog.CoreWebView,
                 "!document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')",
                 "independent " + dialog.DialogType + " uses static surfaces");
         await web.ExecuteScriptAsync("deskflowNative.api.save_config({visual_mode:'liquid-glass',theme:'light'})");
@@ -137,6 +138,7 @@ internal static partial class DisplayModeSmoke
         await CheckNormal(web, view, form);
         await RequireJs(web, "document.querySelector('.app-shell.theme-light')", "theme survives reload after legacy mode migration");
         await CheckWorkflowDialogs(form, web);
+        await RunScreenshotToolbarTheme(form);
         Console.WriteLine("PASS native Acrylic with transparent WebView and shell; no liquid renderer; legacy config migration; themes/accents; narrow layout; clipboard/submission/screenshot windows; reload");
     }
 
@@ -269,8 +271,8 @@ internal static partial class DisplayModeSmoke
             Require(log.Count(line => line.Contains("WebView dialog content ready type=screenshot")) == 1,
                 "A hotkey capture revealed more than one screenshot surface");
             await RequireJs(screenshot.CoreWebView,
-                "!!document.querySelector('.screenshot-overlay')&&[...document.querySelectorAll('*')].every(e=>getComputedStyle(e).backdropFilter==='none')",
-                "Screenshot hotkey uses opaque static surfaces");
+                "!!document.querySelector('.screenshot-overlay')&&!document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')&&getComputedStyle(document.querySelector('.screenshot-canvas')).filter==='none'&&getComputedStyle(document.querySelector('.screenshot-history-panel')).backdropFilter.includes('blur(')",
+                "Screenshot pixels stay clear while controls retain their glass material");
             form.CloseScreenshot(true);
             Require(!screenshot.Visible, "Screenshot close left its surface visible");
             previousCaptureId = captureId;

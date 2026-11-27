@@ -596,6 +596,22 @@ namespace DeskFlow.Native
             }
         }
 
+        internal Dictionary<string, object> InstallApk(string serial, string apkPath)
+        {
+            string executable;
+            Dictionary<string, object> validation = ValidateDevice(serial, out executable);
+            if (validation != null) return validation;
+            if (String.IsNullOrWhiteSpace(apkPath) || !File.Exists(apkPath))
+                return Result(false, "测试包文件不存在");
+            if (!String.Equals(Path.GetExtension(apkPath), ".apk", StringComparison.OrdinalIgnoreCase))
+                return Result(false, "仅支持安装 APK 文件");
+            CommandResult result = Run(executable, DeviceArgs(serial, "install -r -d " + Quote(apkPath)), 120000);
+            if (result.TimedOut) return Result(false, "安装测试包超时");
+            if (result.ExitCode != 0 || !Regex.IsMatch(result.Output ?? "", @"(?m)^Success\s*$"))
+                return Result(false, Message(result, "安装测试包失败，请检查设备连接和安装授权"));
+            return Result(true, "测试包安装成功", apkPath);
+        }
+
         private static Dictionary<string, object> EnvironmentToolState(string key, string name, string path)
         {
             return new Dictionary<string, object>

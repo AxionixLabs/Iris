@@ -1,0 +1,73 @@
+/* Main-page composition only. Each panel owns its scroll area; media and
+   independent windows keep their existing geometry and global type settings. */
+.app-shell .main-device-page{
+  width:100%;height:100%;min-height:0;max-width:none;padding:16px 24px;
+  display:block;overflow:auto;container:device-page / size;
+}
+.main-device-page .device-workspace{
+  height:100%;min-height:0;margin:0;gap:16px;
+  grid-template-columns:clamp(220px,calc(100cqh * var(--df-device-preview-aspect,.45)),340px) minmax(0,1fr);
+}
+.main-device-page .device-workspace:is(.separate-screen,.no-device){grid-template-columns:minmax(0,1fr)}
+.main-device-page .device-screen-panel,.main-device-page .device-screen-native{height:100%;min-height:0}
+.main-device-page .device-details-column{
+  display:grid;grid-template-rows:auto minmax(0,1fr);gap:12px;
+  height:100%;min-height:0;min-width:0;align-self:stretch;overflow:visible;
+}
+.main-device-page .device-selector-bar{min-height:68px;padding:12px;gap:12px}
+.main-device-page .device-tools-and-records{
+  display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0;
+}
+.main-device-page .device-tools-controls{
+  display:flex;flex-direction:column;gap:12px;flex:0 1 auto;
+  min-height:0;min-width:0;overflow-y:auto;
+}
+.main-device-page .device-tools-controls>*{flex-shrink:0;min-width:0;margin-top:0}
+.main-device-page .release-package-card{padding:12px 16px}
+.main-device-page .device-monitor-panel{padding:12px}
+.main-device-page .device-action-compact{grid-template-columns:minmax(0,1fr) minmax(132px,155px);gap:12px}
+.main-device-page .device-action-compact>button{height:auto;min-height:var(--df-text-control-height);padding-block:6px}
+.main-device-page .device-action-copy b{white-space:normal;overflow-wrap:anywhere}
+.main-device-page .device-action-copy small{white-space:normal;overflow-wrap:anywhere}
+.main-device-page .device-operation-panel{flex:1 0 180px;min-height:180px;height:auto}
+.main-device-page .device-operation-heading{height:auto;min-height:48px;padding:8px 12px;gap:12px;flex-wrap:wrap}
+.main-device-page .device-operation-heading>span{min-width:0}
+.main-device-page .device-operation-heading-actions{margin-left:auto;min-width:0}
+.main-device-page .device-operation-list{min-height:0;overflow-y:auto}
+.main-device-page .device-tools-and-records:not(:has(>.device-operation-panel)){display:block}
+.main-device-page .device-tools-and-records:not(:has(>.device-operation-panel))>.device-tools-controls{height:100%}
+.main-device-page .separate-screen .device-tools-and-records{
+  display:grid;grid-template-columns:minmax(300px,.95fr) minmax(320px,1.05fr);gap:16px;
+}
+.main-device-page .separate-screen .device-tools-controls{height:100%}
+.main-device-page .separate-screen .device-operation-panel{min-height:0;height:100%}
+.main-device-page .device-workspace.no-device .device-tools-and-records{display:block}
+
+/* Use the available content width, after navigation and padding, for fallback. */
+@container device-page (max-width:760px){
+  .device-workspace:not(.separate-screen):not(.no-device){height:auto;min-height:100%;grid-template-columns:minmax(0,1fr);align-content:start}
+  .device-workspace:not(.separate-screen):not(.no-device) .device-screen-panel{height:clamp(220px,50cqh,360px)}
+  .device-workspace:not(.separate-screen):not(.no-device) .device-details-column{height:auto;grid-template-rows:auto auto}
+  .device-workspace:not(.separate-screen):not(.no-device) .device-tools-controls{overflow:visible}
+  .device-workspace:not(.separate-screen):not(.no-device) .device-operation-panel{flex:none;height:auto;overflow:visible;grid-template-rows:auto auto}
+  .device-workspace:not(.separate-screen):not(.no-device) .device-operation-list{overflow:visible}
+}
+@container device-page (max-width:680px){
+  .device-workspace.separate-screen{height:auto;min-height:100%;align-content:start}
+  .device-workspace.separate-screen .device-details-column{height:auto;grid-template-rows:auto auto}
+  .device-workspace.separate-screen .device-tools-and-records{display:flex}
+  .device-workspace.separate-screen .device-tools-controls{height:auto;overflow:visible}
+  .device-workspace.separate-screen .device-operation-panel{flex:none;min-height:180px;height:auto;overflow:visible;grid-template-rows:auto auto}
+  .device-workspace.separate-screen .device-operation-list{overflow:visible}
+  .device-workspace .device-selector-bar{grid-template-columns:minmax(0,1fr) 34px}
+  .device-workspace .device-selector-identity{grid-column:1/-1}
+  .device-workspace .device-select{grid-column:1}
+}
+
+/* Settings keep one page scroll and use horizontal space for related groups. */
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page{padding:24px;max-width:1100px}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-layout.settings-section-appearance{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start;
+}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .settings-group{padding-inline:16px}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .setting-row{gap:12px;padding-block:16px}

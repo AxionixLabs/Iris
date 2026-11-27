@@ -109,6 +109,9 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 
 ## 本地存储
 
+手机工具页的测试包卡片支持查询最新/历史版本、下载到电脑和向当前 Android 设备安装 APK。
+接口认证、下载路径与自测见[测试包说明](../docs/test-packages.md)。
+
 - 配置和历史：`%APPDATA%\DeskFlow`
 - WebView2 Profile：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
 - 原生日志：`%LOCALAPPDATA%\DeskFlow\native.log`

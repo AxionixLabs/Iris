@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,8 +27,8 @@ namespace DeskFlow.Native
         private const int OriginalMainWindowHeight = 680;
         private const int PreviousMainWindowWidth = 1104;
         private const int PreviousMainWindowHeight = 816;
-        private const int DefaultMainWindowWidth = 1325;
-        private const int DefaultMainWindowHeight = 979;
+        private const int DefaultMainWindowWidth = MainWindowGeometry.DefaultWidth;
+        private static readonly int DefaultMainWindowHeight = MainWindowGeometry.HeightForWidth(DefaultMainWindowWidth);
         private const int WmPowerBroadcast = 0x0218;
         private const int WmClipboardUpdate = 0x031D;
         private const int PowerResumeAutomatic = 0x0012;
@@ -76,6 +77,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
         private readonly UpdateService updates;
+        private readonly ReleaseArtifactService releases;
         private readonly ApiRouter router;
         private readonly SeparateModeFloatingForm separateModeFloatingWindow;
         private readonly IPlatformServices platform;
@@ -115,7 +117,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private double fullScreenScale = 1.0;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
-        private Rectangle separateScreenRestoreBounds;
+        private Rectangle minimizedMainBounds;
+        private int mainResizeEdge;
+        private Point mainResizeStartPoint;
+        private Rectangle mainResizeStartBounds;
 
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
@@ -163,7 +168,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
-            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
+            releases = new ReleaseArtifactService(platform.Paths, devices);
+            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, releases, platform.Desktop);
             separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
 
             Text = "DeskFlow";
@@ -171,8 +177,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             catch { }
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
-            MinimumSize = new Size(720, 520);
+            // Keep outer Size as the geometry source before HWND creation;
+            // custom non-client calculation makes it equal to ClientSize.
+            Size = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
+            MinimumSize = MainWindowGeometry.MinimumFor(Screen.PrimaryScreen.WorkingArea);
             BackColor = Color.FromArgb(20, 23, 34);
             Opacity = 0;
             ShowInTaskbar = false;
@@ -301,6 +309,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             // not be lost while the page is still loading.
             ReloadHotkeys();
             ApplyCurrentBackdrop();
+            if (WindowsAcrylicBackdrop.WindowsBuild >= 22000)
+            {
+                // The main page supplies its own rounded surface. Suppress
+                // the remaining one-pixel DWM outline on Windows 11 as well.
+                int noBorder = -2; // DWMWA_COLOR_NONE
+                NativeMethods.DwmSetWindowAttribute(Handle, 34, ref noBorder, sizeof(int));
+            }
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
@@ -313,6 +328,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             backdrop.Reset();
             nativeBackdropActive = false;
             nativeWindowMoveActive = false;
+            mainResizeEdge = 0;
             base.OnHandleDestroyed(e);
         }
 
@@ -325,6 +341,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 // and restore this main window through its taskbar button.
                 const int WsSysMenu = 0x00080000;
                 const int WsMinimizeBox = 0x00020000;
+                // WS_THICKFRAME paints a seven-pixel DWM rim over Acrylic even
+                // with WM_NCCALCSIZE handled. Resize the custom edges below.
                 value.Style |= WsSysMenu | WsMinimizeBox;
                 return value;
             }
@@ -332,6 +350,85 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x0020 && !fullScreen && WindowState == FormWindowState.Normal) // WM_SETCURSOR
+            {
+                int edge = (message.LParam.ToInt32() & 0xffff) - 9;
+                if (edge >= 1 && edge <= 8)
+                {
+                    Cursor.Current = edge <= 2 ? Cursors.SizeWE : edge == 3 || edge == 6 ? Cursors.SizeNS :
+                        edge == 4 || edge == 8 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+                    message.Result = new IntPtr(1);
+                    return;
+                }
+            }
+            if (message.Msg == 0x00A1 && !fullScreen && WindowState == FormWindowState.Normal) // WM_NCLBUTTONDOWN
+            {
+                int edge = message.WParam.ToInt32() - 9;
+                if (edge >= 1 && edge <= 8)
+                {
+                    mainResizeEdge = edge;
+                    mainResizeStartPoint = MessagePoint(message.LParam);
+                    mainResizeStartBounds = Bounds;
+                    Capture = true;
+                    SetNativeWindowMoveMode(true);
+                    message.Result = IntPtr.Zero;
+                    return;
+                }
+            }
+            if (mainResizeEdge != 0)
+            {
+                if (message.Msg == 0x0200) // WM_MOUSEMOVE, including outside the window while captured
+                {
+                    Point current = PointToScreen(MessagePoint(message.LParam));
+                    Rectangle proposed = MainWindowGeometry.Drag(mainResizeStartBounds, mainResizeEdge,
+                        current.X - mainResizeStartPoint.X, current.Y - mainResizeStartPoint.Y);
+                    Rectangle area = Screen.FromRectangle(proposed).WorkingArea;
+                    MinimumSize = MainWindowGeometry.MinimumFor(area);
+                    Bounds = MainWindowGeometry.Resize(proposed, mainResizeEdge, area);
+                    message.Result = IntPtr.Zero;
+                    return;
+                }
+                if (message.Msg == 0x0202 || message.Msg == 0x0215 || message.Msg == 0x001F) // button up / capture lost / cancel mode
+                    FinishMainResize(false);
+            }
+            if (message.Msg == WmSysCommand && (message.WParam.ToInt64() & 0xFFF0L) == 0xF120)
+            {
+                Rectangle expected = minimizedMainBounds;
+                base.WndProc(ref message);
+                FinishMainWindowRestore(expected);
+                return;
+            }
+            if (message.Msg == 0x0083) // WM_NCCALCSIZE, including initial HWND creation: keep custom chrome
+            {
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == 0x0084 && !fullScreen && WindowState == FormWindowState.Normal) // WM_NCHITTEST
+            {
+                long point = message.LParam.ToInt64();
+                Point local = PointToClient(new Point((short)(point & 0xffff), (short)((point >> 16) & 0xffff)));
+                const int border = 6;
+                bool left = local.X >= 0 && local.X < border;
+                bool right = local.X < ClientSize.Width && local.X >= ClientSize.Width - border;
+                bool top = local.Y >= 0 && local.Y < border;
+                bool bottom = local.Y < ClientSize.Height && local.Y >= ClientSize.Height - border;
+                int hit = top && left ? 13 : top && right ? 14 : bottom && left ? 16 : bottom && right ? 17 :
+                    left ? 10 : right ? 11 : top ? 12 : bottom ? 15 : 0;
+                if (hit != 0) { message.Result = new IntPtr(hit); return; }
+            }
+            if (message.Msg == 0x0214 && !fullScreen) // WM_SIZING: anchor the opposite edge
+            {
+                NativeMethods.NativeRect proposed = (NativeMethods.NativeRect)Marshal.PtrToStructure(message.LParam, typeof(NativeMethods.NativeRect));
+                Rectangle bounds = Rectangle.FromLTRB(proposed.Left, proposed.Top, proposed.Right, proposed.Bottom);
+                Rectangle area = Screen.FromRectangle(bounds).WorkingArea;
+                MinimumSize = MainWindowGeometry.MinimumFor(area);
+                bounds = MainWindowGeometry.Resize(bounds, message.WParam.ToInt32(), area);
+                proposed.Left = bounds.Left; proposed.Top = bounds.Top;
+                proposed.Right = bounds.Right; proposed.Bottom = bounds.Bottom;
+                Marshal.StructureToPtr(proposed, message.LParam, false);
+                message.Result = new IntPtr(1);
+                return;
+            }
             if (message.Msg == NativeMethods.WM_ENTERSIZEMOVE)
             {
                 SetNativeWindowMoveMode(true);
@@ -366,6 +463,73 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             base.WndProc(ref message);
+        }
+
+        private static Point MessagePoint(IntPtr value)
+        {
+            long point = value.ToInt64();
+            return new Point((short)(point & 0xffff), (short)((point >> 16) & 0xffff));
+        }
+
+        private void FinishMainResize(bool cancel)
+        {
+            if (mainResizeEdge == 0) return;
+            mainResizeEdge = 0;
+            if (cancel) Bounds = mainResizeStartBounds;
+            Capture = false;
+            SetNativeWindowMoveMode(false);
+            OnResizeEnd(EventArgs.Empty);
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (mainResizeEdge != 0 && keyData == Keys.Escape)
+            {
+                FinishMainResize(true);
+                return true;
+            }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+        {
+            if (!fullScreen && WindowState == FormWindowState.Normal && (specified & BoundsSpecified.Size) != 0)
+            {
+                bool heightOnly = (specified & BoundsSpecified.Width) == 0 || (width == Width && height != Height);
+                int requestedWidth = heightOnly ? (int)Math.Round(height * 8.0 / 5.0) : width;
+                Rectangle area = Screen.FromRectangle(new Rectangle(x, y, Math.Max(1, width), Math.Max(1, height))).WorkingArea;
+                Size size = MainWindowGeometry.FitSize(requestedWidth, area);
+                width = size.Width; height = size.Height;
+                specified |= BoundsSpecified.Size;
+            }
+            base.SetBoundsCore(x, y, width, height, specified);
+            if (ready && !fullScreen && minimizedMainBounds.IsEmpty && WindowState == FormWindowState.Normal && Width > 0 && Height > 0)
+                windowedBounds = Bounds;
+        }
+
+        protected override void OnResizeEnd(EventArgs args)
+        {
+            base.OnResizeEnd(args);
+            if (fullScreen || WindowState != FormWindowState.Normal || !ready) return;
+            windowedBounds = Bounds;
+            config.Update(new Dictionary<string, object> { { "window_width", Width }, { "window_height", Height } });
+        }
+
+        private void RestoreMainWindowState()
+        {
+            Rectangle expected = minimizedMainBounds;
+            WindowState = FormWindowState.Normal;
+            FinishMainWindowRestore(expected);
+        }
+
+        private void FinishMainWindowRestore(Rectangle expected)
+        {
+            if (WindowState != FormWindowState.Normal || expected.IsEmpty) return;
+            // WinForms compensates for the invisible resize frame on restore.
+            // Keep the pre-minimize bounds until the native restore has ended.
+            Bounds = fullScreen ? expected : NormalizeWindowBounds(expected);
+            minimizedMainBounds = Rectangle.Empty;
+            if (!fullScreen) windowedBounds = Bounds;
         }
 
         private void SetNativeWindowMoveMode(bool moving)
@@ -652,6 +816,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
                     String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
                     String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_latest", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_history", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_detail", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_download_state", StringComparison.Ordinal) ||
+                    String.Equals(method, "download_release", StringComparison.Ordinal) ||
+                    String.Equals(method, "install_release", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
@@ -964,7 +1134,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             mainWindowShown = true;
             NativeLog.Write("show main window");
             autoHideOnDeactivate = false;
-            WindowState = FormWindowState.Normal;
+            RestoreMainWindowState();
             string focusScript = "window.focusSearch&&window.focusSearch(" +
                 (reconnectDevice ? "true" : "false") + ")";
             if (deviceToolsActivationRequested)
@@ -1465,6 +1635,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (screenshotActive || !Visible) return;
             autoHideOnDeactivate = false;
             TopMost = false;
+            if (WindowState != FormWindowState.Minimized) minimizedMainBounds = Bounds;
             WindowState = FormWindowState.Minimized;
         }
 
@@ -1552,9 +1723,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Rectangle target;
             if (enabled)
             {
-                separateScreenRestoreBounds = Bounds;
+                target = NormalizeWindowBounds(Bounds);
                 separateScreenMode = true;
-                target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
                 // Windows Toast owns device waiting and recording recovery.
                 // Keep the old form hidden; it is no longer a status fallback.
                 separateModeFloatingWindow.DisableMode();
@@ -1563,7 +1733,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             else
             {
                 separateScreenMode = false;
-                target = NormalizeWindowBounds(separateScreenRestoreBounds);
+                target = NormalizeWindowBounds(Bounds);
                 separateModeFloatingWindow.DisableMode();
             }
 
@@ -1573,7 +1743,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 bool preserveStartupActivation = startupActivationRequested;
                 Bounds = target;
-                MinimumSize = new Size(720, 520);
+                MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
                 ApplyCurrentBackdrop();
                 HideDeskFlow();
                 if (preserveStartupActivation)
@@ -1590,7 +1760,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 };
             }
             Bounds = target;
-            MinimumSize = new Size(720, 520);
+            MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
             ApplyCurrentBackdrop();
             NativeLog.Write("separate_screen=" + separateScreenMode + " target=" + target);
             return new Dictionary<string, object>
@@ -1651,7 +1821,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 fullScreen = false;
                 fullScreenScale = 1.0;
-                MinimumSize = new Size(720, 520);
+                MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(windowedBounds).WorkingArea);
                 WindowState = FormWindowState.Normal;
                 RestoreWindowedBounds();
             }
@@ -1965,7 +2135,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!IsHandleCreated || screenshotActive) return;
             BackColor = Color.FromArgb(44, 46, 52);
-            nativeBackdropActive = backdrop.Apply(Handle, !fullScreen);
+            // The main page owns the complete rectangular surface. Letting DWM
+            // round this HWND clips the four corners and exposes the desktop.
+            // Detached dialogs keep their own rounded-window policy.
+            nativeBackdropActive = backdrop.Apply(Handle, false);
         }
 
         private void ApplyScreenshotBackdrop()
@@ -1987,63 +2160,41 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            MinimumSize = new Size(720, 520);
-            int width = Math.Min(area.Width, Math.Max(720,
-                JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth)));
-            int height = Math.Min(area.Height, Math.Max(520,
-                JsonUtil.IntValue(ConfigValue("window_height"), DefaultMainWindowHeight)));
-            Rectangle normalBounds = new Rectangle(area.Left + (area.Width - width) / 2,
-                area.Top + (area.Height - height) / 2, width, height);
-            Bounds = separateScreenMode ? SeparateScreenWindowBounds(
-                separateScreenRestoreBounds.Width >= 720 ? separateScreenRestoreBounds : normalBounds) : normalBounds;
-        }
-
-        private Rectangle SeparateScreenWindowBounds(Rectangle source)
-        {
-            Rectangle normalized = NormalizeWindowBounds(source);
-            Rectangle area = Screen.FromRectangle(normalized).WorkingArea;
-            int width = Math.Min(area.Width, Math.Max(820, Math.Min(960, normalized.Width - 320)));
-            int height = Math.Min(area.Height, Math.Max(520, normalized.Height));
-            int centerX = normalized.Left + normalized.Width / 2;
-            int left = Math.Max(area.Left, Math.Min(centerX - width / 2, area.Right - width));
-            int top = Math.Max(area.Top, Math.Min(normalized.Top, area.Bottom - height));
-            return new Rectangle(left, top, width, height);
+            if (windowedBounds.Width > 0)
+            {
+                area = Screen.FromRectangle(windowedBounds).WorkingArea;
+                MinimumSize = MainWindowGeometry.MinimumFor(area);
+                Bounds = MainWindowGeometry.FitBounds(windowedBounds, area);
+                return;
+            }
+            MinimumSize = MainWindowGeometry.MinimumFor(area);
+            Size size = MainWindowGeometry.FitSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), area);
+            Bounds = new Rectangle(area.Left + (area.Width - size.Width) / 2,
+                area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
         }
 
         private Rectangle NormalizeWindowBounds(Rectangle source)
         {
-            if (source.Width < 720 || source.Height < 520)
+            if (source.Width <= 0 || source.Height <= 0)
             {
                 Rectangle primary = Screen.PrimaryScreen.WorkingArea;
-                int defaultWidth = Math.Min(primary.Width, Math.Max(720,
-                    JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth)));
-                int defaultHeight = Math.Min(primary.Height, Math.Max(520,
-                    JsonUtil.IntValue(ConfigValue("window_height"), DefaultMainWindowHeight)));
-                return new Rectangle(primary.Left + (primary.Width - defaultWidth) / 2,
-                    primary.Top + (primary.Height - defaultHeight) / 2, defaultWidth, defaultHeight);
+                Size size = MainWindowGeometry.FitSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), primary);
+                return new Rectangle(primary.Left + (primary.Width - size.Width) / 2,
+                    primary.Top + (primary.Height - size.Height) / 2, size.Width, size.Height);
             }
             Rectangle area = Screen.FromRectangle(source).WorkingArea;
-            int width = Math.Min(area.Width, source.Width);
-            int height = Math.Min(area.Height, source.Height);
-            int left = Math.Max(area.Left, Math.Min(source.Left, area.Right - width));
-            int top = Math.Max(area.Top, Math.Min(source.Top, area.Bottom - height));
-            return new Rectangle(left, top, width, height);
+            return MainWindowGeometry.FitBounds(source, area);
         }
 
         private void RestoreWindowedBounds()
         {
-            if (windowedBounds.Width < 720 || windowedBounds.Height < 520)
+            if (windowedBounds.Width <= 0 || windowedBounds.Height <= 0)
             {
                 PositionMainWindow();
                 return;
             }
 
-            Rectangle area = Screen.FromRectangle(windowedBounds).WorkingArea;
-            int width = Math.Min(area.Width, windowedBounds.Width);
-            int height = Math.Min(area.Height, windowedBounds.Height);
-            int left = Math.Max(area.Left, Math.Min(windowedBounds.Left, area.Right - width));
-            int top = Math.Max(area.Top, Math.Min(windowedBounds.Top, area.Bottom - height));
-            Bounds = new Rectangle(left, top, width, height);
+            Bounds = NormalizeWindowBounds(windowedBounds);
         }
 
         private void MigrateMainWindowSize()
@@ -2329,6 +2480,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             deviceMeshDisposeTimer.Stop();
             ShowInTaskbar = false;
             Hide();
+            try { releases.Dispose(); } catch { }
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 platform.Hotkeys.Unregister(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;

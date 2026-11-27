@@ -23,6 +23,7 @@ $arguments += $references | ForEach-Object { "/reference:$_" }
 $arguments += Get-ChildItem -LiteralPath (Join-Path $repo 'native-host\src') -Filter '*.cs' -Recurse |
     Sort-Object FullName | ForEach-Object { $_.FullName }
 $arguments += Join-Path $PSScriptRoot 'MainWindowVisibilitySmoke.cs'
+$arguments += Join-Path $PSScriptRoot 'MainWindowGeometrySmoke.cs'
 $arguments += Join-Path $PSScriptRoot 'HotkeyActivationStress.cs'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Window visibility smoke compilation failed' }

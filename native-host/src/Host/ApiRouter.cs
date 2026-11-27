@@ -49,13 +49,14 @@ namespace DeskFlow.Native
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
         private readonly UpdateService updates;
+        private readonly ReleaseArtifactService releases;
         private readonly ZentaoConfigService zentao;
         private readonly IDesktopIntegration desktop;
         private bool sessionDebugMode;
 
         internal ApiRouter(MainForm owner, ConfigStore configStore, ClipboardService clipboardService,
             ScreenshotService screenshotService, LauncherService launcherService, AndroidDeviceService deviceService,
-            UpdateService updateService, IDesktopIntegration desktopIntegration)
+            UpdateService updateService, ReleaseArtifactService releaseService, IDesktopIntegration desktopIntegration)
         {
             form = owner;
             config = configStore;
@@ -64,6 +65,7 @@ namespace DeskFlow.Native
             launcher = launcherService;
             devices = deviceService;
             updates = updateService;
+            releases = releaseService;
             desktop = desktopIntegration;
             zentao = new ZentaoConfigService(configStore.UserDirectory);
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
@@ -113,6 +115,18 @@ namespace DeskFlow.Native
                 case "download_update": return updates.StartDownload();
                 case "schedule_update": return form.ScheduleUpdate();
                 case "apply_update": return form.ApplyUpdate();
+                case "get_release_latest": return releases.GetLatest(StringArg(args, 0), StringArg(args, 1));
+                case "get_release_token_settings": return ReleaseTokenSettings(false, null);
+                case "save_release_token": return ReleaseTokenSettings(true, StringArg(args, 0));
+                case "get_release_history": return releases.GetHistory(StringArg(args, 0), StringArg(args, 1), IntArg(args, 2));
+                case "get_release_detail": return releases.GetDetail(StringArg(args, 0));
+                case "get_release_download_state": return releases.GetDownloadState();
+                case "download_release": return releases.StartDownload(StringArg(args, 0));
+                case "install_release": return releases.StartInstall(StringArg(args, 0), StringArg(args, 1));
+                case "open_release_download_dir":
+                    Directory.CreateDirectory(releases.DownloadDirectory);
+                    desktop.OpenTarget(releases.DownloadDirectory);
+                    return Ok();
                 case "set_debug_version": return SetDebugVersion(StringArg(args, 0));
                 case "enable_debug_mode": return EnableDebugMode();
                 case "disable_debug_mode": return DisableDebugMode();
@@ -357,6 +371,14 @@ namespace DeskFlow.Native
             result["ok"] = true;
             result["message"] = "调试模式已关闭";
             return result;
+        }
+
+        private Dictionary<string, object> ReleaseTokenSettings(bool save, string token)
+        {
+            if (!sessionDebugMode) return new Dictionary<string, object> {
+                { "ok", false }, { "message", "仅调试模式可查看或修改测试包令牌配置" }
+            };
+            return save ? releases.SaveToken(token) : releases.GetTokenSettings();
         }
 
         private Dictionary<string, object> SetOpacity(object raw)

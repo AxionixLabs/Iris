@@ -22,6 +22,8 @@ import {captureFrameSnapshot,encodeFrameSnapshot,releaseFrameSnapshot} from './f
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
 import {MonitorElapsed} from './features/monitor/MonitorElapsed'
+import {ReleasePackageCard} from './components/ReleasePackageCard'
+import {useReleasePackages} from './features/releases/useReleasePackages'
 import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
 import {transitionTheme} from './features/theme/themeTransition'
 import {mergeDeviceOperation} from './domain/deviceOperations'
@@ -35,6 +37,7 @@ import {AppHeader} from './components/layout/AppHeader'
 import {AppSidebar} from './components/layout/AppSidebar'
 import {ClipboardView} from './components/views/ClipboardView'
 import {SettingsView} from './components/views/SettingsView'
+import {DeviceToolsView} from './components/views/DeviceToolsView'
 import {SystemDialogs} from './components/dialogs/SystemDialogs'
 import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
@@ -480,6 +483,7 @@ export default function App() {
     }
     setDeviceOperations(current => mergeDeviceOperation(current,entry))
   }
+  const releasePackages = useReleasePackages(!dialogMode&&configReady,addDeviceOperation)
   const upsertDeviceOperation = (entry:DeviceOperation) => {
     setDeviceOperations(current => mergeDeviceOperation(current,entry))
   }
@@ -3767,9 +3771,9 @@ export default function App() {
         {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
         {tab==='screenshot'&&<section className="view screenshot-view"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><button className="primary" onClick={takeShot}><Camera size={16}/>立即截图</button></section>}
         {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"/>}
-        {tab==='device'&&<section className="view device-tools-page">
-          <div className={`device-workspace${selectedDevice?'':' no-device'}${config.separate_screen_mode?' separate-screen':''}`}>
-            {!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel">
+        {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
+          resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
+          screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel">
               <div className="device-screen-native">
                 <button className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()}>{screenPowerBusy?<LoaderCircle className="spinning" size={14}/>:<Power size={14}/>}</button>
                 <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
@@ -3793,8 +3797,7 @@ export default function App() {
                 </div>
               </div>
             </section>}
-            <div className="device-details-column">
-              <div className="device-selector-bar">
+          selector={<div className="device-selector-bar">
                 <div className="device-selector-identity">
                   <span className="device-selector-icon"><Smartphone size={18}/><i className={`device-state-dot ${deviceReady?'online':'offline'}`}/></span>
                   <div>
@@ -3807,20 +3810,20 @@ export default function App() {
                   {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="Android 设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
                 </div>
                 <button className="icon-btn device-refresh" type="button" title="刷新设备" aria-label="刷新设备" disabled={deviceLoading} onClick={()=>void refreshAndroidDevices()}><RefreshCw size={16} className={deviceLoading?'spinning':''}/></button>
-              </div>
-              {deviceError&&<div className="device-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
+              </div>}
+          packages={<ReleasePackageCard model={releasePackages} selectedDevice={selectedDevice} deviceReady={deviceReady}/>}
+          notice={<>{deviceError&&<div className="device-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
               {!deviceError&&!selectedDevice&&<div className="device-empty"><Smartphone size={30}/><b>未发现 Android 设备</b><span>连接手机并开启 USB 调试后刷新</span></div>}
-            {selectedDevice&&<>
-            <div className="device-action-grid">
-              <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
+            </>}
+          monitor={selectedDevice&&<section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
                 <div className="device-action-compact">
-                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b>手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
+                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
                   <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
-              </section>
-              <section className="device-operation-panel" aria-label="操作记录">
+              </section>}
+          records={selectedDevice&&<section className="device-operation-panel" aria-label="操作记录">
                 <div className="device-operation-heading">
-                  <span><HistoryIcon size={15}/><b>操作记录</b></span>
+                  <span><HistoryIcon size={15}/><b className="df-feature-title-text">操作记录</b></span>
                   <div className="device-operation-heading-actions">
                     <button className="device-operation-log-button" type="button" onClick={()=>void openDeviceLogRecords()}><FileText size={14}/>日志记录</button>
                     <span className="device-operation-clear-slot">
@@ -3858,14 +3861,10 @@ export default function App() {
                       </div>
                   }) : <div className="device-operation-empty">操作功能后，结果会显示在这里</div>}
                 </div>
-              </section>
-            </div>
-            </>}
-          </div>
-          </div>
-        </section>}
+              </section>}
+        />}
 
-                    {tab==='settings'&&<SettingsView model={{settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef}} />}
+                    {tab==='settings'&&<SettingsView model={{settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>

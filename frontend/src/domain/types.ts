@@ -20,6 +20,20 @@ export type SupplementalImageRole = 'defect_screenshot'|'expected_screenshot'
 export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
 export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
 export type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
+export type ReleaseProject = 'neewer-home'|'neewer-studio'|'neewer-flash'|'neewer-teleprompter'|'neewer-mic'
+export type ReleaseChannel = 'android'|'ios-test'|'ios-release'
+export type ReleaseArtifact = {
+  id:string; project?:string; channel?:ReleaseChannel; fileName?:string; version?:string; build?:string|number;
+  packageName?:string; bundleId?:string; size?:number; sha256?:string; releaseNotes?:string;
+  uploadedAt?:string; uploadedBy?:string; [key:string]:unknown
+}
+export type ReleaseDownloadStatus = 'idle'|'downloading'|'installing'|'success'|'error'
+export type ReleaseDownloadState = {
+  ok:boolean; status:ReleaseDownloadStatus; message:string; artifact_id:string; serial:string;
+  operation_id:string; operation:'download'|'install';
+  bytes_received:number; total_bytes:number; progress:number; path:string; error?:string;
+  artifact?:ReleaseArtifact
+}
 export type UpdateStatus = 'idle'|'checking'|'up_to_date'|'available'|'downloading'|'ready'|'scheduled'|'applying'|'failed'
 export type UpdateState = {
   ok:boolean; status:UpdateStatus; message:string; current_version:string; available_version:string

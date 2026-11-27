@@ -59,6 +59,7 @@ internal static partial class MainWindowVisibilitySmoke
                     Set(form, "ready", true);
                     form.ShowInTaskbar = true;
                     form.Show();
+                    CheckMainWindowGeometry(form);
                     int windowStyle = NativeMethods.GetWindowLong(form.Handle, -16);
                     Require((windowStyle & 0x000A0000) == 0x000A0000,
                         "Borderless main window lacks taskbar minimize/system-menu styles");
@@ -221,6 +222,7 @@ internal static partial class MainWindowVisibilitySmoke
                 Require((bool)Field("separateScreenMode").GetValue(form) == separated,
                     name + ": native layout did not restore the saved mode");
                 Require(form.WindowState == FormWindowState.Normal, name + ": startup minimized the main window");
+                RequireMainRatio(form.Size,name+": startup");
                 Require(!(bool)Field("externalActivationRequested").GetValue(form) &&
                     !(bool)Field("startupActivationRequested").GetValue(form) &&
                     !(bool)Field("deviceToolsActivationRequested").GetValue(form), name + ": activation was not consumed");
@@ -325,7 +327,8 @@ internal static partial class MainWindowVisibilitySmoke
                     SendSystemCommand(form, 0xF120);
                     await Task.Delay(150);
                     Require(form.Visible && !NativeMethods.IsIconic(form.Handle) && form.Bounds == restoredBounds,
-                        name + ": WebView main window did not restore its previous bounds");
+                        name + ": WebView main window did not restore its previous bounds: expected="+restoredBounds+
+                        " actual="+form.Bounds+" state="+form.WindowState);
                     if (separated)
                     {
                         form.HideDeskFlow();
