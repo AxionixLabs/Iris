@@ -2135,10 +2135,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!IsHandleCreated || screenshotActive) return;
             BackColor = Color.FromArgb(44, 46, 52);
-            // The main page owns the complete rectangular surface. Letting DWM
-            // round this HWND clips the four corners and exposes the desktop.
-            // Detached dialogs keep their own rounded-window policy.
-            nativeBackdropActive = backdrop.Apply(Handle, false);
+            // Keep the native rounded window as the single outer corner. The
+            // page root fills that clipped surface instead of drawing a second,
+            // differently-sized corner inside it.
+            nativeBackdropActive = backdrop.Apply(Handle, !fullScreen);
         }
 
         private void ApplyScreenshotBackdrop()

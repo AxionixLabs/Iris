@@ -75,15 +75,15 @@
 | 完整宿主回归 | `Run-MainWindowVisibilitySmoke.ps1` 退出码 0，覆盖原生状态、实际拖动消息、真实 WebView2 普通／分离／冷快捷键／冷通知启动、任务栏还原、焦点、RPC／事件同步及 Acrylic 初始化次数。 |
 | 宿主构建与差异检查 | 首次隔离构建被原脚本的输出路径保护阻止；仅在内存中将输出及期望路径同时指向已核对的 `.runtime/main-window-ratio-build/`，保留路径校验后重新构建成功，版本 0.2.4。没有改动构建脚本或运行中的正式宿主。`git diff --check` 通过。 |
 
-本次没有修改前端样式。隔离截图位于 `.runtime/main-border-final/`，前后边缘对照位于 `.runtime/main-border-comparison.png`。Windows 11 去轮廓使用 [Microsoft 的 DWM 窗口属性契约](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)；当前 Windows 环境已实测，未在 Windows 10 实机上验证。
+前一轮灰边修复没有修改前端样式；本次四角修复在 `frontend/src/styles/appearance.css` 增加了主窗口圆角表面的作用域规则。隔离截图位于 `.runtime/main-border-final/`，前后边缘对照位于 `.runtime/main-border-comparison.png`。Windows 11 去轮廓使用 [Microsoft 的 DWM 窗口属性契约](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)；当前 Windows 环境已实测，未在 Windows 10 实机上验证。
 
 ## 主页面四角铺满与自测
 
-2026-11-27，根据亮色主页面截图继续处理四角露出桌面的问题。主窗口现在使用矩形 Acrylic 表面，主页面同步取消圆角；独立记录、日志、截图等窗口仍保留各自的圆角规则，全屏页面也继续使用原有全屏样式。
+2026-11-27，根据亮色主页面截图继续处理四角圆角不一致的问题。主窗口继续使用 Windows DWM 圆角 Acrylic 表面，主页面根节点取消第二层 CSS 圆角，让内容直接铺到原生圆角裁切区；独立记录、日志、截图等窗口仍保留各自的圆角规则，全屏页面也继续使用原有全屏样式。
 
 | 检查 | 结果 |
 | --- | --- |
-| 原因定位 | 四边灰边移除后，主 HWND 仍使用 DWM 圆角，四角像素来自窗口外的桌面合成层；WebView 内容和页面背景本身没有空白。 |
-| 调整 | 主窗口 Acrylic 不再请求 DWM 圆角，主页面非全屏根节点取消 CSS 圆角；未扩大页面内容、未改变内部卡片圆角。 |
-| 亮色／暗色检查 | 普通／分离模式、亮／暗主题、桃／桔梗紫各组合均检查，窗口四角和四边连续铺满，未出现桌面露出。 |
+| 原因定位 | 四边灰边移除后，主 HWND 的 DWM 圆角和 WebView 内 `.app-shell` 的独立 16px 圆角叠加，四角出现两套半径的视觉差异；WebView 内容和页面背景本身没有空白。 |
+| 调整 | 保留主窗口 DWM 圆角，仅取消主页面非全屏根节点的 CSS 圆角；未扩大页面内容、未改变内部卡片圆角。 |
+| 亮色／暗色检查 | 普通／分离模式、亮／暗主题、桃／桔梗紫各组合均检查，页面内容直接铺到原生圆角裁切区，四角半径一致。 |
 | 窗口行为回归 | 1.6∶1 比例、八方向拖动、最小化还原、隐藏后重开及独立窗口 Acrylic 回归保持通过。 |

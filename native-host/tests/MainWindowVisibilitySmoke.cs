@@ -340,7 +340,11 @@ internal static partial class MainWindowVisibilitySmoke
                     Require(backdropInitializations() == 1, name + ": showing/restoring the main window rebuilt its backdrop");
                     await CheckDeviceNotificationDetails(form, browser, platform);
                     await CheckRpcDiagnosticLog(browser);
-                    if (name == "standard") await CheckDeviceTaskSynchronization(form, browser);
+                    if (name == "standard")
+                    {
+                        await CheckDeviceDiscoveryFeedback(form, browser);
+                        await CheckDeviceTaskSynchronization(form, browser);
+                    }
                     Console.WriteLine("PASS real-webview=" + name + " startup_main_reveals=" +
                         (expectedMain ? 1 : 0) + " activation_ok=True taskbar_minimize_restore=True tray_show_only=True");
                     result = 0;
@@ -447,6 +451,56 @@ internal static partial class MainWindowVisibilitySmoke
     }
 
     private static FieldInfo Field(string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+    private static async Task CheckDeviceDiscoveryFeedback(MainForm form, WebView2 browser)
+    {
+        var web = browser.CoreWebView2;
+        System.Drawing.Rectangle original = form.Bounds;
+        await web.ExecuteScriptAsync("window.focusSearch(false,'device')");
+        long revision = 900000;
+        foreach (string theme in new[] { "dark", "light" })
+        foreach (string accent in new[] { "#F596AA", "#813C85" })
+        {
+            if (theme == "light" && accent == "#813C85") form.Size = new System.Drawing.Size(832, 520);
+            await web.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
+            Action<bool, bool, string, bool> emit = delegate(bool initialized, bool tracking, string error, bool phone)
+            {
+                web.PostWebMessageAsJson(JsonUtil.CreateSerializer().Serialize(new Dictionary<string, object> {
+                    { "kind", "android-devices-changed" }, { "revision", ++revision }, { "initialized", initialized },
+                    { "tracking", tracking }, { "tracking_error", error }, { "adb_available", true },
+                    { "devices", phone ? new object[] { new Dictionary<string, object> {
+                        { "serial", "fixture-preconnected" }, { "model", "Preconnected Phone" },
+                        { "state", "unauthorized" }, { "state_message", "请在手机上确认 USB 调试授权" } } } : new object[0] }
+                }));
+            };
+            emit(false, false, "", false);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-empty b')?.textContent==='正在检测 Android 设备'") == "true",
+                "Startup was presented as an empty device list");
+            emit(true, false, "ADB connection interrupted; retrying after startup failure", false);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-alert')?.textContent.includes('正在自动重连')&&!document.querySelector('.device-empty')") == "true",
+                "Tracking failure was hidden by the empty state");
+            Require(await web.ExecuteScriptAsync("document.querySelector('.main').scrollWidth<=document.querySelector('.main').clientWidth+1") == "true",
+                "Discovery error overflowed the narrow main page");
+            Require(await web.ExecuteScriptAsync("(()=>{const button=document.querySelector('[aria-label=\"刷新设备\"]');button.focus({preventScroll:true});return !button.disabled&&document.activeElement===button})()") == "true",
+                "Discovery failure made the refresh control inaccessible");
+            emit(true, true, "", false);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("!document.querySelector('.device-alert')&&document.querySelector('.device-empty b')?.textContent==='未发现 Android 设备'") == "true",
+                "Recovered empty list retained a stale tracking error");
+            emit(true, true, "", true);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-selector-identity b')?.textContent.includes('Preconnected Phone')&&document.querySelector('.device-alert')?.textContent.includes('USB 调试授权')") == "true",
+                "Late device snapshot did not select the preconnected phone or preserve authorization feedback");
+            web.PostWebMessageAsJson("{\"kind\":\"android-devices-changed\",\"revision\":1,\"initialized\":true,\"devices\":[]}");
+            await Task.Delay(50);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-selector-identity b')?.textContent.includes('Preconnected Phone')") == "true",
+                "Stale startup response erased the phone");
+        }
+        form.Bounds = original;
+        Console.WriteLine("PASS real-webview=device startup pending, tracking failure/recovery, late snapshot, authorization and stale-response protection; 2 themes x 2 accents");
+    }
+
     private static async Task CheckDeviceTaskSynchronization(MainForm form, WebView2 browser)
     {
         await browser.CoreWebView2.ExecuteScriptAsync("window.focusSearch(false,'device')");

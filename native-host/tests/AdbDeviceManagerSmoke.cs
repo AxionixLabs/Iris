@@ -28,10 +28,12 @@ namespace DeskFlow.Native
             try
             {
                 TestFrames();
+                TestColdStartup();
                 DeviceConnectionNotificationSmoke.Run();
                 TestDiscoveryAndRecovery();
                 TestFallback();
                 TestMissingAdb();
+                TestSlowDetails();
                 TestScrcpyStartupSerialization();
                 TestExternalScrcpyRecovery();
                 TestExternalScrcpyRetryLimit();
@@ -64,6 +66,24 @@ namespace DeskFlow.Native
                     Require(AdbDeviceManager.ReadSnapshot(fragmented).Contains("offline"), "Adjacent frames were mixed");
                 }
             }
+            foreach (bool windowsText in new[] { false, true })
+            {
+                string first = "alpha\tdevice model:测试手机\nbeta\tunauthorized\n";
+                string second = "alpha\toffline\nbeta\tdevice model:Second\n";
+                using (MemoryStream bytes = new MemoryStream())
+                {
+                    WriteCliFrame(bytes, first, windowsText);
+                    WriteCliFrame(bytes, "", windowsText);
+                    WriteCliFrame(bytes, second, windowsText);
+                    bytes.Position = 0;
+                    using (Stream stream = new AdbTrackingStream(new FragmentedStream(bytes)))
+                    {
+                        Require(AdbDeviceManager.ReadSnapshot(stream) == first, "CLI UTF-8/multi-device frame was corrupted");
+                        Require(AdbDeviceManager.ReadSnapshot(stream) == "", "CLI empty frame was lost");
+                        Require(AdbDeviceManager.ReadSnapshot(stream) == second, "CLI CRLF expansion corrupted adjacent frames");
+                    }
+                }
+            }
             foreach (string malformed in new[] { "zzzz", "0010short", "00" })
             {
                 bool rejected = false;
@@ -80,6 +100,80 @@ namespace DeskFlow.Native
             Require((string)parsed[4]["state"] == "error" && (string)parsed[5]["state"] == "error", "Unsupported/permission states must block capture");
         }
 
+        private static void TestColdStartup()
+        {
+            WriteState("alpha\tdevice model:Preconnected\n");
+            Flag("require-server"); Flag("hold-server");
+            int queries = QueryCount(), trackers = Directory.GetFiles(root, "tracker-*").Length;
+            int preparations = Directory.GetFiles(root, "prepare-*").Length;
+            try
+            {
+                var owned = new List<string>();
+                using (var manager = new AdbDeviceManager(() => executable, process => { lock (owned) owned.Add(process.StartInfo.Arguments); }, 60000, 80))
+                {
+                    manager.Start();
+                    Wait(() => Directory.GetFiles(root, "prepare-*").Length > preparations, "server preparation begins");
+                    Task<AdbDeviceSnapshot> firstReader = Task.Run(() => manager.GetSnapshot());
+                    Thread.Sleep(120);
+                    Require(QueryCount() == queries && Directory.GetFiles(root, "tracker-*").Length == trackers,
+                        "Discovery raced ADB server startup");
+                    Unflag("hold-server");
+                    Wait(() => manager.Current.Tracking && manager.Current.IsOnline("alpha"), "preconnected phone after server readiness");
+                    Require(firstReader.Wait(3000) && firstReader.Result.IsOnline("alpha"), "First reader lost preconnected phone");
+                    Require(Directory.GetFiles(root, "prepare-*").Length == preparations + 1, "Startup launched competing start-server commands");
+                    lock (owned) Require(!owned.Contains("start-server"), "Shared ADB daemon inherited the kill-on-close job");
+                    int baseline = QueryCount();
+                    Require(manager.GetSnapshot().IsOnline("alpha") && QueryCount() == baseline,
+                        "Late subscriber could not read initial cached devices");
+                }
+                Unflag("server-ready"); Flag("fail-server");
+                using (var manager = new AdbDeviceManager(() => executable, null, 60000, 80))
+                {
+                    manager.Start();
+                    Wait(() => manager.Current.Error.Length > 0 || manager.Current.TrackingError.Length > 0, "startup failure is observable");
+                    Unflag("fail-server");
+                    Wait(() => manager.Current.Tracking && manager.Current.IsOnline("alpha") && manager.Current.Error.Length == 0 && manager.Current.TrackingError.Length == 0,
+                        "startup failure recovers without manual refresh");
+                }
+                Flag("hold-server");
+                var closing = new AdbDeviceManager(() => executable, null, 60000, 80);
+                int beforeClose = Directory.GetFiles(root, "prepare-*").Length;
+                closing.Start();
+                Wait(() => Directory.GetFiles(root, "prepare-*").Length > beforeClose, "shutdown during preparation");
+                var elapsed = Stopwatch.StartNew(); closing.Dispose();
+                Require(elapsed.ElapsedMilliseconds < 3000, "Shutdown leaked a blocked startup process");
+                Console.WriteLine("PASS cold discovery: serialized server readiness, preconnected phone, late reader, failed startup recovery and shutdown");
+            }
+            finally { Unflag("hold-server"); Unflag("require-server"); Unflag("fail-server"); }
+        }
+
+        private static void TestSlowDetails()
+        {
+            WriteState("alpha\tdevice model:Basic\n");
+            Flag("slow-details");
+            try
+            {
+                using (var service = new AndroidDeviceService(PhoneMonitorService.LocalSubmissionEndpoint, new FakePlatform()))
+                {
+                    var manager = (AdbDeviceManager)typeof(AndroidDeviceService).GetField("deviceManager", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(service);
+                    Wait(() => manager.Current.IsOnline("alpha"), "basic list before slow getprop");
+                    var watch = Stopwatch.StartNew();
+                    var result = (Dictionary<string, object>)service.GetDevices();
+                    Require(((Dictionary<string, object>[])result["devices"]).Length == 1 && watch.ElapsedMilliseconds < 500,
+                        "Initial device list waited for slow shell details");
+                    Wait(() => File.Exists(Path.Combine(root, "details-started")), "details queued in background");
+                    bool enriched = false;
+                    service.DevicesChanged += state => {
+                        if (((Dictionary<string, object>[])state["devices"]).Any(device => Convert.ToString(device["model"]) == "Detailed Phone")) enriched = true;
+                    };
+                    Unflag("slow-details");
+                    Wait(() => enriched, "background details pushed to late UI");
+                    Console.WriteLine("PASS initial device list returns before slow details and pushes enrichment afterward");
+                }
+            }
+            finally { Unflag("slow-details"); Unflag("details-started"); }
+        }
+
         private static void TestDiscoveryAndRecovery()
         {
             WriteState("alpha\tunauthorized\nbeta\tdevice model:Phone\n");
@@ -94,6 +188,7 @@ namespace DeskFlow.Native
                 Require(manager.Current.IsOnline("beta") && !manager.Current.IsOnline("alpha"), "Unauthorized phone allowed capture");
                 Thread.Sleep(200); // Let the initial fallback complete before measuring idle work.
                 int queries = QueryCount();
+                int stableTrackers = Directory.GetFiles(root, "tracker-*").Length;
                 long revision = manager.Current.Revision;
                 long betaConnection = manager.Current.ConnectionRevisionOf("beta");
                 for (int index = 0; index < 20; index++) manager.GetSnapshot();
@@ -127,6 +222,8 @@ namespace DeskFlow.Native
                 Unflag("hold-query");
                 Require(oldQuery.Wait(3000), "Delayed query did not complete");
                 Require(manager.Current.StateOf("alpha") == "offline", "Stale query overwrote a newer tracker event");
+                Require(Directory.GetFiles(root, "tracker-*").Length == stableTrackers,
+                    "Normal Windows CLI device transitions restarted the tracker");
 
                 int trackers = Directory.GetFiles(root, "tracker-*").Length;
                 Flag("crash-track");
@@ -447,6 +544,10 @@ namespace DeskFlow.Native
                 Wait(() => manager.Current.StateOf("alpha") == "unauthorized", "business authorization gate");
                 Require(Convert.ToString(service.StartExternalScrcpy("alpha", "Phone")["message"]).Contains("授权"), "Authorization prompt was lost");
 
+                // The reconnect reconciler can resume the requested projection
+                // before this test's explicit call. Do not leave the previous
+                // synthetic user-close signal active across that reconnect.
+                Unflag("external-exit");
                 WriteState("alpha\tdevice model:Phone\n");
                 Wait(() => manager.Current.IsOnline("alpha"), "monitor reconnection setup");
                 int recorderCount = Directory.GetFiles(root, "monitor-recorder-*").Length;
@@ -466,7 +567,8 @@ namespace DeskFlow.Native
                     if (serial == "alpha" && online) Interlocked.Exchange(ref closedConnection, revision);
                 };
                 Unflag("external-exit");
-                Require(Convert.ToBoolean(service.StartExternalScrcpy("alpha", "Phone")["ok"]), "Projection did not start during recording");
+                Dictionary<string, object> projection = service.StartExternalScrcpy("alpha", "Phone");
+                Require(Convert.ToBoolean(projection["ok"]), "Projection did not start during recording: " + JsonUtil.CreateSerializer().Serialize(projection));
                 Flag("external-exit");
                 Wait(() => Interlocked.Read(ref closedConnection) == manager.Current.ConnectionRevisionOf("alpha"), "projection close feedback connection token");
                 Require(service.IsRecording("alpha") && !recorder.HasExited &&
@@ -528,6 +630,16 @@ namespace DeskFlow.Native
         {
             string command = args[0];
             int pid = Process.GetCurrentProcess().Id;
+            if (command == "start-server")
+            {
+                File.WriteAllText(Path.Combine(root, "prepare-" + pid), "");
+                while (File.Exists(Path.Combine(root, "hold-server"))) Thread.Sleep(10);
+                if (File.Exists(Path.Combine(root, "fail-server"))) { Console.Error.WriteLine("could not start daemon"); return 1; }
+                Flag("server-ready");
+                return 0;
+            }
+            if ((command == "devices" || command == "track-devices") && File.Exists(Path.Combine(root, "require-server")) &&
+                !File.Exists(Path.Combine(root, "server-ready"))) { Console.Error.WriteLine("server was not ready"); return 1; }
             if (command.StartsWith("--serial="))
             {
                 if (args.Any(arg => arg.StartsWith("--record=")))
@@ -551,6 +663,13 @@ namespace DeskFlow.Native
             }
             if (command == "-s")
             {
+                if (args.Contains("getprop") && File.Exists(Path.Combine(root, "slow-details")))
+                {
+                    Flag("details-started");
+                    while (File.Exists(Path.Combine(root, "slow-details"))) Thread.Sleep(10);
+                    Console.WriteLine("[ro.product.model]: [Detailed Phone]");
+                    return 0;
+                }
                 if (!args.Contains("logcat")) return 0;
                 while (true) { Console.WriteLine(DateTime.Now.ToString("MM-dd HH:mm:ss.fff") + " 1 1 I test: log line"); Thread.Sleep(20); }
             }
@@ -579,7 +698,7 @@ namespace DeskFlow.Native
                     string current = ReadState();
                     if (!File.Exists(Path.Combine(root, "hold-events")) && current != previous)
                     {
-                        WriteFrame(stdout, current);
+                        WriteCliFrame(stdout, current, true);
                         stdout.Flush();
                         previous = current;
                     }
@@ -592,6 +711,13 @@ namespace DeskFlow.Native
         {
             byte[] bytes = Encoding.UTF8.GetBytes(payload);
             byte[] header = Encoding.ASCII.GetBytes(bytes.Length.ToString("x4", CultureInfo.InvariantCulture));
+            output.Write(header, 0, header.Length);
+            output.Write(bytes, 0, bytes.Length);
+        }
+        private static void WriteCliFrame(Stream output, string payload, bool windowsText)
+        {
+            byte[] header = Encoding.ASCII.GetBytes(Encoding.UTF8.GetByteCount(payload).ToString("x4", CultureInfo.InvariantCulture));
+            byte[] bytes = Encoding.UTF8.GetBytes(windowsText ? payload.Replace("\n", "\r\n") : payload);
             output.Write(header, 0, header.Length);
             output.Write(bytes, 0, bytes.Length);
         }

@@ -15,8 +15,8 @@ html .app-shell.theme-light:not(.dialog-shell) {
   box-shadow: none;
 }
 
-/* The native main HWND is rectangular. A CSS radius here would reveal the
-   transparent Acrylic frame at the four corners instead of filling the page. */
+/* DWM owns the main HWND's rounded clipping. The page root fills that same
+   surface so a second CSS radius cannot leave a mismatched corner inset. */
 html.native-host .app-shell:not(.dialog-shell):not(.window-fullscreen) {
   border-radius: 0;
 }

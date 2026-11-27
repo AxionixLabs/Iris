@@ -2750,13 +2750,24 @@ namespace DeskFlow.Native
             if (String.IsNullOrWhiteSpace(sourceDirectory)) return sourcePath;
             string previewDirectory = Path.Combine(sourceDirectory, "preview");
             string previewPath = Path.Combine(previewDirectory,
-                Path.GetFileNameWithoutExtension(sourceFullPath) + ".mp4");
+                Path.GetFileNameWithoutExtension(sourceFullPath) + ".contain.mp4");
             FileInfo sourceInfo = new FileInfo(sourceFullPath);
             FileInfo previewInfo = new FileInfo(previewPath);
             if (previewInfo.Exists && previewInfo.Length > 1024 &&
                 previewInfo.LastWriteTimeUtc >= sourceInfo.LastWriteTimeUtc &&
                 IsUsableVideo(previewPath))
                 return previewPath;
+
+            Size previewSize = ProbePreviewSize(sourceFullPath);
+            // Without a reliable target size, keep the original recording.
+            // FFmpeg's implicit autoscale would stretch later rotated frames
+            // to the first frame's dimensions.
+            if (previewSize.IsEmpty) return sourcePath;
+            string width = previewSize.Width.ToString(CultureInfo.InvariantCulture);
+            string height = previewSize.Height.ToString(CultureInfo.InvariantCulture);
+            string fit = "scale=w='max(2,trunc(min(" + width + "," + height + "*dar)/2)*2)'" +
+                ":h='max(2,trunc(min(" + height + "," + width + "/dar)/2)*2)':eval=frame," +
+                "setsar=1,pad=" + width + ":" + height + ":(ow-iw)/2:(oh-ih)/2";
 
             string temporary = previewPath + ".tmp." + Guid.NewGuid().ToString("N") + ".mp4";
             try
@@ -2765,7 +2776,7 @@ namespace DeskFlow.Native
                 TryDeleteFile(temporary);
                 CommandResult result = Run(ffmpeg,
                     "-hide_banner -loglevel error -y -i " + Quote(sourceFullPath) +
-                    " -map 0:v:0 -an -c:v libx264 -preset ultrafast -crf 20" +
+                    " -map 0:v:0 -an -vf " + Quote(fit) + " -c:v libx264 -preset ultrafast -crf 20" +
                     " -force_key_frames " + Quote("expr:gte(t,n_forced*1)") +
                     " -movflags +faststart " + Quote(temporary),
                     180000);
@@ -2784,6 +2795,28 @@ namespace DeskFlow.Native
                 TryDeleteFile(temporary);
             }
             return IsUsableVideo(previewPath) ? previewPath : sourcePath;
+        }
+
+        private Size ProbePreviewSize(string path)
+        {
+            string ffprobe = FindFfprobe();
+            if (ffprobe.Length == 0) return Size.Empty;
+            CommandResult result = Run(ffprobe,
+                "-v error -select_streams v:0 -show_entries stream=width,height:stream_side_data=rotation" +
+                " -of default=noprint_wrappers=1 " + Quote(path), 15000);
+            if (result.ExitCode != 0) return Size.Empty;
+            int width = 0, height = 0, rotation = 0;
+            foreach (Match entry in Regex.Matches(result.Output ?? "", @"(?m)^(width|height|rotation)=(-?\d+)"))
+            {
+                int value;
+                if (!Int32.TryParse(entry.Groups[2].Value, out value)) continue;
+                if (entry.Groups[1].Value == "width") width = value;
+                else if (entry.Groups[1].Value == "height") height = value;
+                else rotation = value;
+            }
+            if (width < 2 || height < 2) return Size.Empty;
+            if (Math.Abs(rotation % 180) == 90) { int swap = width; width = height; height = swap; }
+            return new Size((width + 1) / 2 * 2, (height + 1) / 2 * 2);
         }
 
         private double ResolveMediaDurationSeconds(VideoSegment segment)

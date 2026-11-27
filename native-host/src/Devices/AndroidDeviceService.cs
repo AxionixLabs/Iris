@@ -91,6 +91,7 @@ namespace DeskFlow.Native
         private string automaticMonitorError = "";
         private bool deviceToolCacheClearing;
         private int disposed;
+        private readonly HashSet<string> deviceDetailsRefreshing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         internal event Action<string, bool, long> ExternalScrcpyExited;
         internal event Action<Dictionary<string, object>> RecordingInterrupted;
@@ -173,13 +174,39 @@ namespace DeskFlow.Native
                 if (Value(device, "state") != "device") continue;
                 ApplyCachedDeviceDetails(device);
                 if (String.Equals(Value(device, "serial"), detailSerial, StringComparison.OrdinalIgnoreCase))
-                    RefreshSelectedDeviceDetails(executable, device, forceDetails);
+                {
+                    if (forceDetails) RefreshSelectedDeviceDetails(executable, device, true);
+                    else QueueDeviceDetails(executable, device);
+                }
             }
             // Detail collection can take several seconds. Preserve the latest
             // connection state if the phone was unplugged while getprop ran.
             AdbDeviceSnapshot latest = deviceManager.Current;
             Dictionary<string, object> response = DeviceSnapshotPayload(latest);
             return response;
+        }
+
+        private void QueueDeviceDetails(string executable, Dictionary<string, object> device)
+        {
+            string serial = Value(device, "serial");
+            lock (gate)
+            {
+                DeviceDetails cached;
+                if (deviceDetailsCache.TryGetValue(serial, out cached) && cached.StaticLoaded && cached.TelemetryAt != DateTime.MinValue) return;
+                if (!deviceDetailsRefreshing.Add(serial)) return;
+            }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (Volatile.Read(ref disposed) != 0 || !deviceManager.Current.IsOnline(serial)) return;
+                    RefreshSelectedDeviceDetails(executable, device, false);
+                    Action<Dictionary<string, object>> handler = DevicesChanged;
+                    if (Volatile.Read(ref disposed) == 0 && handler != null) handler(DeviceSnapshotPayload(deviceManager.Current));
+                }
+                catch (Exception exception) { NativeLog.Write("device details refresh failed: " + exception.Message); }
+                finally { lock (gate) deviceDetailsRefreshing.Remove(serial); }
+            });
         }
 
         private Dictionary<string, object> DeviceSnapshotPayload(AdbDeviceSnapshot snapshot)
