@@ -1,4 +1,4 @@
-// Compile with WebViewDialogForm.cs and NativeMethods.cs, then pass frontend/dist.
+// Compile with WebViewDialogForm.cs, WindowsAcrylicBackdrop.cs and NativeMethods.cs, then pass frontend/dist.
 // Uses the real React editor with a synthetic screenshot and an isolated profile.
 using System;
 using System.Collections.Generic;
@@ -75,6 +75,7 @@ internal static class ScreenshotStartupSmoke
                 Require(host.LastCanvasWidth == 1280 && host.LastPixelAlpha == 255,
                     "Window revealed an empty canvas");
                 Console.WriteLine("PASS capture=" + captureId + " elapsed_ms=" + host.Timer.ElapsedMilliseconds);
+                if (captureId == "first") await CheckSelectionPainting(dialog.CoreWebView);
                 dialog.HideForUserSwitch();
                 Require(!dialog.Visible && dialog.Opacity == 1 && IsCloaked(dialog), "Closing retained a visible screenshot");
                 previous = captureId;
@@ -98,6 +99,39 @@ internal static class ScreenshotStartupSmoke
             Console.WriteLine("PASS capture-before-preload elapsed_ms=" + host.Timer.ElapsedMilliseconds);
             cold.HideForUserSwitch();
         }
+    }
+
+    private static async Task CheckSelectionPainting(CoreWebView2 web)
+    {
+        await web.ExecuteScriptAsync(@"(()=>{
+          window.selectionCanvasResizes=0;
+          const canvas=document.querySelector('.screenshot-canvas');
+          window.selectionCanvasObserver=new MutationObserver(records=>selectionCanvasResizes+=records.length);
+          selectionCanvasObserver.observe(canvas,{attributes:true,attributeFilter:['width','height']});
+        })()");
+        await Mouse(web, "mouseMoved", 520, 120, false);
+        await Mouse(web, "mousePressed", 520, 120, true);
+        for (int step = 1; step <= 24; step++)
+            await Mouse(web, "mouseMoved", 520 + step * 12, 120 + step * 8, true);
+        await Mouse(web, "mouseReleased", 808, 312, false);
+        await Task.Delay(100);
+        string result = await web.ExecuteScriptAsync(@"(()=>{
+          selectionCanvasObserver.disconnect();
+          const canvas=document.querySelector('.screenshot-canvas');
+          const box=document.querySelector('.screenshot-selection');
+          return !!box&&box.getBoundingClientRect().width>200&&selectionCanvasResizes===0&&
+            canvas.getContext('2d').getImageData(600,200,1,1).data[3]===255;
+        })()");
+        Require(result == "true", "Dragging selection resized/cleared the visible canvas or lost its outline");
+        Console.WriteLine("PASS selection drag=24 moves, persistent canvas backing surface, opaque painted pixels and outline");
+    }
+
+    private static async Task Mouse(CoreWebView2 web, string type, int x, int y, bool pressed)
+    {
+        await web.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", "{\"type\":\"" + type +
+            "\",\"x\":" + x + ",\"y\":" + y + ",\"button\":\"" +
+            (type == "mouseMoved" ? "none" : "left") + "\",\"buttons\":" + (pressed ? 1 : 0) +
+            ",\"clickCount\":" + (type == "mouseMoved" ? 0 : 1) + "}");
     }
 
     private static Dictionary<string, object> MakeCapture(string captureId, Color color)

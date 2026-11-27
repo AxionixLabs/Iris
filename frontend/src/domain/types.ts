@@ -8,9 +8,9 @@ export type AndroidDevice = { serial:string; state:AndroidDeviceState; adb_state
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
-export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; preview_segments?:MonitorPreviewSegment[] }
-export type DeviceToolState = { adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
-export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; refreshSubmissionId?:string; statusLabel?:string; analysisEndpoint?:string; status:'success'|'error'|'info'|'warning' }
+export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; log_error?:string; preview_segments?:MonitorPreviewSegment[] }
+export type DeviceToolState = { revision?:number; external_scrcpy?:import('./externalScrcpy').ExternalScrcpyState; adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
+export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; statusLabel?:string; analysisEndpoint?:string; status:'success'|'error'|'info'|'warning' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
 export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
 export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
@@ -20,6 +20,20 @@ export type SupplementalImageRole = 'defect_screenshot'|'expected_screenshot'
 export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
 export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
 export type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
+export type ReleaseProject = 'neewer-home'|'neewer-studio'|'neewer-flash'|'neewer-teleprompter'|'neewer-mic'
+export type ReleaseChannel = 'android'|'ios-test'|'ios-release'
+export type ReleaseArtifact = {
+  id:string; project?:string; channel?:ReleaseChannel; fileName?:string; version?:string; build?:string|number;
+  packageName?:string; bundleId?:string; size?:number; sha256?:string; releaseNotes?:string;
+  uploadedAt?:string; uploadedBy?:string; [key:string]:unknown
+}
+export type ReleaseDownloadStatus = 'idle'|'downloading'|'installing'|'success'|'error'
+export type ReleaseDownloadState = {
+  ok:boolean; status:ReleaseDownloadStatus; message:string; artifact_id:string; serial:string;
+  operation_id:string; operation:'download'|'install';
+  bytes_received:number; total_bytes:number; progress:number; path:string; error?:string;
+  artifact?:ReleaseArtifact
+}
 export type UpdateStatus = 'idle'|'checking'|'up_to_date'|'available'|'downloading'|'ready'|'scheduled'|'applying'|'failed'
 export type UpdateState = {
   ok:boolean; status:UpdateStatus; message:string; current_version:string; available_version:string
@@ -60,7 +74,7 @@ export type SubmissionTask = { response:SubmissionResponse; feature:string; sess
 export type SubmissionDraft = {
   recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
   templateId:string; systemPrompt:string; additionalContext:string
-  supplementalImages:SupplementalImage[]; updatedAt:number
+  supplementalImages:SupplementalImage[]; includeDefectFrame?:boolean; updatedAt:number
 }
 export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }

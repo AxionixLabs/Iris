@@ -6,13 +6,14 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using DeskFlow.Native;
 using Microsoft.Web.WebView2.WinForms;
 
-internal static class MainWindowVisibilitySmoke
+internal static partial class MainWindowVisibilitySmoke
 {
     [STAThread]
     private static int Main(string[] args)
@@ -23,7 +24,11 @@ internal static class MainWindowVisibilitySmoke
                 "..", "bin", new AssemblyName(resolveArgs.Name).Name + ".dll"));
             return File.Exists(path) ? Assembly.LoadFrom(path) : null;
         };
-        try { return args.Length > 0 && args[0] == "--webview" ? RunWebView(args) : Run(); }
+        try
+        {
+            if (args.Length > 0 && args[0] == "--hotkey-stress") return RunHotkeyStress(args);
+            return args.Length > 0 && args[0] == "--webview" ? RunWebView(args) : Run();
+        }
         catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
     }
 
@@ -54,6 +59,7 @@ internal static class MainWindowVisibilitySmoke
                     Set(form, "ready", true);
                     form.ShowInTaskbar = true;
                     form.Show();
+                    CheckMainWindowGeometry(form);
                     int windowStyle = NativeMethods.GetWindowLong(form.Handle, -16);
                     Require((windowStyle & 0x000A0000) == 0x000A0000,
                         "Borderless main window lacks taskbar minimize/system-menu styles");
@@ -121,6 +127,7 @@ internal static class MainWindowVisibilitySmoke
                     ClickTray(form, MouseButtons.Left);
                     Require(form.Visible && form.WindowState == FormWindowState.Normal,
                         "Tray click unexpectedly minimized the application in standard mode");
+                    CheckSubmissionFocus(form);
                     Console.WriteLine("PASS=taskbar minimizes/restores main page; tray restores the main page; legacy floating overlay stays hidden; screenshot protected");
                     return 0;
                 }
@@ -128,6 +135,63 @@ internal static class MainWindowVisibilitySmoke
             }
         }
         finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    private static void CheckSubmissionFocus(MainForm form)
+    {
+        using (Form editor = new Form())
+        using (OwnerProbeDialog dialog = new OwnerProbeDialog())
+        {
+            Pump(200);
+            editor.ShowInTaskbar = false;
+            editor.Show();
+            editor.Activate();
+            NativeMethods.SetForegroundWindow(editor.Handle);
+            Pump(100);
+            Require(Form.ActiveForm == editor, "Submission editor fixture could not activate");
+            Require(form.ShowPlatformDialog(dialog, editor) == DialogResult.Cancel && dialog.OwnerHandle == editor.Handle,
+                "Supplemental image picker was not owned by the requesting editor");
+            Require(Form.ActiveForm == editor && !(bool)Field("suspendAutoHide").GetValue(form),
+                "Closing the picker activated the main window or left auto-hide suspended");
+
+            form.HideDeskFlow();
+            typeof(MainForm).GetMethod("ShowView", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(form, new object[] { "", true, false });
+            editor.Activate();
+            NativeMethods.SetForegroundWindow(editor.Handle);
+            Pump(200);
+            Require(Form.ActiveForm == editor && !form.TopMost,
+                "Delayed main-window reveal took focus from the submission editor: active=" +
+                (Form.ActiveForm == null ? "null" : Form.ActiveForm.GetType().Name) + " foreground=" + NativeMethods.GetForegroundWindow());
+
+            typeof(MainForm).GetMethod("RunDeviceRecordingAction", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(form, new object[] { new Func<Dictionary<string, object>>(delegate
+                {
+                    editor.Activate();
+                    return new Dictionary<string, object> { { "ok", true } };
+                }) });
+            Pump(650);
+            Require(Form.ActiveForm == editor && !(bool)Field("suspendAutoHide").GetValue(form),
+                "Delayed recording cleanup took focus from the submission editor");
+            Console.WriteLine("PASS submission focus=picker owner/close, delayed reveal, recording cleanup preserve editor focus");
+        }
+    }
+
+    private static void Pump(int milliseconds)
+    {
+        Stopwatch timer = Stopwatch.StartNew();
+        while (timer.ElapsedMilliseconds < milliseconds)
+        {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(5);
+        }
+    }
+
+    private sealed class OwnerProbeDialog : CommonDialog
+    {
+        internal IntPtr OwnerHandle;
+        public override void Reset() { }
+        protected override bool RunDialog(IntPtr owner) { OwnerHandle = owner; return false; }
     }
 
     private static void CheckStartup(string root, string name, bool separated, bool show, string activation)
@@ -158,6 +222,7 @@ internal static class MainWindowVisibilitySmoke
                 Require((bool)Field("separateScreenMode").GetValue(form) == separated,
                     name + ": native layout did not restore the saved mode");
                 Require(form.WindowState == FormWindowState.Normal, name + ": startup minimized the main window");
+                RequireMainRatio(form.Size,name+": startup");
                 Require(!(bool)Field("externalActivationRequested").GetValue(form) &&
                     !(bool)Field("startupActivationRequested").GetValue(form) &&
                     !(bool)Field("deviceToolsActivationRequested").GetValue(form), name + ": activation was not consumed");
@@ -237,7 +302,8 @@ internal static class MainWindowVisibilitySmoke
                     string mounted = await browser.CoreWebView2.ExecuteScriptAsync(
                         "!!document.querySelector('.sidebar-primary-nav')&&!!document.querySelector('.app-shell.separate-screen-mode')===" +
                         (separated ? "true" : "false"));
-                    Require(mounted == "true", name + ": React did not mount the matching layout");
+                    Require(mounted == "true", name + ": React did not mount the matching layout: " +
+                        await browser.CoreWebView2.ExecuteScriptAsync("JSON.stringify({shell:document.querySelector('.app-shell')?.className,sidebar:!!document.querySelector('.sidebar-primary-nav'),text:document.body.innerText.slice(0,200),url:location.href})"));
                     if (name == "standard") await CheckExternalScrcpyFeedback(browser);
                     if (!expectedMain)
                     {
@@ -246,6 +312,14 @@ internal static class MainWindowVisibilitySmoke
                         Require(form.Visible && form.Opacity > 0, name + ": main activation failed after separate startup");
                     }
                     System.Drawing.Rectangle restoredBounds = form.Bounds;
+                    string backdropMarker = "backdrop initialized theme=neutral window=" + form.Handle + " ";
+                    Func<int> backdropInitializations = delegate
+                    {
+                        return File.ReadAllLines(Path.Combine(root, "native.log")).Count(line => line.Contains(backdropMarker));
+                    };
+                    Require(backdropInitializations() == 1, name + ": main HWND initialized its backdrop more than once");
+                    for (int pass = 0; pass < 4; pass++) form.ApplyCurrentBackdrop();
+                    if (name == "standard") await CheckBackdropThemes(browser);
                     form.MinimizeDeskFlow();
                     await Task.Delay(80);
                     Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle),
@@ -253,7 +327,8 @@ internal static class MainWindowVisibilitySmoke
                     SendSystemCommand(form, 0xF120);
                     await Task.Delay(150);
                     Require(form.Visible && !NativeMethods.IsIconic(form.Handle) && form.Bounds == restoredBounds,
-                        name + ": WebView main window did not restore its previous bounds");
+                        name + ": WebView main window did not restore its previous bounds: expected="+restoredBounds+
+                        " actual="+form.Bounds+" state="+form.WindowState);
                     if (separated)
                     {
                         form.HideDeskFlow();
@@ -261,7 +336,15 @@ internal static class MainWindowVisibilitySmoke
                         Require(form.Visible && !overlay.Visible && form.Bounds == restoredBounds,
                             name + ": tray did not restore the main window for native notifications");
                     }
+                    await Task.Delay(350);
+                    Require(backdropInitializations() == 1, name + ": showing/restoring the main window rebuilt its backdrop");
                     await CheckDeviceNotificationDetails(form, browser, platform);
+                    await CheckRpcDiagnosticLog(browser);
+                    if (name == "standard")
+                    {
+                        await CheckDeviceDiscoveryFeedback(form, browser);
+                        await CheckDeviceTaskSynchronization(form, browser);
+                    }
                     Console.WriteLine("PASS real-webview=" + name + " startup_main_reveals=" +
                         (expectedMain ? 1 : 0) + " activation_ok=True taskbar_minimize_restore=True tray_show_only=True");
                     result = 0;
@@ -278,6 +361,27 @@ internal static class MainWindowVisibilitySmoke
         }
         try { Directory.Delete(root, true); } catch { }
         return result;
+    }
+
+    private static async Task CheckBackdropThemes(WebView2 browser)
+    {
+        await browser.CoreWebView2.ExecuteScriptAsync("Array.from(document.querySelectorAll('.sidebar-primary-nav button')).find(b=>b.textContent.trim()==='设置').click()");
+        await Task.Delay(150);
+        foreach (string theme in new[] { "light", "dark" })
+        {
+            await browser.CoreWebView2.ExecuteScriptAsync("Array.from(document.querySelectorAll('.theme-switch button')).find(b=>b.textContent.trim()==='" +
+                (theme == "light" ? "亮色" : "暗色") + "').click()");
+            await Task.Delay(350);
+            foreach (string accent in new[] { "#F596AA", "#813C85" })
+            {
+                await browser.CoreWebView2.ExecuteScriptAsync("Array.from(document.querySelectorAll('.theme-accent-picker button')).find(b=>b.title.endsWith('" + accent + "')).click()");
+                await Task.Delay(150);
+                Require(await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('.app-shell').classList.contains('theme-" + theme +
+                    "')&&document.querySelector('.app-shell').dataset.themeAccent==='" + accent + "'") == "true", "Theme/accent did not update on the stable native backdrop");
+                Require(browser.DefaultBackgroundColor.A == 0, "Theme change made the native WebView background opaque");
+            }
+        }
+        Console.WriteLine("PASS real-webview=dark/light and contrasting accents keep the same native backdrop");
     }
 
     private static async Task CheckDeviceNotificationDetails(MainForm form, WebView2 browser, IsolatedPlatform platform)
@@ -347,6 +451,134 @@ internal static class MainWindowVisibilitySmoke
     }
 
     private static FieldInfo Field(string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic); }
+    private static async Task CheckDeviceDiscoveryFeedback(MainForm form, WebView2 browser)
+    {
+        var web = browser.CoreWebView2;
+        System.Drawing.Rectangle original = form.Bounds;
+        await web.ExecuteScriptAsync("window.focusSearch(false,'device')");
+        long revision = 900000;
+        foreach (string theme in new[] { "dark", "light" })
+        foreach (string accent in new[] { "#F596AA", "#813C85" })
+        {
+            if (theme == "light" && accent == "#813C85") form.Size = new System.Drawing.Size(832, 520);
+            await web.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
+            Action<bool, bool, string, bool> emit = delegate(bool initialized, bool tracking, string error, bool phone)
+            {
+                web.PostWebMessageAsJson(JsonUtil.CreateSerializer().Serialize(new Dictionary<string, object> {
+                    { "kind", "android-devices-changed" }, { "revision", ++revision }, { "initialized", initialized },
+                    { "tracking", tracking }, { "tracking_error", error }, { "adb_available", true },
+                    { "devices", phone ? new object[] { new Dictionary<string, object> {
+                        { "serial", "fixture-preconnected" }, { "model", "Preconnected Phone" },
+                        { "state", "unauthorized" }, { "state_message", "请在手机上确认 USB 调试授权" } } } : new object[0] }
+                }));
+            };
+            emit(false, false, "", false);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-empty b')?.textContent==='正在检测 Android 设备'") == "true",
+                "Startup was presented as an empty device list");
+            emit(true, false, "ADB connection interrupted; retrying after startup failure", false);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-alert')?.textContent.includes('正在自动重连')&&!document.querySelector('.device-empty')") == "true",
+                "Tracking failure was hidden by the empty state");
+            Require(await web.ExecuteScriptAsync("document.querySelector('.main').scrollWidth<=document.querySelector('.main').clientWidth+1") == "true",
+                "Discovery error overflowed the narrow main page");
+            Require(await web.ExecuteScriptAsync("(()=>{const button=document.querySelector('[aria-label=\"刷新设备\"]');button.focus({preventScroll:true});return !button.disabled&&document.activeElement===button})()") == "true",
+                "Discovery failure made the refresh control inaccessible");
+            emit(true, true, "", false);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("!document.querySelector('.device-alert')&&document.querySelector('.device-empty b')?.textContent==='未发现 Android 设备'") == "true",
+                "Recovered empty list retained a stale tracking error");
+            emit(true, true, "", true);
+            await Task.Delay(100);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-selector-identity b')?.textContent.includes('Preconnected Phone')&&document.querySelector('.device-alert')?.textContent.includes('USB 调试授权')") == "true",
+                "Late device snapshot did not select the preconnected phone or preserve authorization feedback");
+            web.PostWebMessageAsJson("{\"kind\":\"android-devices-changed\",\"revision\":1,\"initialized\":true,\"devices\":[]}");
+            await Task.Delay(50);
+            Require(await web.ExecuteScriptAsync("document.querySelector('.device-selector-identity b')?.textContent.includes('Preconnected Phone')") == "true",
+                "Stale startup response erased the phone");
+        }
+        form.Bounds = original;
+        Console.WriteLine("PASS real-webview=device startup pending, tracking failure/recovery, late snapshot, authorization and stale-response protection; 2 themes x 2 accents");
+    }
+
+    private static async Task CheckDeviceTaskSynchronization(MainForm form, WebView2 browser)
+    {
+        await browser.CoreWebView2.ExecuteScriptAsync("window.focusSearch(false,'device')");
+        await Task.Delay(250);
+        AndroidDeviceService service = (AndroidDeviceService)Field("devices").GetValue(form);
+        Dictionary<string, object> state = (Dictionary<string, object>)service.GetState();
+        state["revision"] = 1000000L;
+        Dictionary<string, object> monitor = (Dictionary<string, object>)state["monitor"];
+        monitor["active"] = true;
+        monitor["capture_healthy"] = true;
+        monitor["duration_seconds"] = 10;
+        monitor["session_id"] = "fixture-live";
+        monitor["device"] = "fixture-clock";
+        // The action panel is mounted only when a device is selected. An offline
+        // fixture exercises the display without starting ADB or scrcpy clients.
+        browser.CoreWebView2.PostWebMessageAsJson("{\"kind\":\"android-devices-changed\",\"revision\":1000000,\"adb_available\":true,\"devices\":[{\"serial\":\"fixture-clock\",\"state\":\"offline\",\"model\":\"Fixture\",\"manufacturer\":\"Fixture\",\"state_message\":\"fixture\"}]}");
+        Action emit = delegate
+        {
+            browser.CoreWebView2.PostWebMessageAsJson(JsonUtil.CreateSerializer().Serialize(new Dictionary<string, object>
+                { { "kind", "device-tools-changed" }, { "state", state } }));
+        };
+        emit();
+        await Task.Delay(150);
+        const string label = "document.querySelector('.device-monitor-panel .device-action-copy small')?.textContent";
+        Func<Task<string>> readLabel = async () => JsonUtil.CreateSerializer().Deserialize<string>(await browser.CoreWebView2.ExecuteScriptAsync(label)) ?? "";
+        string first = await readLabel();
+        Require(first.StartsWith("常驻抓取 "), "Pushed monitor state did not render: " + first);
+        int before = StateQueryCount();
+        await Task.Delay(2600);
+        Require(await readLabel() != first && StateQueryCount() == before,
+            "Monitor duration did not advance locally or the old 1.2-second RPC polling remains");
+        form.HideDeskFlow();
+        await Task.Delay(150);
+        Require(!(bool)form.GetWindowVisibility()["visible"], "Hidden main window was reported visible");
+        first = await readLabel();
+        before = StateQueryCount();
+        await Task.Delay(2200);
+        Require(await readLabel() == first && StateQueryCount() == before,
+            "Hidden window retained its local display timer or queried device state");
+        state["revision"] = 999999L;
+        monitor["active"] = false;
+        emit();
+        await Task.Delay(100);
+        Require((await readLabel()).StartsWith("常驻抓取 "), "A stale task event replaced a newer state");
+        form.ShowMainWindow();
+        await Task.Delay(250);
+        Require((bool)form.GetWindowVisibility()["visible"] && StateQueryCount() > before,
+            "Restoring the main window did not immediately synchronize device state");
+        state["revision"] = 1000001L;
+        monitor["active"] = false;
+        emit();
+        await Task.Delay(100);
+        Require(await readLabel() == "设备连接后自动开始常驻抓取", "A newer stopped state was not applied");
+        Console.WriteLine("PASS real-webview=task push, local duration, no 1.2-second RPC polling, hidden pause, immediate restore sync, stale-event rejection");
+    }
+
+    private static int StateQueryCount()
+    {
+        return File.ReadLines(NativeLog.PathName).Count(line => line.Contains("rpc.start") && line.Contains("\"method\":\"get_device_tool_state\""));
+    }
+
+    private static async Task CheckRpcDiagnosticLog(WebView2 browser)
+    {
+        // Empty address fails local validation without a login request or save.
+        await browser.CoreWebView2.ExecuteScriptAsync("window.__rpcLogProbe=false;window.deskflowNative.api.validate_zentao_config('', 'rpc-log-private-account', 'rpc-log-private-password').then(function(){window.__rpcLogProbe=true;});");
+        for (int index = 0; index < 100; index++)
+        {
+            if (await browser.CoreWebView2.ExecuteScriptAsync("window.__rpcLogProbe===true") == "true") break;
+            await Task.Delay(30);
+        }
+        Require(await browser.CoreWebView2.ExecuteScriptAsync("window.__rpcLogProbe===true") == "true", "RPC logging probe did not finish");
+        string log = File.ReadAllText(NativeLog.PathName);
+        Require(log.Contains("rpc.start") && log.Contains("rpc.complete") && log.Contains("validate_zentao_config") &&
+            log.Contains("elapsed_ms") && !log.Contains("rpc-log-private-account") && !log.Contains("rpc-log-private-password"),
+            "Actual WebView RPC diagnostics were incomplete or leaked credentials");
+        Console.WriteLine("PASS real-webview=RPC start/result/timing with credential redaction");
+    }
+
     private static void SendSystemCommand(MainForm form, int command)
     {
         NativeMethods.SendMessage(form.Handle, 0x0112, new IntPtr(command), IntPtr.Zero);

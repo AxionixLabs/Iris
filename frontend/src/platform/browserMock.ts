@@ -1,5 +1,6 @@
+import {version as frontendVersion} from '../../package.json'
 import { defaultAiPromptTemplate } from '../app/config'
-import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, UpdateState } from '../domain/types'
+import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, ReleaseArtifact, ReleaseDownloadState, UpdateState } from '../domain/types'
 
 const delay = (milliseconds = 90) => new Promise(resolve => window.setTimeout(resolve, milliseconds))
 
@@ -46,15 +47,23 @@ const logRecords:DeviceLogRecord[] = [
   },
 ]
 
+const releaseArtifacts:ReleaseArtifact[] = ['neewer-home','neewer-studio','neewer-flash','neewer-teleprompter','neewer-mic'].flatMap(project=>
+  (['android','ios-test','ios-release'] as const).flatMap(channel=>['0.2.4','0.2.3'].map((version,index)=>({
+    id:`mock-${project}-${channel}-${version.replace(/\./g,'')}`,project,channel,
+    fileName:`${project}-${version}.${channel==='android'?'apk':'ipa'}`,version,build:20261126-index,
+    packageName:channel==='android'?`com.${project.replace(/-/g,'.')}`:undefined,
+    size:48*1024*1024,sha256:'a'.repeat(64),releaseNotes:'演示更新说明\n修复设备连接问题，优化使用体验。',
+    uploadedAt:index===0?'2026-11-26T10:20:00+08:00':'2026-11-20T16:08:00+08:00',
+  }))))
+
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0,
-  visual_mode:'normal', theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
   analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
-    current_version:'0.2.2', debug_version_editable:true,
+    current_version:frontendVersion, debug_version_editable:true,
   android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
   submission_recording_radius_seconds:15,
@@ -69,7 +78,18 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   const monitorStartedAt = Date.now() - 764_000
   let monitorActive = false
   let updateDownloadStartedAt = 0
-  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:'0.2.2',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
+  let releaseDownloadStartedAt = 0
+  let releaseTokenConfigured = false
+  let releaseDownloadState:ReleaseDownloadState = {ok:true,status:'idle',message:'',operation_id:'',operation:'download',artifact_id:'',serial:'',bytes_received:0,total_bytes:0,progress:0,path:''}
+  const currentReleaseDownloadState = () => {
+    if (releaseDownloadState.status==='downloading' || releaseDownloadState.status==='installing') {
+      const progress = Math.min(100,Math.floor((Date.now()-releaseDownloadStartedAt)/18))
+      if (progress>=100) releaseDownloadState = {...releaseDownloadState,status:'success',message:releaseDownloadState.operation==='install'?'演示测试包已安装到设备':'演示测试包已下载到电脑',bytes_received:releaseDownloadState.total_bytes,progress:100,path:`D:\\DeskFlow Demo\\TestPackages\\${releaseDownloadState.artifact?.fileName||'test.apk'}`}
+      else releaseDownloadState = {...releaseDownloadState,bytes_received:Math.floor(releaseDownloadState.total_bytes*progress/100),progress}
+    }
+    return {...releaseDownloadState}
+  }
+  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:frontendVersion,available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
   const currentUpdateState = () => {
     if (updateState.status==='downloading') {
       const progress = Math.min(100,Math.floor((Date.now()-updateDownloadStartedAt)/12))
@@ -129,7 +149,23 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       const records = serial===devices[0].serial ? logRecords : logRecords.slice(1).map(item=>({...item,device:serial,device_name:'Xiaomi 15'}))
       return {ok:true,records}
     },
+    async get_release_latest(project:string,channel:string) { await delay(120); const artifact=releaseArtifacts.find(item=>item.project===project&&item.channel===channel); return artifact?{ok:true,artifact}:{ok:false,message:'暂无可用测试包'} },
+    async get_release_token_settings() { await delay(50); return config.debug_version_editable?{ok:true,configured:releaseTokenConfigured,source:releaseTokenConfigured?'saved':'none'}:{ok:false,message:'仅调试模式可查看或修改测试包令牌配置'} },
+    async save_release_token(token:string) {
+      await delay(80)
+      if(!config.debug_version_editable) return {ok:false,message:'仅调试模式可修改测试包令牌配置'}
+      if(/\s/.test(token.trim())) return {ok:false,message:'令牌不能包含空白字符'}
+      releaseTokenConfigured=!!token.trim()
+      return {ok:true,configured:releaseTokenConfigured,source:releaseTokenConfigured?'saved':'none',message:releaseTokenConfigured?'测试包读取令牌已保存并立即生效':'已清除本地令牌配置'}
+    },
+    async get_release_history(project:string,channel:string) { await delay(120); return {ok:true,items:releaseArtifacts.filter(item=>item.project===project&&item.channel===channel)} },
+    async get_release_detail(id:string) { await delay(60); const artifact=releaseArtifacts.find(item=>item.id===id); return artifact?{ok:true,artifact}:{ok:false,message:'演示测试包不存在'} },
+    async get_release_download_state() { return currentReleaseDownloadState() },
+    async download_release(id:string) { const artifact=releaseArtifacts.find(item=>item.id===id); if(!artifact)return {ok:false,message:'演示测试包不存在'}; releaseDownloadStartedAt=Date.now(); releaseDownloadState={ok:true,status:'downloading',message:'正在下载测试包',operation_id:crypto.randomUUID(),operation:'download',artifact_id:artifact.id,artifact,serial:'',bytes_received:0,total_bytes:Number(artifact.size||1),progress:0,path:''}; return currentReleaseDownloadState() },
+    async install_release(id:string,serial:string) { const artifact=releaseArtifacts.find(item=>item.id===id); if(!artifact||!serial)return {ok:false,message:'请先选择测试包和设备'}; releaseDownloadStartedAt=Date.now(); releaseDownloadState={ok:true,status:'installing',message:'正在安装测试包',operation_id:crypto.randomUUID(),operation:'install',artifact_id:artifact.id,artifact,serial,bytes_received:0,total_bytes:Number(artifact.size||1),progress:0,path:''}; return currentReleaseDownloadState() },
+    async open_release_download_dir() { return {ok:true,message:'演示下载目录'} },
     async get_device_tool_state() { return deviceToolState() },
+    async get_window_visibility() { return {ok:true,visible:document.visibilityState!=='hidden'} },
     async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
     async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
     async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },

@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
@@ -48,13 +49,14 @@ namespace DeskFlow.Native
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
         private readonly UpdateService updates;
+        private readonly ReleaseArtifactService releases;
         private readonly ZentaoConfigService zentao;
         private readonly IDesktopIntegration desktop;
         private bool sessionDebugMode;
 
         internal ApiRouter(MainForm owner, ConfigStore configStore, ClipboardService clipboardService,
             ScreenshotService screenshotService, LauncherService launcherService, AndroidDeviceService deviceService,
-            UpdateService updateService, IDesktopIntegration desktopIntegration)
+            UpdateService updateService, ReleaseArtifactService releaseService, IDesktopIntegration desktopIntegration)
         {
             form = owner;
             config = configStore;
@@ -63,14 +65,18 @@ namespace DeskFlow.Native
             launcher = launcherService;
             devices = deviceService;
             updates = updateService;
+            releases = releaseService;
             desktop = desktopIntegration;
             zentao = new ZentaoConfigService(configStore.UserDirectory);
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
             config.RemoveKeys("debug_mode_unlocked");
+            Dictionary<string, object> savedConfig = config.Get();
+            if (JsonUtil.StringValue(savedConfig.ContainsKey("visual_mode") ? savedConfig["visual_mode"] : null, "normal") != "normal")
+                config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
             ConfigureAutomaticMonitor(config.Get());
         }
 
-        internal object Invoke(string method, object[] args)
+        internal object Invoke(string method, object[] args, Form requestOwner = null)
         {
             args = args ?? new object[0];
             switch (method)
@@ -85,14 +91,16 @@ namespace DeskFlow.Native
                 case "check_zentao_session": return zentao.CheckSession();
                 case "reconnect_zentao_session": return zentao.ReconnectSession();
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
-                case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
-                case "choose_submission_images": return form.ChooseSubmissionImages();
+                case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory(requestOwner);
+                case "choose_submission_images": return form.ChooseSubmissionImages(requestOwner);
                 case "stage_submission_image": return form.StageSubmissionImage(
                     StringArg(args, 0), StringArg(args, 1));
                 case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
                 case "open_webview_dialog": return form.OpenWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "get_webview_dialog_context": return form.GetWebViewDialogContext(StringArg(args, 0));
+                case "minimize_webview_dialog": return form.MinimizeWebViewDialog(StringArg(args, 0));
+                case "publish_workflow_event": return form.PublishWorkflowEvent(DictionaryArg(args, 0));
                 case "close_webview_dialog": return form.CloseWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "hide_webview_dialog": return form.HideWebViewDialog(
@@ -107,6 +115,18 @@ namespace DeskFlow.Native
                 case "download_update": return updates.StartDownload();
                 case "schedule_update": return form.ScheduleUpdate();
                 case "apply_update": return form.ApplyUpdate();
+                case "get_release_latest": return releases.GetLatest(StringArg(args, 0), StringArg(args, 1));
+                case "get_release_token_settings": return ReleaseTokenSettings(false, null);
+                case "save_release_token": return ReleaseTokenSettings(true, StringArg(args, 0));
+                case "get_release_history": return releases.GetHistory(StringArg(args, 0), StringArg(args, 1), IntArg(args, 2));
+                case "get_release_detail": return releases.GetDetail(StringArg(args, 0));
+                case "get_release_download_state": return releases.GetDownloadState();
+                case "download_release": return releases.StartDownload(StringArg(args, 0));
+                case "install_release": return releases.StartInstall(StringArg(args, 0), StringArg(args, 1));
+                case "open_release_download_dir":
+                    Directory.CreateDirectory(releases.DownloadDirectory);
+                    desktop.OpenTarget(releases.DownloadDirectory);
+                    return Ok();
                 case "set_debug_version": return SetDebugVersion(StringArg(args, 0));
                 case "enable_debug_mode": return EnableDebugMode();
                 case "disable_debug_mode": return DisableDebugMode();
@@ -115,9 +135,10 @@ namespace DeskFlow.Native
                 case "get_android_devices": return devices.GetDevices(
                     StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
+                case "get_window_visibility": return form.GetWindowVisibility();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
-                case "delete_android_log_records": return devices.DeleteLogRecords(
+                case "delete_android_log_records": return DeleteLogRecords(
                     StringArg(args, 0), StringListArg(args, 1));
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
@@ -143,7 +164,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
                     DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 9) == null || BoolArg(args, 9));
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
@@ -154,7 +175,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 10) == null || BoolArg(args, 10));
                 case "submit_screenshot_ai_analysis": return devices.SubmitScreenshotAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3),
                     DictionaryListArg(args, 4), zentao.GetAccessToken(),
@@ -189,6 +210,16 @@ namespace DeskFlow.Native
                 case "quit_app": form.QuitApplication(); return Ok();
                 default: throw new MissingMethodException("Unknown API method: " + method);
             }
+        }
+
+        private object DeleteLogRecords(string serial, IEnumerable<string> ids)
+        {
+            Dictionary<string, object> result = devices.DeleteLogRecords(serial, ids);
+            if (JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                form.PublishWorkflowEvent(new Dictionary<string, object> {
+                    { "kind", "device-log-records-changed" }, { "device_serial", serial }
+                });
+            return result;
         }
 
         private Dictionary<string, object> GetConfig()
@@ -234,12 +265,7 @@ namespace DeskFlow.Native
                 string theme = JsonUtil.StringValue(safe["theme"], "dark").ToLowerInvariant();
                 if (theme != "dark" && theme != "light") safe.Remove("theme"); else safe["theme"] = theme;
             }
-            if (safe.ContainsKey("visual_mode"))
-            {
-                string mode = JsonUtil.StringValue(safe["visual_mode"], "normal").Trim().ToLowerInvariant();
-                if (mode != "normal" && mode != "liquid-glass") safe.Remove("visual_mode");
-                else safe["visual_mode"] = mode;
-            }
+            if (safe.ContainsKey("visual_mode")) safe["visual_mode"] = "normal";
             if (safe.ContainsKey("theme_accent"))
             {
                 string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
@@ -283,10 +309,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
-            object rawVisualMode;
-            value["visual_mode"] = value.TryGetValue("visual_mode", out rawVisualMode) &&
-                String.Equals(JsonUtil.StringValue(rawVisualMode, "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase)
-                ? "liquid-glass" : "normal";
+            value["visual_mode"] = "normal"; // Legacy configuration compatibility.
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
             List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(
@@ -348,6 +371,14 @@ namespace DeskFlow.Native
             result["ok"] = true;
             result["message"] = "调试模式已关闭";
             return result;
+        }
+
+        private Dictionary<string, object> ReleaseTokenSettings(bool save, string token)
+        {
+            if (!sessionDebugMode) return new Dictionary<string, object> {
+                { "ok", false }, { "message", "仅调试模式可查看或修改测试包令牌配置" }
+            };
+            return save ? releases.SaveToken(token) : releases.GetTokenSettings();
         }
 
         private Dictionary<string, object> SetOpacity(object raw)

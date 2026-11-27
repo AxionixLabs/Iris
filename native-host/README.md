@@ -52,7 +52,7 @@
 .\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出到 `dist\<version>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
+输出到 `dist\DeskFlow-<version>-<installer-hash6>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
 首次运行时允许用户选择安装目录和桌面快捷方式，并按版本与内容哈希释放到所选目录的
 `App` 子目录。安装后会写入当前用户的 Windows 卸载注册项；卸载默认保留应用数据。
 `ReleaseNotes` 为必填项；多条更新内容可通过字符串数组传入，并会同步写入更新接口元数据。
@@ -63,14 +63,14 @@
 当前发布脚本同时生成：
 
 ```text
-dist\<version>\DeskFlow-<hash6>-<version>.exe
-dist\<version>\DeskFlow-<hash6>-<version>.zip
-dist\<version>\Version.json
+dist\DeskFlow-<version>-<installer-hash6>\DeskFlow-<version>-<installer-hash6>.exe
+dist\DeskFlow-<version>-<installer-hash6>\DeskFlow-<version>-<zip-hash6>.zip
+dist\DeskFlow-<version>-<installer-hash6>\Version.json
 ```
 
 `hash6` 是各自文件 SHA-256 的后六位，安装器与 ZIP 的哈希分别计算。
 `Version.json` 的 `installerFileName` 和 `downloadUrl` 分别记录安装器与更新包文件名。
-调试便携包及其解压目录也使用 `DeskFlow-<hash6>-<version>`，版本号保留 `-debug` 标记。
+调试便携包及其解压目录也使用 `DeskFlow-<version>-<hash6>`，版本号保留 `-debug` 标记。
 
 安装器 EXE 是首次分发入口。首次运行后会在
 用户选择的安装目录建立固定启动器、`current.json` 和版本目录。
@@ -81,7 +81,7 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 发布更新时必须先修改仓库根目录的 `version.json`，执行 `package.ps1`，再上传
 更新 ZIP。应用根据当前缺陷分析环境的协议、主机和端口，通过
 `GET /deskflow/Version?currentVersion=<当前版本>` 检查更新；
-`dist\<version>\Version.json` 是接口响应示例，可用于部署和联调。接口在需要更新时返回
+产物目录中的 `Version.json` 是接口响应示例，可用于部署和联调。接口在需要更新时返回
 `updateAvailable`、`latestVersion`、`downloadUrl`、`sha256` 和 `size`。正式部署应
 使用 HTTPS；内网 HTTP 部署需要在后续接入响应签名后再开放无人值守更新。
 
@@ -101,10 +101,21 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 
 手机监听数据按设备和开始时间分目录保存，日志进行滚动限制，录屏以分片方式保留最近的有效窗口。AI 提交流程会按缺陷时间生成截图、裁剪录屏，并以 multipart 附件提交日志、录屏、缺陷截图和补充图片。
 
+设备提单中的默认当前帧支持删除和恢复，删除后调整时间轴不会自动加回；实际结果至少保留一张图片才可提交。选择替换实际图后原生不再补回已删帧，详细规则和自测见[实际结果图片说明](../docs/submission-actual-images.md)。
+
+提单记录、日志记录复用一键提单的独立窗口框架，支持任务栏、最小化、重复打开激活及统一主题。提单状态由主窗口统一查询和写入，日志窗口绑定设备并通过事件刷新；详细行为和分项自测见[记录独立窗口说明](../docs/independent-record-windows.md)。
+
 “设置 → 提单配置 → 提单回显”默认开启，对应本地配置 `submission_echo`。提交时原生宿主读取当前配置，向 `/submissions` 显式发送 `echo=true/false`：开启时等待 `awaiting_confirmation`，由用户确认提单或重新分析；关闭时跟踪服务端自动提单或钉钉通知的结果，不调用 `/confirm`。模式随任务持久化，后续切换开关不影响已有任务；确认接口返回 `410 analysis_expired` 时将任务标为已过期。
 
 ## 本地存储
 
+手机工具页的测试包卡片支持查询最新/历史版本、下载到电脑和向当前 Android 设备安装 APK。
+接口认证、下载路径与自测见[测试包说明](../docs/test-packages.md)。
+
 - 配置和历史：`%APPDATA%\DeskFlow`
 - WebView2 Profile：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
 - 原生日志：`%LOCALAPPDATA%\DeskFlow\native.log`
+- 更新助手日志：`%LOCALAPPDATA%\DeskFlow\update.log`
+- 历史日志归档：`%LOCALAPPDATA%\DeskFlow\Logs\`，达到 10 MiB 后滚动归档，不自动删除历史文件。
+
+诊断日志在写盘前统一脱敏，包含 RPC 请求/结果/耗时，以及更新检测、HTTP 响应、下载、校验和应用更新过程。排查关键词和自测记录见 [日志说明](../docs/logging.md)。

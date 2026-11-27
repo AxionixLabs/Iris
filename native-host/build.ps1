@@ -123,7 +123,8 @@ try {
         /reference:System.Core.dll `
         /reference:System.Windows.Forms.dll `
         /reference:System.Web.Extensions.dll `
-        "$updaterBuildSource"
+        "$updaterBuildSource" `
+        (Join-Path $sourceRoot 'Infrastructure\DiagnosticLog.cs')
     if ($LASTEXITCODE -ne 0) { throw "Updater compilation failed with exit code $LASTEXITCODE" }
 }
 finally {

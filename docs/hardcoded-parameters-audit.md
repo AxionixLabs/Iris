@@ -36,7 +36,7 @@
 - 字体大小范围 `8–48`；
 - 历史栏比例范围 `60–100`；
 - 录屏范围 `[5, 10, 15, 30]` 秒；
-- `dark/light` 和 `normal/liquid-glass`；
+- `dark/light` 和普通模式（含旧玻璃配置迁移）；
 - 主题色允许列表；
 - `separate_screen_mode`、`submission_echo` 等布尔默认值。
 

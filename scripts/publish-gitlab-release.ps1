@@ -43,6 +43,23 @@ function ConvertTo-UrlSegment {
     return [Uri]::EscapeDataString($Value)
 }
 
+function Resolve-ArtifactDirectory {
+    param([string]$Root, [string]$Version)
+    if (Test-Path -LiteralPath (Join-Path $Root 'Version.json') -PathType Leaf) { return $Root }
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw "Artifact root not found: $Root" }
+    $escapedVersion = [Regex]::Escape($Version)
+    $candidates = @(Get-ChildItem -LiteralPath $Root -Directory | Where-Object {
+        ($_.Name -eq $Version -or $_.Name -match "^DeskFlow-$escapedVersion-[0-9a-f]{6}$" -or
+            $_.Name -match "^DeskFlow-[0-9a-f]{6}-$escapedVersion$") -and
+        (Test-Path -LiteralPath (Join-Path $_.FullName 'Version.json') -PathType Leaf)
+    })
+    if ($candidates.Count -eq 0) { throw "No artifact directory found for version $Version in $Root" }
+    if ($candidates.Count -gt 1) {
+        throw "Multiple artifact directories found for version $Version. Set artifactDirectory to the exact package directory."
+    }
+    return $candidates[0].FullName
+}
+
 function Get-HttpStatusCode {
     param([System.Management.Automation.ErrorRecord]$ErrorRecord)
     try { return [int]$ErrorRecord.Exception.Response.StatusCode }
@@ -186,13 +203,12 @@ $versionInfo = Read-JsonFile -Path $versionPath
 $sourceVersion = Get-RequiredText $versionInfo.version 'version.json.version'
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { $sourceVersion } else { $VersionOverride.Trim() }
 if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "Invalid package version: $version" }
-$artifactDirectory = Join-Path $artifactRoot $version
 
 if (($Build -or [bool]$settings.buildBeforeUpload) -and -not $DryRun) {
     & (Join-Path $repoRoot 'native-host\package.ps1') -Version $version -ReleaseNotes $ReleaseNotes
     if ($LASTEXITCODE -ne 0) { throw "Local package build failed with exit code $LASTEXITCODE" }
 }
-if (-not (Test-Path -LiteralPath $artifactDirectory -PathType Container)) { throw "Artifact directory not found: $artifactDirectory" }
+$artifactDirectory = Resolve-ArtifactDirectory -Root $artifactRoot -Version $version
 $updateMetadataPath = Join-Path $artifactDirectory 'Version.json'
 $metadata = $null
 if (Test-Path -LiteralPath $updateMetadataPath -PathType Leaf) {

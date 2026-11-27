@@ -1,7 +1,31 @@
 import { createBrowserMockApi } from './browserMock'
-import type { MainTab } from '../domain/types'
+import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
 
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
+type ReleaseFailure = {ok:false;message:string}
+export type ReleaseTokenSettings = {ok:boolean;configured?:boolean;source?:'saved'|'environment'|'none';message?:string}
+export type ReleaseNativeApi = {
+  get_release_token_settings:()=>Promise<ReleaseTokenSettings>
+  save_release_token:(token:string)=>Promise<ReleaseTokenSettings>
+  get_release_latest:(project:ReleaseProject,channel:ReleaseChannel)=>Promise<{ok:true;artifact:ReleaseArtifact}|ReleaseFailure>
+  get_release_history:(project:ReleaseProject,channel:ReleaseChannel,limit:number)=>Promise<{ok:true;items:ReleaseArtifact[]}|ReleaseFailure>
+  get_release_detail:(id:string)=>Promise<{ok:true;artifact:ReleaseArtifact}|ReleaseFailure>
+  get_release_download_state:()=>Promise<ReleaseDownloadState>
+  download_release:(id:string)=>Promise<ReleaseDownloadState|ReleaseFailure>
+  install_release:(id:string,serial:string)=>Promise<ReleaseDownloadState|ReleaseFailure>
+  open_release_download_dir:()=>Promise<{ok:boolean;message?:string}>
+}
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi>
+// Optional final boolean for device submission RPCs. False explicitly omits the
+// default video frame; the native host must not regenerate it as a fallback.
+export type DeviceSubmissionFrameChoice = boolean
+export type RecordsDialogMode = 'submission-records' | 'device-logs'
+export type WorkflowEvent =
+  | {kind:'submission-task-changed';task:SubmissionTask}
+  | {kind:'submission-refresh-requested';submission_id:string}
+  | {kind:'submission-refresh-state';submission_ids:string[]}
+  | {kind:'device-log-records-changed';device_serial:string}
+export type HostVisibilityState = {visible:boolean;revision?:number}
+export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 
 declare global {
   interface Window {
@@ -57,3 +81,10 @@ export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promis
   window.addEventListener('deskflowready',finish,{once:false})
   finish()
 })
+
+export async function callReleaseApi<K extends keyof ReleaseNativeApi>(method:K,...args:Parameters<ReleaseNativeApi[K]>):Promise<Awaited<ReturnType<ReleaseNativeApi[K]>>> {
+  const nativeApi = await waitForApi(3000)
+  if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持测试包功能，请重启更新后的 DeskFlow')
+  const invoke = nativeApi[method] as (...values:Parameters<ReleaseNativeApi[K]>)=>ReturnType<ReleaseNativeApi[K]>
+  return await invoke(...args) as Awaited<ReturnType<ReleaseNativeApi[K]>>
+}

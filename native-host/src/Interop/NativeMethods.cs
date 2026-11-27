@@ -11,6 +11,8 @@ namespace DeskFlow.Native
         internal const int SIZE_RESTORED = 0;
         internal const int WM_CLOSE = 0x0010;
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
+        internal const int WM_ENTERSIZEMOVE = 0x0231;
+        internal const int WM_EXITSIZEMOVE = 0x0232;
         internal const int HTCAPTION = 2;
         internal const int SW_HIDE = 0;
         internal const int SW_RESTORE = 9;
@@ -118,6 +120,7 @@ namespace DeskFlow.Native
         internal enum AccentState
         {
             Disabled = 0,
+            Gradient = 1,
             Acrylic = 4
         }
 
