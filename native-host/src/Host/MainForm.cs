@@ -108,6 +108,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool mainWindowShown;
         private bool fullScreen;
         private bool separateScreenMode;
+        private int phoneToolsActivated;
         private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive;
         private bool nativeWindowMoveActive;
@@ -144,11 +145,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             string root = AppDomain.CurrentDomain.BaseDirectory;
             config = new ConfigStore(Path.Combine(root, "config.json"), platform.Paths.UserDataDirectory);
             config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
+            Dictionary<string, object> startupConfig = config.Get();
+            object rawStartTab;
+            phoneToolsActivated = String.Equals(
+                JsonUtil.StringValue(startupConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
+                "pc-desktop", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             MigrateMainWindowSize();
             clipboard = new ClipboardService(config);
             screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
             launcher = new LauncherService(platform);
-            devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
+            devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform, phoneToolsActivated != 0);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
             devices.RecordingInterrupted += OnRecordingInterrupted;
             devices.DeviceConnectionChanged += NotifyDeviceConnectionState;
@@ -171,7 +177,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
             releases = new ReleaseArtifactService(platform.Paths, devices);
-            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, releases, platform.Desktop);
+            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates,
+                releases, platform.Desktop, new PcLogService(new WindowsInstalledAppLocator(),
+                    Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
+                    Path.Combine(config.UserDirectory, "submission_images")));
             separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
 
             Text = "DeskFlow";
@@ -664,8 +673,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ApplyCurrentBackdrop();
             ReloadHotkeys();
             SetupTray();
-            QueueInitialDeviceNotification();
-            deviceNotificationTimer.Start();
+            if (phoneToolsActivated != 0)
+            {
+                QueueInitialDeviceNotification();
+                deviceNotificationTimer.Start();
+            }
             clipboardTimer.Start();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
@@ -696,6 +708,18 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             });
         }
 
+        internal void ActivatePhoneTools()
+        {
+            if (Interlocked.Exchange(ref phoneToolsActivated, 1) != 0) return;
+            if (!IsHandleCreated || quitting) return;
+            BeginInvoke(new Action(delegate
+            {
+                if (quitting) return;
+                QueueInitialDeviceNotification();
+                deviceNotificationTimer.Start();
+            }));
+        }
+
         private void RestoreStartupWindow()
         {
             // Decide which surface to reveal from the saved native config. React
@@ -705,7 +729,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             bool activateMain = externalActivationRequested || startupActivationRequested;
             externalActivationRequested = false;
             startupActivationRequested = false;
-            if (ConfigBool("separate_screen_mode", true))
+            if (phoneToolsActivated != 0 && ConfigBool("separate_screen_mode", true))
             {
                 if (!separateScreenMode) PositionMainWindow();
                 SetSeparateScreenMode(true);
@@ -831,6 +855,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "get_environment_status", StringComparison.Ordinal) ||
                     String.Equals(method, "start_external_scrcpy", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_app_status", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_app_details", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_log_files", StringComparison.Ordinal) ||
+                    String.Equals(method, "preview_pc_log_excerpt", StringComparison.Ordinal) ||
+                    String.Equals(method, "submit_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_zentao_products", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_zentao_users", StringComparison.Ordinal) ||
+                    String.Equals(method, "reanalyze_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "confirm_pc_log_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
                     String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
                     String.Equals(method, "get_release_latest", StringComparison.Ordinal) ||

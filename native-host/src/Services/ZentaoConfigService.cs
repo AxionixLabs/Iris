@@ -65,6 +65,159 @@ namespace DeskFlow.Native
             return LoadStoredSession().Token;
         }
 
+        internal Dictionary<string, object> GetProducts()
+        {
+            StoredSession stored = LoadStoredSession();
+            if (!stored.Configured || String.IsNullOrWhiteSpace(stored.Token))
+                return ProductResult(false, "禅道登录已失效，请在设置中重新连接", new object[0]);
+            try
+            {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(stored.Address.TrimEnd('/') +
+                    "/api.php/v2/products?orderBy=id_asc&recPerPage=1000&pageID=1");
+                request.Method = "GET";
+                request.Accept = "application/json";
+                request.UserAgent = "DeskFlow/1.0";
+                request.Headers["Token"] = stored.Token;
+                request.Timeout = RequestTimeoutMilliseconds;
+                request.ReadWriteTimeout = RequestTimeoutMilliseconds;
+                request.AllowAutoRedirect = false;
+                request.Proxy = null;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    return ParseProducts(ReadBody(response));
+            }
+            catch (WebException exception)
+            {
+                HttpWebResponse response = exception.Response as HttpWebResponse;
+                if (response != null)
+                {
+                    int code = (int)response.StatusCode;
+                    using (response) { ReadBody(response); }
+                    return ProductResult(false, code == 401 || code == 403
+                        ? "禅道登录已失效，请在设置中重新连接"
+                        : "禅道产品列表返回 HTTP " + code, new object[0]);
+                }
+                return ProductResult(false, "无法读取禅道产品列表：" + exception.Message, new object[0]);
+            }
+            catch (Exception exception)
+            {
+                return ProductResult(false, "读取禅道产品列表失败：" + exception.Message, new object[0]);
+            }
+        }
+
+        internal Dictionary<string, object> GetUsers()
+        {
+            StoredSession stored = LoadStoredSession();
+            if (!stored.Configured || String.IsNullOrWhiteSpace(stored.Token))
+                return UserListResult(false, "禅道登录已失效，请在设置中重新连接", new object[0]);
+            try
+            {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(stored.Address.TrimEnd('/') +
+                    "/api.php/v2/users?orderBy=realname_asc&recPerPage=1000&pageID=1");
+                request.Method = "GET";
+                request.Accept = "application/json";
+                request.UserAgent = "DeskFlow/1.0";
+                request.Headers["Token"] = stored.Token;
+                request.Timeout = RequestTimeoutMilliseconds;
+                request.ReadWriteTimeout = RequestTimeoutMilliseconds;
+                request.AllowAutoRedirect = false;
+                request.Proxy = null;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    return ParseUsers(ReadBody(response));
+            }
+            catch (WebException exception)
+            {
+                HttpWebResponse response = exception.Response as HttpWebResponse;
+                if (response != null)
+                {
+                    int code = (int)response.StatusCode;
+                    using (response) { ReadBody(response); }
+                    return UserListResult(false, code == 401 || code == 403
+                        ? "禅道登录已失效，请在设置中重新连接"
+                        : "禅道用户列表返回 HTTP " + code, new object[0]);
+                }
+                return UserListResult(false, "无法读取禅道用户列表：" + exception.Message, new object[0]);
+            }
+            catch (Exception exception)
+            {
+                return UserListResult(false, "读取禅道用户列表失败：" + exception.Message, new object[0]);
+            }
+        }
+
+        private Dictionary<string, object> ParseUsers(string body)
+        {
+            Dictionary<string, object> root = Parse(body);
+            if (String.Equals(Value(root, "status"), "fail", StringComparison.OrdinalIgnoreCase))
+                return UserListResult(false, FirstValue(root, "message", "error"), new object[0]);
+            object data;
+            Dictionary<string, object> container = root.TryGetValue("data", out data)
+                ? JsonUtil.AsDictionary(data) : root;
+            object rawUsers;
+            if (!container.TryGetValue("users", out rawUsers))
+                return UserListResult(false, "禅道用户列表格式无效", new object[0]);
+            IEnumerable values = rawUsers as IEnumerable;
+            if (values == null || rawUsers is string)
+                return UserListResult(false, "禅道用户列表格式无效", new object[0]);
+            var users = new List<object>();
+            var accounts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int count = 0;
+            foreach (object value in values)
+            {
+                if (++count >= 1000)
+                    return UserListResult(false, "禅道用户超过 1000 个，暂无法完整列出", new object[0]);
+                Dictionary<string, object> user = JsonUtil.AsDictionary(value);
+                string account = Value(user, "account").Trim();
+                if (account.Length == 0 || !accounts.Add(account) || Value(user, "deleted") == "1") continue;
+                users.Add(new Dictionary<string, object>
+                {
+                    { "account", account },
+                    { "name", String.IsNullOrWhiteSpace(Value(user, "realname")) ? account : Value(user, "realname").Trim() }
+                });
+            }
+            return UserListResult(true, "", users.ToArray());
+        }
+
+        private static Dictionary<string, object> UserListResult(bool ok, string message, object[] users)
+        {
+            return new Dictionary<string, object> { { "ok", ok }, { "message", message }, { "users", users } };
+        }
+
+        private Dictionary<string, object> ParseProducts(string body)
+        {
+            Dictionary<string, object> root = Parse(body);
+            if (String.Equals(Value(root, "status"), "fail", StringComparison.OrdinalIgnoreCase))
+                return ProductResult(false, FirstValue(root, "message", "error"), new object[0]);
+            object data;
+            Dictionary<string, object> container = root.TryGetValue("data", out data)
+                ? JsonUtil.AsDictionary(data) : root;
+            object rawProducts;
+            if (!container.TryGetValue("products", out rawProducts))
+                return ProductResult(false, "禅道产品列表格式无效", new object[0]);
+            IEnumerable values = rawProducts as IEnumerable;
+            if (values == null || rawProducts is string)
+                return ProductResult(false, "禅道产品列表格式无效", new object[0]);
+            var products = new List<object>();
+            var identifiers = new HashSet<int>();
+            foreach (object value in values)
+            {
+                Dictionary<string, object> product = JsonUtil.AsDictionary(value);
+                int identifier;
+                if (!Int32.TryParse(Value(product, "id"), out identifier) || identifier <= 0 ||
+                    !identifiers.Add(identifier) || String.IsNullOrWhiteSpace(Value(product, "name"))) continue;
+                products.Add(new Dictionary<string, object>
+                {
+                    { "id", identifier.ToString() }, { "name", Value(product, "name").Trim() }
+                });
+            }
+            if (products.Count >= 1000)
+                return ProductResult(false, "禅道产品超过 1000 个，暂无法完整列出", new object[0]);
+            return ProductResult(true, "", products.ToArray());
+        }
+
+        private static Dictionary<string, object> ProductResult(bool ok, string message, object[] products)
+        {
+            return new Dictionary<string, object> { { "ok", ok }, { "message", message }, { "products", products } };
+        }
+
         internal Dictionary<string, object> Save(string address, string username, string password)
         {
             string normalized;

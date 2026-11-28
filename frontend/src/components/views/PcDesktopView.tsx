@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, FolderOpen, Info, LoaderCircle, Monitor, RefreshCw, Sparkles } from 'lucide-react'
+import { pcSoftwareCatalog } from '../../app/config'
+import type { AiPromptTemplate, PcAppDetails, PcAppStatus, PcLogFile, PcLogPreview, PcSubmissionOptions } from '../../domain/types'
+import { api, hasApiMethod, waitForApi } from '../../platform/nativeApi'
+import { focusPcLogLines, pcPreviewPageSize } from '../../shared/pcLogPreview'
+import { PcSubmissionDialog } from '../dialogs/PcSubmissionDialog'
+
+const windowOptions = [15, 30, 60, 120]
+const formatBytes = (bytes:number) => bytes >= 1024 * 1024
+  ? (bytes / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(0, Math.round(bytes / 1024)) + ' KB'
+
+export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSubmitPcAnalysis}:{templates:AiPromptTemplate[];activeTheme:string;accent:string;styleVariables:CSSProperties;onSubmitPcAnalysis:(options:PcSubmissionOptions)=>Promise<void>}) {
+  const [softwareId, setSoftwareId] = useState(pcSoftwareCatalog[0].id)
+  const software = pcSoftwareCatalog.find(item => item.id === softwareId) || pcSoftwareCatalog[0]
+  const [status, setStatus] = useState<PcAppStatus|null>(null)
+  const [appDetails, setAppDetails] = useState<PcAppDetails|null>(null)
+  const [appDetailsExpanded, setAppDetailsExpanded] = useState(false)
+  const [files, setFiles] = useState<PcLogFile[]>([])
+  const [selectedId, setSelectedId] = useState('')
+  const [occurredAt, setOccurredAt] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [description, setDescription] = useState('')
+  const [seconds, setSeconds] = useState(30)
+  const [preview, setPreview] = useState<PcLogPreview|null>(null)
+  const [previewMode, setPreviewMode] = useState<'focus'|'all'>('focus')
+  const [previewPage, setPreviewPage] = useState(0)
+  const [expandedLines, setExpandedLines] = useState<number[]>([])
+  const [loading, setLoading] = useState(true)
+  const [locating, setLocating] = useState(false)
+  const [error, setError] = useState('')
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const refreshRequestRef = useRef(0)
+  const locateRequestRef = useRef(0)
+  const previewLinesRef = useRef<HTMLDivElement>(null)
+
+  const refresh = async () => {
+    const requestId = ++refreshRequestRef.current
+    locateRequestRef.current += 1
+    setLoading(true)
+    setLocating(false)
+    setError('')
+    setPreview(null)
+    setAppDetails(null)
+    setAppDetailsExpanded(false)
+    try {
+      const native = await waitForApi(1200)
+      if (requestId !== refreshRequestRef.current) return
+      if (!hasApiMethod(native, 'get_pc_app_status') || !hasApiMethod(native, 'get_pc_log_files')) {
+        setStatus({ok:false,state:'unavailable',name:software.name,install_dir:'',log_dir:'',message:'本地日志服务尚未接入'})
+        setFiles([])
+        return
+      }
+      const nextStatus = await native.get_pc_app_status(software.id) as PcAppStatus
+      if (requestId !== refreshRequestRef.current) return
+      setStatus(nextStatus)
+      if (!nextStatus.ok) { setFiles([]); return }
+      if (hasApiMethod(native, 'get_pc_app_details')) {
+        const nextDetails = await native.get_pc_app_details(software.id) as PcAppDetails
+        if (requestId !== refreshRequestRef.current) return
+        setAppDetails(nextDetails)
+      }
+      const result = await native.get_pc_log_files(software.id) as {ok:boolean; files:PcLogFile[]; message?:string}
+      if (requestId !== refreshRequestRef.current) return
+      if (!result.ok) throw new Error(result.message || '无法读取日志列表')
+      const nextFiles = Array.isArray(result.files) ? result.files : []
+      setFiles(nextFiles)
+      setSelectedId(current => nextFiles.some(file => file.id === current) ? current : nextFiles[0]?.id || '')
+    } catch (cause) {
+      if (requestId !== refreshRequestRef.current) return
+      const message = cause instanceof Error ? cause.message : '无法读取 PC 日志'
+      if (message.includes('Unknown API method'))
+        setStatus({ok:false,state:'unavailable',name:software.name,install_dir:'',log_dir:'',message:'本地日志服务尚未接入'})
+      else setError(message)
+      setFiles([])
+    } finally { if (requestId === refreshRequestRef.current) setLoading(false) }
+  }
+
+  useEffect(() => { void refresh(); return () => { refreshRequestRef.current += 1; locateRequestRef.current += 1 } }, [software.id])
+  const selected = files.find(file => file.id === selectedId)
+  const allPreviewLines = preview?.lines.map((line, index) => ({line, index})) || []
+  const focusedLines = focusPcLogLines(preview?.lines || [], keyword)
+  const effectivePreviewMode = previewMode === 'focus' && focusedLines.length ? 'focus' : 'all'
+  const displayedLines = effectivePreviewMode === 'focus' ? focusedLines : allPreviewLines
+  const pageCount = Math.max(1, Math.ceil(displayedLines.length / pcPreviewPageSize))
+  const currentPage = Math.min(previewPage, pageCount - 1)
+  const pageLines = displayedLines.slice(currentPage * pcPreviewPageSize, (currentPage + 1) * pcPreviewPageSize)
+  useEffect(() => { if (previewLinesRef.current) previewLinesRef.current.scrollTop = 0 }, [currentPage, effectivePreviewMode, preview])
+  const locate = async (event:FormEvent) => {
+    event.preventDefault()
+    if (!selected || !occurredAt || locating) return
+    const requestId = ++locateRequestRef.current
+    setLocating(true)
+    setError('')
+    setPreview(null)
+    setPreviewMode('focus')
+    setPreviewPage(0)
+    setExpandedLines([])
+    try {
+      const native = api()
+      if (!hasApiMethod(native, 'preview_pc_log_excerpt')) throw new Error('本地日志定位服务尚未接入')
+      const result = await native.preview_pc_log_excerpt({app_id:software.id,file_id:selected.id,occurred_at:occurredAt,
+        before_seconds:seconds,after_seconds:seconds,keyword:keyword.trim()}) as PcLogPreview
+      if (requestId !== locateRequestRef.current) return
+      if (!result.ok) throw new Error(result.message || '没有找到匹配的日志')
+      setPreview(result)
+    } catch (cause) { if (requestId === locateRequestRef.current) setError(cause instanceof Error ? cause.message : '无法定位日志') }
+    finally { if (requestId === locateRequestRef.current) setLocating(false) }
+  }
+
+  return <><section className="view pc-desktop-page" aria-label="桌面工具">
+    <header className="pc-page-heading">
+      <div className="pc-page-title"><h1>桌面工具</h1><p className="pc-description">桌面应用日志</p></div>
+      <button type="button" className="pc-icon-button" title="刷新应用与日志" aria-label="刷新应用与日志" disabled={loading} onClick={() => void refresh()}><RefreshCw size={17}/></button>
+    </header>
+
+    <label className="pc-software-select"><span>本地软件</span><select value={softwareId} onChange={event => {
+      refreshRequestRef.current += 1
+      locateRequestRef.current += 1
+      setLocating(false); setSoftwareId(event.target.value); setStatus(null); setFiles([]); setSelectedId(''); setOccurredAt(''); setKeyword('')
+      setDescription(''); setSeconds(30); setError(''); setPreview(null); setAppDetails(null); setAppDetailsExpanded(false); setDialogOpen(false)
+    }}>{pcSoftwareCatalog.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+
+    <section className="pc-app-status" aria-label="应用状态">
+      <Monitor size={19} aria-hidden="true"/>
+      <div><b>{loading ? '正在检查应用' : status?.ok ? '已发现应用' : '暂不可用'}</b>
+        <span>{loading ? '正在读取本地状态' : status?.message || '无法获取应用状态'}</span></div>
+      <span className={'pc-state-dot' + (status?.ok ? ' is-ready' : '')} aria-hidden="true"/>
+    </section>
+    {status?.ok && <div className="pc-path-row"><FolderOpen size={15} aria-hidden="true"/><span>日志目录</span><code title={status.log_dir}>{status.log_dir}</code></div>}
+    {status?.ok && appDetails && <section className="pc-info-section" aria-labelledby="pc-app-info-title">
+      <div className="pc-info-heading"><div className="pc-section-heading"><h2 id="pc-app-info-title">应用信息</h2><Info size={16} aria-hidden="true"/></div><button type="button" className="pc-info-toggle" aria-expanded={appDetailsExpanded} onClick={() => setAppDetailsExpanded(value => !value)}>{appDetailsExpanded ? '收起详情' : '查看详情'}<ChevronDown size={14}/></button></div>
+      <div className="pc-info-summary">
+        <div><span>版本</span><b>{appDetails.display_version || '未知'}</b></div>
+        <div><span>运行状态</span><b>{appDetails.process_state === 'running' ? `运行中 · PID ${appDetails.process_id}` : appDetails.process_state === 'not_running' ? '未运行' : '未知'}</b></div>
+        <div><span>系统</span><b>{appDetails.windows_version || '未知'}{appDetails.windows_build ? ` · Build ${appDetails.windows_build}` : ''}</b></div>
+        <div><span>架构</span><b>{appDetails.architecture || '未知'}</b></div>
+      </div>
+      {appDetailsExpanded && <div className="pc-info-grid">
+        {appDetails.file_version && appDetails.file_version !== appDetails.display_version && <div><span>文件版本</span><b>{appDetails.file_version}</b></div>}
+        {appDetails.product_version && appDetails.product_version !== appDetails.display_version && appDetails.product_version !== appDetails.file_version && <div><span>产品版本</span><b>{appDetails.product_version}</b></div>}
+        <div className="pc-info-wide"><span>安装目录</span><code title={appDetails.install_dir || '未知'}>{appDetails.install_dir || '未知'}</code></div>
+        <div className="pc-info-wide"><span>可执行文件</span><code title={appDetails.executable_path || '未知'}>{appDetails.executable_path || '未知'}</code></div>
+      </div>
+      }
+    </section>}
+
+    <div className="pc-workspace">
+      <section className="pc-file-section" aria-labelledby="pc-files-title">
+        <div className="pc-section-heading"><h2 id="pc-files-title">日志文件</h2><span>{files.length} 份</span></div>
+        {loading ? <div className="pc-empty"><LoaderCircle className="spinning" size={20}/><span>正在读取日志</span></div>
+          : files.length ? <div className="pc-file-list" role="radiogroup" aria-label="选择日志文件">{files.map(file =>
+            <button type="button" role="radio" aria-checked={selectedId === file.id} className={'pc-file-row' + (selectedId === file.id ? ' is-selected' : '')}
+              key={file.id} onClick={() => { locateRequestRef.current += 1; setLocating(false); setSelectedId(file.id); setPreview(null); setDialogOpen(false) }}>
+              <FileText size={17} aria-hidden="true"/><span><b>{file.name}</b><small>{file.date} · {formatBytes(file.size_bytes)}</small></span>
+            </button>)}</div>
+          : <div className="pc-empty"><FileText size={20}/><span>{status?.ok ? '日志目录中暂无文件' : status?.message || '暂无可用日志'}</span></div>}
+      </section>
+
+      <form className="pc-locate-section" onSubmit={event => void locate(event)}>
+        <div className="pc-section-heading"><h2>定位缺陷</h2><Clock3 size={16} aria-hidden="true"/></div>
+        <label className="pc-field"><span>发生时间</span><input type="datetime-local" step="1" required disabled={!selected || loading} value={occurredAt} onChange={event => { locateRequestRef.current += 1; setLocating(false); setOccurredAt(event.target.value); setPreview(null) }}/></label>
+        <label className="pc-field"><span>前后范围</span><select value={seconds} disabled={!selected || loading} onChange={event => { locateRequestRef.current += 1; setLocating(false); setSeconds(Number(event.target.value)); setPreview(null) }}>{windowOptions.map(value => <option key={value} value={value}>前后 {value} 秒</option>)}</select></label>
+        <label className="pc-field"><span>关键词</span><input type="text" maxLength={120} placeholder="可选" disabled={!selected || loading} value={keyword} onChange={event => { locateRequestRef.current += 1; setLocating(false); setKeyword(event.target.value); setPreview(null) }}/></label>
+        <label className="pc-field"><span>问题现象</span><textarea rows={3} maxLength={2000} placeholder="描述当时的操作和异常" disabled={!selected || loading} value={description} onChange={event => setDescription(event.target.value)}/></label>
+        <button className="pc-locate-button" type="submit" disabled={!selected || !occurredAt || locating || loading}>{locating ? <LoaderCircle className="spinning" size={16}/> : <FileSearch size={16}/>}定位日志</button>
+      </form>
+    </div>
+
+    {error && <div className="pc-error" role="alert"><CircleAlert size={16}/><span>{error}</span></div>}
+    <section className="pc-preview-section" aria-labelledby="pc-preview-title">
+      <div className="pc-section-heading"><h2 id="pc-preview-title">片段预览</h2>{preview && <span>{preview.record_count} 条 · 展示 {preview.lines.length} 条 · {formatBytes(preview.excerpt_bytes)}</span>}</div>
+      {preview ? <><div className="pc-preview-meta"><span>{preview.from} - {preview.to}</span>{preview.collapsed_count > 0 && <span>省略 {preview.collapsed_count} 条 Debug，保留关键记录及抽样</span>}</div>
+        <div className="pc-preview-toolbar"><div className="pc-preview-modes" role="group" aria-label="日志显示范围">
+          <button type="button" aria-pressed={effectivePreviewMode === 'focus'} disabled={!focusedLines.length} onClick={() => { setPreviewMode('focus'); setPreviewPage(0); setExpandedLines([]) }}>重点</button>
+          <button type="button" aria-pressed={effectivePreviewMode === 'all'} onClick={() => { setPreviewMode('all'); setPreviewPage(0); setExpandedLines([]) }}>全部</button>
+        </div><span>{effectivePreviewMode === 'focus' ? focusedLines.length : allPreviewLines.length} 条</span></div>
+        <div className="pc-preview-lines" ref={previewLinesRef}>{pageLines.map(({line, index}) => {
+          const longMessage = line.message.length > 360
+          const expanded = expandedLines.includes(index)
+          const message = longMessage && !expanded
+            ? line.message.slice(0, 280) + ' … ' + line.message.slice(-60) : line.message
+          return <div className="pc-preview-line" key={index}><time>{line.time}</time><span>{line.level}</span>
+            <div className="pc-preview-message"><code>{message}</code>{longMessage && <button type="button" className="pc-preview-expand" aria-expanded={expanded}
+              onClick={() => setExpandedLines(current => expanded ? current.filter(value => value !== index) : [...current, index])}>
+              {expanded ? <ChevronUp size={15}/> : <ChevronDown size={15}/>} {expanded ? '收起' : '展开全文'}</button>}</div></div>
+        })}</div>
+        {pageCount > 1 && <nav className="pc-preview-pagination" aria-label="日志分页"><span>{currentPage * pcPreviewPageSize + 1}–{Math.min((currentPage + 1) * pcPreviewPageSize, displayedLines.length)} / {displayedLines.length}</span>
+          <button type="button" title="上一页" aria-label="上一页" disabled={currentPage === 0} onClick={() => setPreviewPage(currentPage - 1)}><ChevronLeft size={17}/></button>
+          <span>{currentPage + 1} / {pageCount}</span>
+          <button type="button" title="下一页" aria-label="下一页" disabled={currentPage >= pageCount - 1} onClick={() => setPreviewPage(currentPage + 1)}><ChevronRight size={17}/></button></nav>}</>
+        : <div className="pc-empty pc-preview-empty"><FileSearch size={20}/><span>选择日志和发生时间后定位片段</span></div>}
+      <div className="pc-submit-row"><span>{preview ? (preview.snapshot_id ? '已生成日志片段' : preview.message) : '提交前需确认日志片段'}</span><button type="button" disabled={!preview?.snapshot_id} onClick={() => setDialogOpen(true)}><Sparkles size={16}/>AI 一键提单</button></div>
+    </section>
+  </section>
+  {dialogOpen && preview && selected && <PcSubmissionDialog software={software} file={selected} preview={preview}
+    templates={templates} description={description} activeTheme={activeTheme} accent={accent} styleVariables={styleVariables}
+    onClose={() => setDialogOpen(false)} onSubmit={onSubmitPcAnalysis}/>}
+  </>
+}

@@ -36,7 +36,7 @@ namespace DeskFlow.Native
             "window_opacity", "theme", "theme_accent", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
-            "submission_recording_radius_seconds", "submission_echo",
+            "submission_recording_radius_seconds", "submission_echo", "default_start_tab",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -48,15 +48,20 @@ namespace DeskFlow.Native
         private readonly ScreenshotService screenshot;
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
+        private readonly PcLogService pcLogs;
+        private readonly PcEnvironmentService pcEnvironment;
         private readonly UpdateService updates;
         private readonly ReleaseArtifactService releases;
         private readonly ZentaoConfigService zentao;
         private readonly IDesktopIntegration desktop;
+        private readonly object phoneMonitoringGate = new object();
+        private bool phoneMonitoringEnabled;
         private bool sessionDebugMode;
 
         internal ApiRouter(MainForm owner, ConfigStore configStore, ClipboardService clipboardService,
             ScreenshotService screenshotService, LauncherService launcherService, AndroidDeviceService deviceService,
-            UpdateService updateService, ReleaseArtifactService releaseService, IDesktopIntegration desktopIntegration)
+            UpdateService updateService, ReleaseArtifactService releaseService, IDesktopIntegration desktopIntegration,
+            PcLogService pcLogService)
         {
             form = owner;
             config = configStore;
@@ -64,6 +69,8 @@ namespace DeskFlow.Native
             screenshot = screenshotService;
             launcher = launcherService;
             devices = deviceService;
+            pcLogs = pcLogService;
+            pcEnvironment = new PcEnvironmentService(new WindowsInstalledAppLocator());
             updates = updateService;
             releases = releaseService;
             desktop = desktopIntegration;
@@ -73,7 +80,12 @@ namespace DeskFlow.Native
             Dictionary<string, object> savedConfig = config.Get();
             if (JsonUtil.StringValue(savedConfig.ContainsKey("visual_mode") ? savedConfig["visual_mode"] : null, "normal") != "normal")
                 config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
-            ConfigureAutomaticMonitor(config.Get());
+            Dictionary<string, object> currentConfig = config.Get();
+            object rawStartTab;
+            phoneMonitoringEnabled = !String.Equals(
+                JsonUtil.StringValue(currentConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
+                "pc-desktop", StringComparison.OrdinalIgnoreCase);
+            if (phoneMonitoringEnabled) ConfigureAutomaticMonitor(currentConfig);
         }
 
         internal object Invoke(string method, object[] args, Form requestOwner = null)
@@ -82,6 +94,42 @@ namespace DeskFlow.Native
             switch (method)
             {
                 case "get_config": return GetConfig();
+                case "get_pc_app_status": return pcLogs.GetAppStatus(StringArg(args, 0));
+                case "get_pc_app_details": return pcEnvironment.GetAppDetails(StringArg(args, 0));
+                case "get_pc_log_files": return pcLogs.GetLogFiles(StringArg(args, 0));
+                case "preview_pc_log_excerpt":
+                    Dictionary<string, object> previewOptions = DictionaryArg(args, 0);
+                    return pcLogs.Preview(JsonUtil.StringValue(previewOptions.ContainsKey("app_id") ? previewOptions["app_id"] : null, ""),
+                        JsonUtil.StringValue(previewOptions.ContainsKey("file_id") ? previewOptions["file_id"] : null, ""),
+                        JsonUtil.StringValue(previewOptions.ContainsKey("occurred_at") ? previewOptions["occurred_at"] : null, ""),
+                        JsonUtil.IntValue(previewOptions.ContainsKey("before_seconds") ? previewOptions["before_seconds"] : null, 0),
+                        JsonUtil.IntValue(previewOptions.ContainsKey("after_seconds") ? previewOptions["after_seconds"] : null, 0),
+                        JsonUtil.StringValue(previewOptions.ContainsKey("keyword") ? previewOptions["keyword"] : null, ""));
+                case "submit_pc_log_analysis":
+                    Dictionary<string, object> submitOptions = DictionaryArg(args, 0);
+                    return pcLogs.SubmitAnalysis(
+                        JsonUtil.StringValue(submitOptions.ContainsKey("app_id") ? submitOptions["app_id"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("file_id") ? submitOptions["file_id"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("snapshot_id") ? submitOptions["snapshot_id"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("project_name") ? submitOptions["project_name"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("system_prompt") ? submitOptions["system_prompt"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("additional_context") ? submitOptions["additional_context"] : null, ""),
+                        DictionaryListArg(new[] { submitOptions.ContainsKey("supplemental_images") ? submitOptions["supplemental_images"] : null }, 0),
+                        zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(config.Get()));
+                case "get_pc_log_analysis": return pcLogs.GetAnalysisStatus(StringArg(args, 0), StringArg(args, 1));
+                case "get_pc_zentao_products": return zentao.GetProducts();
+                case "get_pc_zentao_users": return zentao.GetUsers();
+                case "reanalyze_pc_log_analysis":
+                    string pcSubmissionId = StringArg(args, 0);
+                    if (!Regex.IsMatch(pcSubmissionId, @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$"))
+                        return Result(false, "PC 日志分析任务标识无效");
+                    Dictionary<string, object> pcReanalysis = devices.ConfirmMonitorAnalysis(
+                        pcSubmissionId, "reanalyze", StringArg(args, 1), IntArg(args, 2),
+                        StringArg(args, 3), "", StringArg(args, 4));
+                    pcReanalysis["submission_source"] = "pc_log";
+                    pcReanalysis["submissionSource"] = "pc_log";
+                    return pcReanalysis;
+                case "confirm_pc_log_analysis": return ConfirmPcLogAnalysis(args);
                 case "save_config": return SaveConfig(DictionaryArg(args, 0));
                 case "get_zentao_config": return zentao.Get();
                 case "validate_zentao_config": return zentao.Validate(
@@ -132,8 +180,7 @@ namespace DeskFlow.Native
                 case "disable_debug_mode": return DisableDebugMode();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
-                case "get_android_devices": return devices.GetDevices(
-                    StringArg(args, 0), BoolArg(args, 1));
+                case "get_android_devices": return GetAndroidDevices(StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
                 case "get_window_visibility": return form.GetWindowVisibility();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
@@ -260,6 +307,11 @@ namespace DeskFlow.Native
                 safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], true);
             if (safe.ContainsKey("submission_echo"))
                 safe["submission_echo"] = JsonUtil.BoolValue(safe["submission_echo"], true);
+            if (safe.ContainsKey("default_start_tab"))
+            {
+                string startTab = JsonUtil.StringValue(safe["default_start_tab"], "device").Trim().ToLowerInvariant();
+                safe["default_start_tab"] = startTab == "pc-desktop" ? "pc-desktop" : "device";
+            }
 
             if (safe.ContainsKey("theme"))
             {
@@ -299,7 +351,7 @@ namespace DeskFlow.Native
             }
 
             Dictionary<string, object> next = config.Update(safe);
-            if (safe.ContainsKey("android_log_apps")) ConfigureAutomaticMonitor(next);
+            if (safe.ContainsKey("android_log_apps") && phoneMonitoringEnabled) ConfigureAutomaticMonitor(next);
             if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
             if (safe.ContainsKey("hotkey") || safe.ContainsKey("ai_submission_hotkey") ||
                 safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
@@ -327,6 +379,10 @@ namespace DeskFlow.Native
             value.Remove("update_manifest_url");
             value.Remove("auto_check_updates");
             value["startup_enabled"] = desktop.IsStartupEnabled();
+            object rawStartTab;
+            string startTab = value.TryGetValue("default_start_tab", out rawStartTab)
+                ? JsonUtil.StringValue(rawStartTab, "device").Trim().ToLowerInvariant() : "device";
+            value["default_start_tab"] = startTab == "pc-desktop" ? "pc-desktop" : "device";
             value["screenshot_output_dir"] = screenshot.OutputDirectory;
             value["analysis_endpoint_mode"] = form.AnalysisEndpointSelection;
             value["analysis_endpoint_effective_mode"] = form.AnalysisEndpointEffectiveMode;
@@ -394,6 +450,21 @@ namespace DeskFlow.Native
             settings.TryGetValue("android_log_apps", out raw);
             devices.ConfigureAutomaticMonitor(NormalizeLogApps(raw)
                 .Select(item => JsonUtil.StringValue(item["package"], "")));
+        }
+
+        private object GetAndroidDevices(string serial, bool forceDetails)
+        {
+            lock (phoneMonitoringGate)
+            {
+                if (!phoneMonitoringEnabled)
+                {
+                    phoneMonitoringEnabled = true;
+                    devices.StartDeviceTracking();
+                    ConfigureAutomaticMonitor(config.Get());
+                    form.ActivatePhoneTools();
+                }
+            }
+            return devices.GetDevices(serial, forceDetails);
         }
 
         private Dictionary<string, object> GetAndroidLogApps(string serial)
@@ -653,6 +724,33 @@ namespace DeskFlow.Native
                 }
             }
             catch { }
+        }
+
+        private Dictionary<string, object> ConfirmPcLogAnalysis(object[] args)
+        {
+            string submissionId = StringArg(args, 0);
+            string requestId = StringArg(args, 1);
+            int revision = IntArg(args, 2);
+            string endpoint = StringArg(args, 3);
+            int productId = IntArg(args, 7);
+            string account = StringArg(args, 8);
+            if (!Regex.IsMatch(submissionId, @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$") ||
+                !SubmissionEchoEnabled(config.Get()))
+                return Result(false, "PC 提单任务无效或提单回显已关闭");
+            Dictionary<string, object> task = pcLogs.GetAnalysisStatus(submissionId, endpoint);
+            if (!JsonUtil.BoolValue(task.ContainsKey("ok") ? task["ok"] : null, false)) return task;
+            Dictionary<string, object> directory = zentao.GetUsers();
+            if (!JsonUtil.BoolValue(directory.ContainsKey("ok") ? directory["ok"] : null, false)) return directory;
+            object[] rawUsers = directory["users"] as object[] ?? new object[0];
+            string error = PcLogService.ValidateConfirmation(task, rawUsers.Select(JsonUtil.AsDictionary),
+                productId, account, revision);
+            if (error.Length > 0) return Result(false, error);
+            Dictionary<string, object> result = devices.ConfirmMonitorAnalysis(
+                submissionId, "create_bug", requestId, revision, "", zentao.GetAccessToken(), endpoint,
+                NullableStringListArg(args, 4), NullableStringArg(args, 5), NullableStringArg(args, 6));
+            result["submission_source"] = "pc_log";
+            result["submissionSource"] = "pc_log";
+            return result;
         }
 
         private string MonitorFrameDirectory()

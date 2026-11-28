@@ -1,12 +1,58 @@
-import type { PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
+import type { PcZentaoUser, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
 import {reconcileSubmissionWait} from './submissionWait.ts'
 
 export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','reanalyzing','creating_bug'])
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
 export const submissionTaskStorageKey = 'deskflow.submission-tasks.v1'
+const pcDecisionDraftStorageKey = 'deskflow.pc-decision-drafts.v1'
+export type PcDecisionDraft = {steps:string[];expectedResult:string;actualResult:string;assigneeAccount:string;assigneeReviewed?:boolean}
+
+export const matchPcSuggestedAssignee = (suggestion:string|undefined,users:PcZentaoUser[]):PcZentaoUser|null => {
+  const value = (suggestion||'').trim().toLocaleLowerCase('zh-CN')
+  if (!value) return null
+  const matches = users.filter(user => user.name.trim().toLocaleLowerCase('zh-CN')===value ||
+    user.account.trim().toLocaleLowerCase('zh-CN')===value)
+  return matches.length===1 ? matches[0] : null
+}
+
+export const preselectPcAssignee = (draft:PcDecisionDraft,suggestion:string|undefined,users:PcZentaoUser[]):PcDecisionDraft => {
+  if (draft.assigneeAccount || draft.assigneeReviewed) return draft
+  const matched = matchPcSuggestedAssignee(suggestion,users)
+  return matched ? {...draft,assigneeAccount:matched.account} : draft
+}
+
+export const preparePcConfirmationReview = (response:SubmissionResponse,draft:PcDecisionDraft,users:PcZentaoUser[]) => {
+  const invalid = (reason:string) => ({ok:false as const,reason})
+  if (!requiresSubmissionConfirmation(response) || !response.submissionId || !(Number(response.analysisRevision)>0))
+    return invalid('分析结果不是可确认版本')
+  const expiresAt = Date.parse(response.analysisExpiresAt||'')
+  if (Number.isFinite(expiresAt) && Date.now()>=expiresAt)
+    return invalid('分析结果已过期，请重新发起分析')
+  if (!response.requestedProduct || !response.product || response.requestedProduct.id !== response.product.id)
+    return invalid('选定产品与服务端产品未核对一致')
+  if (!draft.assigneeAccount || !users.some(user=>user.account===draft.assigneeAccount))
+    return invalid('请核对并选择有效的指派账号')
+  if (matchPcSuggestedAssignee(response.analysis?.assignedTo,users)?.account !== draft.assigneeAccount)
+    return invalid('当前仅支持 AI 建议姓名唯一匹配的账号，改选指派暂不能提交')
+  const steps = draft.steps.map(step=>step.trim())
+  if (!steps.length || steps.length>8 || steps.some(step=>!step || step.length>300))
+    return invalid('操作步骤需保留 1 至 8 项，每项不超过 300 字且不能为空')
+  const expected = draft.expectedResult.trim()
+  const actual = draft.actualResult.trim()
+  if (!expected || expected.length>800 || !actual || actual.length>800)
+    return invalid('预期结果和实际结果都需填写且不超过 800 字')
+  const originalSteps = (response.analysis?.steps||[]).map(step=>String(step ?? ''))
+  const stepsChanged = JSON.stringify(draft.steps)!==JSON.stringify(originalSteps)
+  return {ok:true as const,productId:response.product.id,assigneeAccount:draft.assigneeAccount,
+    editedSteps:stepsChanged?steps:null,
+    editedExpectedResult:draft.expectedResult!==String(response.analysis?.expectedResult||'')?draft.expectedResult:null,
+    editedActualResult:stepsChanged||draft.actualResult!==String(response.analysis?.actualResult||'')?draft.actualResult:null}
+}
 
 export const requiresSubmissionConfirmation = (response:SubmissionResponse):boolean =>
   response.echo!==false && (response.status==='analyzed'||response.status==='awaiting_confirmation') &&
+  (response.submissionSource!=='pc_log' ||
+    (response.decisionStatus!=='created' && response.decisionStatus!=='expired')) &&
   (response.status==='awaiting_confirmation'||response.decisionStatus==='awaiting_confirmation')
 
 export type SubmissionConfirmationDraft = {steps:string[]; expectedResult:string; actualResult:string}
@@ -39,6 +85,23 @@ export const submissionConfirmationErrors = (response:SubmissionResponse, draft:
   return errors
 }
 
+export const pcSubmissionAttachmentSummary = (attachments:SubmissionResponse['attachments']) => {
+  if (!Array.isArray(attachments)) return null
+  const logs = attachments.filter(item => item?.category === 'log').length
+  const expected = attachments.filter(item => item?.category === 'screenshot' && item.role === 'expected_screenshot').length
+  const actual = attachments.filter(item => item?.category === 'screenshot' && item.role === 'defect_screenshot').length
+  return {total:attachments.length,logs,expected,actual,other:attachments.length-logs-expected-actual}
+}
+
+export const submissionFailureMessage = (response:SubmissionResponse):string => {
+  if (response.failure?.code === 'ai_output_schema_invalid') {
+    const detail = response.failure.message || response.error || ''
+    const field = /\bfield:\s*([A-Za-z_][A-Za-z0-9_]*)\b/.exec(detail)?.[1]
+    return `AI 返回结果格式校验失败${field ? `（${field} 字段）` : ''}，本次分析未完成，请重新发起分析。`
+  }
+  return response.failure?.message || response.error || response.message || '日志分析失败'
+}
+
 // A ready analysis and a subsequently created BUG are separate feedback events.
 // Pending responses may retain an older analysis; they must not notify again.
 export const submissionFeedbackKey = (response:SubmissionResponse):string => {
@@ -58,8 +121,11 @@ export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
   return {
     ...raw,
     submissionId:String(raw?.submissionId || raw?.submission_id || ''),
+    submissionSource:raw?.submissionSource || raw?.submission_source,
     status:['queued','analyzing','reanalyzing','creating_bug','awaiting_confirmation','analyzed','expired','failed'].includes(status) ? status : 'queued',
-    ...(status==='awaiting_confirmation'?{decisionStatus:'awaiting_confirmation'}:{}),
+    ...(status==='awaiting_confirmation' &&
+      (raw?.submissionSource!=='pc_log' && raw?.submission_source!=='pc_log' || raw?.decisionStatus!=='created')
+      ? {decisionStatus:'awaiting_confirmation'} : {}),
   }
 }
 
@@ -113,6 +179,35 @@ const loadRecord = <T>(key:string):Record<string,T> => {
   } catch { return {} }
 }
 
+const pcDecisionDraftKey = (response:SubmissionResponse) =>
+  `${response.submissionId}:${Math.max(0,Number(response.analysisRevision)||0)}`
+
+export const loadPcDecisionDraft = (response:SubmissionResponse):PcDecisionDraft => {
+  const fallback = {
+    steps:Array.isArray(response.editedSteps) ? response.editedSteps : response.analysis?.steps || [],
+    expectedResult:response.editedExpectedResult ?? response.analysis?.expectedResult ?? '',
+    actualResult:response.editedActualResult ?? response.analysis?.actualResult ?? '',
+  }
+  const saved = response.submissionId
+    ? loadRecord<PcDecisionDraft>(pcDecisionDraftStorageKey)[pcDecisionDraftKey(response)] : undefined
+  return {
+    steps:(Array.isArray(saved?.steps) ? saved.steps : fallback.steps).map(step=>String(step ?? '')),
+    expectedResult:String(saved?.expectedResult ?? fallback.expectedResult),
+    actualResult:String(saved?.actualResult ?? fallback.actualResult),
+    assigneeAccount:String(saved?.assigneeAccount ?? ''),
+    assigneeReviewed:saved?.assigneeReviewed === true ||
+      (saved?.assigneeReviewed === undefined && !!saved?.assigneeAccount),
+  }
+}
+
+export const persistPcDecisionDraft = (response:SubmissionResponse,draft:PcDecisionDraft) => {
+  if (!response.submissionId) return
+  const entries = Object.entries({...loadRecord<PcDecisionDraft & {updatedAt:number}>(pcDecisionDraftStorageKey),
+    [pcDecisionDraftKey(response)]:{...draft,updatedAt:Date.now()}})
+    .sort((left,right)=>right[1].updatedAt-left[1].updatedAt).slice(0,40)
+  window.localStorage.setItem(pcDecisionDraftStorageKey,JSON.stringify(Object.fromEntries(entries)))
+}
+
 export const loadSubmissionTasks = () => Object.fromEntries(Object.entries(loadRecord<SubmissionTask>(submissionTaskStorageKey))
   .filter(([,task])=>!!task?.response?.submissionId)
   .map(([id,task])=>{
@@ -143,17 +238,17 @@ export const normalizeSupplementalImage = (item:any,fallbackRole:SupplementalIma
 }
 
 export const submissionStatusLabel = (response:SubmissionResponse) => {
+  if (response.status==='failed') return ({QUEUE_TIMEOUT:'排队超时',ANALYSIS_TIMEOUT:'分析超时',
+    BUG_CREATE_RESULT_UNKNOWN:'结果待核实'} as Record<string,string>)[response.failure?.code||'']||'失败'
+  if (response.status==='expired') return '已过期'
   if (response.status==='queued') return '排队中'
   if (response.status==='analyzing') return '分析中'
   if (response.status==='reanalyzing') return '重新分析中'
   if (response.status==='creating_bug') return '提单中'
-  if (response.status==='expired') return '已过期'
   if (response.decisionStatus==='expired') return '已过期'
   if (requiresSubmissionConfirmation(response)) return '待确认'
   if (response.decisionStatus==='reanalyzing') return '重新分析中'
   if (response.decisionStatus==='created') return '已提单'
-  if (response.status==='failed') return ({QUEUE_TIMEOUT:'排队超时',ANALYSIS_TIMEOUT:'分析超时',
-    BUG_CREATE_RESULT_UNKNOWN:'结果待核实'} as Record<string,string>)[response.failure?.code||'']||'失败'
   return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
 }
 

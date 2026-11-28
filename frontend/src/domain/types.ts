@@ -50,12 +50,13 @@ export type SubmissionAnalysis = {
   routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}
 }
 export type SubmissionResponse = {
-  submissionId:string; submissionSource?:'manual_review'|'ai_one_click'; status:SubmissionStatus
+  submissionId:string; submissionSource?:'manual_review'|'ai_one_click'|'pc_log'; status:SubmissionStatus
   echo?:boolean
   decisionStatus?:'awaiting_confirmation'|'reanalyzing'|'created'|'expired'|string
   analysisRevision?:number; analysisExpiresAt?:string
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
-  attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';fileName:string;mediaType:string;size:number;sha256:string}>
+  requestedProduct?:{id:number;name:string}
+  attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';role?:string;fileName:string;mediaType:string;size:number;sha256:string}>
   receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
   queuedAt?:string; phaseStartedAt?:string; queueDeadlineAt?:string; runDeadlineAt?:string; creationDeadlineAt?:string; serverNow?:string
   attempt?:number; stateVersion?:number
@@ -79,7 +80,16 @@ export type SubmissionDraft = {
 export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }
 export type HotkeyFieldKey = 'hotkey'|'ai_submission_hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
-export type MainTab = 'settings'|'device'|'devicemesh'
+export type PcAppStatus = {ok:boolean; state:'found'|'not_installed'|'log_missing'|'unavailable'; name:string; install_dir:string; log_dir:string; message:string}
+export type PcAppDetails = {ok:boolean; state:'found'|'not_installed'|'unavailable'; app_id:string; name:string; install_dir:string; executable_path:string; process_id:number; process_state:'running'|'not_running'|'unknown'; product_name:string; display_version:string; file_version:string; product_version:string; windows_version:string; windows_build:string; architecture:string; message:string}
+export type PcSoftware = {id:string; name:string; target_name:string; prompt_template_id?:string}
+export type PcZentaoProduct = {id:string; name:string}
+export type PcZentaoUser = {account:string; name:string}
+export type PcLogFile = {id:string; name:string; date:string; size_bytes:number; modified_at:string}
+export type PcLogPreviewLine = {time:string; level:string; message:string}
+export type PcLogPreview = {ok:boolean; message:string; snapshot_id:string; from:string; to:string; source_bytes:number; excerpt_bytes:number; record_count:number; collapsed_count:number; lines:PcLogPreviewLine[]}
+export type PcSubmissionOptions = {app_id:string; file_id:string; snapshot_id:string; product_id:string; project_name:string; system_prompt:string; additional_context:string; supplemental_images:Array<{path:string;role:SupplementalImageRole}>}
+export type MainTab = 'settings'|'device'|'devicemesh'|'pc-desktop'
 export type AppTab = MainTab|'clipboard'|'screenshot'
 export type SettingsSection = 'appearance'|'hotkeys'|'zentao'|'system'
 export type MainViewState = { tab:MainTab; settingsSection:SettingsSection }

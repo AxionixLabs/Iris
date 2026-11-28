@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, FileText, X } from 'lucide-react'
-import { submissionStatusLabel } from '../../domain/submissions'
+import { submissionFailureMessage, submissionStatusLabel } from '../../domain/submissions'
 import {submissionWaitView} from '../../domain/submissionWait'
 import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
 import {RecordsWindowActions} from './RecordsWindowActions'
@@ -38,14 +38,16 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
           {sortedSubmissionHistory.map((task:any)=>{
             const response=task.response
             const canOpen=response.echo!==false
-            const source=task.sessionPath?'设备提单':'截图提单'
+            const source=response.submissionSource==='pc_log'?'桌面日志':task.sessionPath?'设备提单':'截图提单'
             const title=response.analysis?.title||task.feature||'AI 一键提单'
             const time=formatSubmissionRecordTime(task)
             const wait=submissionWaitView(task)
             const notice=wait&&wait.kind!=='waiting'?wait:undefined
             const outcome=response.outcome?.action==='create_bug'?`BUG #${response.outcome.bugId}`:wait?.label||submissionStatusLabel(response)
             const statusClass=notice?'warning':response.status
-            const detail=notice?.message||(response.status==='failed'?(response.failure?.message||response.error||response.message):'')
+            const detail=notice?.message||(response.status==='failed'
+              ? response.submissionSource==='pc_log' ? submissionFailureMessage(response)
+                : response.failure?.message||response.error||response.message : '')
             const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
             const open=()=>{if(!canOpen)return;if(!standalone){submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false)}void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
             return <article className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(event.target===event.currentTarget&&canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>

@@ -60,6 +60,25 @@ namespace DeskFlow.Native
         bool IsLaunchableFile(string path);
     }
 
+    internal sealed class InstalledAppLocation
+    {
+        internal readonly string State;
+        internal readonly string Directory;
+        internal readonly string Message;
+
+        internal InstalledAppLocation(string state, string directory, string message)
+        {
+            State = state;
+            Directory = directory;
+            Message = message;
+        }
+    }
+
+    internal interface IInstalledAppLocator
+    {
+        InstalledAppLocation Locate(string uninstallKeyName, string expectedDisplayName);
+    }
+
     internal interface IGlobalHotkeyService
     {
         bool Register(IntPtr windowHandle, int id, string expression);

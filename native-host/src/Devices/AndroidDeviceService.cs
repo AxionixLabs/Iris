@@ -105,7 +105,7 @@ namespace DeskFlow.Native
         {
         }
 
-        internal AndroidDeviceService(string analysisEndpoint, IPlatformServices platform)
+        internal AndroidDeviceService(string analysisEndpoint, IPlatformServices platform, bool startTracking = true)
         {
             if (platform == null) throw new ArgumentNullException("platform");
             outputDirectory = platform.Paths.DeviceToolsDirectory;
@@ -132,6 +132,11 @@ namespace DeskFlow.Native
                 if (handler != null) handler(state);
             });
             deviceManager.Changed += OnDeviceSnapshotChanged;
+            if (startTracking) deviceManager.Start();
+        }
+
+        internal void StartDeviceTracking()
+        {
             deviceManager.Start();
         }
 

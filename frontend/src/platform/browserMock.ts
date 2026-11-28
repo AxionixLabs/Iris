@@ -1,5 +1,5 @@
 import {version as frontendVersion} from '../../package.json'
-import { defaultAiPromptTemplate } from '../app/config'
+import { defaultAiPromptTemplate, defaultPcAiPromptTemplate } from '../app/config'
 import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, ReleaseArtifact, ReleaseDownloadState, UpdateState } from '../domain/types'
 
 const delay = (milliseconds = 90) => new Promise(resolve => window.setTimeout(resolve, milliseconds))
@@ -55,16 +55,25 @@ const releaseArtifacts:ReleaseArtifact[] = ['neewer-home','neewer-studio','neewe
     size:48*1024*1024,sha256:'a'.repeat(64),releaseNotes:'演示更新说明\n修复设备连接问题，优化使用体验。',
     uploadedAt:index===0?'2026-11-26T10:20:00+08:00':'2026-11-20T16:08:00+08:00',
   }))))
+const pcLogFiles = [
+  {id:'ncc-20261125',name:'log20261125.txt',date:'2026-11-25',size_bytes:5_699_915,modified_at:'2026-11-25T09:56:18'},
+  {id:'ncc-20261124',name:'log20261124.txt',date:'2026-11-24',size_bytes:82_059_248,modified_at:'2026-11-24T17:46:39'},
+  {id:'ncc-20261123',name:'log20261123.txt',date:'2026-11-23',size_bytes:124_062_807,modified_at:'2026-11-23T18:17:08'},
+]
+const teleprompterLogFiles = [
+  {id:'neewer_error_log.txt',name:'neewer_error_log.txt',date:'2026-11-27',size_bytes:159_639_694,modified_at:'2026-11-27T18:21:45'},
+]
 
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
   clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
   analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
     current_version:frontendVersion, debug_version_editable:true,
-  android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate],
+  android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate, defaultPcAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
   submission_recording_radius_seconds:15,
   submission_echo:true,
@@ -75,6 +84,7 @@ const initialConfig = {
 
 export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<any>> => {
   let config = {...initialConfig}
+  const pcAnalysis = new Map<string, {createdAt:number; response:any}>()
   const monitorStartedAt = Date.now() - 764_000
   let monitorActive = false
   let updateDownloadStartedAt = 0
@@ -116,6 +126,82 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   })
 
   return {
+    async get_pc_app_status(appId:string) {
+      await delay()
+      const apps:Record<string,{name:string;install_dir:string}> = {
+        'neewer-control-center':{name:'NEEWER Control Center',install_dir:'C:\\Neewer Control Center\\Neewer'},
+        'neewer-teleprompter':{name:'NEEWER Teleprompter',install_dir:'C:\\Neewer Teleprompter'},
+      }
+      const item=apps[appId]
+      if (!item) return {ok:false,state:'not_installed',name:'',install_dir:'',log_dir:'',message:'未找到应用'}
+      return {ok:true,state:'found',name:item.name,install_dir:item.install_dir,
+        log_dir:item.install_dir+'\\log',message:'日志目录可用 · 演示数据'}
+    },
+    async get_pc_app_details(appId:string) {
+      await delay()
+      const item=appId==='neewer-teleprompter'
+        ? {name:'NEEWER Teleprompter',install_dir:'C:\\Neewer Teleprompter',exe:'NEEWER Teleprompter.exe',version:'2.3'}
+        : appId==='neewer-control-center'
+          ? {name:'NEEWER Control Center',install_dir:'C:\\Neewer Control Center\\Neewer',exe:'NEEWER Control Center.exe',version:'1.11'} : null
+      if (!item) return {ok:false,state:'not_installed',app_id:appId,name:'',install_dir:'',executable_path:'',process_id:0,process_state:'unknown',product_name:'',display_version:'',file_version:'',product_version:'',windows_version:'',windows_build:'',architecture:'',message:'未找到应用'}
+      return {ok:true,state:'found',app_id:appId,name:item.name,install_dir:item.install_dir,executable_path:item.install_dir+'\\'+item.exe,process_id:18420,process_state:'running',product_name:item.name,display_version:item.version,file_version:item.version+'.0.0',product_version:item.version+'.0',windows_version:'Windows 11 Pro',windows_build:'26100',architecture:'x64',message:'应用信息可用 · 演示数据'}
+    },
+    async get_pc_zentao_products() {
+      await delay()
+      return {ok:true,demo:true,products:[
+        {id:'20',name:'NEEWER Home'},
+        {id:'21',name:'NEEWER Control Center'},
+        {id:'22',name:'NEEWER Studio'},
+      ]}
+    },
+    async get_pc_zentao_users() {
+      await delay()
+      return {ok:true,users:[{account:'tester',name:'测试用户'},{account:'dev1',name:'开发一号'}]}
+    },
+    async get_pc_log_files(appId:string) {
+      await delay()
+      return appId==='neewer-control-center' ? {ok:true,files:[...pcLogFiles]}
+        : appId==='neewer-teleprompter' ? {ok:true,files:[...teleprompterLogFiles]}
+        : {ok:false,files:[],message:'未找到应用'}
+    },
+    async stage_submission_image(_dataUrl:string,name:string) {
+      await delay()
+      return {ok:true,item:{path:'D:\\DeskFlow Demo\\submission_images\\'+name}}
+    },
+    async preview_pc_log_excerpt(options:{app_id:string;file_id:string;occurred_at:string;keyword:string}) {
+      await delay(280)
+      const files=options.app_id==='neewer-teleprompter'?teleprompterLogFiles:pcLogFiles
+      if (!files.some(file=>file.id===options.file_id)) return {ok:false,message:'日志文件不存在'}
+      const time=options.occurred_at.replace('T',' ')
+      return {ok:true,message:'演示片段',snapshot_id:'demo-preview',from:time,to:time,
+        source_bytes:files.find(file=>file.id===options.file_id)?.size_bytes||0,excerpt_bytes:1260,
+        record_count:4,collapsed_count:12,lines:[
+          {time:time.slice(11),level:'Debug',message:'CSysBluetooth::write: [BLE] write before writeCharacteristic'},
+          {time:time.slice(11),level:'Debug',message:'CSysBluetooth::write: [BLE] write after writeCharacteristic'},
+          {time:time.slice(11),level:'Debug',message:'onCharacteristicChanged: Characteristic Changed'},
+          {time:time.slice(11),level:'Debug',message:options.keyword ? '匹配关键词：'+options.keyword : '连续事件已按时间窗口整理'},
+        ]}
+    },
+    async submit_pc_log_analysis(options:{app_id:string;file_id:string;snapshot_id:string;product_id:string;project_name:string;system_prompt:string;additional_context:string;supplemental_images:Array<{path:string;role:string}>}) {
+      await delay(180)
+      if (!options.snapshot_id) return {ok:false,message:'日志快照不存在'}
+      if (options.supplemental_images.length > 5) return {ok:false,message:'补充图片不能超过 5 张'}
+      const submissionId='deskflow-pc-demo-'+Date.now()
+      const attachments=[{category:'log',role:'source_log',fileName:options.file_id,mediaType:'text/plain',size:1260,sha256:''},
+        ...options.supplemental_images.map((image,index)=>({category:'screenshot',role:image.role,
+          fileName:`${image.role==='expected_screenshot'?'expected':'actual'}_${index+1}.png`,mediaType:'image/png',size:0,sha256:''}))]
+      pcAnalysis.set(submissionId,{createdAt:Date.now(),response:{ok:true,submissionId,status:'queued',analysis_status:'queued',echo:true,
+        product:{id:Number(options.product_id),name:options.project_name},attachments,message:'日志已进入分析队列',analysis_endpoint:'mock'}})
+      return pcAnalysis.get(submissionId)!.response
+    },
+    async get_pc_log_analysis(submissionId:string) {
+      await delay(80)
+      const entry=pcAnalysis.get(submissionId)
+      if (!entry) return {ok:false,message:'分析任务不存在'}
+      if (Date.now()-entry.createdAt<650) return entry.response
+      entry.response={...entry.response,status:'awaiting_confirmation',analysis_status:'awaiting_confirmation',decisionStatus:'awaiting_confirmation',message:'分析完成，请人工确认是否提单',analysis:{analysisType:'ai',title:'[Test] NCC 日志中的异常事件',summary:'根据所选时间范围的 Windows 日志生成的演示分析结果。',actualResult:'日志中出现异常事件，具体影响需人工确认。',expectedResult:'应用应保持正常运行并完成对应操作。',suspectedCause:'日志证据显示相关模块调用异常，根因待人工结合现场复核。',steps:['复现问题并记录发生时间','查看 NEEWER Control Center 对应日志片段'],confidence:.82,assignedTo:'待人工确认'}}
+      return entry.response
+    },
     async get_config() { await delay(); return {...config} },
     async set_debug_version(version:string) {
       await delay()
