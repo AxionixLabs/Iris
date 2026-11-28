@@ -118,6 +118,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
         private Rectangle minimizedMainBounds;
+        private WindowTransitionForm windowTransition;
+        private string windowTransitionId = "";
         private int mainResizeEdge;
         private Point mainResizeStartPoint;
         private Rectangle mainResizeStartBounds;
@@ -330,6 +332,21 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             nativeWindowMoveActive = false;
             mainResizeEdge = 0;
             base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            SyncBrowserBounds();
+        }
+
+        private void SyncBrowserBounds()
+        {
+            if (browser == null || browser.IsDisposed || browser.Disposing || IsDisposed || Disposing ||
+                WindowState == FormWindowState.Minimized) return;
+            // Custom chrome changes the client area without a native maximize
+            // layout pass. Size the child before returning the fullscreen RPC.
+            if (browser.Bounds != ClientRectangle) browser.Bounds = ClientRectangle;
         }
 
         protected override CreateParams CreateParams
@@ -839,9 +856,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "confirm_android_monitor_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
-                response["result"] = runInBackground
+                object result = runInBackground
                     ? await Task.Run(() => router.Invoke(method, callArgs, dragOwner))
                     : router.Invoke(method, callArgs, dragOwner);
+                Task<Dictionary<string, object>> asyncResult = result as Task<Dictionary<string, object>>;
+                response["result"] = asyncResult == null ? result : await asyncResult;
                 Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
                 if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
                     PostConfigChanged(savedConfig);
@@ -1610,6 +1629,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void HideDeskFlow()
         {
             if (screenshotActive) return;
+            CancelWindowTransition();
             if (updates.IsScheduled)
             {
                 BeginInvoke(new Action(QuitApplication));
@@ -1633,6 +1653,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void MinimizeDeskFlow()
         {
             if (screenshotActive || !Visible) return;
+            CancelWindowTransition();
             autoHideOnDeactivate = false;
             TopMost = false;
             if (WindowState != FormWindowState.Minimized) minimizedMainBounds = Bounds;
@@ -1798,6 +1819,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal Dictionary<string, object> ToggleFullscreen()
         {
+            return ToggleFullscreen(null);
+        }
+
+        internal Dictionary<string, object> ToggleFullscreen(Dictionary<string, object> transitionOptions)
+        {
             if (screenshotActive)
                 return new Dictionary<string, object>
                 {
@@ -1805,33 +1831,131 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "message", "截图编辑器已打开" }
                 };
 
-            if (!fullScreen)
+            if (windowTransition != null)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "fullscreen", fullScreen }, { "message", "窗口正在切换" }
+                };
+
+            if (transitionOptions != null && transitionOptions.Count > 0 && Visible && browser.CoreWebView2 != null)
             {
-                windowedBounds = Bounds;
-                fullScreenBounds = Screen.FromControl(this).Bounds;
-                fullScreenScale = Math.Max(1.0, Math.Min(
-                    (double)fullScreenBounds.Width / Math.Max(1, windowedBounds.Width),
-                    (double)fullScreenBounds.Height / Math.Max(1, windowedBounds.Height)));
-                fullScreen = true;
-                MinimumSize = Size.Empty;
-                WindowState = FormWindowState.Normal;
-                Bounds = fullScreenBounds;
-            }
-            else
-            {
-                fullScreen = false;
-                fullScreenScale = 1.0;
-                MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(windowedBounds).WorkingArea);
-                WindowState = FormWindowState.Normal;
-                RestoreWindowedBounds();
+                Color background;
+                try { background = ColorTranslator.FromHtml(JsonUtil.StringValue(Get(transitionOptions, "background"), "")); }
+                catch { background = BackColor; }
+                background = Color.FromArgb(255, background.R, background.G, background.B);
+                Rectangle target = fullScreen ? NormalizeWindowBounds(windowedBounds) : Screen.FromControl(this).Bounds;
+                WindowTransitionForm cover = new WindowTransitionForm(target, background,
+                    JsonUtil.BoolValue(Get(transitionOptions, "reducedMotion"), false));
+                windowTransition = cover;
+                windowTransitionId = Guid.NewGuid().ToString("N");
+                cover.FormClosed += delegate
+                {
+                    if (!Object.ReferenceEquals(windowTransition, cover)) return;
+                    windowTransition = null;
+                    windowTransitionId = "";
+                };
+                try
+                {
+                    cover.Cover(this);
+                    NativeLog.Write("window.transition.cover_ready id=" + windowTransitionId + " bounds=" + cover.Bounds);
+                }
+                catch
+                {
+                    CancelWindowTransition();
+                    throw;
+                }
             }
 
-            ApplyCurrentBackdrop();
+            try
+            {
+                if (!fullScreen)
+                {
+                    windowedBounds = Bounds;
+                    fullScreenBounds = Screen.FromControl(this).Bounds;
+                    fullScreenScale = Math.Max(1.0, Math.Min(
+                        (double)fullScreenBounds.Width / Math.Max(1, windowedBounds.Width),
+                        (double)fullScreenBounds.Height / Math.Max(1, windowedBounds.Height)));
+                    fullScreen = true;
+                    MinimumSize = Size.Empty;
+                    WindowState = FormWindowState.Normal;
+                    Bounds = fullScreenBounds;
+                    SyncBrowserBounds();
+                }
+                else
+                {
+                    fullScreen = false;
+                    fullScreenScale = 1.0;
+                    MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(windowedBounds).WorkingArea);
+                    WindowState = FormWindowState.Normal;
+                    RestoreWindowedBounds();
+                    SyncBrowserBounds();
+                }
+
+                ApplyCurrentBackdrop();
+            }
+            catch
+            {
+                CancelWindowTransition();
+                throw;
+            }
             NativeLog.Write("fullscreen=" + fullScreen + " bounds=" + Bounds);
             return new Dictionary<string, object>
             {
-                { "ok", true }, { "fullscreen", fullScreen }, { "scale", fullScreenScale }
+                { "ok", true }, { "fullscreen", fullScreen }, { "scale", fullScreenScale },
+                { "transition_id", windowTransitionId }, { "width", browser.ClientSize.Width }, { "height", browser.ClientSize.Height }
             };
+        }
+
+        internal async Task<Dictionary<string, object>> CompleteWindowTransitionAsync(string id)
+        {
+            WindowTransitionForm cover = windowTransition;
+            if (cover == null || String.IsNullOrEmpty(id) || id != windowTransitionId)
+                return new Dictionary<string, object> { { "ok", false }, { "message", "窗口过渡已结束" } };
+            MemoryStream image = new MemoryStream();
+            try
+            {
+                // React has committed its layout. Ask the renderer for a real
+                // frame as well; DOM dimensions alone do not prove it painted.
+                Task capture = browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+                if (await Task.WhenAny(capture, Task.Delay(1500)) != capture)
+                {
+                    MemoryStream lateImage = image;
+                    Task cleanup = capture.ContinueWith(delegate(Task completed)
+                    {
+                        lateImage.Dispose();
+                        if (completed.IsFaulted) NativeLog.Write("late transition capture failed: " + completed.Exception.Message);
+                    }, TaskScheduler.Default);
+                    image = null;
+                    throw new TimeoutException("WebView transition frame timed out");
+                }
+                await capture;
+                image.Position = 0;
+                using (Image frame = Image.FromStream(image))
+                {
+                    if (frame.Size != browser.ClientSize)
+                        throw new InvalidOperationException("WebView transition frame has stale dimensions: " + frame.Size);
+                    NativeLog.Write("window.transition.frame_ready id=" + id + " size=" + frame.Size);
+                }
+                NativeMethods.DwmFlush();
+                bool revealed = await cover.RevealAsync();
+                NativeLog.Write("window.transition.completed id=" + id + " revealed=" + revealed);
+                return new Dictionary<string, object> { { "ok", revealed } };
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("window.transition.failed id=" + id + " error=" + exception.Message);
+                if (Object.ReferenceEquals(windowTransition, cover)) CancelWindowTransition();
+                return new Dictionary<string, object> { { "ok", false }, { "message", "窗口过渡未完成" } };
+            }
+            finally { if (image != null) image.Dispose(); }
+        }
+
+        private void CancelWindowTransition()
+        {
+            WindowTransitionForm cover = windowTransition;
+            windowTransition = null;
+            windowTransitionId = "";
+            if (cover != null && !cover.IsDisposed) cover.Close();
         }
 
         internal Dictionary<string, object> StartAndroidScreenMirror(string serial)
@@ -2472,6 +2596,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (quitting) return;
             quitting = true;
+            CancelWindowTransition();
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();

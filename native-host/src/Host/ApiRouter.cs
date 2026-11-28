@@ -205,7 +205,8 @@ namespace DeskFlow.Native
                 case "minimize_window": form.MinimizeDeskFlow(); return Ok();
                 case "set_separate_screen_mode": return form.SetSeparateScreenMode(BoolArg(args, 0),
                     IntArg(args, 1), IntArg(args, 2), IntArg(args, 3), IntArg(args, 4));
-                case "toggle_fullscreen": return form.ToggleFullscreen();
+                case "toggle_fullscreen": return form.ToggleFullscreen(DictionaryArg(args, 0));
+                case "complete_window_transition": return form.CompleteWindowTransitionAsync(StringArg(args, 0));
                 case "close_window": form.HideDeskFlow(); return Ok();
                 case "quit_app": form.QuitApplication(); return Ok();
                 default: throw new MissingMethodException("Unknown API method: " + method);

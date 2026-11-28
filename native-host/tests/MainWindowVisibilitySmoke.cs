@@ -320,6 +320,7 @@ internal static partial class MainWindowVisibilitySmoke
                     Require(backdropInitializations() == 1, name + ": main HWND initialized its backdrop more than once");
                     for (int pass = 0; pass < 4; pass++) form.ApplyCurrentBackdrop();
                     if (name == "standard") await CheckBackdropThemes(browser);
+                    if (name == "standard") await CheckFullscreenTransition(form, browser);
                     form.MinimizeDeskFlow();
                     await Task.Delay(80);
                     Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle),
@@ -361,6 +362,118 @@ internal static partial class MainWindowVisibilitySmoke
         }
         try { Directory.Delete(root, true); } catch { }
         return result;
+    }
+
+    private static async Task CheckFullscreenTransition(MainForm form, WebView2 browser)
+    {
+        System.Drawing.Rectangle original = form.Bounds;
+        foreach (string theme in new[] { "dark", "light" })
+        {
+            await browser.CoreWebView2.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "'})");
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                if (await browser.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('.app-shell.theme-" + theme + "')") == "true") break;
+                await Task.Delay(30);
+            }
+            foreach (bool fullscreen in new[] { true, false })
+            {
+                string expected = fullscreen ? "true" : "false";
+                WindowTransitionForm observedCover = null;
+                string coverFailure = "";
+                int coveredResizes = 0;
+                bool centeredRippleSeen = false;
+                System.Drawing.Rectangle expectedCoverBounds = fullscreen ? Screen.FromControl(form).Bounds : original;
+                EventHandler inspectCover = delegate
+                {
+                    try
+                    {
+                        WindowTransitionForm cover = (WindowTransitionForm)Field("windowTransition").GetValue(form);
+                        if (cover == null || !cover.Visible || cover.Bounds != expectedCoverBounds || !cover.Bounds.Contains(form.Bounds))
+                            throw new Exception("Native cover was not visible over the full destination before resize");
+                        if (NativeMethods.GetForegroundWindow() == cover.Handle || cover.ShowInTaskbar || cover.TopMost)
+                            throw new Exception("Native transition cover took focus or became a global topmost/taskbar window");
+                        observedCover = cover;
+                        coveredResizes++;
+                        // Read the actual desktop at the destination's edge;
+                        // maximization must cover pixels beyond the old viewport.
+                        System.Drawing.Point point = new System.Drawing.Point(cover.Right - 30, cover.Top + cover.Height / 2);
+                        using (System.Drawing.Bitmap pixel = new System.Drawing.Bitmap(1, 1))
+                        using (System.Drawing.Graphics graphics = System.Drawing.Graphics.FromImage(pixel))
+                        {
+                            graphics.CopyFromScreen(point, System.Drawing.Point.Empty, pixel.Size);
+                            if (pixel.GetPixel(0, 0).ToArgb() != cover.BackColor.ToArgb())
+                                throw new Exception("Desktop outside the old WebView still showed through the cover");
+                        }
+                    }
+                    catch (Exception exception) { coverFailure = exception.Message; }
+                };
+                form.SizeChanged += inspectCover;
+                try
+                {
+                await browser.CoreWebView2.ExecuteScriptAsync(@"(()=>{
+                  window.__fullscreenFrames=[];
+                  const sample=()=>{
+                    const shell=document.querySelector('.app-shell:not(.dialog-shell)'),box=shell.getBoundingClientRect();
+                    const cover=getComputedStyle(document.body,'::after');
+                    window.__fullscreenFrames.push({width:innerWidth,height:innerHeight,shellWidth:box.width,shellHeight:box.height,
+                      transitioning:shell.classList.contains('window-layout-transition'),domCover:cover.content});
+                    if(performance.now()<window.__fullscreenSampleUntil)requestAnimationFrame(sample);
+                  };
+                  window.__fullscreenSampleUntil=performance.now()+2500;requestAnimationFrame(sample);
+                  document.querySelector('.window-actions button:nth-child(2)').click();
+                })()");
+                bool settled = false;
+                for (int attempt = 0; attempt < 100; attempt++)
+                {
+                    await Task.Delay(30);
+                    Require(browser.Bounds == form.ClientRectangle, "Full-screen transition left stale native WebView bounds");
+                    if (observedCover != null && !observedCover.IsDisposed && observedCover.Region != null &&
+                        !observedCover.Region.IsVisible(observedCover.ClientSize.Width / 2f, observedCover.ClientSize.Height / 2f) &&
+                        observedCover.Region.IsVisible(1, 1)) centeredRippleSeen = true;
+                    string expression = @"(()=>{const shell=document.querySelector('.app-shell:not(.dialog-shell)'),r=shell.getBoundingClientRect();
+                      return shell.classList.contains('window-fullscreen')===" + expected + @"&&!shell.classList.contains('window-layout-transition')&&
+                        Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2&&window.__fullscreenFrames.some(f=>f.transitioning);
+                    })()";
+                    if (await browser.CoreWebView2.ExecuteScriptAsync(expression) == "true") { settled = true; break; }
+                }
+                Require(settled, "Full-screen ripple did not settle in theme " + theme + ": " +
+                    await browser.CoreWebView2.ExecuteScriptAsync("JSON.stringify(window.__fullscreenFrames.slice(-6))"));
+                Require(coveredResizes > 0 && String.IsNullOrEmpty(coverFailure), "Native transition cover: " + coverFailure);
+                Require(centeredRippleSeen, "Transition did not reveal the destination center before its edges");
+                Require(observedCover != null && observedCover.IsDisposed && Field("windowTransition").GetValue(form) == null,
+                    "Native ripple left a cover window behind");
+                Require(await browser.CoreWebView2.ExecuteScriptAsync(@"window.__fullscreenFrames.every(f=>f.domCover==='none')") == "true",
+                    "Old-size DOM cover still participates in the transition");
+                Require(fullscreen ? form.Bounds == Screen.FromControl(form).Bounds : form.Bounds == original,
+                    "Full-screen transition changed native restore geometry");
+                Console.WriteLine("PASS real-webview=native cover matches destination; center reveals before edges; ripple removed; theme=" + theme + " fullscreen=" + expected +
+                    " native=" + form.ClientSize + " viewport=" +
+                    await browser.CoreWebView2.ExecuteScriptAsync("JSON.stringify({width:innerWidth,height:innerHeight})"));
+                }
+                finally { form.SizeChanged -= inspectCover; }
+            }
+        }
+        form.ToggleFullscreen(new Dictionary<string, object> {
+            { "background", "#10131e" }, { "reducedMotion", true }
+        });
+        WindowTransitionForm interrupted = (WindowTransitionForm)Field("windowTransition").GetValue(form);
+        Require(interrupted != null, "Interrupted transition did not create a native cover");
+        Require(!(bool)(await form.CompleteWindowTransitionAsync("stale-transition"))["ok"] &&
+            Object.ReferenceEquals(Field("windowTransition").GetValue(form), interrupted),
+            "A stale transition acknowledgement dismissed the current cover");
+        form.HideDeskFlow();
+        Require(interrupted.IsDisposed && Field("windowTransition").GetValue(form) == null,
+            "Hiding the application left a transition cover on the desktop");
+        form.ToggleFullscreen();
+        form.ShowMainWindow();
+        Require(form.Bounds == original, "Transition interruption changed restore geometry");
+        using (WindowTransitionForm abandoned = new WindowTransitionForm(original, System.Drawing.Color.Black, true))
+        {
+            abandoned.Cover(form);
+            await Task.Delay(4300);
+            Require(abandoned.IsDisposed, "A transition without a frontend acknowledgement never timed out");
+        }
+        Console.WriteLine("PASS native transition recovery=stale acknowledgement ignored; hide cancels cover; missing acknowledgement times out");
     }
 
     private static async Task CheckBackdropThemes(WebView2 browser)

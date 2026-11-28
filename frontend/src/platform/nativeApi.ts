@@ -14,7 +14,13 @@ export type ReleaseNativeApi = {
   install_release:(id:string,serial:string)=>Promise<ReleaseDownloadState|ReleaseFailure>
   open_release_download_dir:()=>Promise<{ok:boolean;message?:string}>
 }
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi>
+export type WindowTransitionOptions = {background:string;reducedMotion:boolean}
+export type WindowFullscreenResult = {ok:boolean;fullscreen:boolean;scale?:number;transition_id?:string;width?:number;height?:number;message?:string}
+export type WindowTransitionNativeApi = {
+  toggle_fullscreen:(options?:WindowTransitionOptions)=>Promise<WindowFullscreenResult>
+  complete_window_transition:(transitionId:string)=>Promise<{ok:boolean;message?:string}>
+}
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi>
 // Optional final boolean for device submission RPCs. False explicitly omits the
 // default video frame; the native host must not regenerate it as a fallback.
 export type DeviceSubmissionFrameChoice = boolean

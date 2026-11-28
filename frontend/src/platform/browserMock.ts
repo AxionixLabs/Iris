@@ -216,6 +216,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async minimize_window() { return {ok:true} },
     async close_window() { return {ok:true} },
     async toggle_fullscreen() { return {ok:true,fullscreen:false} },
+    async complete_window_transition() { return {ok:true} },
     async set_separate_screen_mode(enabled:boolean) { return {ok:true,separate_screen:enabled,duration:0} },
   }
 }

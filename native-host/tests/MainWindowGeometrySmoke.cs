@@ -65,8 +65,12 @@ internal static partial class MainWindowVisibilitySmoke
         original=form.Bounds;
         form.ToggleFullscreen();
         Require(form.Bounds==Screen.FromControl(form).Bounds,"Full screen no longer covers its display");
+        Require(((Control)Field("browser").GetValue(form)).Bounds == form.ClientRectangle,
+            "Full screen left the WebView at its windowed bounds");
         form.ToggleFullscreen();
         Require(form.Bounds==original,"Leaving full screen did not restore 8:5 bounds");
+        Require(((Control)Field("browser").GetValue(form)).Bounds == form.ClientRectangle,
+            "Restoring the main window left stale WebView bounds");
         form.HideDeskFlow();form.ShowMainWindow();
         Require(form.Bounds==original,"Reopening main window lost the resized bounds");
         form.SetSeparateScreenMode(originalMode);

@@ -27,6 +27,7 @@ import {useReleasePackages} from './features/releases/useReleasePackages'
 import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
 import {deviceDiscoveryMessage} from './features/devices/deviceDiscovery'
 import {transitionTheme} from './features/theme/themeTransition'
+import {waitForWindowViewport} from './features/window/windowTransition'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
 import {actualResultImageCount,actualResultImageRequiredMessage} from './domain/submissionImages'
@@ -1379,13 +1380,34 @@ export default function App() {
     }
   }
   const toggleWindowFullscreen = async () => {
-    const result = await call('toggle_fullscreen')
-    if (typeof result?.fullscreen!=='boolean') {
-      if (result?.message) showToast(result.message)
-      return
+    if (windowLayoutTransitionRef.current) return
+    windowLayoutTransitionRef.current = true
+    setWindowLayoutTransition(true)
+    let transitionId = ''
+    try {
+      const shell = document.querySelector<HTMLElement>('.app-shell:not(.dialog-shell)')
+      const background = getComputedStyle(shell || document.documentElement).getPropertyValue('--df-color-page').trim()
+      const result = await call('toggle_fullscreen', {
+        background,
+        reducedMotion:window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      })
+      if (!result?.ok || typeof result.fullscreen!=='boolean') {
+        if (result?.message) showToast(result.message)
+        return
+      }
+      transitionId = String(result.transition_id || '')
+      flushSync(() => {
+        setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1)
+        setWindowFullscreen(result.fullscreen)
+      })
+      await waitForWindowViewport(result.width,result.height)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '窗口切换失败','error')
+    } finally {
+      if (transitionId) await call('complete_window_transition', transitionId)
+      windowLayoutTransitionRef.current = false
+      setWindowLayoutTransition(false)
     }
-    setWindowScale(result.fullscreen?Math.max(1,Number(result.scale)||1):1)
-    setWindowFullscreen(result.fullscreen)
   }
   const changeSeparateScreenMode = async (enabled:boolean) => {
     if (separateScreenBusy || enabled===!!config.separate_screen_mode) return
