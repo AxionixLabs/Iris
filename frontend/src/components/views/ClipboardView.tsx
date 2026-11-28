@@ -1,4 +1,4 @@
-import { Clipboard, Copy, Image as ImageIcon, Search, Trash2, X } from 'lucide-react'
+import { Clipboard, Copy, Image as ImageIcon, Search, Trash2, X } from '../../themes/icons'
 
 type ClipboardViewModel = Record<string, any>
 

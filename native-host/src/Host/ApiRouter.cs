@@ -33,7 +33,7 @@ namespace DeskFlow.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "theme_accent", "visual_mode", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "theme", "theme_accent", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds", "submission_echo", "default_start_tab",
@@ -319,6 +319,12 @@ namespace DeskFlow.Native
                 if (theme != "dark" && theme != "light") safe.Remove("theme"); else safe["theme"] = theme;
             }
             if (safe.ContainsKey("visual_mode")) safe["visual_mode"] = "normal";
+            if (safe.ContainsKey("scene_theme"))
+            {
+                string scene = JsonUtil.StringValue(safe["scene_theme"], "none");
+                if (form.IsThemeAvailable(scene)) safe["scene_theme"] = form.NormalizeThemeSelection(scene);
+                else safe.Remove("scene_theme");
+            }
             if (safe.ContainsKey("theme_accent"))
             {
                 string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
@@ -352,7 +358,8 @@ namespace DeskFlow.Native
 
             Dictionary<string, object> next = config.Update(safe);
             if (safe.ContainsKey("android_log_apps") && phoneMonitoringEnabled) ConfigureAutomaticMonitor(next);
-            if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
+            if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme") || safe.ContainsKey("scene_theme"))
+                form.ApplyCurrentBackdrop();
             if (safe.ContainsKey("hotkey") || safe.ContainsKey("ai_submission_hotkey") ||
                 safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
@@ -363,6 +370,7 @@ namespace DeskFlow.Native
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
             value["visual_mode"] = "normal"; // Legacy configuration compatibility.
+            value["scene_theme"] = form.NormalizeThemeSelection(JsonUtil.StringValue(value.ContainsKey("scene_theme") ? value["scene_theme"] : null, "none"));
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
             List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(

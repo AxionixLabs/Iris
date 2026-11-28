@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { FileText, LoaderCircle, Plus, Sparkles, X } from 'lucide-react'
+import { FileText, LoaderCircle, Plus, Sparkles, X } from '../../themes/icons'
 import { defaultPcAiPromptTemplate, includePcAiPromptTemplate } from '../../app/config'
 import type { AiPromptTemplate, PcLogFile, PcLogPreview, PcSoftware, PcSubmissionOptions, PcZentaoProduct } from '../../domain/types'
 import { hasApiMethod, waitForApi } from '../../platform/nativeApi'

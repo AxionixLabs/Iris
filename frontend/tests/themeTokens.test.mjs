@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const cssRoot = fileURLToPath(new URL('../src/', import.meta.url))
 const cssFiles = [
   resolve(cssRoot, 'styles.css'),
-  ...['components/submissions/submissionWait.css', 'styles/appearance.css', 'styles/keyboard-focus.css', 'styles/main-window.css', 'styles/records-window.css', 'styles/release-packages.css', 'styles/release-token-setting.css', 'styles/theme-transition.css'].map(file => resolve(cssRoot, file)),
+  ...['components/submissions/submissionWait.css', 'styles/appearance.css', 'themes/coast/styles.css', 'styles/theme-packages.css', 'styles/keyboard-focus.css', 'styles/main-window.css', 'styles/records-window.css', 'styles/release-packages.css', 'styles/release-token-setting.css', 'styles/theme-transition.css'].map(file => resolve(cssRoot, file)),
 ]
 
 test('CSS typography stays in the four shared text roles', () => {
@@ -43,5 +43,5 @@ test('shared palette exposes dark and light surface, text, border and status tok
     assert.match(css, new RegExp(`${token}:`))
   }
   assert.match(css, /\.theme-light\s*\{[\s\S]*--df-color-page:/)
-  assert.match(css, /--df-ui-inset:var\(--df-color-inset\)/)
+  assert.match(css, /--df-ui-inset:var\(--df-region-inset\)/)
 })

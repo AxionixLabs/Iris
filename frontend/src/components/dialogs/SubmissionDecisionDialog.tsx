@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, Check, FileText, Image, LoaderCircle, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowUpRight, Check, FileText, Image, LoaderCircle, Plus, RotateCcw, Sparkles, Trash2, X } from '../../themes/icons'
 import {loadPcDecisionDraft, matchPcSuggestedAssignee, pcSubmissionAttachmentSummary, persistPcDecisionDraft, preparePcConfirmationReview, preselectPcAssignee, submissionConfirmationErrors, type PcDecisionDraft} from '../../domain/submissions'
 import type {PcZentaoUser, SubmissionResponse} from '../../domain/types'
 import {hasApiMethod, waitForApi} from '../../platform/nativeApi'

@@ -1,4 +1,4 @@
-import { Monitor, Network, Settings2, Smartphone } from 'lucide-react'
+import { Monitor, Network, Settings2, Smartphone } from '../../themes/icons'
 
 type AppSidebarModel = Record<string, any>
 

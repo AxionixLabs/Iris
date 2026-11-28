@@ -1,4 +1,4 @@
-import {LoaderCircle,RefreshCw} from 'lucide-react'
+import {LoaderCircle,RefreshCw} from '../../themes/icons'
 import './submissionWait.css'
 
 export function SubmissionRefreshButton({submissionId,busy,onRefresh,compact=false}:{

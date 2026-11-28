@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from 'lucide-react'
+import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from './themes/icons'
 import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents, uiFeatureVisibility } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
@@ -46,6 +46,8 @@ import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionD
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
 import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
 import {MonitorDialog} from './components/dialogs/MonitorDialog'
+import {normalizeSceneTheme,type SceneTheme,normalizeThemePackage,themePackageVariables,themePackages,themeBundles} from './themes/themePackages'
+import {ThemePackageProvider} from './themes/ThemePackageProvider'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   const reader = new FileReader()
   reader.onload = () => typeof reader.result==='string' ? resolve(reader.result) : reject(new Error('无法读取粘贴图片'))
@@ -97,6 +99,7 @@ export default function App() {
   const [windowScale, setWindowScale] = useState(1)
   const [windowLayoutTransition, setWindowLayoutTransition] = useState(false)
   const [separateScreenBusy, setSeparateScreenBusy] = useState(false)
+  const [sceneThemeBusy,setSceneThemeBusy] = useState(false)
   const [submissionEchoBusy, setSubmissionEchoBusy] = useState(false)
   const windowLayoutTransitionRef = useRef(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialMainView.settingsSection)
@@ -158,7 +161,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -3780,6 +3783,30 @@ export default function App() {
     void call('save_config', {[key]:nextValue})
   }
   const activeTheme = config.theme === 'light' ? 'light' : 'dark'
+  const sceneTheme = normalizeSceneTheme(config.scene_theme)
+  const themePackageId = normalizeThemePackage(sceneTheme)
+  const activeThemePackage = themePackages[themePackageId]
+  const ThemeScene = themeBundles[themePackageId].Scene
+  useLayoutEffect(()=>{
+    document.documentElement.dataset.sceneTheme=sceneTheme
+    document.documentElement.dataset.themePackage=themePackageId
+    return()=>{delete document.documentElement.dataset.sceneTheme;delete document.documentElement.dataset.themePackage}
+  },[sceneTheme,themePackageId])
+  const changeSceneTheme = async (next:SceneTheme) => {
+    if(sceneThemeBusy||next===sceneTheme)return
+    const previous=sceneTheme
+    setSceneThemeBusy(true)
+    setConfig(current=>({...current,scene_theme:next}))
+    try{
+      const saved=await call('save_config',{scene_theme:next})
+      if(!saved)throw new Error('界面风格保存失败')
+      setConfig(current=>({...current,...saved}))
+      showToast('已切换到'+themePackages[normalizeThemePackage(next)].name+'主题')
+    }catch(error){
+      setConfig(current=>({...current,scene_theme:previous}))
+      showToast(error instanceof Error?error.message:'界面风格保存失败')
+    }finally{setSceneThemeBusy(false)}
+  }
   const requestedThemeAccent = String(config.theme_accent||'').toUpperCase()
   const normalizedThemeAccent = requestedThemeAccent==='#EC2D7A' ? '#C65D7B' : requestedThemeAccent
   const activeThemeAccent = themeAccents.find(item=>item.color===normalizedThemeAccent) || themeAccents[0]
@@ -3806,7 +3833,7 @@ export default function App() {
     '--df-accent': activeThemeAccent.color,
     '--df-accent-foreground': activeThemeAccent.foreground,
   } as React.CSSProperties
-  const styleVariables = {...fontVariables, ...panelVariables, '--df-window-scale':String(windowScale)} as React.CSSProperties
+  const styleVariables = {...fontVariables, ...panelVariables,...themePackageVariables(themePackageId,activeTheme), '--df-window-scale':String(windowScale)} as React.CSSProperties
   const submissionDialogBug = submissionDecisionDialog?.response.outcome?.action === 'create_bug'
     ? submissionDecisionDialog.response.outcome
     : null
@@ -3853,7 +3880,7 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
-  return <>
+  return <ThemePackageProvider value={activeThemePackage}>
     {screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
@@ -3864,6 +3891,10 @@ export default function App() {
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
     }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
 
+    {ThemeScene&&!clipboardPopup&&<ThemeScene tone={activeTheme}
+      visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition}
+      videoActive={tab==='device'&&!config.separate_screen_mode&&screenMirror.active}
+      layoutKey={`${tab}:${settingsSection}:${config.separate_screen_mode}:${selectedDeviceSerial}:${!!selectedDevice}`}/>}
     <AppHeader model={{zentaoConnection, submissionRecordsOpen, openSubmissionRecords, call, windowFullscreen, toggleWindowFullscreen}} />
 
     <div className="body">
@@ -3875,7 +3906,7 @@ export default function App() {
         {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}
         {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
-          screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel">
+          screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-coast-landmark>
               <div className="device-screen-native">
                 <button className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()}>{screenPowerBusy?<LoaderCircle className="spinning" size={14}/>:<Power size={14}/>}</button>
                 <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
@@ -3899,7 +3930,7 @@ export default function App() {
                 </div>
               </div>
             </section>}
-          selector={<div className="device-selector-bar">
+          selector={<div className="device-selector-bar" data-coast-landmark>
                 <div className="device-selector-identity">
                   <span className="device-selector-icon"><Smartphone size={18}/><i className={`device-state-dot ${deviceReady?'online':'offline'}`}/></span>
                   <div>
@@ -3915,15 +3946,15 @@ export default function App() {
               </div>}
           packages={<ReleasePackageCard model={releasePackages} selectedDevice={selectedDevice} deviceReady={deviceReady}/>}
           notice={<>{deviceError&&<div className="device-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
-              {!deviceError&&!selectedDevice&&<div className="device-empty"><Smartphone size={30}/><b>{deviceDiscoveryReady?'未发现 Android 设备':'正在检测 Android 设备'}</b><span>{deviceDiscoveryReady?'连接手机并开启 USB 调试后刷新':'正在读取已连接的手机，请稍候'}</span></div>}
+              {!deviceError&&!selectedDevice&&<div className="device-empty" data-coast-landmark><Smartphone size={30}/><b>{deviceDiscoveryReady?'未发现 Android 设备':'正在检测 Android 设备'}</b><span>{deviceDiscoveryReady?'连接手机并开启 USB 调试后刷新':'正在读取已连接的手机，请稍候'}</span></div>}
             </>}
-          monitor={selectedDevice&&<section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
+          monitor={selectedDevice&&<section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`} data-coast-landmark>
                 <div className="device-action-compact">
                   <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
                   <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||deviceTaskBusy!==null||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
               </section>}
-          records={selectedDevice&&<section className="device-operation-panel" aria-label="操作记录">
+          records={selectedDevice&&<section className="device-operation-panel" aria-label="操作记录" data-coast-landmark>
                 <div className="device-operation-heading">
                   <span><HistoryIcon size={15}/><b className="df-feature-title-text">操作记录</b></span>
                   <div className="device-operation-heading-actions">
@@ -3966,7 +3997,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>
@@ -3984,5 +4015,5 @@ export default function App() {
     {toast&&<div className={`toast ${toastKind==='error'?'error':''}`}>{toastKind==='error'?<CircleAlert size={16}/>:<Check size={16}/>} {toast}</div>}
     <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true"><span>问题反馈</span><svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M371.2 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM512 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM652.8 454.4m-51.2 0a0.8 0.8 0 1 0 102.4 0 0.8 0.8 0 1 0-102.4 0ZM377.6 896c-6.4 0-6.4 0-12.8 0-12.8-6.4-19.2-19.2-19.2-32V736C211.2 684.8 128 569.6 128 448c0-179.2 172.8-320 384-320s384 140.8 384 320c0 172.8-166.4 313.6-371.2 320l-128 121.6C390.4 896 384 896 377.6 896ZM512 192C332.8 192 192 307.2 192 448c0 102.4 76.8 192 192 236.8 12.8 6.4 19.2 19.2 19.2 32v76.8l83.2-76.8C492.8 704 505.6 704 512 704c179.2 0 320-115.2 320-256S691.2 192 512 192Z"/></svg></button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
-  </>
+  </ThemePackageProvider>
 }

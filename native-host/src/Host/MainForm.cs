@@ -2292,11 +2292,43 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
-            BackColor = Color.FromArgb(44, 46, 52);
+            if (UsesOpaqueTheme)
+            {
+                nativeBackdropActive = false;
+                backdrop.Disable(Handle);
+                BackColor = ThemeWindowColor;
+                ApplyOpaqueWindowCorners(Handle, !fullScreen);
+                return;
+            }
+            BackColor = ThemeWindowColor;
             // Keep the native rounded window as the single outer corner. The
             // page root fills that clipped surface instead of drawing a second,
             // differently-sized corner inside it.
             nativeBackdropActive = backdrop.Apply(Handle, !fullScreen);
+        }
+
+        private readonly ThemePackageCatalog themePackages = new ThemePackageCatalog(
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "frontend", "dist"));
+
+        internal string NormalizeThemeSelection(string selection) { return themePackages.NormalizeSelection(selection); }
+        internal bool IsThemeAvailable(string selection) { return themePackages.IsAvailable(selection); }
+
+        internal bool UsesOpaqueTheme
+        {
+            get { return themePackages.UsesOpaqueWindow(JsonUtil.StringValue(ConfigValue("scene_theme"), "none")); }
+        }
+
+        internal Color ThemeWindowColor
+        {
+            get { return themePackages.WindowColor(JsonUtil.StringValue(ConfigValue("scene_theme"), "none"),
+                JsonUtil.StringValue(ConfigValue("theme"), "dark")); }
+        }
+
+        internal static void ApplyOpaqueWindowCorners(IntPtr window, bool rounded)
+        {
+            if (WindowsAcrylicBackdrop.WindowsBuild < 22000) return;
+            int corner = rounded ? 2 : 1;
+            NativeMethods.DwmSetWindowAttribute(window, 33, ref corner, sizeof(int));
         }
 
         private void ApplyScreenshotBackdrop()
@@ -2552,6 +2584,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 try
                 {
+                    dialog.ApplyNativeWindowChrome();
                     if (dialog.CoreWebView != null)
                         dialog.CoreWebView.PostWebMessageAsJson(message);
                 }

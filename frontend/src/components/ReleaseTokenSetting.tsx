@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import {Eye, EyeOff, LoaderCircle, Save, Trash2} from 'lucide-react'
+import {Eye, EyeOff, LoaderCircle, Save, Trash2} from '../themes/icons'
 import {callReleaseApi, type ReleaseTokenSettings} from '../platform/nativeApi'
 import '../styles/release-token-setting.css'
 

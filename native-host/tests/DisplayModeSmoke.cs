@@ -25,7 +25,8 @@ internal static partial class DisplayModeSmoke
     {
         string root = Path.Combine(Path.GetTempPath(), "DeskFlow.DisplayMode." + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "user"));
-        File.WriteAllText(Path.Combine(root, "user", "config.json"), "{\"separate_screen_mode\":false,\"visual_mode\":\"liquid-glass\",\"window_opacity\":0.7}");
+        File.WriteAllText(Path.Combine(root, "user", "config.json"), "{\"separate_screen_mode\":false,\"visual_mode\":\"liquid-glass\",\"window_opacity\":0.7,\"scene_theme\":\"" +
+            (args.Contains("--coastal-only") ? "coast" : "none") + "\"}");
         NativeLog.Configure(root);
         Application.EnableVisualStyles();
         int result = 1;
@@ -44,7 +45,9 @@ internal static partial class DisplayModeSmoke
                 timer.Stop();
                 try
                 {
-                    if (args.Contains("--screenshot-toolbar-only")) await RunScreenshotToolbarTheme(form);
+                    ThemePackageCatalogSmoke.Run();
+                    if (args.Contains("--coastal-only")) await RunCoastalTheme(form);
+                    else if (args.Contains("--screenshot-toolbar-only")) await RunScreenshotToolbarTheme(form);
                     else if (args.Contains("--records-only")) await RunRecordWindows(form);
                     else await Run(form, !args.Contains("--skip-screen-capture"));
                     result = 0;

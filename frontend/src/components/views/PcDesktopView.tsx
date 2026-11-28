@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, FolderOpen, Info, LoaderCircle, Monitor, RefreshCw, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, FolderOpen, Info, LoaderCircle, Monitor, RefreshCw, Sparkles } from '../../themes/icons'
 import { pcSoftwareCatalog } from '../../app/config'
 import type { AiPromptTemplate, PcAppDetails, PcAppStatus, PcLogFile, PcLogPreview, PcSubmissionOptions } from '../../domain/types'
 import { api, hasApiMethod, waitForApi } from '../../platform/nativeApi'

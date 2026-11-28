@@ -1,13 +1,14 @@
 /* Static application surfaces, shared by main and independent windows. */
 
 html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) {
-  --df-normal-background: #10131e;
-  --df-normal-panel: var(--df-ui-surface);
-  --df-theme-transition-background: #10131e;
+  --df-normal-background: var(--df-region-page);
+  --df-normal-panel: var(--df-region-panel);
+  --df-theme-transition-background: var(--df-color-page);
+  color: var(--df-text-feature-body);
 }
 html :is(.app-shell, .themed-dialog-root, .screenshot-overlay).theme-light {
-  --df-normal-background: #f3f5f8;
-  --df-theme-transition-background: #f3f5f8;
+  --df-normal-background: var(--df-region-page);
+  --df-theme-transition-background: var(--df-color-page);
 }
 html .app-shell:not(.dialog-shell),
 html .app-shell.theme-light:not(.dialog-shell) {
@@ -25,15 +26,18 @@ html .workflow-dialog-root :is(.monitor-dialog, .device-log-record-panel, .devic
 html .workflow-dialog-root :is(.monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog, .submission-records-dialog, .environment-dialog)::after {
   content: none;
 }
-html .app-shell:not(.dialog-shell) :is(.topbar, .sidebar),
-html .app-shell.theme-light:not(.dialog-shell) :is(.topbar, .sidebar),
-html .app-shell:not(.dialog-shell)>footer,
-html .app-shell.theme-light:not(.dialog-shell)>footer {
-  background: var(--df-normal-background) !important;
-}
-html:not(.native-host) .app-shell .main {
-  background: transparent !important;
-}
+html .app-shell:not(.dialog-shell) .topbar { background: var(--df-region-chrome) !important; }
+html .app-shell:not(.dialog-shell) .sidebar { background: var(--df-region-sidebar) !important; }
+html .app-shell:not(.dialog-shell)>footer { background: var(--df-region-footer) !important; }
+html:not(.native-host) .app-shell .main { background: var(--df-region-main) !important; }
+/* Region materials reuse the existing cascade. The settings/device scopes only
+   select their package surface, without adding another scroll or layout root. */
+html .app-shell .settings-page { --df-normal-panel: var(--df-region-settings-panel); }
+html .app-shell .main-device-page { --df-normal-panel: var(--df-region-device-panel); }
+html :is(.themed-dialog-root,.dialog-window) { --df-normal-panel: var(--df-region-dialog); }
+html .app-shell .brand-copy>b,
+html .app-shell .about-card>div>b { color: var(--df-text-app-title); }
+html .app-shell .brand-copy>span { color: var(--df-text-description); }
 /* Screenshot controls have their own translucent material over captured pixels;
    native Acrylic behind the window cannot blur this in-page canvas. */
 html :is(.app-shell, .themed-dialog-root) :is(
@@ -82,25 +86,25 @@ html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) :is(
 /* Windows supplies the Acrylic blur. These tints leave the native surface visible
    while browser previews and detached workflow content keep their own surfaces. */
 html.native-host .app-shell:not(.dialog-shell) {
-  --df-normal-background: rgb(16 19 30 / var(--df-native-shell-alpha, .6));
-  --df-normal-panel: rgb(20 25 37 / var(--df-native-panel-alpha, 0));
+  --df-normal-background: var(--df-region-native-page);
+  --df-normal-panel: var(--df-region-native-panel);
 }
 html.native-host .app-shell.theme-light:not(.dialog-shell) {
-  --df-normal-background: rgb(243 245 248 / var(--df-native-shell-alpha, .6));
-  --df-normal-panel: rgb(251 252 253 / var(--df-native-panel-alpha, 0));
+  --df-normal-background: var(--df-region-native-page);
+  --df-normal-panel: var(--df-region-native-panel);
 }
 
 /* Detached monitor windows use the same native Acrylic as the main window.
    The window-sized panel supplies one tint; the WebView root stays clear.
    These scoped backgrounds override the earlier opaque surface !important. */
 html.native-host .dialog-shell.dialog-window.monitor-workflow-window {
-  --df-normal-background: rgb(20 25 37 / var(--df-native-shell-alpha, .6));
-  --df-normal-panel: rgb(20 25 37 / var(--df-native-panel-alpha, 0));
+  --df-normal-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
   background: transparent !important;
 }
 html.native-host .dialog-shell.dialog-window.monitor-workflow-window.theme-light {
-  --df-normal-background: rgb(243 245 248 / var(--df-native-shell-alpha, .6));
-  --df-normal-panel: rgb(251 252 253 / var(--df-native-panel-alpha, 0));
+  --df-normal-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
 }
 html.native-host .monitor-workflow-window .monitor-dialog-window {
   background: var(--df-normal-background) !important;

@@ -67,7 +67,7 @@ const teleprompterLogFiles = [
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', scene_theme:'none', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
   default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',

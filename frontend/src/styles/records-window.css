@@ -6,7 +6,7 @@ html .app-shell.dialog-shell.dialog-window.records-workflow-window {
   pointer-events: none;
 }
 .records-window-backdrop {
-  --df-records-window-background: var(--df-ui-surface);
+  --df-records-window-background: var(--df-region-dialog);
   padding: 0;
   display: block;
 }
@@ -23,12 +23,12 @@ html .app-shell.dialog-shell.dialog-window.records-workflow-window {
 .records-window-backdrop .submission-records-heading { grid-template-columns: minmax(0,1fr) auto; }
 .records-window-actions { display: flex; gap: var(--df-button-gap); align-items: center; }
 html.native-host .records-window-backdrop {
-  --df-records-window-background: rgb(20 25 37 / var(--df-native-shell-alpha, .6));
-  --df-normal-panel: rgb(20 25 37 / var(--df-native-panel-alpha, 0));
+  --df-records-window-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
 }
 html.native-host .records-window-backdrop.theme-light {
-  --df-records-window-background: rgb(243 245 248 / var(--df-native-shell-alpha, .6));
-  --df-normal-panel: rgb(251 252 253 / var(--df-native-panel-alpha, 0));
+  --df-records-window-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
 }
 /* appearance.css's :is() includes a class plus a tag. Include the theme root
    here so its important opaque panel background cannot cover native Acrylic. */

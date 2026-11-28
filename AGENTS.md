@@ -33,6 +33,10 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 页面根节点、截图覆盖层和弹窗根节点都要沿用这条链路。新增弹窗或独立窗口时，必须接收当前主题和 `styleVariables`，不要另起一套颜色状态。
 
+经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/theme.json` 和 `frontend/src/themes/coast/theme.json`。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色与四类文字的字号、字重仍沿用现有全局配置。
+
+主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内运行时可提供 `Scene`、`icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
+
 ### 变量使用规则
 
 优先使用 `frontend/src/styles.css` 已有的语义变量：

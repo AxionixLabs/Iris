@@ -1,4 +1,4 @@
-param([switch]$SkipFrontend, [switch]$SkipScreenCapture, [switch]$RecordsOnly, [switch]$ScreenshotToolbarOnly)
+param([switch]$SkipFrontend, [switch]$SkipScreenCapture, [switch]$RecordsOnly, [switch]$ScreenshotToolbarOnly, [switch]$CoastalThemeOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $sdk = & (Join-Path $repo 'native-host\resolve-webview2.ps1')
@@ -34,6 +34,8 @@ $arguments += Get-ChildItem -LiteralPath (Join-Path $repo 'native-host\src') -Fi
 $arguments += Join-Path $PSScriptRoot 'DisplayModeSmoke.cs'
 $arguments += Join-Path $PSScriptRoot 'RecordWindowsSmoke.cs'
 $arguments += Join-Path $PSScriptRoot 'ScreenshotToolbarThemeSmoke.cs'
+$arguments += Join-Path $PSScriptRoot 'CoastalThemeSmoke.cs'
+$arguments += Join-Path $PSScriptRoot 'ThemePackageCatalogSmoke.cs'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Display mode smoke compilation failed' }
 Copy-Item -LiteralPath (Join-Path $repo 'config.json') -Destination $output -Force
@@ -47,5 +49,6 @@ Copy-Item -LiteralPath (Join-Path $repo 'frontend\dist') -Destination $frontendO
 [string[]]$smokeArguments = if ($SkipScreenCapture) { @('--skip-screen-capture') } else { @() }
 if ($RecordsOnly) { $smokeArguments += '--records-only' }
 if ($ScreenshotToolbarOnly) { $smokeArguments += '--screenshot-toolbar-only' }
+if ($CoastalThemeOnly) { $smokeArguments += '--coastal-only' }
 & (Join-Path $output 'DeskFlow.DisplayModeSmoke.exe') @smokeArguments
 if ($LASTEXITCODE -ne 0) { throw 'Display mode smoke failed' }

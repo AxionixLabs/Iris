@@ -1,4 +1,4 @@
-import {Minus,X} from 'lucide-react'
+import {Minus,X} from '../../themes/icons'
 
 export function RecordsWindowActions({close,minimize,disabled=false}:{
   close:()=>void;minimize:()=>void;disabled?:boolean

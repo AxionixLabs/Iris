@@ -346,7 +346,16 @@ namespace DeskFlow.Native
                 // state survives hide/show, CSS theme changes and activation.
                 if (UsesNativeBackdrop)
                 {
-                    BackColor = Color.FromArgb(44, 46, 52);
+                    if (owner.UsesOpaqueTheme)
+                    {
+                        nativeBackdropActive = false;
+                        backdrop.Disable(Handle);
+                        BackColor = owner.ThemeWindowColor;
+                        browser.DefaultBackgroundColor = BackColor;
+                        MainForm.ApplyOpaqueWindowCorners(Handle, true);
+                        return;
+                    }
+                    BackColor = owner.ThemeWindowColor;
                     nativeBackdropActive = backdrop.Apply(Handle, true);
                     Color background = nativeBackdropActive ? Color.Transparent : BackColor;
                     if (browser.DefaultBackgroundColor != background) browser.DefaultBackgroundColor = background;

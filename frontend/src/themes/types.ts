@@ -1,0 +1,22 @@
+import type {ComponentType} from 'react'
+import type {LucideIcon} from 'lucide-react'
+import type classic from './classic/theme.json'
+
+export type ThemeTone = 'dark'|'light'
+export type ThemeIconRole = keyof typeof classic.icons
+export type ThemeSceneProps = {tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string}
+export type ThemeManifest = {
+  id:string;name:string;description:string;version:string;format:string
+  window:{material:'acrylic'|'opaque';background:Record<ThemeTone,string>}
+  regions:Record<ThemeTone,typeof classic.regions.dark>
+  tones:Record<ThemeTone,typeof classic.tones.dark>
+  typography:typeof classic.typography
+  icons:Record<ThemeIconRole,string>
+  assets:{logo:string}
+  scenePalettes?:Record<ThemeTone,Record<string,string>>
+}
+export type ThemeRuntime = {
+  Scene?:ComponentType<ThemeSceneProps>|null
+  icons?:Record<string,LucideIcon>
+  Brand?:ComponentType
+}

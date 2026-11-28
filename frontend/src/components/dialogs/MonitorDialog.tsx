@@ -1,4 +1,4 @@
-import { Bug, Check, ChevronDown, CircleAlert, Image as ImageIcon, LoaderCircle, Plus, RotateCcw, Save, Sparkles, Video, X } from 'lucide-react'
+import { Bug, Check, ChevronDown, CircleAlert, Image as ImageIcon, LoaderCircle, Plus, RotateCcw, Save, Sparkles, Video, X } from '../../themes/icons'
 import { MonitorSnapshotCanvas } from '../../features/monitor/MonitorSnapshotCanvas'
 
 type MonitorDialogModel = Record<string, any>

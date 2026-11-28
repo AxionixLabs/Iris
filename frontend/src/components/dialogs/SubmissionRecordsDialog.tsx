@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, FileText, X } from 'lucide-react'
+import { ArrowUpRight, FileText, X } from '../../themes/icons'
 import { submissionFailureMessage, submissionStatusLabel } from '../../domain/submissions'
 import {submissionWaitView} from '../../domain/submissionWait'
 import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
