@@ -78,11 +78,6 @@ html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) :is(
 ) {
   transform: none;
 }
-html button.topbar-submission-records:hover:not(:disabled) {
-  background: transparent !important;
-  -webkit-text-fill-color: currentColor !important;
-  color: var(--df-ui-strong) !important;
-}
 
 /* Windows supplies the Acrylic blur. These tints leave the native surface visible
    while browser previews and detached workflow content keep their own surfaces. */

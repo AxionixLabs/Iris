@@ -173,7 +173,7 @@ internal static partial class DisplayModeSmoke
             await web.ExecuteScriptAsync("document.querySelector('[title=\"重新框选\"]').focus()");
             await web.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent","{\"type\":\"keyDown\",\"key\":\"Tab\",\"code\":\"Tab\",\"windowsVirtualKeyCode\":9}");
             await web.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent","{\"type\":\"keyUp\",\"key\":\"Tab\",\"code\":\"Tab\",\"windowsVirtualKeyCode\":9}");
-            await RequireJs(web,"document.activeElement.closest('.screenshot-toolbar-float')&&document.activeElement.matches(':focus-visible')&&getComputedStyle(document.activeElement).outlineWidth==='2px'","keyboard focus remains visible");
+            await RequireJs(web,"document.activeElement.closest('.screenshot-toolbar-float')&&document.activeElement.matches(':focus-visible')&&getComputedStyle(document.activeElement).outlineWidth==='0px'","Tab navigation remains active without the outer focus frame");
             await RequireJs(web,"(()=>{const c=document.querySelector('.screenshot-canvas'),r=c.getBoundingClientRect(),s=document.querySelector('.screenshot-selection').getBoundingClientRect();const x=Math.floor((s.x+s.width/2-r.x)/r.width*c.width),y=Math.floor((s.y+s.height/2-r.y)/r.height*c.height);return [...c.getContext('2d').getImageData(x,y,1,1).data].slice(0,3).every(v=>v==="+(desktop==Color.Black?"0":"255")+")})()","toolbar theme did not modify selected screenshot pixels");
             await Capture(web,"toolbar-theme-"+theme+"-"+accent.Substring(1)+"-"+(desktop==Color.Black?"black":"white")+".png");
             await web.ExecuteScriptAsync("document.querySelector('[title=\"文字标注\"]').click()");

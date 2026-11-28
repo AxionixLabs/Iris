@@ -56,6 +56,7 @@ internal static partial class DisplayModeSmoke
           receivedAt:new Date().toISOString(),analysis:{title,assignedTo:'dev-test',steps:['打开页面'],expectedResult:'显示页面',actualResult:'页面异常'}}});
       const original=deskflowNative.api;window.__recordQueries=0;window.__recordConfirms=0;
       deskflowNative.api=new Proxy(original,{get(target,method){
+        if(method==='check_zentao_session')return async()=>({configured:true,status:'online',username:'record-fixture'});
         if(method==='get_android_monitor_analysis')return async id=>{window.__recordQueries++;await new Promise(r=>setTimeout(r,250));return {...window.__recordFixture(id).response,status:'analyzed',analysis_status:'analyzed'}};
         if(method==='confirm_android_monitor_analysis')return async id=>{window.__recordConfirms++;return {...window.__recordFixture(id).response,status:'analyzed',analysis_status:'analyzed',decisionStatus:'confirmed',outcome:{action:'create_bug',bugId:123,bugUrl:'https://example.invalid/bug/123',title:'测试缺陷'}}};
         return target[method];
@@ -63,10 +64,57 @@ internal static partial class DisplayModeSmoke
       return true;
     })()";
 
+    private static async Task CheckRecordHeaderHover(MainForm form, CoreWebView2 main)
+    {
+        System.Drawing.Rectangle original = form.Bounds;
+        await Click(main, "设置");
+        await Click(main, "提单配置");
+        await WaitRecordUi(main, "document.querySelector('.topbar-submission-records')", "record header entry");
+        foreach (string theme in new[] { "dark", "light" })
+        foreach (string accent in new[] { "#F596AA", "#813C85" })
+        {
+            if (theme == "light" && accent == "#813C85") form.Size = new System.Drawing.Size(832, 520);
+            await main.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
+            await WaitRecordUi(main, "document.querySelector('.app-shell:not(.dialog-shell).theme-" + theme + "')?.dataset.themeAccent==='" + accent + "'", "header theme");
+            await main.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":0,\"y\":0}");
+            await main.ExecuteScriptAsync(@"(()=>{const button=document.querySelector('.topbar-submission-records');
+              window.__recordHeaderColor=getComputedStyle(button).color;window.__recordHeaderBounds=button.getBoundingClientRect().toJSON();})()");
+            await main.ExecuteScriptAsync("document.querySelector('.topbar-submission-records').click()");
+            await WaitRecordUi(main, "document.querySelector('.topbar-submission-records.active')", "header reflects actual independent records window");
+            WebViewDialogForm records = ((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs")).Values.Single(dialog => dialog.DialogType == "submission-records");
+            for (int attempt = 0; (records.CoreWebView == null || !records.Visible) && attempt < 160; attempt++) await Task.Delay(50);
+            Require(records.CoreWebView != null && records.Visible, "Click did not reveal the independent records window");
+            string position = await main.ExecuteScriptAsync("JSON.stringify((()=>{const r=document.querySelector('.topbar-submission-records').getBoundingClientRect();return {type:'mouseMoved',x:r.x+r.width/2,y:r.y+r.height/2}})())");
+            await main.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonUtil.CreateSerializer().Deserialize<string>(position));
+            await RequireJs(main, @"(()=>{const button=document.querySelector('.topbar-submission-records'),style=getComputedStyle(button);
+              return button.matches(':hover')&&button.classList.contains('active')&&style.color===window.__recordHeaderColor&&style.webkitTextFillColor===window.__recordHeaderColor;
+            })()", "record header color remains unchanged on active hover in " + theme + "/" + accent);
+            await Capture(main, "record-header-hover-" + theme + "-" + accent.Substring(1) + ".png");
+            await main.ExecuteScriptAsync("document.querySelector('.topbar-submission-records').focus()");
+            await RequireJs(main, @"(()=>{const b=document.querySelector('.topbar-submission-records'),s=getComputedStyle(b),r=b.getBoundingClientRect(),old=window.__recordHeaderBounds;
+              return s.color===window.__recordHeaderColor&&s.backgroundImage==='none'&&s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backgroundClip!=='text'&&
+                ['x','y','width','height'].every(key=>Math.abs(r[key]-old[key])<.1);
+            })()", "header text uses stable neutral color without clipped backgrounds or layout changes");
+            await main.ExecuteScriptAsync("document.querySelector('.topbar-submission-records').click()");
+            await Task.Delay(100);
+            Require(((Dictionary<string, WebViewDialogForm>)Get(form, "webViewDialogs")).Values.Count(dialog => dialog.DialogType == "submission-records") == 1,
+                "Repeated header click created duplicate record windows");
+            await main.ExecuteScriptAsync("document.querySelector('.topbar-submission-records').disabled=true");
+            await RequireJs(main, "getComputedStyle(document.querySelector('.topbar-submission-records')).color===window.__recordHeaderColor", "disabled header keeps neutral text");
+            await main.ExecuteScriptAsync("document.querySelector('.topbar-submission-records').disabled=false");
+            form.CloseWebViewDialog(records.DialogId, new Dictionary<string, object>());
+            await WaitRecordUi(main, "!document.querySelector('.topbar-submission-records.active')", "header resets after records close");
+            await RequireJs(main, "getComputedStyle(document.querySelector('.topbar-submission-records')).color===window.__recordHeaderColor", "closed header hover keeps its text color");
+        }
+        form.Bounds = original;
+        Console.WriteLine("PASS record header: actual click/open, inactive-window hover, focus, disabled, close, repeated open and narrow layout; stable neutral text in 2 themes x 2 accents");
+    }
+
     private static async Task RunRecordWindows(MainForm form)
     {
         CoreWebView2 main = ((WebView2)Get(form, "browser")).CoreWebView2;
         await main.ExecuteScriptAsync(RecordFixtureScript);
+        await CheckRecordHeaderHover(form, main);
         WebViewDialogForm submissions = await OpenRecordWindow(form, "submission-records", new Dictionary<string, object>());
         CoreWebView2 web = submissions.CoreWebView;
         await web.ExecuteScriptAsync(RecordFixtureScript);
