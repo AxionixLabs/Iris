@@ -166,11 +166,17 @@ namespace DeskFlow.Native
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
                 case "clear_clipboard_history": return clipboard.Clear();
+                case "import_screenshot": return StringArg(args, 1).Length == 0 ? (object)screenshot.ImportScreenshot(StringArg(args, 0)) : PhoneScreenshotCache.Current.Import(StringArg(args, 0), StringArg(args, 1));
+                case "phone_screenshot_pending": return PhoneScreenshotCache.Current.Pending();
+                case "phone_screenshot_history": return PhoneScreenshotCache.Current.History(StringArg(args, 0));
+                case "phone_screenshot_edit": return PhoneScreenshotCache.Current.Edit(StringArg(args, 0), Arg(args, 1), Arg(args, 2));
+                case "phone_screenshot_select": return PhoneScreenshotCache.Current.Select(StringArg(args, 0), StringListArg(args, 1));
+                case "phone_screenshot_stage": return PhoneScreenshotCache.Current.Stage(StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
                 case "take_screenshot": return form.CaptureScreenshot(true);
                 case "get_pending_screenshot": return form.GetPendingScreenshot();
                 case "get_screenshot_history": return screenshot.GetHistory();
-                case "get_screenshot_history_item": return screenshot.GetHistoryItem(StringArg(args, 0));
-                case "delete_screenshot_history": return screenshot.DeleteHistory(StringArg(args, 0));
+                case "get_screenshot_history_item": return StringArg(args, 0).StartsWith("phone-") ? PhoneScreenshotCache.Current.Get(StringArg(args, 0)) : screenshot.GetHistoryItem(StringArg(args, 0));
+                case "delete_screenshot_history": return StringArg(args, 0).StartsWith("phone-") ? PhoneScreenshotCache.Current.Delete(StringArg(args, 0)) : screenshot.DeleteHistory(StringArg(args, 0));
                 case "get_screenshot_target_window": return form.GetScreenshotTargetWindow(
                     IntArg(args, 0), IntArg(args, 1));
                 case "close_screenshot": return form.CloseScreenshot(BoolArg(args, 0));
@@ -510,7 +516,8 @@ namespace DeskFlow.Native
             }
             if (!String.IsNullOrWhiteSpace(historyId))
             {
-                screenshot.MarkCopied(historyId, source, Arg(args, 2), Arg(args, 3));
+                if (historyId.StartsWith("phone-")) PhoneScreenshotCache.Current.Edit(historyId, Arg(args, 2), Arg(args, 3));
+                else screenshot.MarkCopied(historyId, source, Arg(args, 2), Arg(args, 3));
                 result["history_id"] = historyId;
             }
             return result;

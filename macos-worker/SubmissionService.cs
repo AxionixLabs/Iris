@@ -59,7 +59,7 @@ internal sealed partial class DeskFlowService
     private string ResolveSubmissionImage(string path)
     {
         var full = Path.GetFullPath(path);
-        if (!full.StartsWith(SubmissionImageDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(full) || new FileInfo(full).LinkTarget is not null)
+        if ((!full.StartsWith(SubmissionImageDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !PhoneScreenshotCache.Current.Owns(full)) || !File.Exists(full) || new FileInfo(full).LinkTarget is not null)
             throw new WorkerException("INVALID_IMAGE", "提单图片不存在，请重新添加");
         return full;
     }

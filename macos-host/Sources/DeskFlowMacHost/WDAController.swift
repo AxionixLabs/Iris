@@ -1,0 +1,431 @@
+import AppKit
+import Foundation
+import ImageIO
+import Darwin
+
+/// One device session at a time per phone view; every forwarder is explicitly bound to its USB UDID.
+@MainActor
+final class WDAController {
+    let input = WDAInputProvider()
+    var onLog: ((String) -> Void)?
+    private var inputReady = false
+    var onEvent: (([String: Any], (() -> Void)?) -> Void)?
+    var onFrame: ((Data) -> Void)?
+    private(set) var serial = ""
+    private(set) var latestFrame: Data?
+    private var controlPort = 0, videoPort = 0
+    private var forwarder: Process?, runner: Process?
+    private var runnerSerial = ""
+    private var runnerLog: FileHandle?
+    private var forwarderLog: FileHandle?
+    private var stream: WDAMjpegStream?
+    private var serviceTask: Task<Void, Never>?
+    private var token = UUID(), videoToken = UUID()
+    private var sessionID = "", frameSession = ""
+    private var error = "", phase = "stopped"
+    private var ready = false, delivering = false
+    private var lastFrame = Date.distantPast, statsAt = Date()
+    private var frames = 0, sequence = 0, width = 0, height = 0
+    private var previewPending: WDAVideoFrame?
+    private var timings: [String: [Double]] = [:]
+    private func recordTiming(_ name: String, _ milliseconds: Double) {
+        guard milliseconds.isFinite, milliseconds >= 0, milliseconds < 120_000 else { return }
+        timings[name, default: []].append(milliseconds)
+        if timings[name]!.count > 256 { timings[name]!.removeFirst() }
+    }
+    func recordPreviewTiming(_ payload: [String: Any]) {
+        guard payload["serial"] as? String == serial, payload["session_id"] as? String == frameSession else { return }
+        for key in ["decode_ms", "draw_ms", "receive_to_draw_ms", "render_fps"] {
+            if let value = payload[key] as? Double { recordTiming(key, value) }
+        }
+    }
+    private var deliveryMs = 0.0, cpuAt = ProcessInfo.processInfo.systemUptime, cpuSeconds = 0.0
+    private var runnerAttempt = Date.distantPast
+    private var serviceFailureSince: Date?
+    private var statusFailureCount = 0
+    private let http: URLSession
+    private static var directory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DeskFlow/WDA")
+    }
+
+    init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 35
+        http = URLSession(configuration: config)
+        input.request = { [weak self] route, body in
+            guard let self, self.inputReady, !self.sessionID.isEmpty else { throw WDAError("WDA 输入尚未就绪，请等待连接恢复") }
+            let generation = self.token
+            _ = try await self.call("/session/\(self.sessionID)/wda/\(route)", body: body)
+            guard generation == self.token else { throw CancellationError() }
+        }
+        input.screenSize = { [weak self] in
+            guard let self, self.inputReady else { throw WDAError("WDA 会话未就绪") }
+            let value = try await self.call("/session/\(self.sessionID)/window/size")["value"] as? [String: Any] ?? [:]
+            return CGSize(width: (value["width"] as? NSNumber)?.doubleValue ?? 0,
+                          height: (value["height"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        input.onTiming = { [weak self] name, ms in self?.recordTiming(name, ms) }
+        input.onError = { [weak self] message in
+            guard let self else { return }
+            onLog?("WDA input: \(message)")
+            self.onEvent?(["kind": "device-screen-control-error", "serial": self.serial,
+                           "backend": "ios-wda", "error": message], nil)
+        }
+    }
+
+    func state(for requested: String) -> [String: Any] {
+        let active = serviceTask != nil && requested == serial
+        return ["ok": error.isEmpty, "active": active, "ready": active && ready,
+                "serial": requested, "backend": "ios-wda", "error": error,
+                "input_ready": active && inputReady, "session_id": frameSession, "phase": phase, "width": width, "height": height,
+                "control_port": controlPort, "video_port": videoPort]
+    }
+    private func emitState() {
+        var value = state(for: serial); value["kind"] = "device-screen-state"
+        onEvent?(value, nil)
+    }
+
+    func start(serial: String, reconnect: Bool = false) -> [String: Any] {
+        guard !serial.isEmpty else { return ["ok": false, "error": "未选择 iPhone"] }
+        if self.serial == serial, serviceTask != nil, !reconnect { return state(for: serial) }
+        stop(preservingRunner: runnerSerial == serial)
+        self.serial = serial; error = ""; phase = "connecting"; frameSession = UUID().uuidString
+        statusFailureCount = 0; serviceFailureSince = nil
+        let generation = token
+        serviceTask = Task { [weak self] in
+            guard let self else { return }
+            var failures = 0
+            while !Task.isCancelled && self.token == generation {
+                do {
+                    try self.ensureForwarder()
+                    // XCTest serializes commands. Do not queue health probes behind
+                    // an active gesture and mistake that wait for a dead Runner.
+                    if self.input.isExecuting {
+                        try await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
+                    let status: [String: Any]
+                    do { status = try await self.call("/status") }
+                    catch {
+                        try Task.checkCancellation()
+                        guard self.token == generation else { return }
+                        if self.forwarder?.isRunning != true { throw WDAError("USB 端口转发进程已退出，将重新连接") }
+                        self.statusFailureCount += 1
+                        if self.serviceFailureSince == nil { self.serviceFailureSince = Date() }
+                        let failureAge = Date().timeIntervalSince(self.serviceFailureSince!)
+                        let frameFresh = Date().timeIntervalSince(self.lastFrame) < 5
+                        // A live MJPEG stream proves the device session is still alive. Keep
+                        // the session and input queue intact while the WDA control endpoint
+                        // recovers; a single timeout must not turn a working mirror offline.
+                        if failureAge >= 12 { try self.ensureRunner() }
+                        if frameFresh || self.statusFailureCount < 3 {
+                            self.phase = self.ready ? "streaming" : "control-recovering"
+                            self.error = self.ready ? "" : "正在等待设备端 WDA 响应，将自动恢复连接"
+                            self.emitState()
+                            try await Task.sleep(for: .milliseconds(frameFresh ? 250 : 500))
+                            continue
+                        }
+                        throw WDAError("USB 转发进程仍在运行，但设备端 WDA 无响应；正在等待 Runner 或 USB 恢复")
+                    }
+                    try Task.checkCancellation()
+                    guard self.token == generation else { return }
+                    self.serviceFailureSince = nil
+                    self.statusFailureCount = 0
+                    if self.sessionID.isEmpty || self.sessionID != status["sessionId"] as? String {
+                        self.input.reset()
+                        self.sessionID = status["sessionId"] as? String ?? ""
+                        if self.sessionID.isEmpty {
+                            let session = try await self.call("/session", body: ["capabilities": ["alwaysMatch": [:]]])
+                            self.sessionID = session["sessionId"] as? String ?? (session["value"] as? [String: Any])?["sessionId"] as? String ?? ""
+                        }
+                        guard !self.sessionID.isEmpty else { throw WDAError("WDA 未返回有效自动化会话") }
+                        _ = try await self.call("/session/\(self.sessionID)/appium/settings", body: ["settings": [
+                            "mjpegServerFramerate": 15, "mjpegServerScreenshotQuality": 70,
+                            "mjpegScalingFactor": 75, "mjpegFixOrientation": true,
+                            "waitForIdleTimeout": 0.5, "animationCoolOffTimeout": 0.2]])
+                    }
+                    try Task.checkCancellation()
+                    guard self.token == generation else { return }
+                    if self.stream == nil || Date().timeIntervalSince(self.lastFrame) > 10 {
+                        self.startVideo(generation: generation)
+                    }
+                    let locked = try await self.call("/session/\(self.sessionID)/wda/locked")["value"] as? Bool ?? true
+                    try Task.checkCancellation()
+                    guard self.token == generation else { return }
+                    self.inputReady = !locked
+                    self.error = locked ? "iPhone 已锁定，请在手机上解锁；DeskFlow 不读取或输入锁屏密码" : (self.ready ? "" : "正在等待 WDA 视频帧，输入控制将在画面恢复后启用")
+                    self.phase = locked ? "device-locked" : (self.ready ? "streaming" : "video-connecting")
+                    self.emitState()
+                    failures = 0
+                    try await Task.sleep(for: .seconds(3))
+                } catch is CancellationError { break }
+                catch {
+                    guard self.token == generation else { return }
+                    failures += 1; self.inputReady = false; self.error = error.localizedDescription
+                    self.phase = "recovering"; self.input.reset(); self.sessionID = ""
+                    self.emitState(); self.onLog?("WDA recovery attempt=\(failures): \(self.error)")
+                    // Video is independent: leave any running stream alive while HTTP recovers.
+                    try? await Task.sleep(for: .seconds(min(10, 1 + failures)))
+                }
+            }
+        }
+        emitState()
+        return state(for: serial)
+    }
+
+    // Closing a phone view only releases its video/input/USB channels. Keep our
+    // XCTest launcher alive so returning to this phone can reuse the Runner.
+    // App exit, a different iPhone, and native mirroring still release ownership.
+    func stop(preservingRunner: Bool = false) {
+        token = UUID(); videoToken = UUID(); serviceTask?.cancel(); serviceTask = nil
+        input.reset(); stream?.stop(); stream = nil
+        if forwarder?.isRunning == true { forwarder?.terminate() }; forwarder = nil
+        if !preservingRunner {
+            if runner?.isRunning == true {
+                onLog?("WDA stopping owned Runner pid=\(runner!.processIdentifier) device=\(runnerSerial)")
+                runner?.terminate()
+            }
+            runner = nil; runnerSerial = ""
+            try? runnerLog?.close(); runnerLog = nil
+            runnerAttempt = .distantPast
+        } else if runner?.isRunning == true {
+            onLog?("WDA view stopped; retained Runner pid=\(runner!.processIdentifier) device=\(runnerSerial)")
+        }
+        try? forwarderLog?.close(); forwarderLog = nil
+        serviceFailureSince = nil; statusFailureCount = 0
+        ready = false; inputReady = false; delivering = false; previewPending = nil; timings.removeAll(); latestFrame = nil; sessionID = ""
+        phase = "stopped"; error = ""; width = 0; height = 0; sequence = 0
+        if !serial.isEmpty { emitState() }
+        serial = ""
+    }
+
+    func screenshotPNG(serial: String) throws -> Data {
+        guard self.serial == serial, ready, Date().timeIntervalSince(lastFrame) < 3,
+              let jpeg = latestFrame, let image = NSBitmapImageRep(data: jpeg),
+              let png = image.representation(using: .png, properties: [:]) else {
+            throw WDAError("当前没有新鲜的 iPhone 视频帧，请等待视频连接恢复")
+        }
+        return png
+    }
+
+    func sendControl(_ payload: [String: Any]) {
+        guard payload["serial"] as? String == serial else { return }
+        guard inputReady && ready else { input.onError?("独立控制尚未连接，请保持 iPhone 解锁并检查 USB"); return }
+        if let sent = payload["sent_at_ms"] as? Double {
+            recordTiming("input_bridge", Date().timeIntervalSince1970 * 1000 - sent)
+        }
+        // DOM event creation to bridge send; does not measure hardware/OS capture time.
+        if let dispatch = payload["event_dispatch_ms"] as? Double { recordTiming("event_dispatch", dispatch) }
+        input.send(payload)
+    }
+
+    private func call(_ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+        let generation = token
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(controlPort)\(path)")!)
+        request.timeoutInterval = path == "/status" ? 5 : 30
+        if let body {
+            request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await http.data(for: request)
+        try Task.checkCancellation()
+        guard generation == token else { throw CancellationError() }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw WDAError("WDA 返回无效 JSON") }
+        let value = json["value"] as? [String: Any]
+        guard (response as? HTTPURLResponse)?.statusCode == 200, value?["error"] == nil else {
+            throw WDAError(value?["message"] as? String ?? "WDA 请求失败：\(path)")
+        }
+        return json
+    }
+
+    private func ensureForwarder() throws {
+        if forwarder?.isRunning == true { return }
+        stream?.stop(); stream = nil; ready = false
+        let paths = ["/opt/homebrew/bin/iproxy", "/usr/local/bin/iproxy"]
+        guard let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            throw WDAError("缺少 USB 转发工具 iproxy，请安装 libimobiledevice / libusbmuxd")
+        }
+        controlPort = try Self.availablePort(preferred: 18100)
+        videoPort = try Self.availablePort(preferred: 19100)
+        if videoPort == controlPort { videoPort = try Self.availablePort(preferred: 19101) }
+        let process = Process(); process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["--udid", serial, "--local", "--source", "127.0.0.1", "\(controlPort):8100", "\(videoPort):9100"]
+        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        let log = Self.directory.appendingPathComponent("usb-\(serial).log")
+        try? forwarderLog?.close()
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        forwarderLog = try FileHandle(forWritingTo: log)
+        process.standardOutput = forwarderLog; process.standardError = forwarderLog
+        process.terminationHandler = { [weak self] process in
+            let pid = process.processIdentifier, status = process.terminationStatus
+            Task { @MainActor in
+                guard let self else { return }
+                self.onLog?("WDA USB forwarder ended pid=\(pid) status=\(status)")
+                guard self.forwarder?.processIdentifier == pid else { return }
+                self.forwarder = nil
+            }
+        }
+        try process.run(); forwarder = process
+        onLog?("WDA USB forwarder pid=\(process.processIdentifier) device=\(serial) control=\(controlPort) video=\(videoPort)")
+    }
+
+    private func ensureRunner() throws {
+        if let current = runner, !current.isRunning {
+            onLog?("WDA clearing stale Runner pid=\(current.processIdentifier) device=\(runnerSerial)")
+            runner = nil
+            runnerSerial = ""
+            try? runnerLog?.close()
+            runnerLog = nil
+            runnerAttempt = .distantPast
+        }
+        if let runner, runner.isRunning {
+            // Only restart the process this controller launched, after allowing XCTest startup time.
+            guard let since = serviceFailureSince, Date().timeIntervalSince(since) > 20,
+                  Date().timeIntervalSince(runnerAttempt) > 20 else { return }
+            // Fresh frames prove the existing Runner is still serving video.
+            // An input failure alone must never tear down that channel.
+            guard Date().timeIntervalSince(lastFrame) > 15 else { return }
+            runner.terminate()
+            onLog?("WDA owned Runner unresponsive for 20s; terminating before retry")
+            return
+        }
+        // Device-specific paths are user-local configuration, never credentials or repository dependencies.
+        let url = Self.directory.appendingPathComponent("devices.json")
+        guard let data = try? Data(contentsOf: url),
+              let devices = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]],
+              let testRun = devices[serial]?["xctestrun"], FileManager.default.fileExists(atPath: testRun) else {
+            throw WDAError("USB 转发进程运行中，但 Runner 无响应。尚未配置此设备的已签名 xctestrun；使用 scripts/ios/configure-wda.sh 注册现有产物后可自动恢复。")
+        }
+        let configuration = try Data(contentsOf: URL(fileURLWithPath: testRun))
+        try Self.validateInstalledRunner(configuration)
+        guard Date().timeIntervalSince(runnerAttempt) > 5 else { return }
+        runnerAttempt = Date()
+        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+        let logURL = Self.directory.appendingPathComponent("runner.log")
+        if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
+        try? runnerLog?.close()
+        runnerLog = try FileHandle(forWritingTo: logURL); try runnerLog?.seekToEnd()
+        let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/xcodebuild")
+        process.arguments = ["-xctestrun", testRun, "-destination", "platform=iOS,id=\(serial)",
+                             "-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner", "test-without-building"]
+        process.standardOutput = runnerLog; process.standardError = runnerLog
+        process.terminationHandler = { [weak self] process in
+            let pid = process.processIdentifier, status = process.terminationStatus
+            let reason = process.terminationReason == .uncaughtSignal ? "signal" : "exit"
+            Task { @MainActor in
+                guard let self else { return }
+                self.onLog?("WDA Runner launcher ended pid=\(pid) reason=\(reason) status=\(status)")
+                guard self.runner?.processIdentifier == pid else { return }
+                self.runner = nil
+                self.runnerSerial = ""
+                try? self.runnerLog?.close()
+                self.runnerLog = nil
+                self.runnerAttempt = .distantPast
+            }
+        }
+        try process.run(); runner = process; runnerSerial = serial
+        onLog?("WDA restarting existing Runner pid=\(process.processIdentifier), no build or signing")
+    }
+
+    static func validateInstalledRunner(_ data: Data) throws {
+        guard let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let target = plist["WebDriverAgentRunner"] as? [String: Any],
+              target["UseDestinationArtifacts"] as? Bool == true,
+              let bundle = target["TestHostBundleIdentifier"] as? String, !bundle.isEmpty,
+              target["TestBundleDestinationRelativePath"] as? String == "__TESTHOST__/PlugIns/WebDriverAgentRunner.xctest",
+              target["TestHostPath"] == nil, target["TestBundlePath"] == nil, target["UITargetAppPath"] == nil,
+              Set(plist.keys).isSubset(of: ["WebDriverAgentRunner", "__xctestrun_metadata__"]) else {
+            throw WDAError("Runner 配置必须使用已安装产物（UseDestinationArtifacts）；请重新注册现有 xctestrun。不会自动安装或签名。")
+        }
+    }
+
+    private func startVideo(generation: UUID) {
+        stream?.stop(); ready = false; delivering = false; previewPending = nil
+        videoToken = UUID(); let video = videoToken
+        var usage = rusage(); getrusage(RUSAGE_SELF, &usage)
+        cpuSeconds = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+        cpuAt = ProcessInfo.processInfo.systemUptime
+        frameSession = UUID().uuidString; sequence = 0; frames = 0; statsAt = Date(); lastFrame = Date()
+        phase = "video-connecting"; error = ""; emitState()
+        let stream = WDAMjpegStream()
+        let mailbox = WDALatestFrame()
+        stream.onFrame = { [weak self] jpeg in
+            guard let frame = WDAVideoFrame(jpeg), mailbox.offer(frame) else { return }
+            Task { @MainActor in
+                guard let self, self.token == generation, self.videoToken == video else { return }
+                if let frame = mailbox.take() { self.receive(frame) }
+            }
+        }
+        stream.onFailure = { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.token == generation, self.videoToken == video else { return }
+                self.ready = false; self.error = "视频流中断：\(message)"; self.phase = "video-reconnecting"
+                self.stream?.stop(); self.stream = nil; self.emitState()
+            }
+        }
+        self.stream = stream; stream.start(port: videoPort)
+    }
+
+    private func receive(_ frame: WDAVideoFrame) {
+        let jpeg = frame.jpeg, w = frame.width, h = frame.height
+        input.observeFrame(width: w, height: h)
+        latestFrame = jpeg; lastFrame = Date(); frames += 1; width = w; height = h
+        recordTiming("jpeg_prepare", frame.preparedMs)
+        recordTiming("frame_dispatch", Date().timeIntervalSince1970 * 1000 - frame.receivedAt * 1000)
+        onFrame?(jpeg)
+        if !ready { ready = true; if inputReady { error = ""; phase = "streaming" }; emitState() }
+        if Date().timeIntervalSince(statsAt) >= 10 {
+            var usage = rusage(); getrusage(RUSAGE_SELF, &usage)
+            let cpu = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+            let uptime = ProcessInfo.processInfo.systemUptime
+            onLog?(String(format: "WDA stats fps=%.1f delivery_ms=%.1f host_cpu=%.1f%% host_peak_rss_mb=%.1f size=%dx%d", Double(frames) / Date().timeIntervalSince(statsAt), deliveryMs, (cpu - cpuSeconds) / max(0.1, uptime - cpuAt) * 100, Double(usage.ru_maxrss) / 1048576, w, h))
+            for (name, values) in timings.sorted(by: { $0.key < $1.key }) where !values.isEmpty {
+                let sorted = values.sorted()
+                onLog?(String(format: "WDA perf %@ n=%d p50=%.2f p95=%.2f", name, sorted.count, sorted[sorted.count / 2], sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]))
+            }
+            timings.removeAll(keepingCapacity: true)
+            cpuAt = uptime; cpuSeconds = cpu; statsAt = Date(); frames = 0
+        }
+        if delivering { previewPending = frame; return }
+        deliverPreview(frame)
+    }
+
+    private func deliverPreview(_ frame: WDAVideoFrame) {
+        delivering = true; sequence += 1
+        let generation = token, video = videoToken, received = Date()
+        onEvent?(["kind": "device-screen-image", "serial": serial, "backend": "ios-wda",
+                  "session_id": frameSession, "sequence": sequence, "mime_type": "image/jpeg",
+                  "data": frame.base64, "width": frame.width, "height": frame.height,
+                  // This is host receive time, NOT a device capture timestamp.
+                  "received_at_ms": frame.receivedAt * 1000], { [weak self] in
+            guard let self, self.token == generation, self.videoToken == video else { return }
+            self.delivering = false; self.deliveryMs = Date().timeIntervalSince(received) * 1000
+            if let pending = self.previewPending {
+                self.previewPending = nil
+                self.deliverPreview(pending)
+            }
+        })
+    }
+
+    static func availablePort(preferred: Int) throws -> Int {
+        func bindPort(_ port: Int) -> Int? {
+            let fd = socket(AF_INET, SOCK_STREAM, 0); guard fd >= 0 else { return nil }
+            defer { Darwin.close(fd) }
+            var address = sockaddr_in(); address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET); address.sin_port = UInt16(port).bigEndian
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let result = withUnsafePointer(to: &address) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            guard result == 0 else { return nil }
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &address) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+            }
+            return Int(UInt16(bigEndian: address.sin_port))
+        }
+        guard let port = bindPort(preferred) ?? bindPort(0) else { throw WDAError("无法分配 WDA 本地端口") }
+        return port
+    }
+}

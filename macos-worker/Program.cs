@@ -302,6 +302,9 @@ internal sealed partial class DeskFlowService : IDisposable
     private Process? _externalScrcpyProcess;
     private string _externalScrcpySerial = string.Empty;
     private Action<string>? _eventSink;
+    private readonly CancellationTokenSource _deviceDiscoveryCancellation = new();
+    private Task? _deviceDiscoveryTask;
+    private int _eventSinkGeneration;
     private int _disposed;
 
     internal string LogPath => Path.Combine(_dataDirectory, "worker.log");
@@ -320,6 +323,7 @@ internal sealed partial class DeskFlowService : IDisposable
         Directory.CreateDirectory(_deviceToolsDirectory);
         Directory.CreateDirectory(_clipboardImageDirectory);
         Directory.CreateDirectory(_screenshotDirectory);
+        PhoneScreenshotCache.Current = new PhoneScreenshotCache(_dataDirectory);
         _config = LoadConfig();
         _zentao = new ZentaoConfigService(_dataDirectory);
         MacMedia.FindTool = FindTool;
@@ -338,13 +342,18 @@ internal sealed partial class DeskFlowService : IDisposable
             "get_clipboard_history" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
             "copy_clipboard_item" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
             "clear_clipboard_history" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
-            "import_screenshot" => Task.FromResult<object?>(ImportScreenshot(GetStringArg(args, 0))),
+            "import_screenshot" => Task.FromResult<object?>(string.IsNullOrEmpty(GetStringArg(args, 1)) ? ImportScreenshot(GetStringArg(args, 0)) : PhoneScreenshotCache.Current.Import(GetStringArg(args, 0), GetStringArg(args, 1))),
+            "phone_screenshot_pending" => Task.FromResult(PhoneScreenshotCache.Current.Pending()),
+            "phone_screenshot_history" => Task.FromResult(PhoneScreenshotCache.Current.History(GetStringArg(args, 0))),
+            "phone_screenshot_edit" => Task.FromResult(PhoneScreenshotCache.Current.Edit(GetStringArg(args, 0), JavaScriptSerializer.Convert(args[1]), JavaScriptSerializer.Convert(args[2]))),
+            "phone_screenshot_select" => Task.FromResult(PhoneScreenshotCache.Current.Select(GetStringArg(args, 0), GetStringArrayArg(args, 1))),
+            "phone_screenshot_stage" => Task.FromResult(PhoneScreenshotCache.Current.Stage(GetStringArg(args, 0), GetStringArg(args, 1), GetStringArg(args, 2))),
             "mark_screenshot_copied" => Task.FromResult<object?>(MarkScreenshotCopied(GetStringArg(args, 0), GetStringArg(args, 1), GetOptionalJsonArg(args, 2), GetOptionalJsonArg(args, 3))),
             "start_android_recording" => Task.FromResult<object?>(StartRecording(GetStringArg(args, 0))),
             "stop_android_recording" => Task.FromResult<object?>(StopRecording()),
             "get_screenshot_history" => Task.FromResult<object?>(GetScreenshotHistory()),
-            "get_screenshot_history_item" => Task.FromResult<object?>(GetScreenshotHistoryItem(GetStringArg(args, 0))),
-            "delete_screenshot_history" => Task.FromResult<object?>(DeleteScreenshotHistory(GetStringArg(args, 0))),
+            "get_screenshot_history_item" => Task.FromResult<object?>(GetStringArg(args, 0).StartsWith("phone-") ? PhoneScreenshotCache.Current.Get(GetStringArg(args, 0)) : GetScreenshotHistoryItem(GetStringArg(args, 0))),
+            "delete_screenshot_history" => Task.FromResult<object?>(GetStringArg(args, 0).StartsWith("phone-") ? PhoneScreenshotCache.Current.Delete(GetStringArg(args, 0)) : DeleteScreenshotHistory(GetStringArg(args, 0))),
             "save_screenshot" => Task.FromResult<object?>(SaveScreenshot(GetStringArg(args, 0), GetStringArg(args, 1), GetOptionalJsonArg(args, 2), GetOptionalJsonArg(args, 3))),
             "copy_screenshot" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
             "open_url" => Task.FromResult<object?>(OpenExternal("open", GetStringArg(args, 0), "无法打开链接")),
@@ -400,7 +409,58 @@ internal sealed partial class DeskFlowService : IDisposable
 
     internal void SetEventSink(Action<string>? sink)
     {
-        lock (_gate) _eventSink = sink;
+        lock (_gate)
+        {
+            _eventSink = sink;
+            _eventSinkGeneration++;
+            if (sink is not null && _deviceDiscoveryTask is null)
+                _deviceDiscoveryTask = Task.Run(() => ObserveAndroidConnectionsAsync(_deviceDiscoveryCancellation.Token));
+        }
+    }
+
+    // macOS has no Windows AdbDeviceManager event source. Poll only the cheap
+    // transport list; fetch properties/iOS details only after an actual change.
+    private async Task ObserveAndroidConnectionsAsync(CancellationToken cancellationToken)
+    {
+        string? previous = null;
+        string? lastError = null;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                bool connected;
+                int generation;
+                lock (_gate) { connected = _eventSink is not null; generation = _eventSinkGeneration; }
+                if (connected)
+                {
+                    var adb = FindTool("adb");
+                    if (!string.IsNullOrEmpty(adb))
+                    {
+                        var result = RunTool(adb, new[] { "devices", "-l" }, TimeSpan.FromSeconds(6));
+                        EnsureCommandSucceeded(result, "ADB_DISCOVERY_FAILED", "无法检测 Android 设备变化");
+                        var devices = ParseDevices(result.Stdout);
+                        var signature = generation + ":" + string.Join("|", devices
+                            .Select(item => $"{item["serial"]}:{item["state"]}").OrderBy(item => item, StringComparer.Ordinal));
+                        if (signature != previous)
+                        {
+                            previous = signature;
+                            Log($"Android connection changed: {signature}");
+                            EmitEvent("macos-android-connections-changed", new Dictionary<string, object?>());
+                        }
+                        lastError = null;
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                // A failed query is not evidence of device removal. Keep the last
+                // snapshot and retry without interrupting video or recording.
+                if (lastError != exception.Message) Log($"Android discovery retry: {exception.Message}");
+                lastError = exception.Message;
+            }
+            try { await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken); }
+            catch (OperationCanceledException) { break; }
+        }
     }
 
     private void EmitEvent(string eventName, Dictionary<string, object?> payload)
@@ -792,6 +852,11 @@ internal sealed partial class DeskFlowService : IDisposable
         var dimensions = ReadPngDimensions(bytes);
         var path = Path.Combine(GetScreenshotOutputDirectory(), $"screenshot_{DateTime.Now:yyyyMMdd_HHmmss_ffffff}.png");
         File.WriteAllBytes(path, bytes);
+        if (historyId.StartsWith("phone-", StringComparison.Ordinal))
+        {
+            PhoneScreenshotCache.Current.Edit(historyId, annotations.HasValue ? JavaScriptSerializer.Convert(annotations.Value) : null, selection.HasValue ? JavaScriptSerializer.Convert(selection.Value) : null);
+            return path;
+        }
         var id = FindScreenshotHistory(historyId) ? historyId : EnsureScreenshotHistory(dataUrl, dimensions.Width, dimensions.Height);
         UpdateScreenshotHistory(id, dataUrl, annotations, selection, marker);
         return path;
@@ -836,6 +901,11 @@ internal sealed partial class DeskFlowService : IDisposable
 
     private Dictionary<string, object?> MarkScreenshotCopied(string dataUrl, string historyId, JsonElement? annotations, JsonElement? selection)
     {
+        if (historyId.StartsWith("phone-", StringComparison.Ordinal))
+        {
+            PhoneScreenshotCache.Current.Edit(historyId, annotations.HasValue ? JavaScriptSerializer.Convert(annotations.Value) : null, selection.HasValue ? JavaScriptSerializer.Convert(selection.Value) : null);
+            return new() { ["ok"] = true, ["history_id"] = historyId, ["message"] = "截图已复制到剪贴板" };
+        }
         var dimensions = ReadPngDimensions(DecodeDataUrl(dataUrl));
         var id = FindScreenshotHistory(historyId) ? historyId : EnsureScreenshotHistory(dataUrl, dimensions.Width, dimensions.Height);
         UpdateScreenshotHistory(id, dataUrl, annotations, selection, "copied_at");
@@ -1892,6 +1962,9 @@ internal sealed partial class DeskFlowService : IDisposable
     {
         try { StopRecording(); } catch { }
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _deviceDiscoveryCancellation.Cancel();
+        try { _deviceDiscoveryTask?.Wait(TimeSpan.FromSeconds(7)); } catch { }
+        _deviceDiscoveryCancellation.Dispose();
         try { _phoneMonitor.Dispose(); } catch { }
         if (_submissionMedia.IsValueCreated) _submissionMedia.Value.Dispose();
         try { if (_logProcess is { HasExited: false }) _logProcess.Kill(entireProcessTree: true); } catch { }
@@ -1904,6 +1977,7 @@ internal sealed partial class DeskFlowService : IDisposable
         try { _iosLogFile?.Dispose(); } catch { }
         try { _logProcess?.Dispose(); } catch { }
         try { _iosLogProcess?.Dispose(); } catch { }
+        try { PhoneScreenshotCache.Current.Collect(); } catch (Exception ex) { Log("Screenshot cache cleanup: " + ex.Message); }
     }
 }
 

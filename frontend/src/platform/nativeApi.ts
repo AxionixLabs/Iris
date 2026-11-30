@@ -1,6 +1,17 @@
 import { createBrowserMockApi } from './browserMock'
 
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>>
+export type IosMirrorMode = 'native' | 'wda'
+export const iosMirrorBackend = (mode:IosMirrorMode) => mode === 'wda' ? 'ios-wda' : 'ios-native-window'
+
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & {
+  phone_screenshot_pending?: () => Promise<any>
+  phone_screenshot_history?:(device:string)=>Promise<import("../domain/types").ScreenshotHistoryItem[]>
+  phone_screenshot_edit?:(id:string,annotations:unknown[],selection:unknown)=>Promise<{ok:boolean;message?:string}>
+  phone_screenshot_select?:(device:string,ids:string[])=>Promise<{ok:boolean;message?:string}>
+  phone_screenshot_stage?:(id:string,data:string,name:string)=>Promise<any>
+  import_screenshot?:(data:string,device?:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; message?:string}>
+  take_ios_mirror_screenshot?:(serial:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; error?:string}>
+}
 
 declare global {
   interface Window {

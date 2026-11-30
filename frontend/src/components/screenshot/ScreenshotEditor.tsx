@@ -1,3 +1,4 @@
+import {SCREENSHOT_SUBMISSION_LIMIT} from '../../domain/screenshotSubmission'
 import { type CSSProperties } from 'react'
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleAlert, ClipboardCopy, Eraser, History as HistoryIcon, Image as ImageIcon, LoaderCircle, PencilLine, Redo2, RotateCcw, Save, Scan, Sparkles, Square, Type, Undo2, X } from 'lucide-react'
 
@@ -5,8 +6,8 @@ type ScreenshotEditorModel = Record<string, any>
 
 export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
   const {
-    activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
-    screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
+    activeTheme, activeThemeAccent, styleVariables, screenshotActive, deviceScreenshot, imageSize, viewport, canvasRef, pointerDown, pointerMove, pointerUp,
+    screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId, screenshotSubmissionIds, toggleScreenshotSubmission,
     openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft,
     toolbarTop, mode, toolbarAction, resetSelection, annotationColors, ink, setInk, textFontSize, setTextFontSize, rangeProgressStyle,
     strokeWidth, setStrokeWidth, screenshotActionBusy, updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations,
@@ -14,16 +15,43 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
     textEditorView, textEditorRef, textInput, setTextInput, textInputRef, commitTextAnnotation, setTextEditorPoint, textEditorWidth,
     textEditorFontSize, toast, toastKind
   } = model as any
+  // Explicit dimensions avoid WebKit sizing a portrait canvas from its intrinsic
+  // grid track; selection coordinates still use the canvas's actual client rect.
+  const deviceScale = deviceScreenshot && imageSize.width && imageSize.height
+    ? Math.min((viewport.width - 32) / imageSize.width, (viewport.height - 160) / imageSize.height, 1) : 0
+  const deviceCanvasStyle:CSSProperties|undefined = deviceScale > 0
+    ? {width:imageSize.width * deviceScale,height:imageSize.height * deviceScale} : undefined
   return <>
     {screenshotActive&&<div className={`screenshot-overlay theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-      <div className="screenshot-editor-stage"><canvas ref={canvasRef} className="screenshot-canvas" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}/></div>
+      <div className="screenshot-editor-stage"><canvas ref={canvasRef} className="screenshot-canvas" style={deviceCanvasStyle} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}/></div>
       <aside className={`screenshot-history-panel${screenshotHistoryCollapsed?' collapsed':''}`} onPointerDown={e=>e.stopPropagation()}>
         {screenshotHistoryCollapsed?<button className="screenshot-history-expand" title="展开截图历史" aria-label="展开截图历史" onClick={()=>setScreenshotHistoryCollapsed(false)}><HistoryIcon size={17}/><ChevronRight size={14}/></button>:<>
-          <div className="screenshot-history-heading"><div><HistoryIcon size={16}/><div><b>截图历史</b><span>选择原图重新标注</span></div></div><div className="screenshot-history-actions"><em>{screenshotHistory.length}</em><button title="收起截图历史" aria-label="收起截图历史" onClick={()=>setScreenshotHistoryCollapsed(true)}><ChevronLeft size={15}/></button></div></div>
+          <div className="screenshot-history-heading"><div><HistoryIcon size={16}/><div><b>截图历史</b><span>点击预览标注 · 勾选多张提单</span></div></div><div className="screenshot-history-actions"><em>{screenshotHistory.length}</em><button title="收起截图历史" aria-label="收起截图历史" onClick={()=>setScreenshotHistoryCollapsed(true)}><ChevronLeft size={15}/></button></div></div>
           <div className="screenshot-history-list">
             {screenshotHistoryLoading&&<div className="screenshot-history-empty">正在读取历史…</div>}
             {!screenshotHistoryLoading&&!screenshotHistory.length&&<div className="screenshot-history-empty"><ImageIcon size={22}/><span>还没有截图历史</span></div>}
-            {!screenshotHistoryLoading&&screenshotHistory.map((item:any)=>{const preview=item.annotated_preview_data||item.original_preview_data;return <div key={item.id} className={`screenshot-history-item${screenshotHistoryId===item.id?' active':''}`} role="button" tabIndex={0} title="打开原图并重新标注" onClick={()=>void openScreenshotHistory(item)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();void openScreenshotHistory(item)}}}><div className="screenshot-history-thumb">{preview?<img src={preview} alt="截图历史预览"/>:<ImageIcon size={22}/>}</div><div className="screenshot-history-copy"><b>{item.time}</b><span>{item.width} × {item.height}</span></div><button className="screenshot-history-delete" title="删除截图历史" aria-label="删除截图历史" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void deleteScreenshotHistory(item)}}><X size={13}/></button></div>})}
+            {!screenshotHistoryLoading&&screenshotHistory.map((item:any, index:number)=>{
+              const preview = item.annotated_preview_data || item.original_preview_data
+              const checked = screenshotSubmissionIds.includes(item.id)
+              return <div key={item.id} className={`screenshot-history-item${screenshotHistoryId===item.id?' active':''}${checked?' submission-selected':''}`}>
+                <button type="button" className="screenshot-history-open" title="打开原图并重新标注" aria-label={`打开第 ${index + 1} 张截图`} disabled={!!screenshotActionBusy} onClick={()=>void openScreenshotHistory(item)}>
+                  <div className="screenshot-history-thumb">{preview?<img src={preview} alt="截图历史预览"/>:<ImageIcon size={22}/>}</div>
+                  <div className="screenshot-history-copy"><b>{item.time}</b><span>{item.width} × {item.height}</span></div>
+                </button>
+                <label className="screenshot-history-choice">
+                  <input type="checkbox" checked={checked} disabled={!!screenshotActionBusy || (!checked && screenshotSubmissionIds.length >= SCREENSHOT_SUBMISSION_LIMIT)} aria-label={`选择第 ${index + 1} 张截图用于提单`} onChange={()=>toggleScreenshotSubmission(item.id)}/>
+                  <span>用于提单{!screenshotSubmissionIds.length && index===0?'（默认）':''}</span>
+                </label>
+                <button type="button" className="screenshot-history-delete" title="删除截图历史" aria-label={`删除第 ${index + 1} 张截图`} disabled={!!screenshotActionBusy} onClick={()=>void deleteScreenshotHistory(item)}><X size={13}/></button>
+              </div>
+            })}
+          </div>
+          <div className="screenshot-history-submit">
+            <p role="status">{screenshotSubmissionIds.length ? `已选择 ${screenshotSubmissionIds.length} / ${SCREENSHOT_SUBMISSION_LIMIT} 张，按历史顺序带入` : '未勾选时默认带入第一张（最新）截图'}</p>
+            <button type="button" disabled={monitorBusy || !!screenshotActionBusy || screenshotHistoryLoading || !screenshotHistory.length} onClick={()=>void requestScreenshotAiSubmission()}>
+              {screenshotActionBusy==='submit'?<LoaderCircle className="spinning" size={16}/>:<Sparkles size={16}/>}
+              <span>一键提单（{screenshotSubmissionIds.length || 1} 张）</span>
+            </button>
           </div>
         </>}
       </aside>
@@ -45,7 +73,7 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
             <button title="直接复制" disabled={!selection||!!screenshotActionBusy} onClick={copyShot}>{screenshotActionBusy==='copy'?<LoaderCircle className="spinning" size={17}/>:<ClipboardCopy size={17}/>}<span>复制</span></button>
             <button className="cancel" type="button" title="取消截图" disabled={!!screenshotActionBusy} onPointerDown={handleCancelScreenshot}><X size={18}/><span>取消</span></button>
           </div>
-          <button className="screenshot-quick-submit" type="button" title="带入当前框选截图并打开 AI 一键提单" aria-label="一键提单" disabled={monitorBusy||!!screenshotActionBusy} onClick={()=>void requestScreenshotAiSubmission()}>{screenshotActionBusy==='submit'?<LoaderCircle className="spinning" size={16}/>:<Sparkles size={16}/>}<span>一键提单</span></button>
+          <button className="screenshot-quick-submit" type="button" title={screenshotSubmissionIds.length ? `带入所选 ${screenshotSubmissionIds.length} 张截图` : "默认带入第一张历史截图"} aria-label="一键提单" disabled={monitorBusy||!!screenshotActionBusy||screenshotHistoryLoading} onClick={()=>void requestScreenshotAiSubmission()}>{screenshotActionBusy==='submit'?<LoaderCircle className="spinning" size={16}/>:<Sparkles size={16}/>}<span>一键提单</span></button>
         </div>
         {annotationMode&&<div className="screenshot-annotation-subtoolbar">
           <div className="screenshot-color-palette" aria-label="标注颜色">{annotationColors.map((color:string)=><button key={color} type="button" className={ink===color?'selected':''} title={color} aria-label={`选择颜色 ${color}`} style={{'--swatch':color} as CSSProperties} onClick={()=>setInk(color)} />)}</div>
