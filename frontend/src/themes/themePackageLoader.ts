@@ -1,4 +1,5 @@
 import type {LoadedThemePackage,ThemePackageDefinition} from './types'
+import {validateControlCss} from './controlTokens.ts'
 
 type PackageEntry=()=>Promise<{default:ThemePackageDefinition}>
 
@@ -7,21 +8,47 @@ export class ThemePackageLoader {
   private entries:Record<string,PackageEntry>
   private definitions=new Map<string,Promise<ThemePackageDefinition>>()
   private scenes=new Map<string,Promise<LoadedThemePackage>>()
+  private failedStyles=new Map<string,HTMLLinkElement[]>()
   constructor(entries:Record<string,PackageEntry>){this.entries=entries}
+
+  private async importWithStyles<T>(id:string,load:()=>Promise<T>):Promise<T>{
+    const failed=this.failedStyles.get(id)
+    if(failed&&typeof document!=='undefined'){
+      // Vite remembers a failed CSS preload. Repair the observed stylesheet
+      // before retrying its module, so a retry cannot apply an unstyled theme.
+      await Promise.all(failed.map(template=>new Promise<void>((resolve,reject)=>{
+        const link=template.cloneNode(false) as HTMLLinkElement
+        link.onload=()=>resolve()
+        link.onerror=()=>{link.remove();reject(new Error('无法加载主题样式：'+link.href))}
+        document.head.appendChild(link)
+      })))
+      this.failedStyles.delete(id)
+    }
+    try{return await load()}
+    catch(error){
+      if(typeof document!=='undefined'){
+        const message=String(error instanceof Error?error.message:error)
+        const links=Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')).filter(link=>link.href&&message.includes(link.href))
+        if(links.length){this.failedStyles.set(id,links);for(const link of links)link.remove()}
+      }
+      throw error
+    }
+  }
 
   private definition(id:string):Promise<ThemePackageDefinition>{
     const cached=this.definitions.get(id)
     if(cached)return cached
     const entry=this.entries[id]
     if(!entry)return Promise.reject(new Error('主题包不存在：'+id))
-    const pending=Promise.resolve().then(entry).then(module=>{
+    const pending=Promise.resolve().then(()=>this.importWithStyles(id,entry)).then(module=>{
       const value=module.default
-      if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==2||value.manifest.format!=='deskflow-theme')
+      if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==5||value.manifest.format!=='deskflow-theme'||!value.manifest.controls||!value.manifest.styles)
         throw new Error('主题包入口配置无效：'+id)
       if(Object.keys(value).some(key=>!['manifest','icons','Brand','loadScene'].includes(key)))throw new Error('主题包入口存在未定义字段：'+id)
       if(value.loadScene!==undefined&&typeof value.loadScene!=='function')throw new Error('主题包 loadScene 必须是函数：'+id)
       if(typeof value.manifest.assets?.logo!=='string'||!value.manifest.assets.logo||value.manifest.assets.logo.startsWith('./assets/'))
         throw new Error('主题包入口未解析品牌资源：'+id)
+      validateControlCss(value.manifest.controls)
       return value
     }).catch(error=>{this.definitions.delete(id);throw error})
     this.definitions.set(id,pending)
@@ -34,7 +61,7 @@ export class ThemePackageLoader {
     if(!includeScene||!definition.loadScene)return base
     const cached=this.scenes.get(id)
     if(cached)return cached
-    const pending=Promise.resolve().then(()=>definition.loadScene!()).then(Scene=>{
+    const pending=Promise.resolve().then(()=>this.importWithStyles(id+':scene',()=>definition.loadScene!())).then(Scene=>{
       if(Scene!==null&&typeof Scene!=='function'&&typeof Scene!=='object')throw new Error('主题场景组件无效：'+id)
       return {...base,runtime:{...base.runtime,Scene}}
     }).catch(error=>{this.scenes.delete(id);throw error})

@@ -63,6 +63,8 @@ try{
    await f.page.locator('.device-select-trigger:enabled').waitFor()
    assert(hasChunk(f.requests,id),'selected package chunk is fetched')
    assert(!hasChunk(f.requests,id==='coast'?'classic':'coast'),'inactive package is absent')
+   assert(f.requests.some(url=>new RegExp('/assets/'+id+'-[^/]+\\.css$').test(url)),'selected package CSS is fetched')
+   assert(!f.requests.some(url=>new RegExp('/assets/'+(id==='coast'?'classic':'coast')+'-[^/]+\\.css$').test(url)),'inactive package CSS is absent')
    assert.equal(hasChunk(f.requests,'scene'),id==='coast')
    await f.page.getByRole('button',{name:'设置',exact:true}).click()
    assert(!hasChunk(f.requests,id==='coast'?'classic':'coast'),'previews never load the other package')
@@ -113,6 +115,27 @@ try{
    await f.page.waitForFunction(()=>document.documentElement.dataset.themePackage==='coast')
    assert(attempts>failedAttempts)
    results.push({case:'production chunk failure and retry',passed:true})
+  }finally{await f.context.close()}
+ }
+ {
+  let attempts=0,unavailable=true
+  const f=await fixture('classic','dark','',context=>context.route('**/assets/coast-*.css',async route=>{
+   attempts++
+   if(unavailable)await route.fulfill({status:503,contentType:'text/css',body:''})
+   else await route.continue()
+  }))
+  try{
+   await f.page.locator('.device-select-trigger:enabled').waitFor()
+   await f.page.getByRole('button',{name:'设置',exact:true}).click()
+   await f.page.getByRole('button',{name:'海岛',exact:true}).click()
+   await f.page.locator('.toast.error').waitFor()
+   assert.equal(await f.page.locator('html').getAttribute('data-theme-package'),'classic')
+   unavailable=false
+   await f.page.getByRole('button',{name:'海岛',exact:true}).click()
+   await f.page.waitForFunction(()=>document.documentElement.dataset.themePackage==='coast')
+   assert(attempts>1,JSON.stringify({attempts,css:f.requests.filter(url=>url.includes('.css')),links:await f.page.locator('link[rel=stylesheet]').evaluateAll(links=>links.map(l=>({href:l.href,hasSheet:!!l.sheet}))),toast:await f.page.locator('.toast').allTextContents()}))
+   assert.equal(await f.page.locator('html').evaluate(e=>getComputedStyle(e).getPropertyValue('--df-style-application-root-base-button-size-compact').trim()),'28px')
+   results.push({case:'production stylesheet failure and retry',passed:true})
   }finally{await f.context.close()}
  }
  await writeFile(output+'/results.json',JSON.stringify({scripts,results},null,2))

@@ -1,8 +1,11 @@
+import {readManifest} from './themeSourceFixture.mjs'
 import test from 'node:test'
+import {readFileSync} from 'node:fs'
+const controls=readManifest(new URL('../src/themes/classic/theme.json',import.meta.url)).controls
 import assert from 'node:assert/strict'
 import {ThemePackageLoader} from '../src/themes/themePackageLoader.ts'
 
-const definition=id=>({manifest:{id,schemaVersion:2,format:'deskflow-theme',assets:{logo:'/assets/'+id+'.ico'}}})
+const definition=id=>({manifest:{id,schemaVersion:5,controls,styles:{},format:'deskflow-theme',assets:{logo:'/assets/'+id+'.ico'}}})
 
 test('only selected package is imported, concurrent reads share the entry and scenes are opt-in',async()=>{
  let classic=0,coast=0,scenes=0

@@ -39,23 +39,19 @@ html[data-theme-package="coast"] :is(.dialog-window,.records-window-backdrop,.wo
 html[data-theme-package="coast"] .app-shell.dialog-window.monitor-workflow-window {
   background:var(--df-region-dialog) !important;
 }
-html[data-theme-package="coast"] :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.settings-group,.about-card) {
-  border-color:var(--df-coast-border);
-}
 /* Older native light/dark rules set rgba backgrounds directly with !important.
    Override those panels only inside the explicitly selected scene theme. */
 html[data-theme-package="coast"] :is(.app-shell,.themed-dialog-root):is(.theme-dark,.theme-light) :is(
   .settings-group,.about-card,.device-selector-bar,.device-action-panel,.device-operation-panel,
   .clip-card,.result,.tip,.hotkey-card,.environment-tool-item,
   .monitor-composer,.monitor-report-fields,.monitor-preview-panel,.device-empty
-) {background:var(--df-normal-panel) !important}
+):where(:not([data-control])) {background:var(--df-normal-panel) !important}
 html[data-theme-package="coast"] .app-shell .device-operation-latest {
   background:var(--df-region-control);
 }
 /* Settings sit on the cached land field. A light wash lets that scene remain
    continuous without adding a second blur or changing the text hierarchy. */
-html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(.settings-group,.about-card),
-html[data-theme-package="coast"] .app-shell .settings-page :is(.settings-group,.about-card,.settings-category-tabs) {
+html[data-theme-package="coast"] .app-shell .settings-page :is(.settings-group,.about-card,.settings-category-tabs):where(:not([data-control])) {
   background:var(--df-region-settings-panel) !important;
   border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
 }
@@ -71,38 +67,24 @@ html[data-theme-package="coast"] .main-device-page {
   --df-ui-inset:var(--df-region-inset);
   --df-ui-control:var(--df-region-control);
 }
-html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(.release-package-card,.device-select-trigger,select),
-html[data-theme-package="coast"] .app-shell .main-device-page :is(.release-package-card,.device-select-trigger,select) {
-  background:var(--df-region-control);
-  border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
-}
-html[data-theme-package="coast"] .main-device-page :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.release-package-card,.device-empty) {
+html[data-theme-package="coast"] .main-device-page :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.release-package-card,.device-empty):where(:not([data-control])) {
   background:var(--df-region-device-panel) !important;
 }
-html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(button,select):focus-visible {
+html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(button,select):focus-visible:where(:not([data-control])) {
   border-color:var(--df-accent);
-}
-html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(.device-select-trigger,select):hover:not(:disabled) {
-  background:var(--df-ui-accent-hover-bg);
 }
 html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(
   input:not([type="range"]):not([type="checkbox"]),select,textarea,.theme-switch
-),
-html[data-theme-package="coast"] .app-shell .settings-page :is(
+):where(:not([data-control])),html[data-theme-package="coast"] .app-shell .settings-page :is(
   input:not([type="range"]):not([type="checkbox"]),select,textarea,.theme-switch
-) {
+):where(:not([data-control])) {
   background:var(--df-region-control);
   border-color:color-mix(in srgb,var(--df-coast-border) 80%,transparent);
 }
-html[data-theme-package="coast"] .settings-page :is(.scene-theme-option[aria-pressed="true"],.theme-option.active) {
-  background:var(--df-accent-soft);
-  border-color:var(--df-accent-border);
-}
-html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(input,select,textarea,.scene-theme-option,.tool):focus-visible,
-html[data-theme-package="coast"] .app-shell .settings-page :is(input,select,textarea,.scene-theme-option,.tool):focus-visible {
+html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(input,select,textarea,.scene-theme-option,.tool):focus-visible:where(:not([data-control])),html[data-theme-package="coast"] .app-shell .settings-page :is(input,select,textarea,.scene-theme-option,.tool):focus-visible:where(:not([data-control])) {
   border-color:var(--df-accent);
 }
-html[data-theme-package="coast"] .settings-page :is(.scene-theme-option,.tool):hover:not(:disabled) {
+html[data-theme-package="coast"] .settings-page :is(.scene-theme-option,.tool):hover:not(:disabled):where(:not([data-control])) {
   background:var(--df-ui-accent-hover-bg);
 }
 html[data-theme-package="coast"] .screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar,.screenshot-hint,.screenshot-toast) {
@@ -115,13 +97,15 @@ html[data-theme-package="coast"] .screenshot-overlay :is(.screenshot-history-pan
 /* Semantic panels share the package material, including newly added pages.
    The scoped override follows older native panel rules using !important. */
 html[data-theme-package="coast"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"] {
-  background:var(--df-normal-panel) !important;
-  border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
-  border-radius:8px;
   --df-ui-inset:var(--df-region-inset);
   --df-ui-control:var(--df-region-control);
 }
-html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"] :is(input:not([type="range"]):not([type="checkbox"]),select,textarea) {
+html[data-theme-package="coast"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
+  background:var(--df-normal-panel) !important;
+  border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
+  border-radius:8px;
+}
+html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"] :is(input:not([type="range"]):not([type="checkbox"]),select,textarea):where(:not([data-control])) {
   background:var(--df-region-control);
   border-color:color-mix(in srgb,var(--df-coast-border) 80%,transparent);
 }

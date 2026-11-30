@@ -15,7 +15,7 @@ internal static class ThemePackageCatalogSmoke
             Directory.CreateDirectory(theme);
             string path = Path.Combine(theme, "theme.json");
             var manifest = new Dictionary<string, object> {
-                {"schemaVersion", 2},
+                {"schemaVersion", 5},
                 {"id", "new-package"}, {"format", "deskflow-theme"},
                 {"window", new Dictionary<string, object> {
                     {"acrylicTint",new Dictionary<string,object>{{"dark","#42464a66"},{"light","#eff3f8bb"}}},

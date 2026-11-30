@@ -1,0 +1,6 @@
+{
+  "appTitle": "var(--df-color-strong)",
+  "featureTitle": "var(--df-color-strong)",
+  "featureBody": "var(--df-color-text)",
+  "description": "var(--df-color-muted)"
+}

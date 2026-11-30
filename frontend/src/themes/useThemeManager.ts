@@ -47,10 +47,8 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
   },[desired.id,desired.tone,initial.includeScene])
   const resolved=useMemo(()=>{
     const {manifest,runtime}=view.loaded
-    const accessibility:Record<string,string>={}
-    if(system.reducedMotion)for(const key of Object.keys(manifest.effects[view.tone]))if(key.startsWith('duration'))accessibility['--df-effect-'+key]='0s'
     return {id:manifest.id,tone:view.tone,manifest,runtime,...system,scene:sceneThemeValue(manifest.id),Scene:runtime.Scene,
-      variables:{...resolveFontVariables(config),...resolveThemeVariables(manifest,view.tone),...accessibility,
+      variables:{...resolveFontVariables(config),...resolveThemeVariables(manifest,view.tone),
         '--df-native-shell-alpha':'0.6','--df-native-panel-alpha':String(Math.max(0,Math.min(1,Number(config.window_opacity)||0)))}}
   },[config,view,system])
   useLayoutEffect(()=>{

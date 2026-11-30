@@ -1,32 +1,32 @@
 /* Main-page composition only. Each panel owns its scroll area; media and
    independent windows keep their existing geometry and global type settings. */
 .app-shell .main-device-page{
-  width:100%;height:100%;min-height:0;max-width:none;padding:var(--df-metric-space16) var(--df-metric-space24);
+  width:100%;height:100%;min-height:0;max-width:none;padding:var(--df-style-devices-app-shell-main-device-page-base-padding);
   display:block;overflow:auto;container:device-page / size;
 }
 .main-device-page .device-workspace{
-  height:100%;min-height:0;margin:0;gap:var(--df-metric-space16);
+  height:100%;min-height:0;margin:0;gap:var(--df-style-devices-main-device-page-device-workspace-base-gap);
   grid-template-columns:clamp(220px,calc(100cqh * var(--df-device-preview-aspect,.45)),340px) minmax(0,1fr);
 }
 .main-device-page .device-workspace:is(.separate-screen,.no-device){grid-template-columns:minmax(0,1fr)}
 .main-device-page .device-screen-panel,.main-device-page .device-screen-native{height:100%;min-height:0}
 .main-device-page .device-details-column{
-  display:grid;grid-template-rows:auto minmax(0,1fr);gap:var(--df-metric-space12);
+  display:grid;grid-template-rows:auto minmax(0,1fr);gap:var(--df-style-devices-main-device-page-device-details-column-base-gap);
   height:100%;min-height:0;min-width:0;align-self:stretch;overflow:visible;
 }
-.main-device-page .device-selector-bar{min-height:68px;padding:var(--df-metric-space12);gap:var(--df-metric-space12)}
+.main-device-page .device-selector-bar{min-height:68px;padding:var(--df-style-devices-main-device-page-device-selector-bar-base-padding);gap:var(--df-style-devices-main-device-page-device-selector-bar-base-gap)}
 .main-device-page .device-tools-and-records{
-  display:flex;flex-direction:column;gap:var(--df-metric-space12);min-height:0;min-width:0;
+  display:flex;flex-direction:column;gap:var(--df-style-devices-main-device-page-device-tools-and-records-base-gap);min-height:0;min-width:0;
 }
 .main-device-page .device-tools-controls{
-  display:flex;flex-direction:column;gap:var(--df-metric-space12);flex:0 1 auto;
+  display:flex;flex-direction:column;gap:var(--df-style-devices-main-device-page-device-tools-controls-base-gap);flex:0 1 auto;
   min-height:0;min-width:0;overflow-y:auto;
 }
 .main-device-page .device-tools-controls>*{flex-shrink:0;min-width:0;margin-top:0}
-.main-device-page .release-package-card{padding:var(--df-metric-space12) var(--df-metric-space16)}
-.main-device-page .device-monitor-panel{padding:var(--df-metric-space12)}
-.main-device-page .device-action-compact{grid-template-columns:minmax(0,1fr) minmax(132px,155px);gap:var(--df-metric-space12)}
-.main-device-page .device-action-compact>button{height:auto;min-height:var(--df-text-control-height);padding-block:var(--df-metric-space6)}
+.main-device-page .release-package-card{padding:var(--df-style-devices-main-device-page-release-package-card-base-padding)}
+.main-device-page .device-monitor-panel{padding:var(--df-style-monitoring-main-device-page-device-monitor-panel-base-padding)}
+.main-device-page .device-action-compact{grid-template-columns:minmax(0,1fr) minmax(132px,155px);gap:var(--df-style-devices-main-device-page-device-action-compact-base-gap)}
+.main-device-page .device-action-compact>button{height:auto;min-height:var(--df-text-control-height);padding-block:var(--df-style-devices-main-device-page-device-action-compact-child-button-base-padding-block)}
 .main-device-page .device-action-copy b{white-space:normal;overflow-wrap:anywhere}
 .main-device-page .device-action-copy small{white-space:normal;overflow-wrap:anywhere}
 /* Activity grows with its content instead of reserving a full empty column.
@@ -34,15 +34,15 @@
 .main-device-page .device-operation-panel{
   flex:0 1 auto;min-height:128px;height:auto;max-height:100%;width:100%;align-self:start;
 }
-.main-device-page .device-operation-heading{height:auto;min-height:48px;padding:var(--df-metric-space8) var(--df-metric-space12);gap:var(--df-metric-space12);flex-wrap:wrap}
+.main-device-page .device-operation-heading{height:auto;min-height:48px;padding:var(--df-style-devices-main-device-page-device-operation-heading-base-padding);gap:var(--df-style-devices-main-device-page-device-operation-heading-base-gap);flex-wrap:wrap}
 .main-device-page .device-operation-heading>span{min-width:0}
 .main-device-page .device-operation-heading-actions{margin-left:auto;min-width:0}
 .main-device-page .device-operation-list{min-height:0;overflow-y:auto}
-.main-device-page .device-operation-empty{height:auto;min-height:64px;padding:var(--df-metric-space12)}
+.main-device-page .device-operation-empty{height:auto;min-height:64px;padding:var(--df-style-devices-main-device-page-device-operation-empty-base-padding)}
 .main-device-page .device-tools-and-records:not(:has(>.device-operation-panel)){display:block}
 .main-device-page .device-tools-and-records:not(:has(>.device-operation-panel))>.device-tools-controls{height:100%}
 .main-device-page .separate-screen .device-tools-and-records{
-  display:grid;grid-template-columns:minmax(300px,.95fr) minmax(320px,1.05fr);grid-template-rows:minmax(0,1fr);gap:var(--df-metric-space16);
+  display:grid;grid-template-columns:minmax(300px,.95fr) minmax(320px,1.05fr);grid-template-rows:minmax(0,1fr);gap:var(--df-style-devices-main-device-page-separate-screen-device-tools-and-records-base-gap);
 }
 .main-device-page .separate-screen .device-tools-controls{height:100%}
 .main-device-page .separate-screen .device-operation-panel{min-height:128px;height:fit-content}
@@ -70,9 +70,9 @@
 }
 
 /* Settings keep one page scroll and use horizontal space for related groups. */
-.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page{padding:var(--df-metric-space24);max-width:1100px}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page{padding:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-base-padding);max-width:1100px}
 .app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-layout.settings-section-appearance{
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--df-metric-space16);align-items:start;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-layout-settings-section-appearance-base-gap);align-items:start;
 }
-.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .settings-group{padding-inline:var(--df-metric-space16)}
-.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .setting-row{gap:var(--df-metric-space12);padding-block:var(--df-metric-space16)}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .settings-group{padding-inline:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-settings-group-base-padding-inline)}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .setting-row{gap:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-setting-row-base-gap);padding-block:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-setting-row-base-padding-block)}

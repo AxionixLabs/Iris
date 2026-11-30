@@ -16,7 +16,10 @@
 
 | 文档 | 用途 |
 | --- | --- |
-| [主题包规范](theme-packages.md) | JSON v2、固定文件、入口模板、图标/资源与扩展边界 |
+| [主题包规范](theme-packages.md) | JSON v5 分文件、独立模板、页面参数、按需 CSS 和扩展边界 |
+| [主题作者工具](theme-authoring.md) | 独立 Markdown/起步包、页面索引、真实预览及验收边界 |
+| [控件主题迁移](theme-controls-migration.md) | 按钮、输入、下拉、列表和卡片逐项接入及自测 |
+| [主题语义键](theme-semantic-tokens.md) | 去除编号键、局部样式绑定和迁移前后验证 |
 | [主题包按需加载](theme-package-loading.md) | 当前加载链路、失败恢复、生产分块和验收 |
 | [主题 v2 迁移记录](theme-system-migration.md) | Tokens、ThemeManager 和原生材质迁移的历史实施记录 |
 | [场景区域标记](scene-region-markers.md) | 页面 DOM 区域、地形、点缀避让及当前内容高度规则 |

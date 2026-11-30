@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const cssRoot = fileURLToPath(new URL('../src/', import.meta.url))
 const cssFiles = [
   resolve(cssRoot, 'styles.css'),
-  ...['components/submissions/submissionWait.css', 'styles/appearance.css', 'themes/coast/styles.css', 'styles/theme-packages.css', 'styles/keyboard-focus.css', 'styles/main-window.css', 'styles/records-window.css', 'styles/release-packages.css', 'styles/release-token-setting.css', 'styles/theme-transition.css'].map(file => resolve(cssRoot, file)),
+  ...['components/submissions/submissionWait.css', 'styles/appearance.css', 'themes/coast/styles.css', 'styles/theme-packages.css', 'styles/keyboard-focus.css', 'styles/main-window.css', 'styles/records-window.css', 'styles/release-packages.css', 'styles/release-token-setting.css', 'styles/theme-transition.css', 'styles/controls.css'].map(file => resolve(cssRoot, file)),
 ]
 
 test('CSS typography stays in the four shared text roles', () => {

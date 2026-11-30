@@ -12,7 +12,7 @@ export const themeIconRegistry = {
   'chevron-left':RawChevronLeft,
   'chevron-right':RawChevronRight,
   'chevron-up':RawChevronUp,
-  'clock3':RawClock3,
+  'time':RawClock3,
   'file-search':RawFileSearch,
   'info':RawInfo,
   'circle-alert':RawCircleAlert,
@@ -27,13 +27,13 @@ export const themeIconRegistry = {
   'eye-off':RawEyeOff,
   'file-text':RawFileText,
   'folder-open':RawFolderOpen,
-  'globe2':RawGlobe2,
+  'globe':RawGlobe2,
   'hard-drive':RawHardDrive,
   'history':RawHistory,
   'image':RawImage,
   'loader-circle':RawLoaderCircle,
-  'maximize2':RawMaximize2,
-  'minimize2':RawMinimize2,
+  'maximize':RawMaximize2,
+  'restore':RawMinimize2,
   'minus':RawMinus,
   'monitor':RawMonitor,
   'moon':RawMoon,
@@ -45,14 +45,14 @@ export const themeIconRegistry = {
   'plus':RawPlus,
   'power':RawPower,
   'radio':RawRadio,
-  'redo2':RawRedo2,
+  'redo':RawRedo2,
   'refresh-cw':RawRefreshCw,
   'rocket':RawRocket,
   'rotate-ccw':RawRotateCcw,
   'save':RawSave,
   'scan':RawScan,
   'search':RawSearch,
-  'settings2':RawSettings2,
+  'settings':RawSettings2,
   'shield-check':RawShieldCheck,
   'sliders-horizontal':RawSlidersHorizontal,
   'smartphone':RawSmartphone,
@@ -60,9 +60,9 @@ export const themeIconRegistry = {
   'square':RawSquare,
   'sun':RawSun,
   'terminal':RawTerminal,
-  'trash2':RawTrash2,
+  'delete':RawTrash2,
   'type':RawType,
-  'undo2':RawUndo2,
+  'undo':RawUndo2,
   'video':RawVideo,
   'waves':RawWaves,
   'wrench':RawWrench,
@@ -95,7 +95,7 @@ export const ChevronDown = themedIcon('chevron-down')
 export const ChevronLeft = themedIcon('chevron-left')
 export const ChevronRight = themedIcon('chevron-right')
 export const ChevronUp = themedIcon('chevron-up')
-export const Clock3 = themedIcon('clock3')
+export const Clock3 = themedIcon('time')
 export const FileSearch = themedIcon('file-search')
 export const Info = themedIcon('info')
 export const CircleAlert = themedIcon('circle-alert')
@@ -110,13 +110,13 @@ export const Eye = themedIcon('eye')
 export const EyeOff = themedIcon('eye-off')
 export const FileText = themedIcon('file-text')
 export const FolderOpen = themedIcon('folder-open')
-export const Globe2 = themedIcon('globe2')
+export const Globe2 = themedIcon('globe')
 export const HardDrive = themedIcon('hard-drive')
 export const History = themedIcon('history')
 export const Image = themedIcon('image')
 export const LoaderCircle = themedIcon('loader-circle')
-export const Maximize2 = themedIcon('maximize2')
-export const Minimize2 = themedIcon('minimize2')
+export const Maximize2 = themedIcon('maximize')
+export const Minimize2 = themedIcon('restore')
 export const Minus = themedIcon('minus')
 export const Monitor = themedIcon('monitor')
 export const Moon = themedIcon('moon')
@@ -128,7 +128,7 @@ export const PencilLine = themedIcon('pencil-line')
 export const Plus = themedIcon('plus')
 export const Power = themedIcon('power')
 export const Radio = themedIcon('radio')
-export const Redo2 = themedIcon('redo2')
+export const Redo2 = themedIcon('redo')
 export const RefreshCw = themedIcon('refresh')
 export const Rocket = themedIcon('rocket')
 export const RotateCcw = themedIcon('rotate-ccw')
@@ -143,9 +143,9 @@ export const Sparkles = themedIcon('sparkles')
 export const Square = themedIcon('square')
 export const Sun = themedIcon('sun')
 export const Terminal = themedIcon('terminal')
-export const Trash2 = themedIcon('trash2')
+export const Trash2 = themedIcon('delete')
 export const Type = themedIcon('type')
-export const Undo2 = themedIcon('undo2')
+export const Undo2 = themedIcon('undo')
 export const Video = themedIcon('video')
 export const Waves = themedIcon('waves')
 export const Wrench = themedIcon('brand')

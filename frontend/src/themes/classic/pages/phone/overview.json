@@ -1,0 +1,212 @@
+{
+  "alert": {
+    "base": {
+      "marginTop": "12px",
+      "border": "1px solid #49383e",
+      "borderRadius": "8px",
+      "background": "#251c23",
+      "text": "#f1a7ad",
+      "gap": "9px",
+      "padding": "12px 14px"
+    },
+    "light": {
+      "borderColor": "#edc5ca",
+      "background": "#fff2f3",
+      "text": "#a24d58"
+    }
+  },
+  "empty": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "emptyB": {
+    "base": {
+      "text": "#c7cde0"
+    }
+  },
+  "overview": {
+    "base": {
+      "padding": "18px 2px 16px",
+      "borderBottom": "1px solid var(--df-ui-border-subtle)"
+    },
+    "light": {
+      "borderBottomColor": "#dce3ec"
+    }
+  },
+  "identity": {
+    "base": {
+      "gap": "10px",
+      "marginBottom": "16px"
+    }
+  },
+  "identityDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "identityEm": {
+    "base": {
+      "padding": "4px 7px",
+      "borderRadius": "5px",
+      "background": "#183027",
+      "text": "#70d5a3"
+    },
+    "light": {
+      "background": "#e5f4ed",
+      "text": "#2e8062"
+    }
+  },
+  "stateDot": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "stateDotOnline": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "identityDeviceStateDotOfflineEm": {
+    "base": {
+      "background": "#332126",
+      "text": "#ed9299"
+    },
+    "light": {
+      "background": "#fbeaec",
+      "text": "#b24f5c"
+    }
+  },
+  "infoGrid": {
+    "base": {
+      "gap": "6px",
+      "background": "#2c3347",
+      "border": "1px solid #2c3347",
+      "borderRadius": "8px"
+    },
+    "light": {
+      "background": "#dce3ec",
+      "borderColor": "#dce3ec"
+    }
+  },
+  "infoGridDiv": {
+    "base": {
+      "columnGap": "8px",
+      "padding": "10px 12px",
+      "border": "1px solid #2d3449",
+      "borderRadius": "7px",
+      "background": "rgba(23,28,42,.76)"
+    },
+    "light": {
+      "background": "rgba(255,255,255,.68)"
+    }
+  },
+  "infoGridSvg": {
+    "base": {
+      "text": "#96a4d7",
+      "padding": "7px",
+      "borderRadius": "7px",
+      "background": "#262d43"
+    },
+    "light": {
+      "text": "#5575b8",
+      "background": "#e7edf7"
+    }
+  },
+  "appShellDeviceInfoGrid": {
+    "native": {
+      "background": "rgba(70,82,112,.38)",
+      "borderColor": "rgba(86,99,133,.45)"
+    }
+  },
+  "appShellDeviceEmpty": {
+    "native": {
+      "background": "rgba(37,28,35,var(--df-native-panel-alpha,.36))"
+    }
+  },
+  "appShellDeviceAlert": {
+    "native": {
+      "background": "rgba(48,31,38,var(--df-native-panel-alpha,.36))"
+    }
+  },
+  "appShellThemeLightDeviceEmpty": {
+    "lightNative": {
+      "background": "rgba(251,252,253,var(--df-native-panel-alpha,.36))"
+    }
+  },
+  "appShellThemeLightDeviceAlert": {
+    "lightNative": {
+      "background": "rgba(255,242,244,var(--df-native-panel-alpha,.36))"
+    }
+  },
+  "workspaceDeviceOverview": {
+    "base": {
+      "marginTop": "10px",
+      "padding": "2px 0 10px",
+      "largeWindow": {
+        "marginTop": "12px",
+        "paddingBottom": "12px"
+      },
+      "expandedWindow": {
+        "marginTop": "14px",
+        "paddingBottom": "14px"
+      }
+    }
+  },
+  "workspaceDeviceIdentity": {
+    "base": {
+      "marginBottom": "10px",
+      "margin": "0 3px 8px",
+      "largeWindow": {
+        "marginBottom": "10px"
+      },
+      "expandedWindow": {
+        "marginBottom": "12px"
+      }
+    }
+  },
+  "workspaceDeviceInfoGridDiv": {
+    "base": {
+      "paddingBlock": "8px",
+      "largeWindow": {
+        "padding": "8px 12px"
+      },
+      "expandedWindow": {
+        "padding": "10px 14px"
+      }
+    }
+  },
+  "devicesInfoGridDiv": {
+    "base": {
+      "columnGap": "9px",
+      "padding": "6px 10px"
+    }
+  },
+  "infoGridSpan": {
+    "base": {
+      "text": "#7f8aa3"
+    }
+  },
+  "infoGridB": {
+    "base": {
+      "text": "#e2e7f5"
+    }
+  },
+  "appShellDeviceInfoGridDiv": {
+    "native": {
+      "background": "rgba(23,28,42,.58)",
+      "shadow": "0 1px 0 rgba(255,255,255,.025) inset"
+    }
+  },
+  "appShellThemeLightDeviceInfoGridDiv": {
+    "lightNative": {
+      "background": "rgba(255,255,255,.58)",
+      "shadow": "0 1px 0 rgba(255,255,255,.66) inset"
+    }
+  },
+  "infoGridDivHover": {
+    "base": {
+      "shadow": "0 8px 20px color-mix(in srgb,var(--df-accent) 5%,transparent)"
+    }
+  }
+}

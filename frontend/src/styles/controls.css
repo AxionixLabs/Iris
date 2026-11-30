@@ -1,0 +1,653 @@
+/* Shared control visuals. Layout stays with each feature; package tokens own states. */
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"] {
+  border-style:solid;
+  border-width:var(--df-control-button-border-width);
+  border-radius:var(--df-control-button-radius);
+  gap:var(--df-control-button-gap);
+  padding-inline:var(--df-control-button-padding-inline);
+  transition:background var(--df-control-button-transition-duration) var(--df-control-button-transition-timing),border-color var(--df-control-button-transition-duration) var(--df-control-button-transition-timing),color var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-icon-only="true"] {padding-inline:0}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"] {
+  background:var(--df-control-button-normal-default-background);
+  color:var(--df-control-button-normal-default-text);
+  border-color:var(--df-control-button-normal-default-border);
+  box-shadow:var(--df-control-button-normal-default-shadow);
+  opacity:var(--df-control-button-normal-default-opacity);
+  --df-control-icon:var(--df-control-button-normal-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-normal-selected-background);
+  color:var(--df-control-button-normal-selected-text);
+  border-color:var(--df-control-button-normal-selected-border);
+  box-shadow:var(--df-control-button-normal-selected-shadow);
+  opacity:var(--df-control-button-normal-selected-opacity);
+  --df-control-icon:var(--df-control-button-normal-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-normal-hover-background);
+  color:var(--df-control-button-normal-hover-text);
+  border-color:var(--df-control-button-normal-hover-border);
+  box-shadow:var(--df-control-button-normal-hover-shadow);
+  opacity:var(--df-control-button-normal-hover-opacity);
+  --df-control-icon:var(--df-control-button-normal-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-normal-pressed-background);
+  color:var(--df-control-button-normal-pressed-text);
+  border-color:var(--df-control-button-normal-pressed-border);
+  box-shadow:var(--df-control-button-normal-pressed-shadow);
+  opacity:var(--df-control-button-normal-pressed-opacity);
+  --df-control-icon:var(--df-control-button-normal-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-normal-focus-background);
+  color:var(--df-control-button-normal-focus-text);
+  border-color:var(--df-control-button-normal-focus-border);
+  box-shadow:var(--df-control-button-normal-focus-shadow);
+  opacity:var(--df-control-button-normal-focus-opacity);
+  --df-control-icon:var(--df-control-button-normal-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"]:where(:disabled) {
+  background:var(--df-control-button-normal-disabled-background);
+  color:var(--df-control-button-normal-disabled-text);
+  border-color:var(--df-control-button-normal-disabled-border);
+  box-shadow:var(--df-control-button-normal-disabled-shadow);
+  opacity:var(--df-control-button-normal-disabled-opacity);
+  --df-control-icon:var(--df-control-button-normal-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="normal"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-normal-loading-background);
+  color:var(--df-control-button-normal-loading-text);
+  border-color:var(--df-control-button-normal-loading-border);
+  box-shadow:var(--df-control-button-normal-loading-shadow);
+  opacity:var(--df-control-button-normal-loading-opacity);
+  --df-control-icon:var(--df-control-button-normal-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"] {
+  background:var(--df-control-button-confirm-default-background);
+  color:var(--df-control-button-confirm-default-text);
+  border-color:var(--df-control-button-confirm-default-border);
+  box-shadow:var(--df-control-button-confirm-default-shadow);
+  opacity:var(--df-control-button-confirm-default-opacity);
+  --df-control-icon:var(--df-control-button-confirm-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-confirm-selected-background);
+  color:var(--df-control-button-confirm-selected-text);
+  border-color:var(--df-control-button-confirm-selected-border);
+  box-shadow:var(--df-control-button-confirm-selected-shadow);
+  opacity:var(--df-control-button-confirm-selected-opacity);
+  --df-control-icon:var(--df-control-button-confirm-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-confirm-hover-background);
+  color:var(--df-control-button-confirm-hover-text);
+  border-color:var(--df-control-button-confirm-hover-border);
+  box-shadow:var(--df-control-button-confirm-hover-shadow);
+  opacity:var(--df-control-button-confirm-hover-opacity);
+  --df-control-icon:var(--df-control-button-confirm-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-confirm-pressed-background);
+  color:var(--df-control-button-confirm-pressed-text);
+  border-color:var(--df-control-button-confirm-pressed-border);
+  box-shadow:var(--df-control-button-confirm-pressed-shadow);
+  opacity:var(--df-control-button-confirm-pressed-opacity);
+  --df-control-icon:var(--df-control-button-confirm-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-confirm-focus-background);
+  color:var(--df-control-button-confirm-focus-text);
+  border-color:var(--df-control-button-confirm-focus-border);
+  box-shadow:var(--df-control-button-confirm-focus-shadow);
+  opacity:var(--df-control-button-confirm-focus-opacity);
+  --df-control-icon:var(--df-control-button-confirm-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"]:where(:disabled) {
+  background:var(--df-control-button-confirm-disabled-background);
+  color:var(--df-control-button-confirm-disabled-text);
+  border-color:var(--df-control-button-confirm-disabled-border);
+  box-shadow:var(--df-control-button-confirm-disabled-shadow);
+  opacity:var(--df-control-button-confirm-disabled-opacity);
+  --df-control-icon:var(--df-control-button-confirm-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="confirm"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-confirm-loading-background);
+  color:var(--df-control-button-confirm-loading-text);
+  border-color:var(--df-control-button-confirm-loading-border);
+  box-shadow:var(--df-control-button-confirm-loading-shadow);
+  opacity:var(--df-control-button-confirm-loading-opacity);
+  --df-control-icon:var(--df-control-button-confirm-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"] {
+  background:var(--df-control-button-cancel-default-background);
+  color:var(--df-control-button-cancel-default-text);
+  border-color:var(--df-control-button-cancel-default-border);
+  box-shadow:var(--df-control-button-cancel-default-shadow);
+  opacity:var(--df-control-button-cancel-default-opacity);
+  --df-control-icon:var(--df-control-button-cancel-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-cancel-selected-background);
+  color:var(--df-control-button-cancel-selected-text);
+  border-color:var(--df-control-button-cancel-selected-border);
+  box-shadow:var(--df-control-button-cancel-selected-shadow);
+  opacity:var(--df-control-button-cancel-selected-opacity);
+  --df-control-icon:var(--df-control-button-cancel-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-cancel-hover-background);
+  color:var(--df-control-button-cancel-hover-text);
+  border-color:var(--df-control-button-cancel-hover-border);
+  box-shadow:var(--df-control-button-cancel-hover-shadow);
+  opacity:var(--df-control-button-cancel-hover-opacity);
+  --df-control-icon:var(--df-control-button-cancel-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-cancel-pressed-background);
+  color:var(--df-control-button-cancel-pressed-text);
+  border-color:var(--df-control-button-cancel-pressed-border);
+  box-shadow:var(--df-control-button-cancel-pressed-shadow);
+  opacity:var(--df-control-button-cancel-pressed-opacity);
+  --df-control-icon:var(--df-control-button-cancel-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-cancel-focus-background);
+  color:var(--df-control-button-cancel-focus-text);
+  border-color:var(--df-control-button-cancel-focus-border);
+  box-shadow:var(--df-control-button-cancel-focus-shadow);
+  opacity:var(--df-control-button-cancel-focus-opacity);
+  --df-control-icon:var(--df-control-button-cancel-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"]:where(:disabled) {
+  background:var(--df-control-button-cancel-disabled-background);
+  color:var(--df-control-button-cancel-disabled-text);
+  border-color:var(--df-control-button-cancel-disabled-border);
+  box-shadow:var(--df-control-button-cancel-disabled-shadow);
+  opacity:var(--df-control-button-cancel-disabled-opacity);
+  --df-control-icon:var(--df-control-button-cancel-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="cancel"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-cancel-loading-background);
+  color:var(--df-control-button-cancel-loading-text);
+  border-color:var(--df-control-button-cancel-loading-border);
+  box-shadow:var(--df-control-button-cancel-loading-shadow);
+  opacity:var(--df-control-button-cancel-loading-opacity);
+  --df-control-icon:var(--df-control-button-cancel-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"] {
+  background:var(--df-control-button-delete-default-background);
+  color:var(--df-control-button-delete-default-text);
+  border-color:var(--df-control-button-delete-default-border);
+  box-shadow:var(--df-control-button-delete-default-shadow);
+  opacity:var(--df-control-button-delete-default-opacity);
+  --df-control-icon:var(--df-control-button-delete-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-delete-selected-background);
+  color:var(--df-control-button-delete-selected-text);
+  border-color:var(--df-control-button-delete-selected-border);
+  box-shadow:var(--df-control-button-delete-selected-shadow);
+  opacity:var(--df-control-button-delete-selected-opacity);
+  --df-control-icon:var(--df-control-button-delete-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-delete-hover-background);
+  color:var(--df-control-button-delete-hover-text);
+  border-color:var(--df-control-button-delete-hover-border);
+  box-shadow:var(--df-control-button-delete-hover-shadow);
+  opacity:var(--df-control-button-delete-hover-opacity);
+  --df-control-icon:var(--df-control-button-delete-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-delete-pressed-background);
+  color:var(--df-control-button-delete-pressed-text);
+  border-color:var(--df-control-button-delete-pressed-border);
+  box-shadow:var(--df-control-button-delete-pressed-shadow);
+  opacity:var(--df-control-button-delete-pressed-opacity);
+  --df-control-icon:var(--df-control-button-delete-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-delete-focus-background);
+  color:var(--df-control-button-delete-focus-text);
+  border-color:var(--df-control-button-delete-focus-border);
+  box-shadow:var(--df-control-button-delete-focus-shadow);
+  opacity:var(--df-control-button-delete-focus-opacity);
+  --df-control-icon:var(--df-control-button-delete-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"]:where(:disabled) {
+  background:var(--df-control-button-delete-disabled-background);
+  color:var(--df-control-button-delete-disabled-text);
+  border-color:var(--df-control-button-delete-disabled-border);
+  box-shadow:var(--df-control-button-delete-disabled-shadow);
+  opacity:var(--df-control-button-delete-disabled-opacity);
+  --df-control-icon:var(--df-control-button-delete-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="delete"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-delete-loading-background);
+  color:var(--df-control-button-delete-loading-text);
+  border-color:var(--df-control-button-delete-loading-border);
+  box-shadow:var(--df-control-button-delete-loading-shadow);
+  opacity:var(--df-control-button-delete-loading-opacity);
+  --df-control-icon:var(--df-control-button-delete-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"] {
+  background:var(--df-control-button-delete-confirm-default-background);
+  color:var(--df-control-button-delete-confirm-default-text);
+  border-color:var(--df-control-button-delete-confirm-default-border);
+  box-shadow:var(--df-control-button-delete-confirm-default-shadow);
+  opacity:var(--df-control-button-delete-confirm-default-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-delete-confirm-selected-background);
+  color:var(--df-control-button-delete-confirm-selected-text);
+  border-color:var(--df-control-button-delete-confirm-selected-border);
+  box-shadow:var(--df-control-button-delete-confirm-selected-shadow);
+  opacity:var(--df-control-button-delete-confirm-selected-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-delete-confirm-hover-background);
+  color:var(--df-control-button-delete-confirm-hover-text);
+  border-color:var(--df-control-button-delete-confirm-hover-border);
+  box-shadow:var(--df-control-button-delete-confirm-hover-shadow);
+  opacity:var(--df-control-button-delete-confirm-hover-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-delete-confirm-pressed-background);
+  color:var(--df-control-button-delete-confirm-pressed-text);
+  border-color:var(--df-control-button-delete-confirm-pressed-border);
+  box-shadow:var(--df-control-button-delete-confirm-pressed-shadow);
+  opacity:var(--df-control-button-delete-confirm-pressed-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-delete-confirm-focus-background);
+  color:var(--df-control-button-delete-confirm-focus-text);
+  border-color:var(--df-control-button-delete-confirm-focus-border);
+  box-shadow:var(--df-control-button-delete-confirm-focus-shadow);
+  opacity:var(--df-control-button-delete-confirm-focus-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"]:where(:disabled) {
+  background:var(--df-control-button-delete-confirm-disabled-background);
+  color:var(--df-control-button-delete-confirm-disabled-text);
+  border-color:var(--df-control-button-delete-confirm-disabled-border);
+  box-shadow:var(--df-control-button-delete-confirm-disabled-shadow);
+  opacity:var(--df-control-button-delete-confirm-disabled-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="deleteConfirm"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-delete-confirm-loading-background);
+  color:var(--df-control-button-delete-confirm-loading-text);
+  border-color:var(--df-control-button-delete-confirm-loading-border);
+  box-shadow:var(--df-control-button-delete-confirm-loading-shadow);
+  opacity:var(--df-control-button-delete-confirm-loading-opacity);
+  --df-control-icon:var(--df-control-button-delete-confirm-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"] {
+  background:var(--df-control-button-icon-default-background);
+  color:var(--df-control-button-icon-default-text);
+  border-color:var(--df-control-button-icon-default-border);
+  box-shadow:var(--df-control-button-icon-default-shadow);
+  opacity:var(--df-control-button-icon-default-opacity);
+  --df-control-icon:var(--df-control-button-icon-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-icon-selected-background);
+  color:var(--df-control-button-icon-selected-text);
+  border-color:var(--df-control-button-icon-selected-border);
+  box-shadow:var(--df-control-button-icon-selected-shadow);
+  opacity:var(--df-control-button-icon-selected-opacity);
+  --df-control-icon:var(--df-control-button-icon-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-icon-hover-background);
+  color:var(--df-control-button-icon-hover-text);
+  border-color:var(--df-control-button-icon-hover-border);
+  box-shadow:var(--df-control-button-icon-hover-shadow);
+  opacity:var(--df-control-button-icon-hover-opacity);
+  --df-control-icon:var(--df-control-button-icon-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-icon-pressed-background);
+  color:var(--df-control-button-icon-pressed-text);
+  border-color:var(--df-control-button-icon-pressed-border);
+  box-shadow:var(--df-control-button-icon-pressed-shadow);
+  opacity:var(--df-control-button-icon-pressed-opacity);
+  --df-control-icon:var(--df-control-button-icon-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-icon-focus-background);
+  color:var(--df-control-button-icon-focus-text);
+  border-color:var(--df-control-button-icon-focus-border);
+  box-shadow:var(--df-control-button-icon-focus-shadow);
+  opacity:var(--df-control-button-icon-focus-opacity);
+  --df-control-icon:var(--df-control-button-icon-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"]:where(:disabled) {
+  background:var(--df-control-button-icon-disabled-background);
+  color:var(--df-control-button-icon-disabled-text);
+  border-color:var(--df-control-button-icon-disabled-border);
+  box-shadow:var(--df-control-button-icon-disabled-shadow);
+  opacity:var(--df-control-button-icon-disabled-opacity);
+  --df-control-icon:var(--df-control-button-icon-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="icon"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-icon-loading-background);
+  color:var(--df-control-button-icon-loading-text);
+  border-color:var(--df-control-button-icon-loading-border);
+  box-shadow:var(--df-control-button-icon-loading-shadow);
+  opacity:var(--df-control-button-icon-loading-opacity);
+  --df-control-icon:var(--df-control-button-icon-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"] {
+  background:var(--df-control-button-icon-quiet-default-background);
+  color:var(--df-control-button-icon-quiet-default-text);
+  border-color:var(--df-control-button-icon-quiet-default-border);
+  box-shadow:var(--df-control-button-icon-quiet-default-shadow);
+  opacity:var(--df-control-button-icon-quiet-default-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-default-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"]:where(:is(.active,[aria-pressed="true"])) {
+  background:var(--df-control-button-icon-quiet-selected-background);
+  color:var(--df-control-button-icon-quiet-selected-text);
+  border-color:var(--df-control-button-icon-quiet-selected-border);
+  box-shadow:var(--df-control-button-icon-quiet-selected-shadow);
+  opacity:var(--df-control-button-icon-quiet-selected-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-button-icon-quiet-hover-background);
+  color:var(--df-control-button-icon-quiet-hover-text);
+  border-color:var(--df-control-button-icon-quiet-hover-border);
+  box-shadow:var(--df-control-button-icon-quiet-hover-shadow);
+  opacity:var(--df-control-button-icon-quiet-hover-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"]:where(:active:not(:disabled)) {
+  background:var(--df-control-button-icon-quiet-pressed-background);
+  color:var(--df-control-button-icon-quiet-pressed-text);
+  border-color:var(--df-control-button-icon-quiet-pressed-border);
+  box-shadow:var(--df-control-button-icon-quiet-pressed-shadow);
+  opacity:var(--df-control-button-icon-quiet-pressed-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-pressed-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-button-icon-quiet-focus-background);
+  color:var(--df-control-button-icon-quiet-focus-text);
+  border-color:var(--df-control-button-icon-quiet-focus-border);
+  box-shadow:var(--df-control-button-icon-quiet-focus-shadow);
+  opacity:var(--df-control-button-icon-quiet-focus-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"]:where(:disabled) {
+  background:var(--df-control-button-icon-quiet-disabled-background);
+  color:var(--df-control-button-icon-quiet-disabled-text);
+  border-color:var(--df-control-button-icon-quiet-disabled-border);
+  box-shadow:var(--df-control-button-icon-quiet-disabled-shadow);
+  opacity:var(--df-control-button-icon-quiet-disabled-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-variant="iconQuiet"]:where([aria-busy="true"]) {
+  background:var(--df-control-button-icon-quiet-loading-background);
+  color:var(--df-control-button-icon-quiet-loading-text);
+  border-color:var(--df-control-button-icon-quiet-loading-border);
+  box-shadow:var(--df-control-button-icon-quiet-loading-shadow);
+  opacity:var(--df-control-button-icon-quiet-loading-opacity);
+  --df-control-icon:var(--df-control-button-icon-quiet-loading-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"]:disabled {cursor:default}
+/* Historical feature selectors still color descendant glyphs. This override is
+   limited to themed control glyphs so each state owns its icon color. */
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is([data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="dropdownOption"],[data-control="listItem"]) svg {color:var(--df-control-icon)!important}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"]>svg,
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"] [data-control-part="icon"] svg {color:var(--df-control-icon)!important}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"] {
+  background:var(--df-control-field-default-background);
+  color:var(--df-control-field-default-text);
+  border-color:var(--df-control-field-default-border);
+  box-shadow:var(--df-control-field-default-shadow);
+  opacity:var(--df-control-field-default-opacity);
+  --df-control-icon:var(--df-control-field-default-icon);
+  border-style:solid;
+  border-width:var(--df-control-field-border-width);
+  border-radius:var(--df-control-field-radius);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where(:hover:not(:disabled):not([readonly])) {
+  background:var(--df-control-field-hover-background);
+  color:var(--df-control-field-hover-text);
+  border-color:var(--df-control-field-hover-border);
+  box-shadow:var(--df-control-field-hover-shadow);
+  opacity:var(--df-control-field-hover-opacity);
+  --df-control-icon:var(--df-control-field-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where(:focus:not(:disabled),:has(>input:focus),:has(>textarea:focus)) {
+  background:var(--df-control-field-focus-background);
+  color:var(--df-control-field-focus-text);
+  border-color:var(--df-control-field-focus-border);
+  box-shadow:var(--df-control-field-focus-shadow);
+  opacity:var(--df-control-field-focus-opacity);
+  --df-control-icon:var(--df-control-field-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where([readonly],:has(>input[readonly]),:has(>textarea[readonly])) {
+  background:var(--df-control-field-read-only-background);
+  color:var(--df-control-field-read-only-text);
+  border-color:var(--df-control-field-read-only-border);
+  box-shadow:var(--df-control-field-read-only-shadow);
+  opacity:var(--df-control-field-read-only-opacity);
+  --df-control-icon:var(--df-control-field-read-only-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where([aria-invalid="true"],:has(>input[aria-invalid="true"]),:has(>textarea[aria-invalid="true"])) {
+  background:var(--df-control-field-error-background);
+  color:var(--df-control-field-error-text);
+  border-color:var(--df-control-field-error-border);
+  box-shadow:var(--df-control-field-error-shadow);
+  opacity:var(--df-control-field-error-opacity);
+  --df-control-icon:var(--df-control-field-error-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where(:disabled,:has(>input:disabled),:has(>textarea:disabled)) {
+  background:var(--df-control-field-disabled-background);
+  color:var(--df-control-field-disabled-text);
+  border-color:var(--df-control-field-disabled-border);
+  box-shadow:var(--df-control-field-disabled-shadow);
+  opacity:var(--df-control-field-disabled-opacity);
+  --df-control-icon:var(--df-control-field-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"] {
+  background:var(--df-control-dropdown-default-background);
+  color:var(--df-control-dropdown-default-text);
+  border-color:var(--df-control-dropdown-default-border);
+  box-shadow:var(--df-control-dropdown-default-shadow);
+  opacity:var(--df-control-dropdown-default-opacity);
+  --df-control-icon:var(--df-control-dropdown-default-icon);
+  border-style:solid;
+  border-width:var(--df-control-dropdown-border-width);
+  border-radius:var(--df-control-dropdown-radius);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-dropdown-hover-background);
+  color:var(--df-control-dropdown-hover-text);
+  border-color:var(--df-control-dropdown-hover-border);
+  box-shadow:var(--df-control-dropdown-hover-shadow);
+  opacity:var(--df-control-dropdown-hover-opacity);
+  --df-control-icon:var(--df-control-dropdown-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-dropdown-focus-background);
+  color:var(--df-control-dropdown-focus-text);
+  border-color:var(--df-control-dropdown-focus-border);
+  box-shadow:var(--df-control-dropdown-focus-shadow);
+  opacity:var(--df-control-dropdown-focus-opacity);
+  --df-control-icon:var(--df-control-dropdown-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:where([aria-expanded="true"]) {
+  background:var(--df-control-dropdown-expanded-background);
+  color:var(--df-control-dropdown-expanded-text);
+  border-color:var(--df-control-dropdown-expanded-border);
+  box-shadow:var(--df-control-dropdown-expanded-shadow);
+  opacity:var(--df-control-dropdown-expanded-opacity);
+  --df-control-icon:var(--df-control-dropdown-expanded-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:where([aria-invalid="true"]) {
+  background:var(--df-control-dropdown-error-background);
+  color:var(--df-control-dropdown-error-text);
+  border-color:var(--df-control-dropdown-error-border);
+  box-shadow:var(--df-control-dropdown-error-shadow);
+  opacity:var(--df-control-dropdown-error-opacity);
+  --df-control-icon:var(--df-control-dropdown-error-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:where(:disabled) {
+  background:var(--df-control-dropdown-disabled-background);
+  color:var(--df-control-dropdown-disabled-text);
+  border-color:var(--df-control-dropdown-disabled-border);
+  box-shadow:var(--df-control-dropdown-disabled-shadow);
+  opacity:var(--df-control-dropdown-disabled-opacity);
+  --df-control-icon:var(--df-control-dropdown-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownOption"] {
+  background:var(--df-control-dropdown-option-default-background);
+  color:var(--df-control-dropdown-option-default-text);
+  border-color:var(--df-control-dropdown-option-default-border);
+  box-shadow:var(--df-control-dropdown-option-default-shadow);
+  opacity:var(--df-control-dropdown-option-default-opacity);
+  --df-control-icon:var(--df-control-dropdown-option-default-icon);
+  border-style:solid;
+  border-width:var(--df-control-dropdown-border-width);
+  border-radius:var(--df-control-dropdown-radius);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownOption"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-dropdown-option-hover-background);
+  color:var(--df-control-dropdown-option-hover-text);
+  border-color:var(--df-control-dropdown-option-hover-border);
+  box-shadow:var(--df-control-dropdown-option-hover-shadow);
+  opacity:var(--df-control-dropdown-option-hover-opacity);
+  --df-control-icon:var(--df-control-dropdown-option-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownOption"]:where(:is(.selected,[aria-selected="true"])) {
+  background:var(--df-control-dropdown-option-selected-background);
+  color:var(--df-control-dropdown-option-selected-text);
+  border-color:var(--df-control-dropdown-option-selected-border);
+  box-shadow:var(--df-control-dropdown-option-selected-shadow);
+  opacity:var(--df-control-dropdown-option-selected-opacity);
+  --df-control-icon:var(--df-control-dropdown-option-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownOption"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-dropdown-option-focus-background);
+  color:var(--df-control-dropdown-option-focus-text);
+  border-color:var(--df-control-dropdown-option-focus-border);
+  box-shadow:var(--df-control-dropdown-option-focus-shadow);
+  opacity:var(--df-control-dropdown-option-focus-opacity);
+  --df-control-icon:var(--df-control-dropdown-option-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownOption"]:where(:disabled) {
+  background:var(--df-control-dropdown-option-disabled-background);
+  color:var(--df-control-dropdown-option-disabled-text);
+  border-color:var(--df-control-dropdown-option-disabled-border);
+  box-shadow:var(--df-control-dropdown-option-disabled-shadow);
+  opacity:var(--df-control-dropdown-option-disabled-opacity);
+  --df-control-icon:var(--df-control-dropdown-option-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="listItem"] {
+  background:var(--df-control-list-item-default-background);
+  color:var(--df-control-list-item-default-text);
+  border-color:var(--df-control-list-item-default-border);
+  box-shadow:var(--df-control-list-item-default-shadow);
+  opacity:var(--df-control-list-item-default-opacity);
+  --df-control-icon:var(--df-control-list-item-default-icon);
+  border-style:solid;
+  border-width:var(--df-control-list-item-border-width);
+  border-radius:var(--df-control-list-item-radius);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="listItem"]:where(:hover:not(:disabled)) {
+  background:var(--df-control-list-item-hover-background);
+  color:var(--df-control-list-item-hover-text);
+  border-color:var(--df-control-list-item-hover-border);
+  box-shadow:var(--df-control-list-item-hover-shadow);
+  opacity:var(--df-control-list-item-hover-opacity);
+  --df-control-icon:var(--df-control-list-item-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="listItem"]:where(:is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"])) {
+  background:var(--df-control-list-item-selected-background);
+  color:var(--df-control-list-item-selected-text);
+  border-color:var(--df-control-list-item-selected-border);
+  box-shadow:var(--df-control-list-item-selected-shadow);
+  opacity:var(--df-control-list-item-selected-opacity);
+  --df-control-icon:var(--df-control-list-item-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="listItem"]:where(:focus-visible:not(:disabled)) {
+  background:var(--df-control-list-item-focus-background);
+  color:var(--df-control-list-item-focus-text);
+  border-color:var(--df-control-list-item-focus-border);
+  box-shadow:var(--df-control-list-item-focus-shadow);
+  opacity:var(--df-control-list-item-focus-opacity);
+  --df-control-icon:var(--df-control-list-item-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="listItem"]:where(:disabled) {
+  background:var(--df-control-list-item-disabled-background);
+  color:var(--df-control-list-item-disabled-text);
+  border-color:var(--df-control-list-item-disabled-border);
+  box-shadow:var(--df-control-list-item-disabled-shadow);
+  opacity:var(--df-control-list-item-disabled-opacity);
+  --df-control-icon:var(--df-control-list-item-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"] {
+  background:var(--df-control-card-default-background,var(--df-normal-panel));
+  color:var(--df-control-card-default-text);
+  border-color:var(--df-control-card-default-border);
+  box-shadow:var(--df-control-card-default-shadow);
+  opacity:var(--df-control-card-default-opacity);
+  --df-control-icon:var(--df-control-card-default-icon);
+  border-style:solid;
+  border-width:var(--df-control-card-border-width);
+  border-radius:var(--df-control-card-radius);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"]:where(:is(button,[role="button"],.clickable):hover) {
+  background:var(--df-control-card-hover-background,var(--df-normal-panel));
+  color:var(--df-control-card-hover-text);
+  border-color:var(--df-control-card-hover-border);
+  box-shadow:var(--df-control-card-hover-shadow);
+  opacity:var(--df-control-card-hover-opacity);
+  --df-control-icon:var(--df-control-card-hover-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"]:where(:is(.active,[aria-selected="true"])) {
+  background:var(--df-control-card-selected-background,var(--df-normal-panel));
+  color:var(--df-control-card-selected-text);
+  border-color:var(--df-control-card-selected-border);
+  box-shadow:var(--df-control-card-selected-shadow);
+  opacity:var(--df-control-card-selected-opacity);
+  --df-control-icon:var(--df-control-card-selected-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"]:where(:focus-visible) {
+  background:var(--df-control-card-focus-background,var(--df-normal-panel));
+  color:var(--df-control-card-focus-text);
+  border-color:var(--df-control-card-focus-border);
+  box-shadow:var(--df-control-card-focus-shadow);
+  opacity:var(--df-control-card-focus-opacity);
+  --df-control-icon:var(--df-control-card-focus-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"]:where([aria-disabled="true"]) {
+  background:var(--df-control-card-disabled-background,var(--df-normal-panel));
+  color:var(--df-control-card-disabled-text);
+  border-color:var(--df-control-card-disabled-border);
+  box-shadow:var(--df-control-card-disabled-shadow);
+  opacity:var(--df-control-card-disabled-opacity);
+  --df-control-icon:var(--df-control-card-disabled-icon);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownPopup"] {
+  background:var(--df-control-dropdown-popup-background);
+  color:var(--df-control-dropdown-popup-text);
+  border-color:var(--df-control-dropdown-popup-border);
+  box-shadow:var(--df-control-dropdown-popup-shadow);
+  opacity:var(--df-control-dropdown-popup-opacity);
+  border-style:solid;
+  border-width:var(--df-control-dropdown-border-width);
+  border-radius:var(--df-control-dropdown-radius);
+}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) select[data-control="dropdown"] option {background:var(--df-control-dropdown-popup-background);color:var(--df-control-dropdown-popup-text)}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where([readonly]:focus:not(:disabled),:has(>input[readonly]:focus),:has(>textarea[readonly]:focus)):not([aria-invalid="true"]):not(:has(>[aria-invalid="true"])) {border-color:var(--df-control-field-focus-border);box-shadow:var(--df-control-field-focus-shadow)}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]::placeholder {color:var(--df-color-muted)}
+html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"] :is(input,textarea) {background:transparent;border:0;box-shadow:none;color:inherit;opacity:1}

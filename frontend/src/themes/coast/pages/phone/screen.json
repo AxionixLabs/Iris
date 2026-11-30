@@ -1,0 +1,117 @@
+{
+  "workspaceDeviceToolsAndRecords": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "workspaceSeparateScreenDeviceToolsAndRecords": {
+    "base": {
+      "gap": "16px"
+    }
+  },
+  "screenPanel": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  },
+  "screenNative": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "screenStatus": {
+    "base": {
+      "text": "#99a3ba",
+      "textShadow": "0 1px 3px #000",
+      "border": "1px solid rgba(255,255,255,.3)",
+      "borderRadius": "16px",
+      "background": "rgba(255,255,255,.05)",
+      "shadow": "0 15px 30px rgba(0,0,0,.15)",
+      "padding": "0 10px"
+    }
+  },
+  "screenStatusSpan": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "screenStatusSpanBefore": {
+    "base": {
+      "background": "#8b94aa",
+      "shadow": "0 0 0 2px #8b94aa18"
+    }
+  },
+  "screenStatusReady": {
+    "base": {
+      "text": "#70d5a3"
+    }
+  },
+  "screenStatusReadySpanBefore": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "screenStatusError": {
+    "base": {
+      "text": "#f09299"
+    }
+  },
+  "screenStatusErrorSpanBefore": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "screenViewport": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "screenCanvas": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "screenCanvasScreenRevealing": {
+    "base": {
+      "webkitMaskImage": "radial-gradient(circle at 50% 50%,#000 0 66%,rgba(0,0,0,.8) 76%,rgba(0,0,0,.38) 88%,transparent 100%)",
+      "maskImage": "radial-gradient(circle at 50% 50%,#000 0 66%,rgba(0,0,0,.8) 76%,rgba(0,0,0,.38) 88%,transparent 100%)"
+    }
+  },
+  "screenPlaceholder": {
+    "base": {
+      "gap": "8px",
+      "padding": "18px",
+      "text": "#66728d"
+    }
+  },
+  "screenPlaceholderSvg": {
+    "base": {
+      "text": "#7e8bd0"
+    }
+  },
+  "screenPlaceholderB": {
+    "base": {
+      "text": "#c5ccde"
+    }
+  },
+  "windowScreenStatus": {
+    "base": {
+      "textShadow": "0 1px 3px rgba(0,0,0,.35)"
+    }
+  },
+  "windowScreenStatusSpanBefore": {
+    "base": {
+      "shadow": "0 0 0 3px color-mix(in srgb,var(--df-accent) 20%,transparent),0 0 10px color-mix(in srgb,var(--df-accent) 52%,transparent)"
+    }
+  },
+  "windowScreenStatusError": {
+    "base": {
+      "text": "#f09299"
+    }
+  },
+  "windowScreenStatusErrorSpanBefore": {
+    "base": {
+      "shadow": "0 0 0 3px rgba(233,116,125,.18),0 0 10px rgba(233,116,125,.42)"
+    }
+  }
+}

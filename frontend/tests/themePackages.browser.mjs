@@ -1,3 +1,4 @@
+import {readManifest} from './themeSourceFixture.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {readFile,mkdir} from 'node:fs/promises'
@@ -7,7 +8,7 @@ const baseUrl=process.env.DESKFLOW_UI_TEST_URL||'http://127.0.0.1:5186'
 const output=process.env.DESKFLOW_THEME_TEST_OUTPUT||'artifacts/theme-packages'
 const filter=process.env.DESKFLOW_THEME_TEST_CASE||''
 const packages=Object.fromEntries(await Promise.all(['classic','coast'].map(async id=>
-  [id,JSON.parse(await readFile(new URL('../src/themes/'+id+'/theme.json',import.meta.url),'utf8'))])))
+  [id,readManifest(new URL('../src/themes/'+id+'/theme.json',import.meta.url))])))
 const browser=await chromium.launch({channel:'chrome',headless:true})
 let checks=0
 await mkdir(output,{recursive:true})
@@ -33,7 +34,7 @@ async function open(id,tone,{native=true,accent='#F596AA',width=960,dialog='',fi
     await route.fulfill({response,body})
   })
   if(fixture){
-    await context.route('**/src/themes/'+id+'/theme.json*',route=>route.fulfill({contentType:'text/javascript',body:'export default '+JSON.stringify(fixture)}))
+    await context.route(url=>url.href.includes('deskflow-theme-config:')&&url.href.includes('/themes/'+id+'/'),route=>route.fulfill({contentType:'text/javascript',body:'export default '+JSON.stringify(fixture)}))
     // Exercise the supported image-load fallback while keeping a valid manifest.
     await context.route('**/src/themes/'+id+'/assets/logo.ico*',route=>route.request().resourceType()==='image'
       ?route.fulfill({status:404,body:''}):route.continue())
@@ -41,7 +42,7 @@ async function open(id,tone,{native=true,accent='#F596AA',width=960,dialog='',fi
   const page=await context.newPage()
   page.on('pageerror',error=>errors.push(error.message))
   await page.goto(baseUrl+(dialog?'/?dialog='+dialog+'&dialogId=theme-test':''))
-  await page.waitForFunction(({id,tone,dialog})=>document.documentElement.dataset.themePackage===id&&(dialog==='screenshot'||document.querySelector('.theme-'+tone)),{id,tone,dialog})
+  await page.waitForFunction(({id,tone,dialog})=>document.documentElement.dataset.themePackage===id&&(dialog==='screenshot'||document.querySelector('.theme-'+tone)),{id,tone,dialog}).catch(async e=>{throw Error(JSON.stringify({id,tone,errors,body:(await page.locator('body').innerText()).slice(0,500)})+' '+e.message)})
   // Startup now seeds PC templates before applying the default start tool.
   // Wait for device initialization so a late startup response cannot undo clicks.
   if(!dialog)await page.locator('.device-select-trigger:enabled').waitFor()
@@ -107,7 +108,7 @@ try {
       await page.getByRole('button',{name:'桌面工具',exact:true}).click()
       await page.locator('.pc-file-row').first().waitFor()
       assert(await page.locator('.pc-desktop-page [data-theme-icon="info"]').count()>0)
-      assert(await page.locator('.pc-desktop-page [data-theme-icon="clock3"]').count()>0)
+      assert(await page.locator('.pc-desktop-page [data-theme-icon="time"]').count()>0)
       assert(await page.locator('.pc-locate-button [data-theme-icon="file-search"]').count()>0)
       await page.getByLabel('发生时间',{exact:true}).fill('2026-11-25T09:56:10')
       await page.getByRole('button',{name:'定位日志',exact:true}).click()
@@ -135,7 +136,7 @@ try {
     Object.assign(fixture.regions[tone],{chrome:'#123456',sidebar:'#234567',footer:'#345678',settingsPanel:'#456789',devicePanel:'#56789a',dialog:'#6789ab',nativeDialog:'#6789ab',screenshotPanel:'#789abc',control:'#89abcd'})
     Object.assign(fixture.typography,{appTitle:'#d1d2d3',featureTitle:'#c1c2c3',featureBody:'#b1b2b3',description:'#a1a2a3'})
     Object.assign(fixture.icons,{phone:'bug',refresh:'clock',close:'check',scene:'wrench'})
-    fixture.metrics.button6='18px'
+    fixture.controls[tone].button.radius='18px';fixture.controls[tone].listItem.radius='18px';fixture.controls[tone].field.base.background='#89abcd'
     const {page,context,errors}=await open(id,tone,{fixture})
     try {
       assert.equal(await style(page,'.topbar'),'rgb(18, 52, 86)')

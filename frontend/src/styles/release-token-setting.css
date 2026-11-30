@@ -1,14 +1,16 @@
 .release-token-setting{align-items:flex-start}
 .release-token-setting .release-token-label{flex:1 1 180px;min-width:0}
-.release-token-editor{display:flex;flex:1 1 300px;min-width:0;max-width:100%;flex-direction:column;gap:var(--df-metric-space8)}
-.release-token-input{display:flex;align-items:center;min-width:0;gap:var(--df-metric-space6)}
-.release-token-input input{width:100%;min-width:0;flex:1;height:auto;padding:var(--df-metric-space8) var(--df-metric-space10);border:var(--df-metric-stroke1) solid var(--df-ui-border);border-radius:var(--df-button-radius);background:var(--df-ui-control);color:var(--df-ui-strong);outline:0}
-.release-token-input input:focus{border-color:var(--df-accent)}
-.release-token-input .icon-btn{flex:0 0 auto;background:transparent;color:var(--df-ui-accent-icon)}
-.release-token-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:var(--df-metric-space8)}
-.release-token-actions button{min-width:0;height:auto;min-height:var(--df-text-control-height);padding-block:var(--df-metric-space6)}
+.release-token-editor{display:flex;flex:1 1 300px;min-width:0;max-width:100%;flex-direction:column;gap:var(--df-style-releases-release-token-editor-base-gap)}
+.release-token-input{display:flex;align-items:center;min-width:0;gap:var(--df-style-releases-release-token-input-base-gap)}
+.release-token-input input{width:100%;min-width:0;flex:1;height:auto;padding:var(--df-style-releases-release-token-input-input-base-padding);outline:0}
+.release-token-input input:where(:not([data-control])){border:var(--df-style-releases-release-token-input-input-base-border);border-radius:var(--df-button-radius);background:var(--df-ui-control);color:var(--df-ui-strong)}
+.release-token-input input:focus:where(:not([data-control])){border-color:var(--df-accent)}
+.release-token-input .icon-btn{flex:0 0 auto}
+.release-token-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:var(--df-style-releases-release-token-actions-base-gap)}
+.release-token-actions button{min-width:0;height:auto;min-height:var(--df-text-control-height);padding-block:var(--df-style-releases-release-token-actions-button-base-padding-block)}
 .release-token-actions button svg{flex:0 0 auto}
-.release-token-editor :is(button,input):disabled{opacity:.5;cursor:default}
+.release-token-editor :is(button,input):disabled{cursor:default}
+.release-token-editor :is(button,input):disabled:where(:not([data-control])){opacity:.5}
 .release-token-message{margin:0;color:var(--df-ui-text);overflow-wrap:anywhere}
 .release-token-message.error{color:var(--df-ui-danger-icon)}
 .release-token-editor :is(button,input):focus-visible{outline:0;outline-offset:0}

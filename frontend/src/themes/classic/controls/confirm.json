@@ -1,0 +1,78 @@
+{
+  "dark": {
+    "states": {
+      "default": {
+        "background": "var(--df-accent)",
+        "border": "transparent",
+        "text": "#151820",
+        "icon": "#151820"
+      },
+      "hover": {
+        "background": "var(--df-accent-hover)",
+        "border": "transparent"
+      },
+      "pressed": {
+        "background": "color-mix(in srgb,var(--df-accent) 92%,black)",
+        "border": "transparent"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "inset 0 0 0 1px var(--df-focus)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      }
+    }
+  },
+  "light": {
+    "states": {
+      "default": {
+        "background": "var(--df-accent)",
+        "border": "transparent",
+        "text": "#151820",
+        "icon": "#151820"
+      },
+      "hover": {
+        "background": "var(--df-accent-hover)",
+        "border": "transparent"
+      },
+      "pressed": {
+        "background": "color-mix(in srgb,var(--df-accent) 92%,black)",
+        "border": "transparent"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "inset 0 0 0 1px var(--df-focus)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      }
+    }
+  }
+}

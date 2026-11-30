@@ -1,3 +1,4 @@
+import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { FileText, LoaderCircle, Plus, Sparkles, X } from '../../themes/icons'
@@ -158,11 +159,11 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     <div className="pc-image-list">{images.filter(item => item.role === role).map(item => <div className="pc-image-item" key={item.id}>
       <button type="button" className="pc-image-thumb" title={'预览 ' + item.file.name} aria-label={'预览 ' + item.file.name}
         onClick={() => setExpandedImageId(item.id)}><img src={item.url} alt={item.file.name}/></button>
-      <button type="button" className="pc-image-remove" title="移除图片" aria-label={'移除 ' + item.file.name}
-        onClick={() => removeImage(item.id)}><X size={12}/></button>
+      <Button iconOnly variant="delete" type="button" className="pc-image-remove" title="移除图片" aria-label={'移除 ' + item.file.name}
+        onClick={() => removeImage(item.id)}><X size={12}/></Button>
     </div>)}
-      {images.length < maxImages && <button type="button" className="pc-image-add" title={'添加' + label + '图片'}
-        aria-label={'添加' + label + '图片'} onClick={() => (role === 'expected_screenshot' ? expectedInputRef : actualInputRef).current?.click()}><Plus size={18}/></button>}
+      {images.length < maxImages && <Button variant="icon" type="button" className="pc-image-add" title={'添加' + label + '图片'}
+        aria-label={'添加' + label + '图片'} onClick={() => (role === 'expected_screenshot' ? expectedInputRef : actualInputRef).current?.click()}><Plus size={18}/></Button>}
     </div>
     <input ref={role === 'expected_screenshot' ? expectedInputRef : actualInputRef} type="file" multiple
       accept=".png,.jpg,.jpeg,image/png,image/jpeg" className="pc-image-input" aria-label={'选择' + label + '图片'}
@@ -176,33 +177,33 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <section ref={dialogRef} className="pc-submission-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="pc-submission-title">
       <header><div><Sparkles size={18}/><h2 id="pc-submission-title">AI 一键提单</h2></div>
-        <button type="button" title="关闭" aria-label="关闭 PC 提单窗口" onClick={onClose}><X size={17}/></button></header>
+        <Button variant="icon" type="button" title="关闭" aria-label="关闭 PC 提单窗口" onClick={onClose}><X size={17}/></Button></header>
       <div className="pc-submission-body">
         <div className="pc-submission-source"><FileText size={17}/><div><b>{software.name}</b><span>{file.name} · {preview.record_count} 条日志</span></div><time>{preview.from}</time></div>
         <div className="pc-submission-fields">
-          <label><span>禅道产品</span><select aria-label="禅道产品" value={targetId} disabled={loading || !targets.length}
+          <label><span>禅道产品</span><select data-control="dropdown" aria-label="禅道产品" value={targetId} disabled={loading || !targets.length}
             onChange={event => setTargetId(event.target.value)}><option value="">{loading ? '正在读取产品' : '请选择禅道产品'}</option>
             {targets.map(item => <option key={item.id} value={item.id}>{item.name} (#{item.id})</option>)}</select></label>
           {targetError && <p className="pc-target-error" role="alert">{targetError}</p>}
           {demo && <p className="pc-target-demo">演示产品列表</p>}
-          <label><span>提示词模板</span><select aria-label="提示词模板" value={templateId} onChange={event => {
+          <label><span>提示词模板</span><select data-control="dropdown" aria-label="提示词模板" value={templateId} onChange={event => {
             const next = pcTemplates.find(item => item.id === event.target.value)
             setTemplateId(next?.id || ''); setSystemPrompt(next?.prompt || '')
           }}><option value="">请选择提示词模板</option>{pcTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <label><span>系统提示词</span><textarea rows={5} maxLength={12000} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)}/></label>
-          <label><span>补充说明</span><textarea rows={4} maxLength={4000} value={supplement} onChange={event => setSupplement(event.target.value)}
+          <label><span>系统提示词</span><textarea data-control="field" rows={5} maxLength={12000} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)}/></label>
+          <label><span>补充说明</span><textarea data-control="field" rows={4} maxLength={4000} value={supplement} onChange={event => setSupplement(event.target.value)}
             onPaste={event => pasteImages(event,'expected_screenshot')} placeholder="描述复现操作和实际表现"/></label>
           <div className="pc-image-groups" aria-label="补充图片">{renderImageGroup('expected_screenshot','预期结果')}{renderImageGroup('defect_screenshot','实际结果')}</div>
           {imageError && <p className="pc-target-error" role="alert">{imageError}</p>}
           {submitError && <p className="pc-target-error" role="alert">{submitError}</p>}
           {expandedImage && <div ref={expandedImageRef} className="pc-image-expanded"><div><b>{expandedImage.file.name}</b>
-            <button type="button" title="关闭图片预览" aria-label="关闭图片预览" onClick={() => setExpandedImageId('')}><X size={15}/></button></div>
+            <Button variant="icon" type="button" title="关闭图片预览" aria-label="关闭图片预览" onClick={() => setExpandedImageId('')}><X size={15}/></Button></div>
             <img src={expandedImage.url} alt={expandedImage.file.name}/></div>}
         </div>
       </div>
-      <footer><button type="button" onClick={onClose} disabled={submitBusy}>取消</button><button type="button" className="primary"
+      <footer><Button variant="cancel" type="button" onClick={onClose} disabled={submitBusy}>取消</Button><Button busy={!!(loading || submitBusy)} variant="confirm" type="button" className="primary"
         disabled={loading || submitBusy || !targetId || !systemPrompt.trim()} onClick={() => void submit()}>
-        {loading || submitBusy ? <LoaderCircle className="spinning" size={15}/> : <Sparkles size={15}/>}提交 AI 分析</button></footer>
+        {loading || submitBusy ? <LoaderCircle className="spinning" size={15}/> : <Sparkles size={15}/>}提交 AI 分析</Button></footer>
     </section>
   </div>, document.body)
 }

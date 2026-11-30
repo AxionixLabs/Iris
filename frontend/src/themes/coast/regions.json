@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "radial-gradient(ellipse at 30% 0%,var(--df-coast-land) 0%,var(--df-coast-sand) 25%,var(--df-coast-shallow) 43%,var(--df-coast-water) 67%,var(--df-coast-deep) 100%)",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "var(--df-coast-paper)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-coast-control)",
+    "inset": "var(--df-coast-control)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "transparent",
+    "settingsPanel": "var(--df-coast-paper)",
+    "devicePanel": "var(--df-coast-paper)",
+    "nativePage": "var(--df-color-surface)",
+    "nativePanel": "var(--df-color-surface)",
+    "nativeDialog": "var(--df-color-surface)",
+    "nativeMain": "transparent",
+    "clipboard": "var(--df-color-surface)",
+    "screenshotPanel": "var(--df-color-surface)"
+  },
+  "light": {
+    "page": "radial-gradient(ellipse at 30% 0%,var(--df-coast-land) 0%,var(--df-coast-sand) 25%,var(--df-coast-shallow) 43%,var(--df-coast-water) 67%,var(--df-coast-deep) 100%)",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "var(--df-coast-paper)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-coast-control)",
+    "inset": "var(--df-coast-control)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "transparent",
+    "settingsPanel": "var(--df-coast-paper)",
+    "devicePanel": "var(--df-coast-paper)",
+    "nativePage": "var(--df-color-surface)",
+    "nativePanel": "var(--df-color-surface)",
+    "nativeDialog": "var(--df-color-surface)",
+    "nativeMain": "transparent",
+    "clipboard": "var(--df-color-surface)",
+    "screenshotPanel": "var(--df-color-surface)"
+  }
+}

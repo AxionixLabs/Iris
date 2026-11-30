@@ -1,3 +1,4 @@
+import {Button} from './controls/Button'
 import {useEffect, useRef, useState} from 'react'
 import {Eye, EyeOff, LoaderCircle, Save, Trash2} from '../themes/icons'
 import {callReleaseApi, type ReleaseTokenSettings} from '../platform/nativeApi'
@@ -44,12 +45,12 @@ export function ReleaseTokenSetting({onSaved}:{onSaved:()=>void}) {
     <div className="release-token-label"><label htmlFor="release-read-token"><b>测试包读取令牌</b></label><span className="df-description-text">{status}</span></div>
     <form className="release-token-editor" aria-label="测试包读取令牌配置" onSubmit={event=>{event.preventDefault();void save()}}>
       <div className="release-token-input">
-        <input id="release-read-token" className="text-field" type={visible?'text':'password'} value={draft} maxLength={8192} autoComplete="off" spellCheck={false} autoCapitalize="off" disabled={loading||saving} placeholder={settings?.configured?'输入新令牌以替换':'输入 RELEASE_READ_TOKEN'} onChange={event=>{setDraft(event.target.value);setMessage('')}}/>
-        <button type="button" className="icon-btn" aria-label={visible?'隐藏测试包令牌':'显示测试包令牌'} disabled={loading||saving||!draft} onClick={()=>setVisible(value=>!value)}>{visible?<EyeOff size={15}/>:<Eye size={15}/>}</button>
+        <input data-control="field" id="release-read-token" className="text-field" type={visible?'text':'password'} value={draft} maxLength={8192} autoComplete="off" spellCheck={false} autoCapitalize="off" disabled={loading||saving} placeholder={settings?.configured?'输入新令牌以替换':'输入 RELEASE_READ_TOKEN'} onChange={event=>{setDraft(event.target.value);setMessage('')}}/>
+        <Button variant="icon" type="button" className="icon-btn" aria-label={visible?'隐藏测试包令牌':'显示测试包令牌'} disabled={loading||saving||!draft} onClick={()=>setVisible(value=>!value)}>{visible?<EyeOff size={15}/>:<Eye size={15}/>}</Button>
       </div>
       <div className="release-token-actions">
-        {settings?.source==='saved'&&<button type="button" className="tool" disabled={loading||saving} onClick={()=>void save(true)}><Trash2 size={15}/><span>清除配置</span></button>}
-        <button type="submit" className="primary" disabled={loading||saving||!draft.trim()}>{saving?<LoaderCircle size={15} className="spinning"/>:<Save size={15}/>}<span>保存令牌</span></button>
+        {settings?.source==='saved'&&<Button variant="delete" type="button" className="tool" disabled={loading||saving} onClick={()=>void save(true)}><Trash2 size={15}/><span>清除配置</span></Button>}
+        <Button busy={!!(saving)} variant="confirm" type="submit" className="primary" disabled={loading||saving||!draft.trim()}>{saving?<LoaderCircle size={15} className="spinning"/>:<Save size={15}/>}<span>保存令牌</span></Button>
       </div>
       <p className={`release-token-message df-description-text${error?' error':''}`} role="status">{message||'保存后立即生效，使用当前 Windows 用户加密存储'}</p>
     </form>

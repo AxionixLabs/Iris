@@ -25,7 +25,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 ### 唯一来源和传递链路
 
-主题颜色唯一来源是 `frontend/src/themes/<id>/theme.json` 的 v2 亮暗配置。`ThemeManager` / `useThemeManager` 根据保存的主题与模式生成颜色、尺寸、效果和字体变量，`App.tsx` 与独立窗口消费同一结果，并在根节点设置：
+主题颜色唯一来源是 `frontend/src/themes/<id>/` 的 v5 分文件配置；theme.json 仅保存元数据，视觉参数位于 colors/regions/interaction/typography/icons/window、controls/、pages/ 和 scene.json。`ThemeManager` / `useThemeManager` 根据保存的主题与模式生成语义和字体变量；包入口导入自身 theme.json?theme-styles.css，按需提供具名区域样式。`App.tsx` 与独立窗口消费同一结果，并在根节点设置：
 
 - `theme-dark` 或 `theme-light` 类名；
 - `data-theme-accent` 属性；
@@ -33,7 +33,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 页面根节点、截图覆盖层和弹窗根节点都要沿用这条链路。新增弹窗或独立窗口时，必须接收当前主题和 `styleVariables`，不要另起一套颜色状态。
 
-经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/theme.json` 和 `frontend/src/themes/coast/theme.json`。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色由包内 interaction 决定；四类文字字号、字重继续使用现有全局用户设置。
+经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/` 和 `frontend/src/themes/coast/` 的对应配置文件。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色由包内 interaction 决定；四类文字字号、字重继续使用现有全局用户设置。
 
 主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内入口通过 `loadScene` 提供场景，并可提供 `icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
 
@@ -78,7 +78,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 ### 修改主题时的检查
 
-1. 从包内 interaction/tones/palette 和 ThemeManager 解析链路开始检查，不在组件里复制主题状态，不重新引入 theme_accent 设置。
+1. 从包内 controls/styles/interaction/tones 和 ThemeManager 解析链路开始检查，不在组件里复制主题状态，不重新引入 theme_accent 设置。
 2. 验证经典和海岛两包的亮暗模式；通过包内夹具修改浅色/深色强调色，检查控件状态，不依赖用户强调色选择器。
 3. 检查侧边栏选中/未选中、主按钮、输入框焦点、卡片悬停、弹窗按钮和禁用态。
 4. 检查截图、剪贴板、提单记录等独立窗口是否继续使用同一主题色。
@@ -176,8 +176,14 @@ cd native-host
 - 保留用户已有的未提交代码，发现冲突时缩小改动范围并在最终说明。
 - 业务行为变更和视觉调整分开描述；最终说明改了什么、为什么改、执行了哪些验证，以及仍存在的限制。
 
-## 主题 v2 与迁移验收
+## 主题 v5 与迁移验收
 
 主题包字段扩展必须同步 contract、校验器、类型、内置包和文档。共享 CSS 的颜色/间距/圆角/描边/阴影/动效使用包内 Tokens；禁止重新写入界面色值。系统对比度和减少动画策略优先于装饰；四类字体与媒体内容边界继续遵守上文。实施记录见 docs/theme-system-migration.md，每项自测通过后再进入下一项。
 
+控件按 controls.dark/light 的类别、用途与状态配置。操作按钮使用 components/controls/Button，通过 variant/busy/iconOnly 声明用途与状态；输入、下拉、列表和卡片使用固定 data-control 标记及 styles/controls.css。新增控件不能直接消费 colorNNN 或恢复页面私有的按钮颜色。危险确认使用 deleteConfirm；按钮 gap/radius 独立。卡片背景 region 在当前区域解析；保留场景与独立窗口材质。固定参数及逐项验收见 docs/theme-controls-migration.md 和 docs/theme-packages.md。
+
+其他样式由 pages/ 的页面/部件/状态路径配置，构建器映射到内部 styles，旧基础编号表及变量已移除。主题包和契约的参数键不得含数字；角色、尺寸、阴影与动效均按真实用途命名，数字只作为值。包入口必须导入 ./theme.json?theme-styles.css；构建器按固定绑定生成本包的作用域 CSS，保留局部变量、伪元素和媒体条件。禁止改为把全部样式表达式放到根节点提前求值。验收与规则见 docs/theme-semantic-tokens.md。
+
 主题按需加载：公共层只保留构建生成的目录/预览和入口加载函数，禁止同步导入全部清单、运行时或场景。包内 index.ts 默认导出 ThemePackageDefinition，自行组织 manifest、资源、CSS、icons/Brand 和 loadScene；绘制依赖通过包内动态导入。独立窗口只加载基础主题。首次挂载等待选中包就绪，切换先准备再应用，失败保留旧主题，过期加载不得覆盖新配置。验收见 docs/theme-package-loading.md；涉及加载边界时执行开发/生产请求检查和新增主题目录回归。
+
+主题作者使用 theme-kit/guide.md 独立模板和 theme:new，不再要求复制经典包。作者文件、短参数路径与中文页面索引固定在 theme-authoring.contract.json；新增主题不修改映射契约。主题配置单文件不超过 400 行。入口同时导入 ./theme.json?theme-config 与 ./theme.json?theme-styles.css；聚合清单仅为构建产物。修改作者接口后同步独立 starter、生成 guide.md 并测试二者一致，保持 docs/user-guide 不变。

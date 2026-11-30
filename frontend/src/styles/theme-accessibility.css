@@ -16,9 +16,19 @@
   html .app-shell:not(.dialog-shell),html .themed-dialog-root [role="dialog"] {background:Canvas !important;color:CanvasText !important}
   html .coastal-scene {display:none}
   html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(button,input,select,textarea):focus-visible {
-    outline:solid var(--df-metric-stroke2) Highlight !important;
+    outline:var(--df-style-capture-html-is-app-shell-themed-dialog-root-screenshot-overlay-is-button-input-select-textarea-focus-visible-forced-colors-outline) !important;
   }
   html :is(.app-shell,.themed-dialog-root) .nav.active {background:Highlight !important;color:HighlightText !important}
+  html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control] {
+    background:Canvas !important;color:CanvasText !important;border-color:ButtonText !important;
+    box-shadow:none !important;--df-control-icon:ButtonText !important;
+  }
+  html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(.active,.selected,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"]) {
+    background:Highlight !important;color:HighlightText !important;--df-control-icon:HighlightText !important;
+  }
+  html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(:disabled,[aria-disabled="true"]) {
+    color:GrayText !important;border-color:GrayText !important;--df-control-icon:GrayText !important;
+  }
 }
 @media (prefers-reduced-motion:reduce) {
   html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) *,html .theme-transition-layer {

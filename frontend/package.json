@@ -8,18 +8,23 @@
     "typecheck": "tsc -b",
     "build": "tsc -b && vite build",
     "validate:themes": "node scripts/validate-theme-packages.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "theme:new": "node scripts/create-theme.mjs",
+    "theme:guide": "node scripts/build-theme-guide.mjs",
+    "theme:preview": "vite --host 127.0.0.1 --port 5188 --open /theme-kit.html"
   },
   "dependencies": {
+    "lucide-react": "1.55.0",
     "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "lucide-react": "1.55.0"
+    "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "6.1.2",
-    "typescript": "7.0.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "css-tree": "3.2.1",
+    "lightningcss": "1.33.0",
+    "typescript": "7.0.2",
     "vite": "8.3.4"
   }
 }

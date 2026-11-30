@@ -1,5 +1,6 @@
 import type {CSSProperties} from 'react'
 import type {ThemeManifest,ThemeTone} from './types.ts'
+import {resolveControlVariables} from './controlTokens.ts'
 
 type ThemePackage=ThemeManifest
 type ThemePackageTone=ThemeTone
@@ -8,9 +9,6 @@ const kebab = (value:string) => value.replace(/[A-Z]/g,letter=>'-'+letter.toLowe
 
 export function resolveThemeVariables(theme:ThemePackage,tone:ThemePackageTone):CSSProperties {
   const variables:Record<string,string> = {'--df-theme-package':theme.id}
-  for(const [key,value] of Object.entries(theme.palette[tone]))variables['--df-palette-'+key]=value
-  for(const [key,value] of Object.entries(theme.metrics))variables['--df-metric-'+key]=value
-  for(const [key,value] of Object.entries(theme.effects[tone]))variables['--df-effect-'+key]=value
   for(const [key,value] of Object.entries(theme.tones[tone])) variables['--df-color-'+kebab(key)]=value
   for(const [key,value] of Object.entries(theme.regions[tone])) variables['--df-region-'+kebab(key)]=value
   for(const [key,value] of Object.entries(theme.typography)) variables['--df-text-'+kebab(key)]=value
@@ -24,6 +22,7 @@ export function resolveThemeVariables(theme:ThemePackage,tone:ThemePackageTone):
   if(theme.scenePalettes) {
     for(const [key,value] of Object.entries(theme.scenePalettes[tone])) variables['--df-'+theme.id+'-'+key]=String(value)
   }
+  Object.assign(variables,resolveControlVariables(theme.controls[tone]))
   return variables as CSSProperties
 }
 

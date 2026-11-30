@@ -1,3 +1,5 @@
+import {readThemeSource,writeThemeSource} from '../src/themes/theme-source.mjs'
+import {createTheme} from '../scripts/create-theme.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {mkdir,readFile,writeFile,rm,access} from 'node:fs/promises'
@@ -15,21 +17,23 @@ const output=process.env.DESKFLOW_THEME_TEST_OUTPUT||resolve(frontend,'../artifa
 const port=5187
 let server,browser
 try{await access(directory);throw new Error('Refusing to overwrite existing theme: '+directory)}catch(error){if(error.code!=='ENOENT')throw error}
-const snapshot=await readFile(join(themes,'classic','theme.json'),'utf8')
-const manifest=JSON.parse(snapshot)
+const guide=fileURLToPath(new URL('../../theme-kit/guide.md',import.meta.url))
+const manifest=readThemeSource(fileURLToPath(new URL('../../theme-kit/starter/',import.meta.url)))
 manifest.id=id
 manifest.name='极光扩展验证'
 manifest.description='包内独立场景、样式、SVG 图标和品牌资源'
 manifest.window={...manifest.window,material:'opaque',background:{dark:'#10203a',light:'#f0f5ff'}}
 manifest.assets.logo='./assets/logo.svg'
 manifest.icons.phone='aurora-phone'
+manifest.controls.dark.button.variants.delete.states.hover.icon='#12abc3'
+manifest.styles.capture.annotationSwatchSelected.base.shadow='0 0 0 7px rgb(12 210 180)'
 for(const tone of ['dark','light'])Object.assign(manifest.regions[tone],{
   page:'linear-gradient(135deg,#10203a,#325068)',nativePage:'linear-gradient(135deg,#10203a,#325068)',
   chrome:'transparent',sidebar:'transparent',main:'transparent',nativeMain:'transparent',footer:'transparent',
 })
 try {
-  await mkdir(join(directory,'assets'),{recursive:true})
-  await writeFile(join(directory,'theme.json'),JSON.stringify(manifest,null,2))
+  createTheme({id,name:manifest.name,out:directory,guide})
+  writeThemeSource(directory,manifest)
   await writeFile(join(directory,'assets/logo.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#d8f7ff" d="m12 1 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/></svg>')
   await writeFile(join(directory,'scene.tsx'),[
     "import type {ThemeSceneProps} from '../types'",
@@ -39,7 +43,8 @@ try {
     "import {createElement,forwardRef} from 'react'",
     "import type {ThemeManifest,ThemePackageDefinition} from '../types'",
     "import type {LucideProps} from 'lucide-react'",
-    "import manifest from './theme.json'",
+    "import manifest from './theme.json?theme-config'",
+    "import './theme.json?theme-styles.css'",
     "import logo from './assets/logo.svg'",
     "import './styles.css'",
     "const AuroraPhone=forwardRef<SVGSVGElement,LucideProps>((props,ref)=>createElement('svg',{...props,ref,viewBox:'0 0 24 24','data-extension-icon':'phone'},createElement('path',{d:'M12 2 21 12 12 22 3 12Z',fill:'none',stroke:'currentColor'})))",
@@ -80,6 +85,7 @@ try {
       assert.equal(await page.locator('.sidebar .nav').first().evaluate(e=>getComputedStyle(e).borderRadius),'20px')
       await page.getByRole('button',{name:'设置',exact:true}).click()
       await page.getByRole('button',{name:manifest.name,exact:true}).waitFor()
+      if(tone==='dark')assert.equal(await page.locator('html').evaluate(e=>getComputedStyle(e).getPropertyValue('--df-control-button-delete-hover-icon').trim()),'#12abc3','a newly added optional override reaches the running theme')
       assert.equal(await page.getByRole('button',{name:manifest.name,exact:true}).getAttribute('aria-pressed'),'true')
       await page.screenshot({path:join(output,tone+'.png')})
       await page.getByRole('button',{name:'经典',exact:true}).click()
@@ -94,13 +100,40 @@ try {
       await page.evaluate(()=>{const c=document.createElement('canvas');c.width=960;c.height=600;window.openScreenshot(c.toDataURL())})
       await page.locator('.screenshot-history-panel').waitFor()
       assert.equal(await page.locator('.screenshot-history-panel').evaluate(e=>getComputedStyle(e).borderRadius),'24px')
+      await page.mouse.move(350,200);await page.mouse.down();await page.mouse.move(610,420);await page.mouse.up()
+      await page.locator('button[title="画笔标注"]').click()
+      assert.equal(await page.locator('.screenshot-color-palette button.selected').evaluate(e=>getComputedStyle(e).boxShadow),'rgb(12, 210, 180) 0px 0px 0px 7px','semantic package style is compiled and scoped on the selected swatch')
+      if(tone==='dark'){
+        const path=join(directory,'controls/button.json'),original=await readFile(path,'utf8'),button=JSON.parse(original)
+        button.dark.radius='17px'
+        await writeFile(path,JSON.stringify(button,null,2))
+        await page.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue('--df-button-radius').trim()==='17px')
+        await writeFile(path,original)
+        await page.waitForFunction(radius=>getComputedStyle(document.documentElement).getPropertyValue('--df-button-radius').trim()===radius,JSON.parse(original).dark.radius)
+        const stylePath=join(directory,'pages/shell/surfaces.json'),styleSource=await readFile(stylePath,'utf8'),surface=JSON.parse(styleSource)
+        surface.root.base.buttonSizeCompact='31px'
+        await writeFile(stylePath,JSON.stringify(surface,null,2))
+        await page.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue('--df-style-application-root-base-button-size-compact').trim()==='31px')
+        await writeFile(stylePath,styleSource)
+        await page.waitForFunction(size=>getComputedStyle(document.documentElement).getPropertyValue('--df-style-application-root-base-button-size-compact').trim()===size,JSON.parse(styleSource).root.base.buttonSizeCompact)
+      }
       assert.deepEqual(errors,[])
     }finally{await context.close()}
   }
+  const marginPath=join(directory,'pages/records/history.json'),marginSource=await readFile(marginPath,'utf8'),records=JSON.parse(marginSource)
+  try{
+    records.waitingMessage.base.margin='red'
+    await writeFile(marginPath,JSON.stringify(records,null,2))
+    const cli=spawnSync(process.execPath,[join(frontend,'scripts/validate-theme-packages.mjs')],{cwd:frontend,encoding:'utf8',windowsHide:true})
+    assert.equal(cli.status,1);assert.match(cli.stderr,/pages\/records\/history.json.waitingMessage.base.margin CSS margin/)
+    const invalidBuild=spawnSync(process.execPath,[join(frontend,'node_modules/vite/bin/vite.js'),'build'],{cwd:frontend,encoding:'utf8',windowsHide:true})
+    assert.equal(invalidBuild.status,1);assert.match(invalidBuild.stdout+invalidBuild.stderr,/waitingMessage.base.margin CSS margin/)
+  }finally{await writeFile(marginPath,marginSource)}
   const build=spawnSync(process.execPath,[join(frontend,'node_modules/vite/bin/vite.js'),'build'],{cwd:frontend,encoding:'utf8',windowsHide:true})
   assert.equal(build.status,0,build.stdout+build.stderr)
   const emitted=JSON.parse(await readFile(join(frontend,'dist','themes',id,'theme.json'),'utf8'))
-  assert.deepEqual(emitted.window,manifest.window,'native metadata is emitted from the added package')
+  assert.deepEqual(emitted.window,JSON.parse(JSON.stringify(manifest.window)),'native metadata is emitted from the added package')
+  assert.equal(emitted.controls.dark.button.variants.delete.states.hover.icon,'#12abc3','optional state overrides survive production compilation')
   console.log('PASS new theme directory only: automatic discovery, settings, custom scene/icons/assets/CSS, both tones, switching/reload, screenshot styling and native metadata emission')
 }finally{
   if(browser)await browser.close()
