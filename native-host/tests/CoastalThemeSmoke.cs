@@ -19,9 +19,9 @@ internal static partial class DisplayModeSmoke
           const canvas=document.querySelector('.coastal-scene'),box=canvas.getBoundingClientRect();
           const items=JSON.parse(canvas.dataset.sceneDecorations||'[]');
           const xScale=canvas.clientWidth/box.width,yScale=canvas.clientHeight/box.height;
-          const protectedBoxes=[...canvas.parentElement.querySelectorAll('[data-coast-landmark],.settings-group,.about-card,.topbar,.sidebar nav,.app-footer,.settings-category-tabs,.view>.eyebrow,.device-alert')]
+          const protectedBoxes=[...canvas.parentElement.querySelectorAll('[data-scene-region]')]
             .map(e=>e.getBoundingClientRect()).filter(r=>r.width&&r.height).map(r=>({x:(r.x-box.x)*xScale,y:(r.y-box.y)*yScale,width:r.width*xScale,height:r.height*yScale}));
-          const fineBoxes=[...canvas.parentElement.querySelectorAll('.main button,.main input,.main select,.main textarea,.main a,.main [role=button],.main [role=listbox],.main img,.main video,.main canvas,.main svg,.topbar,.sidebar nav,.app-footer,.settings-category-tabs,.device-screen-panel,.monitor-preview-stage')]
+          const fineBoxes=[...canvas.parentElement.querySelectorAll('main button,main input,main select,main textarea,main a,main [role=button],main [role=listbox],main img,main video,main canvas,main svg,[data-scene-region=media],[data-scene-region=chrome],[data-scene-region=toolbar],[data-scene-region=overlay],[data-scene-decoration=none]')]
             .map(e=>e.getBoundingClientRect()).filter(r=>r.width&&r.height).map(r=>({x:(r.x-box.x)*xScale,y:(r.y-box.y)*yScale,width:r.width*xScale,height:r.height*yScale}));
           const main=canvas.parentElement.querySelector('.main'),walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT),range=document.createRange();
           for(let node=walker.nextNode();node;node=walker.nextNode()){
@@ -29,10 +29,10 @@ internal static partial class DisplayModeSmoke
             range.selectNodeContents(node);
             for(const r of range.getClientRects())if(r.width&&r.height)fineBoxes.push({x:(r.x-box.x)*xScale,y:(r.y-box.y)*yScale,width:r.width*xScale,height:r.height*yScale});
           }
-          if(!items.length||items.length>13)throw Error('Unexpected decoration count: '+items.length);
+          if((!items.length&&'"+label+@"'!=='pc tools')||items.length>13)throw Error('Unexpected decoration count: '+items.length);
           for(const [kind,max] of [['bird',5],['boat',2],['palm',6]])if(items.filter(item=>item.kind===kind).length>max)throw Error('Too many decorations: '+kind);
           if(items.filter(item=>item.kind==='palm'&&!item.anchor).length>2)throw Error('More than two offshore island palms');
-          if('"+label+@"'!=='narrow settings'&&items.filter(item=>item.kind==='palm'&&item.anchor).length<2)throw Error('Fewer than two control-edge palms');
+          if('"+label+@"'!=='narrow settings'&&'"+label+@"'!=='pc tools'&&items.filter(item=>item.kind==='palm'&&item.anchor).length<2)throw Error('Fewer than two control-edge palms');
           if('"+label+@"'==='device page')for(const [kind,min] of [['bird',3],['boat',1],['palm',3]])if(items.filter(item=>item.kind===kind).length<min)throw Error('Main page decoration minimum not reached: '+kind);
           for(const item of items){
             const a=item.bounds;
@@ -56,17 +56,70 @@ internal static partial class DisplayModeSmoke
           for(let i=0;i<10;i++){const next=clock.cloneNode(true);next.textContent=i%2?'11:11':'88:88';clock.replaceWith(next);clock=next;await new Promise(r=>setTimeout(r,100))}
           await new Promise(r=>setTimeout(r,100));window.__coastTrackAlpha=false;
           const drawn=window.__coastDraws-frames,decorated=window.__coastSpriteCalls-sprites;
-          const result=drawn>=5&&canvas.dataset.sceneDecorations===before&&window.__coastUploads===uploads&&window.__coastAlphaMin>.99&&decorated>=drawn-2;
+          const drawingStable=JSON.parse(before).length?decorated>=drawn-2:decorated===0;
+          const result=drawn>=5&&canvas.dataset.sceneDecorations===before&&window.__coastUploads===uploads&&window.__coastAlphaMin>.99&&drawingStable;
           clock.remove();if(!result)throw Error(JSON.stringify({drawn,decorated,alpha:window.__coastAlphaMin,uploads:window.__coastUploads-uploads}));return true;
         })()","status text changes do not blink or relocate decorations");
+    }
+
+    private static async Task CheckCoastPcTools(CoreWebView2 web)
+    {
+        await web.ExecuteScriptAsync(@"window.__scenePcApi=window.deskflowNative.api;
+          window.deskflowNative.api=new Proxy(window.__scenePcApi,{get(target,key){
+            if(key==='get_pc_app_status')return async()=>({ok:true,state:'found',name:'桌面应用',install_dir:'C:\\SceneFixture',log_dir:'C:\\SceneFixture\\logs',message:'已发现应用与日志'});
+            if(key==='get_pc_app_details')return async()=>({ok:true,state:'found',app_id:'scene-fixture',name:'桌面应用',display_version:'1.0.0',file_version:'1.0.0',product_version:'1.0.0',process_state:'running',process_id:123,windows_version:'Windows 11',windows_build:'26100',architecture:'x64',install_dir:'C:\\SceneFixture',executable_path:'C:\\SceneFixture\\app.exe'});
+            if(key==='get_pc_log_files')return async()=>({ok:true,files:Array.from({length:6},(_,i)=>({id:'scene-'+i,name:'application-'+i+'.log',date:'2026-11-30',size_bytes:2048}))});
+            return target[key];}});");
+        await Click(web,"桌面工具");
+        foreach(string tone in new[]{"light","dark"})
+        foreach(string accent in new[]{"#F596AA","#813C85"})
+        {
+            await web.ExecuteScriptAsync("window.deskflowNative.api.save_config({scene_theme:'coast',theme:'"+tone+"',theme_accent:'"+accent+"'})");
+            await Task.Delay(900);
+            await RequireJs(web,@"(async()=>{
+              const main=document.querySelector('main');main.scrollTop=0;await new Promise(r=>setTimeout(r,250));
+              const canvas=document.querySelector('.coastal-scene'),regions=JSON.parse(canvas.dataset.sceneRegions),viewport=main.getBoundingClientRect();
+              const panels=[...main.querySelectorAll('[data-scene-region=panel]')].filter(e=>{const b=e.getBoundingClientRect();return b.bottom>viewport.top&&b.top<viewport.bottom});
+              if(!panels.length||!panels.every(e=>regions.some(r=>r.key===e.dataset.sceneKey)))throw Error('PC panels are missing from the land field');
+              if(!panels.every(e=>getComputedStyle(e).backgroundColor.startsWith('rgba(')))throw Error('PC panel materials are opaque');
+              if(JSON.parse(canvas.dataset.sceneDecorations).filter(item=>item.anchor).length<2)throw Error('PC status panel lacks safe edge palms: '+JSON.stringify({regions,canvas:[canvas.clientWidth,canvas.getBoundingClientRect().width],status:document.querySelector('[data-scene-key=pc-status]').getBoundingClientRect().toJSON(),height:getComputedStyle(document.querySelector('[data-scene-key=pc-status]')).minHeight,items:JSON.parse(canvas.dataset.sceneDecorations)}));
+              if(main.scrollWidth>main.clientWidth+1)throw Error('PC page overflows horizontally');
+              return true;
+            })()","desktop tools contribute semantic panels and package materials");
+            await CheckCoastDecorations(web,"pc tools");
+            await CheckCoastStatusStability(web);
+            await Capture(web,"coast-pc-"+tone+"-"+(accent=="#F596AA"?"pink":"purple")+".png");
+        }
+        await RequireJs(web,@"(async()=>{
+          const main=document.querySelector('main');main.scrollTop=main.scrollHeight;await new Promise(r=>setTimeout(r,300));
+          if(!JSON.parse(document.querySelector('.coastal-scene').dataset.sceneRegions).some(r=>r.key==='pc-preview'))throw Error('Scrolled preview did not form land');
+          const probe=document.createElement('section');probe.className='unlisted-panel';Object.assign(probe.dataset,{sceneRegion:'panel',sceneKey:'semantic-probe',sceneDecoration:'none'});
+          Object.assign(probe.style,{position:'fixed',left:'250px',top:'330px',width:'400px',height:'100px'});main.appendChild(probe);
+          await new Promise(r=>setTimeout(r,250));
+          const canvas=document.querySelector('.coastal-scene');if(!JSON.parse(canvas.dataset.sceneRegions).some(r=>r.key==='semantic-probe'))throw Error('Unlisted class was not recognized');
+          const before=canvas.dataset.sceneDecorations;probe.className='renamed-panel';await new Promise(r=>setTimeout(r,250));
+          if(!JSON.parse(canvas.dataset.sceneRegions).some(r=>r.key==='semantic-probe')||canvas.dataset.sceneDecorations!==before)throw Error('Scene depends on business class names');
+          const nested=document.createElement('div');Object.assign(nested.dataset,{sceneRegion:'panel',sceneKey:'nested-probe'});Object.assign(nested.style,{width:'150px',height:'60px'});probe.appendChild(nested);
+          await new Promise(r=>setTimeout(r,250));if(JSON.parse(canvas.dataset.sceneRegions).some(r=>r.key==='nested-probe'))throw Error('Nested panels created duplicate terrain');
+          probe.hidden=true;await new Promise(r=>setTimeout(r,250));if(JSON.parse(canvas.dataset.sceneRegions).some(r=>r.key==='semantic-probe'))throw Error('Hidden panel remained in terrain');
+          probe.hidden=false;probe.style.top='-400px';await new Promise(r=>setTimeout(r,250));if(JSON.parse(canvas.dataset.sceneRegions).some(r=>r.key==='semantic-probe'))throw Error('Offscreen panel remained in terrain');
+          probe.remove();main.scrollTop=0;await new Promise(r=>setTimeout(r,250));return true;
+        })()","scrolling updates terrain; unlisted and renamed classes keep semantic identity");
+        await RequireJs(web,@"(()=>{
+          const regions=[...document.querySelectorAll('[data-scene-key]')],keys=regions.map(e=>e.dataset.sceneKey);
+          return keys.length===new Set(keys).size&&!document.querySelector('[data-coast-landmark]');
+        })()","unique stable scene keys replace coast-specific layout markers");
+        await web.ExecuteScriptAsync("window.deskflowNative.api=window.__scenePcApi;delete window.__scenePcApi;");
+        Console.WriteLine("PASS semantic PC scene: 5 functional panels, light/dark x 2 accents, live scrolling, materials, class independence and stable decorations");
     }
 
     private static async Task RunCoastalTheme(MainForm form)
     {
         var view=(WebView2)Get(form,"browser");
         var web=view.CoreWebView2;
-        await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"no-preference\"}]}");
         await WaitRecordUi(web,"window.deskflowNative?.api&&document.querySelector('.sidebar')","coastal host ready");
+        await WaitRecordUi(web,"window.localStorage.getItem('deskflow.pc-templates-seeded.v2')==='1'","startup template/config synchronization settled");
+        await web.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia","{\"features\":[{\"name\":\"prefers-reduced-motion\",\"value\":\"no-preference\"}]}");
         await Click(web,"设置");
         await web.ExecuteScriptAsync(@"window.__coastDraws=0;
           const coastDraw=WebGL2RenderingContext.prototype.drawArrays;
@@ -87,6 +140,7 @@ internal static partial class DisplayModeSmoke
               return true;
             })()","save coastal configuration");
             await WaitRecordUi(web,"document.documentElement.dataset.sceneTheme==='coast'&&document.querySelector('.app-shell.theme-"+tone+" .coastal-scene.is-ready')","coast shader and palette");
+            await WaitRecordUi(web,"document.querySelector('.settings-page .font-setting-control input')","coastal settings stayed selected after startup");
             await Task.Delay(850);
             Require(!(bool)Get(form,"nativeBackdropActive"),"Coastal theme retained native Acrylic");
             Require(view.DefaultBackgroundColor.A==255,"Coastal WebView must be opaque");
@@ -111,6 +165,7 @@ internal static partial class DisplayModeSmoke
             int rootNode=Convert.ToInt32(((Dictionary<string,object>)document["root"])["nodeId"]);
             var inputNode=JsonUtil.CreateSerializer().Deserialize<Dictionary<string,object>>(await web.CallDevToolsProtocolMethodAsync("DOM.querySelector","{\"nodeId\":"+rootNode+",\"selector\":\".font-setting-control input\"}"));
             int nodeId=Convert.ToInt32(inputNode["nodeId"]);
+            Require(nodeId>0,"Coastal settings focus target was not mounted");
             await web.CallDevToolsProtocolMethodAsync("CSS.forcePseudoState","{\"nodeId\":"+nodeId+",\"forcedPseudoClasses\":[\"focus\",\"focus-visible\"]}");
             await Task.Delay(200);
             await RequireJs(web,@"(()=>{
@@ -143,6 +198,7 @@ internal static partial class DisplayModeSmoke
         await CheckCoastDecorations(web,"narrow settings");
         await Capture(web,"coast-settings-narrow.png");
         form.Size=originalSize;await Task.Delay(250);
+        await CheckCoastPcTools(web);
         await RequireJs(web,@"(async()=>{
           const api=window.deskflowNative.api;
           await api.save_config({scene_theme:'coast',theme:'light',theme_accent:'#DE7622'});
@@ -201,7 +257,7 @@ internal static partial class DisplayModeSmoke
         await WaitRecordUi(web,"document.querySelector('.coastal-scene[data-scene-fps=\"15\"]')","video lowers scene budget");
         await RequireJs(web,@"(async()=>{const start=window.__coastDraws,started=performance.now();await new Promise(r=>setTimeout(r,1100));const count=window.__coastDraws-start,elapsed=performance.now()-started;window.__coastVideoFrameSample={count,elapsed,fps:count*1000/elapsed};if(window.__coastVideoFrameSample.fps>17)throw Error(JSON.stringify(window.__coastVideoFrameSample));return count>=3||document.hidden||!document.hasFocus()})()","active preview keeps scene within 15 FPS budget");
         await Capture(web,"coast-normal-light.png");
-        await RequireJs(web,"document.querySelector('.device-monitor-panel[data-coast-landmark]')!==null","monitor panel joins island geometry");
+        await RequireJs(web,"document.querySelector('[data-scene-key=\"phone-monitor\"][data-scene-region=\"panel\"]')!==null","monitor panel joins island geometry");
 
         await RequireJs(web,@"(async()=>{
           const c=document.querySelector('.coastal-scene');window.__coastContextControl=c.getContext('webgl2').getExtension('WEBGL_lose_context');window.__coastContextControl.loseContext();

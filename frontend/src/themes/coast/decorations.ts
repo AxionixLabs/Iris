@@ -24,8 +24,8 @@ export function planCoastalDecorations(width:number,height:number,excluded:Coast
     const px=x+(random(x+seed*521,y+11)-.5)*16,py=y+(random(x+7,y+seed*733)-.5)*12
     points.push({x:px,y:py,d:distance(px,py),rank:random(x+seed*1237,y+seed*327)})
   }
-  const fits=(bounds:CoastRect,barriers=excluded)=>bounds.x>=12&&bounds.y>=12&&bounds.x+bounds.width<=width-12&&bounds.y+bounds.height<=height-12&&
-    !barriers.some(rect=>intersects(bounds,rect))&&!items.some(item=>intersects(bounds,item.bounds,20))
+  const fits=(bounds:CoastRect,barriers=excluded,clearance=10)=>bounds.x>=12&&bounds.y>=12&&bounds.x+bounds.width<=width-12&&bounds.y+bounds.height<=height-12&&
+    !barriers.some(rect=>intersects(bounds,rect,clearance))&&!items.some(item=>intersects(bounds,item.bounds,20))
   const panelCandidates=(palms?.panels||[]).flatMap((panel,index)=>{
     if(panel.width<100||panel.height<68)return []
     return Array.from({length:32},(_,slot)=>{
@@ -37,7 +37,7 @@ export function planCoastalDecorations(width:number,height:number,excluded:Coast
   }).sort((a,b)=>a.rank-b.rank)
   const placePanelPalm=()=>{
     for(const candidate of panelCandidates){
-      if(items.filter(item=>item.anchorIndex===candidate.index).length>=maxPalmsPerPanel||!fits(candidate.bounds,palms!.guards))continue
+      if(items.filter(item=>item.anchorIndex===candidate.index).length>=maxPalmsPerPanel||!fits(candidate.bounds,palms!.guards,4))continue
       items.push({kind:'palm',x:candidate.bounds.x+29,y:candidate.bounds.y+30,width:46,height:56,phase:candidate.rank*6.28,bounds:candidate.bounds,anchor:candidate.panel,anchorIndex:candidate.index})
       return true
     }
@@ -47,15 +47,16 @@ export function planCoastalDecorations(width:number,height:number,excluded:Coast
   for(const old of previous?.items||[]){
     if(items.length>=targets.palm)break
     if(!old.anchor||old.anchorIndex===undefined||!palms)continue
-    if(items.filter(item=>item.anchorIndex===old.anchorIndex).length>=maxPalmsPerPanel)continue
-    const panel=palms.panels[old.anchorIndex]
+    const panelIndex=old.anchor.key?palms.panels.findIndex(panel=>panel.key===old.anchor!.key):old.anchorIndex
+    if(items.filter(item=>item.anchorIndex===panelIndex).length>=maxPalmsPerPanel)continue
+    const panel=palms.panels[panelIndex]
     if(!panel||panel.width<100||panel.height<68)continue
     const same=panel.x===old.anchor.x&&panel.y===old.anchor.y&&panel.width===old.anchor.width&&panel.height===old.anchor.height
     const bounds=same?old.bounds:{...old.bounds,
       x:panel.x+4+(old.bounds.x-old.anchor.x-4)/(old.anchor.width-66)*(panel.width-66),
       y:panel.y+4+(old.bounds.y-old.anchor.y-4)/Math.max(1,old.anchor.height-68)*(panel.height-68)}
-    if(!fits(bounds,palms.guards)||bounds.x<panel.x||bounds.y<panel.y||bounds.x+bounds.width>panel.x+panel.width||bounds.y+bounds.height>panel.y+panel.height)continue
-    items.push({...old,x:bounds.x+29,y:bounds.y+30,bounds,anchor:panel})
+    if(!fits(bounds,palms.guards,4)||bounds.x<panel.x||bounds.y<panel.y||bounds.x+bounds.width>panel.x+panel.width||bounds.y+bounds.height>panel.y+panel.height)continue
+    items.push({...old,x:bounds.x+29,y:bounds.y+30,bounds,anchor:panel,anchorIndex:panelIndex})
   }
   // Reserve at least two safe control edges before considering offshore islands.
   while(items.length<Math.max(minPanelPalms,targets.palm-maxIslandPalms)&&placePanelPalm()){}

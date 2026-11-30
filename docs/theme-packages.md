@@ -72,3 +72,5 @@ Windows 原生毛玻璃还使用 nativePage、nativePanel、nativeDialog、nativ
 验证命令：npm.cmd run validate:themes、npm.cmd run typecheck、npm.cmd run build、node --test frontend/tests/*.test.mjs。实际渲染回归为 frontend/tests/themePackages.browser.mjs，沿用 DESKFLOW_PLAYWRIGHT_MODULE 和 DESKFLOW_UI_TEST_URL 环境变量，覆盖主题切换、清单配置修改、原生材质和独立窗口。
 
 themeExtension.browser.mjs 会临时增加第三个完整主题目录，验证自动发现、设置入口、自定义场景/图标/图片/CSS、亮暗模式、切换与重载、截图浮层和原生元数据输出；完成后自动清理该测试主题。测试后重新构建前端以移除构建产物中的临时主题。
+
+页面场景区域统一使用 `data-scene-region`、`data-scene-key` 和 `data-scene-decoration`，定义和现有接入范围见 [页面场景区域标记](scene-region-markers.md)。新页面按功能分组声明语义，不需要向海岛追加业务类名白名单。该约定属于页面 DOM，不扩展主题 JSON 清单字段；独立弹窗和截图仍按各窗口的原有场景策略执行。

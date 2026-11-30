@@ -39,6 +39,8 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 主题包文件名和 manifest 字段以 `frontend/src/themes/theme-package.contract.json` 为准，构建阶段必须通过 `theme-package-validator.mjs`。新增主题不能添加未声明的根文件、子目录、manifest 字段或外部代码引用；修改协议时必须同步更新契约、校验器、文档和失败用例。
 
+页面场景区域统一使用 `data-scene-region`（panel/media/chrome/toolbar/overlay）、稳定的 `data-scene-key` 和 `data-scene-decoration`（edge/none），约定见 `docs/scene-region-markers.md`。按完整功能分组标记，主题读取语义和几何，不再追加业务类名或 `data-coast-landmark` 白名单。面板点缀需明确允许，媒体、覆盖层和密集内容须避让；新增标记不代表授权在独立弹窗或真实截图上启用动画。
+
 ### 变量使用规则
 
 优先使用 `frontend/src/styles.css` 已有的语义变量：

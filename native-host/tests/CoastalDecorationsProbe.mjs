@@ -91,3 +91,21 @@ for(let index=0;index<100;index++){
 for(const [kind,expected] of [['bird',[3,4,5]],['boat',[1,2]],['palm',[3,4,5,6]]])assert.deepEqual([...seenCounts[kind]].sort(),expected,`${kind}: every requested count should occur across scene seeds`)
 console.log('PASS population: 100 seeds, birds 3–5, boats 1–2, palms 3–6, stable counts and separate motion envelopes')
 console.log('PASS palm distribution: at most two offshore islands, at least two control palms on edges, occupied-layout fallback')
+
+const keyedPanels=panels.map((panel,index)=>({...panel,key:`panel-${index}`}))
+const keyedPlacement={...placement,panels:keyedPanels}
+const keyedPlan=planCoastalDecorations(1325,828,keyedPanels,()=>250,keyedPlacement)
+const reordered=planCoastalDecorations(1325,828,keyedPanels,()=>250,{...keyedPlacement,panels:[...keyedPanels].reverse()},keyedPlan)
+for(const old of keyedPlan.items.filter(item=>item.anchor)){
+  assert.ok(reordered.items.some(item=>item.anchor?.key===old.anchor.key&&item.x===old.x&&item.y===old.y),'stable semantic keys must preserve safe tree positions after panel reordering')
+}
+console.log('PASS semantic panel identity: reordering keeps safe control-edge palms attached to their original panels')
+
+const compactPanel={x:242,y:205,width:1016,height:68,key:'pc-status'}
+const adjacentToolbar={x:242,y:273,width:1016,height:40}
+const compact=planCoastalDecorations(1325,828,[compactPanel,adjacentToolbar],()=>250,
+  {panels:[compactPanel],guards:[adjacentToolbar,{x:250,y:210,width:150,height:55}],seed:.3})
+const compactTrees=compact.items.filter(item=>item.anchor)
+assert.equal(compactTrees.length,2,'a compact status panel can host two edge palms beside a touching toolbar')
+assert.ok(compactTrees.every(item=>item.bounds.y+item.bounds.height<=adjacentToolbar.y-4),'tree motion remains at least four pixels clear of the adjacent toolbar')
+console.log('PASS compact semantic panels: two edge palms fit without covering the adjacent toolbar')

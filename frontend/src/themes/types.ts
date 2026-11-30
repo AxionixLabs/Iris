@@ -3,6 +3,7 @@ import type {LucideIcon} from 'lucide-react'
 import type classic from './classic/theme.json'
 
 export type ThemeTone = 'dark'|'light'
+export type ThemeSceneRegion = 'panel'|'media'|'chrome'|'toolbar'|'overlay'
 export type ThemeIconRole = keyof typeof classic.icons
 export type ThemeSceneProps = {tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string}
 export type ThemeManifest = {

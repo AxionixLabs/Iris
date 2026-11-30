@@ -174,7 +174,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
   return createPortal(<div className={'pc-submission-backdrop themed-dialog-root theme-' + activeTheme}
     data-theme-accent={accent} style={styleVariables} role="presentation" onKeyDown={handleKeyDown}
     onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <section ref={dialogRef} className="pc-submission-dialog" role="dialog" aria-modal="true" aria-labelledby="pc-submission-title">
+    <section ref={dialogRef} className="pc-submission-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="pc-submission-title">
       <header><div><Sparkles size={18}/><h2 id="pc-submission-title">AI 一键提单</h2></div>
         <button type="button" title="关闭" aria-label="关闭 PC 提单窗口" onClick={onClose}><X size={17}/></button></header>
       <div className="pc-submission-body">

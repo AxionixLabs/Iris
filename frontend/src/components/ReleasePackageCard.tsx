@@ -35,7 +35,7 @@ export function ReleasePackageCard({model,selectedDevice,deviceReady}:Props) {
     : !deviceReady ? '连接并授权 Android 设备后可直接安装' : `安装到 ${selectedDevice?.model||selectedDevice?.serial}`
   const active=downloadState.status==='downloading'||downloadState.status==='installing'
 
-  return <section className="release-package-card" aria-label="测试包" data-coast-landmark>
+  return <section className="release-package-card" aria-label="测试包" data-scene-region="panel" data-scene-key="phone-packages" data-scene-decoration="edge">
     <div className="release-package-heading">
       <span className="release-package-icon"><PackageOpen size={18}/></span>
       <b className="df-feature-title-text">测试包</b>

@@ -57,7 +57,7 @@ export function SubmissionDecisionDialog({model}:{model:SubmissionDecisionDialog
   const validationErrors=isPcSubmission?pcReview?.ok?[]:pcReview?[pcReview.reason]:[]:confirmationErrors
   return createPortal(
 <div className={`submission-decision-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!submissionDecisionBusy)closeSubmissionDecision()}}>
-      <section className="submission-decision-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-decision-title">
+      <section className="submission-decision-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="submission-decision-title">
         <header><div><span><Sparkles size={15}/>缺陷标题</span><h2 id="submission-decision-title">{submissionDecisionDialog.response.analysis?.title||'接口未返回缺陷标题'}</h2></div><button type="button" className="device-log-close" title="关闭" aria-label="关闭分析结果" disabled={!!submissionDecisionBusy} onClick={closeSubmissionDecision}><X size={16}/></button></header>
         <div className="submission-decision-content">
           {validationErrors.length>0&&<div id="submission-decision-validation" className="submission-decision-validation" role="alert"><p>无法确认提单：{validationErrors.join('；')}。</p><p>请补全内容，或填写补充说明后重新分析。</p></div>}

@@ -2,11 +2,13 @@ import {useEffect,useRef,useState} from 'react'
 import {coastalPalettes} from './palette'
 import {createCoastalRenderer,type CoastRect} from './renderer'
 
-import type {ThemeSceneProps} from '../types'
-const landmarks='[data-coast-landmark],.settings-group,.about-card'
-const protectedGeometry=`${landmarks},.topbar,.sidebar nav,.app-footer,.settings-category-tabs,.view>.eyebrow,.device-alert`
-const palmContent='.main :is(button,input,select,textarea,a,[role="button"],[role="listbox"],img,video,canvas,svg),.topbar,.sidebar nav,.app-footer,.settings-category-tabs,.view>.eyebrow,.device-alert,.device-screen-panel,.monitor-preview-stage'
-const observedGeometry=`${protectedGeometry},${palmContent},.main :is(b,span,p,small,label,h1,h2,h3,h4,summary)`
+import type {ThemeSceneProps,ThemeSceneRegion} from '../types'
+const regions='[data-scene-region]'
+const landmarks='[data-scene-region="panel"],[data-scene-region="media"]'
+const protectedRegions='[data-scene-region="chrome"],[data-scene-region="toolbar"],[data-scene-region="media"],[data-scene-region="overlay"]'
+const palmContent=`main :is(button,input,select,textarea,a,[role="button"],[role="listbox"],[role="radio"],[role="option"],img,video,canvas,svg),${protectedRegions},[data-scene-decoration="none"],[data-scene-region="panel"]:not([data-scene-decoration="edge"])`
+const observedGeometry=`${regions},${palmContent},main :is(b,span,p,small,label,h1,h2,h3,h4,summary)`
+const terrainKinds=new Set<ThemeSceneRegion>(['panel','media'])
 
 export function CoastalScene({tone,visible,videoActive,layoutKey}:ThemeSceneProps){
   const canvasRef=useRef<HTMLCanvasElement>(null)
@@ -40,15 +42,26 @@ export function CoastalScene({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       const scaleX=canvas.clientWidth/bounds.width,scaleY=canvas.clientHeight/bounds.height
       if(decorationSeed.current?.key!==latest.current.sceneKey)decorationSeed.current={key:latest.current.sceneKey,value:Math.random()}
       // Only layout geometry is read here; business state arrives through props.
-      const rectangles=(selector:string,minWidth:number,minHeight:number):CoastRect[]=>Array.from(root.querySelectorAll<HTMLElement>(selector))
-        .map(element=>element.getBoundingClientRect())
-        .filter(rect=>rect.width>minWidth&&rect.height>minHeight&&rect.bottom>bounds.top&&rect.top<bounds.bottom)
-        .map(rect=>({x:(rect.x-bounds.x)*scaleX,y:(rect.y-bounds.y)*scaleY,width:rect.width*scaleX,height:rect.height*scaleY}))
-      const panels=Array.from(root.querySelectorAll<HTMLElement>(landmarks)).filter(element=>!!element.closest('.main')&&!element.matches('.device-screen-panel,.monitor-preview-panel,.monitor-preview-stage'))
-        .map(element=>element.getBoundingClientRect()).filter(rect=>rect.width>=100&&rect.height>=68&&rect.bottom>bounds.top&&rect.top<bounds.bottom)
-        .map(rect=>({x:(rect.x-bounds.x)*scaleX,y:(rect.y-bounds.y)*scaleY,width:rect.width*scaleX,height:rect.height*scaleY}))
+      const main=root.querySelector('main'),viewport=main?.getBoundingClientRect()
+      const visible=(element:HTMLElement,rect:DOMRect)=>rect.width>0&&rect.height>0&&rect.bottom>bounds.top&&rect.top<bounds.bottom&&rect.right>bounds.left&&rect.left<bounds.right&&
+        getComputedStyle(element).visibility!=='hidden'&&(!element.closest('main')||!viewport||rect.bottom>viewport.top&&rect.top<viewport.bottom&&rect.right>viewport.left&&rect.left<viewport.right)
+      const pixels=(value:number,scale:number)=>Math.round(value*scale*1000)/1000
+      const toRect=(element:HTMLElement,rect:DOMRect):CoastRect=>({x:pixels(rect.x-bounds.x,scaleX),y:pixels(rect.y-bounds.y,scaleY),width:pixels(rect.width,scaleX),height:pixels(rect.height,scaleY),
+        ...(element.dataset.sceneKey?{key:element.dataset.sceneKey}:{})})
+      const rectangles=(selector:string):CoastRect[]=>Array.from(document.querySelectorAll<HTMLElement>(selector))
+        .filter(element=>root.contains(element)||!!element.closest('[data-scene-region="overlay"]'))
+        .flatMap(element=>{const rect=element.getBoundingClientRect();return visible(element,rect)?[toRect(element,rect)]:[]})
+      const terrain=Array.from(root.querySelectorAll<HTMLElement>(regions)).flatMap(element=>{
+        const rect=element.getBoundingClientRect(),kind=element.dataset.sceneRegion as ThemeSceneRegion
+        if(!terrainKinds.has(kind)||!element.closest('main')||element.closest('[data-scene-region="overlay"]')||element.parentElement?.closest(landmarks)||!visible(element,rect)||rect.width<=60||rect.height<=35)return []
+        const area=Math.max(0,Math.min(rect.right,viewport?.right??bounds.right)-Math.max(rect.left,viewport?.left??bounds.left))*Math.max(0,Math.min(rect.bottom,viewport?.bottom??bounds.bottom)-Math.max(rect.top,viewport?.top??bounds.top))
+        return [{element,rect,area}]
+      }).sort((a,b)=>b.area-a.area).slice(0,10)
+      const landRects=terrain.map(({element,rect})=>toRect(element,rect))
+      const panels=terrain.filter(({element})=>element.dataset.sceneRegion==='panel'&&element.dataset.sceneDecoration==='edge')
+        .map(({element,rect})=>toRect(element,rect)).filter(rect=>rect.width>=100&&rect.height>=68)
+      canvas.dataset.sceneRegions=JSON.stringify(landRects)
       const textRects:CoastRect[]=[]
-      const main=root.querySelector('.main')
       if(main){
         // Protect rendered glyph geometry, not the full width of text containers.
         // This does not read domain values or use text as a source of business state.
@@ -61,8 +74,8 @@ export function CoastalScene({tone,visible,videoActive,layoutKey}:ThemeSceneProp
             textRects.push({x:(rect.x-bounds.x)*scaleX,y:(rect.y-bounds.y)*scaleY,width:rect.width*scaleX,height:rect.height*scaleY})
         }
       }
-      renderer.resize(canvas.clientWidth,canvas.clientHeight,rectangles(landmarks,60,35).slice(0,10),rectangles(protectedGeometry,0,0),
-        {panels,guards:[...rectangles(palmContent,0,0),...textRects],seed:decorationSeed.current.value})
+      renderer.resize(canvas.clientWidth,canvas.clientHeight,landRects,rectangles(regions),
+        {panels,guards:[...rectangles(palmContent),...textRects],seed:decorationSeed.current.value})
     }
     const schedule=()=>{
       window.clearTimeout(pending)
@@ -75,14 +88,12 @@ export function CoastalScene({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       schedule()
     }
     refreshRef.current=observeLayout;observeLayout()
-    const isLandmark=(node:Node)=>node instanceof Element&&(node.matches(`${landmarks},button,input,select,textarea,img,video,svg,b,span,p,small,label`)||!!node.querySelector(observedGeometry))
+    const isLandmark=(node:Node)=>node instanceof Element&&(node.matches(`${regions},button,input,select,textarea,img,video,svg,b,span,p,small,label`)||!!node.querySelector(observedGeometry))
     const mutations=new MutationObserver(changes=>{
-      if(changes.some(change=>[...change.addedNodes,...change.removedNodes].some(isLandmark)))observeLayout()
-      else if(changes.some(change=>change.type==='characterData'&&change.target.parentElement?.closest('.main'))){
-        window.clearTimeout(pending);pending=window.setTimeout(measure,80)
-      }
+      if(changes.some(change=>[...change.addedNodes,...change.removedNodes].some(isLandmark)||change.type==='attributes'&&change.attributeName?.startsWith('data-scene-')))observeLayout()
+      else if(changes.some(change=>change.type==='attributes'||change.type==='characterData'&&change.target.parentElement?.closest('main')))schedule()
     })
-    mutations.observe(root,{childList:true,subtree:true,characterData:true})
+    mutations.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['data-scene-region','data-scene-key','data-scene-decoration','hidden','open','class','style']})
     root.addEventListener('scroll',schedule,true)
     const updateMotion=()=>{
       const state=latest.current

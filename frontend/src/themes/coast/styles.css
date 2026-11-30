@@ -111,3 +111,20 @@ html[data-theme-package="coast"] .screenshot-overlay :is(.screenshot-history-pan
   background:var(--df-region-screenshot-panel) !important;
   box-shadow:none !important;
 }
+
+/* Semantic panels share the package material, including newly added pages.
+   The scoped override follows older native panel rules using !important. */
+html[data-theme-package="coast"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"] {
+  background:var(--df-region-panel) !important;
+  border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
+  border-radius:8px;
+  --df-ui-inset:var(--df-region-inset);
+  --df-ui-control:var(--df-region-control);
+}
+html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"] :is(input:not([type="range"]):not([type="checkbox"]),select,textarea) {
+  background:var(--df-region-control);
+  border-color:color-mix(in srgb,var(--df-coast-border) 80%,transparent);
+}
+html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"][data-scene-decoration="edge"] {
+  min-height:68px;
+}

@@ -15,8 +15,8 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
     textEditorFontSize, toast, toastKind
   } = model as any
   return <>
-    {screenshotActive&&<div className={`screenshot-overlay theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-      <div className="screenshot-editor-stage"><canvas ref={canvasRef} className="screenshot-canvas" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}/></div>
+    {screenshotActive&&<div className={`screenshot-overlay theme-${activeTheme}`} data-scene-region="overlay" data-scene-key="screenshot-overlay" data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+      <div className="screenshot-editor-stage"><canvas ref={canvasRef} className="screenshot-canvas" data-scene-region="media" data-scene-key="screenshot-image" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}/></div>
       <aside className={`screenshot-history-panel${screenshotHistoryCollapsed?' collapsed':''}`} onPointerDown={e=>e.stopPropagation()}>
         {screenshotHistoryCollapsed?<button className="screenshot-history-expand" type="button" title="展开截图历史" aria-label="展开截图历史" aria-expanded={false} onClick={()=>setScreenshotHistoryCollapsed(false)}>
           <Clock className="screenshot-history-expand-clock" size={17} aria-hidden="true"/>
@@ -32,7 +32,7 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
       </aside>
       {!selection&&<div className="screenshot-hint">{selectionView?'点击确认窗口区域 · 拖动鼠标手动框选 · Esc 取消':'移动鼠标预览窗口区域 · 拖动鼠标框选 · Esc 取消'}</div>}
       {selectionView&&<div className={`screenshot-selection${selection?'':' auto'}`} style={{left:selectionView.left,top:selectionView.top,width:selectionView.width,height:selectionView.height}}>{selection&&Object.entries(handlePositions(activeSelection!)).map(([name])=><i key={name} className={`selection-handle handle-${name}`}/>)}</div>}
-      {selectionView&&selection&&<div ref={screenshotToolbarRef} className="screenshot-toolbar-stack" style={{left:toolbarLeft,top:toolbarTop}} onPointerDown={e=>e.stopPropagation()}>
+      {selectionView&&selection&&<div ref={screenshotToolbarRef} className="screenshot-toolbar-stack" data-scene-region="toolbar" data-scene-key="screenshot-tools" style={{left:toolbarLeft,top:toolbarTop}} onPointerDown={e=>e.stopPropagation()}>
         <div className="screenshot-toolbar-main-row">
           <div className="screenshot-toolbar-float">
             <button className={mode==='select'?'active':''} title="调整选区" onClick={()=>toolbarAction('select')}><Scan size={17}/><span>调整</span></button>

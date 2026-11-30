@@ -1,7 +1,7 @@
 import type {CoastalPalette} from './palette'
 import {createCoastalDecorations,planCoastalDecorations,type CoastDecoration,type CoastDecorationPlan,type CoastPalmPlacement} from './decorations'
 
-export type CoastRect = {x:number;y:number;width:number;height:number}
+export type CoastRect = {x:number;y:number;width:number;height:number;key?:string}
 const gridStep = 10
 const distanceRange = 180
 const maxScenePixels = 900_000
@@ -89,7 +89,7 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
   let vao:WebGLVertexArrayObject|null=null,decorations:ReturnType<typeof createCoastalDecorations>|null=null
   let decorationPlan:CoastDecorationPlan={items:[],islands:[]}
   let frame=0,active=false,disposed=false,last=0,elapsed=0,fps=30
-  let width=1,height=1,geometry='',palmGeometry='',rects:CoastRect[]=[]
+  let width=1,height=1,geometry='',palmGeometry='',fieldGeometry='',rects:CoastRect[]=[]
   let currentTexture=0,fieldReady=false,morphStarted=0,lastSeed=-1
   let appearedAt=new Map<string,number>()
   const decorationKey=(item:CoastDecoration)=>[item.kind,item.x,item.y,item.width,item.height,item.phase].join(':')
@@ -169,13 +169,12 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
       width=Math.max(1,Math.round(nextWidth));height=Math.max(1,Math.round(nextHeight));rects=nextRects.slice(0,10)
       const ratio=Math.min(window.devicePixelRatio||1,1.25,Math.sqrt(maxScenePixels/(width*height)))
       const nextGeometry=JSON.stringify([width,height,ratio,...[rects,protectedRects].map(list=>list.map(rect=>[rect.x,rect.y,rect.width,rect.height].map(Math.round)))])
-      const nextPalmGeometry=JSON.stringify([palms.seed,...[palms.panels,palms.guards].map(list=>list.map(rect=>[rect.x,rect.y,rect.width,rect.height].map(Math.round)))])
+      const nextPalmGeometry=JSON.stringify([palms.seed,...[palms.panels,palms.guards].map(list=>list.map(rect=>[rect.key,...[rect.x,rect.y,rect.width,rect.height].map(Math.round)]))])
       if(nextGeometry===geometry&&nextPalmGeometry===palmGeometry)return
       palmGeometry=nextPalmGeometry
       const nextPlan=decorations?planCoastalDecorations(width,height,protectedRects,(x,y)=>sceneDistance(x,y,width,height,rects),palms,lastSeed===palms.seed?decorationPlan:undefined):{items:[],islands:[]}
       if(nextGeometry===geometry&&JSON.stringify(nextPlan)===JSON.stringify(decorationPlan))return
       geometry=nextGeometry
-      canvas.width=Math.max(1,Math.round(width*ratio));canvas.height=Math.max(1,Math.round(height*ratio))
       decorationPlan=nextPlan
       const now=performance.now(),firstFrame=!fieldReady
       appearedAt=new Map(nextPlan.items.map(item=>{
@@ -184,6 +183,15 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
       }))
       lastSeed=palms.seed
       canvas.dataset.sceneDecorations=JSON.stringify(decorationPlan.items)
+      // Only land and offshore islands affect the distance field. Changes to
+      // protected content, panel order or sprite metadata must not rebuild it.
+      const normalized=(list:CoastRect[])=>list.map(rect=>[rect.x,rect.y,rect.width,rect.height].map(Math.round)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[2]-b[2]||a[3]-b[3])
+      const nextFieldGeometry=JSON.stringify([width,height,ratio,normalized(rects),normalized(decorationPlan.islands)])
+      if(fieldReady&&nextFieldGeometry===fieldGeometry){draw();return}
+      fieldGeometry=nextFieldGeometry
+      const pixelWidth=Math.max(1,Math.round(width*ratio)),pixelHeight=Math.max(1,Math.round(height*ratio))
+      if(canvas.width!==pixelWidth)canvas.width=pixelWidth
+      if(canvas.height!==pixelHeight)canvas.height=pixelHeight
       const field=fieldPixels(width,height,rects,decorationPlan.islands)
       currentTexture=1-currentTexture
       gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[currentTexture]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
