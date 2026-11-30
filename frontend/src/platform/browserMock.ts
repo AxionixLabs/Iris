@@ -1,5 +1,6 @@
-import { defaultAiPromptTemplate } from '../app/config'
-import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, UpdateState } from '../domain/types'
+import {version as frontendVersion} from '../../package.json'
+import { defaultAiPromptTemplate, defaultPcAiPromptTemplate } from '../app/config'
+import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, ReleaseArtifact, ReleaseDownloadState, UpdateState } from '../domain/types'
 
 const delay = (milliseconds = 90) => new Promise(resolve => window.setTimeout(resolve, milliseconds))
 
@@ -46,16 +47,33 @@ const logRecords:DeviceLogRecord[] = [
   },
 ]
 
+const releaseArtifacts:ReleaseArtifact[] = ['neewer-home','neewer-studio','neewer-flash','neewer-teleprompter','neewer-mic'].flatMap(project=>
+  (['android','ios-test','ios-release'] as const).flatMap(channel=>['0.2.4','0.2.3'].map((version,index)=>({
+    id:`mock-${project}-${channel}-${version.replace(/\./g,'')}`,project,channel,
+    fileName:`${project}-${version}.${channel==='android'?'apk':'ipa'}`,version,build:20261126-index,
+    packageName:channel==='android'?`com.${project.replace(/-/g,'.')}`:undefined,
+    size:48*1024*1024,sha256:'a'.repeat(64),releaseNotes:'演示更新说明\n修复设备连接问题，优化使用体验。',
+    uploadedAt:index===0?'2026-11-26T10:20:00+08:00':'2026-11-20T16:08:00+08:00',
+  }))))
+const pcLogFiles = [
+  {id:'ncc-20261125',name:'log20261125.txt',date:'2026-11-25',size_bytes:5_699_915,modified_at:'2026-11-25T09:56:18'},
+  {id:'ncc-20261124',name:'log20261124.txt',date:'2026-11-24',size_bytes:82_059_248,modified_at:'2026-11-24T17:46:39'},
+  {id:'ncc-20261123',name:'log20261123.txt',date:'2026-11-23',size_bytes:124_062_807,modified_at:'2026-11-23T18:17:08'},
+]
+const teleprompterLogFiles = [
+  {id:'neewer_error_log.txt',name:'neewer_error_log.txt',date:'2026-11-27',size_bytes:159_639_694,modified_at:'2026-11-27T18:21:45'},
+]
+
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0,
-  visual_mode:'normal', theme:'dark', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', scene_theme:'none', theme_accent:'#DE7622', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
   analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
-    current_version:'0.2.2', debug_version_editable:true,
-  android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate],
+    current_version:frontendVersion, debug_version_editable:true,
+  android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate, defaultPcAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
   submission_recording_radius_seconds:15,
   submission_echo:true,
@@ -66,10 +84,22 @@ const initialConfig = {
 
 export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<any>> => {
   let config = {...initialConfig}
+  const pcAnalysis = new Map<string, {createdAt:number; response:any}>()
   const monitorStartedAt = Date.now() - 764_000
   let monitorActive = false
   let updateDownloadStartedAt = 0
-  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:'0.2.2',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
+  let releaseDownloadStartedAt = 0
+  let releaseTokenConfigured = false
+  let releaseDownloadState:ReleaseDownloadState = {ok:true,status:'idle',message:'',operation_id:'',operation:'download',artifact_id:'',serial:'',bytes_received:0,total_bytes:0,progress:0,path:''}
+  const currentReleaseDownloadState = () => {
+    if (releaseDownloadState.status==='downloading' || releaseDownloadState.status==='installing') {
+      const progress = Math.min(100,Math.floor((Date.now()-releaseDownloadStartedAt)/18))
+      if (progress>=100) releaseDownloadState = {...releaseDownloadState,status:'success',message:releaseDownloadState.operation==='install'?'演示测试包已安装到设备':'演示测试包已下载到电脑',bytes_received:releaseDownloadState.total_bytes,progress:100,path:`D:\\DeskFlow Demo\\TestPackages\\${releaseDownloadState.artifact?.fileName||'test.apk'}`}
+      else releaseDownloadState = {...releaseDownloadState,bytes_received:Math.floor(releaseDownloadState.total_bytes*progress/100),progress}
+    }
+    return {...releaseDownloadState}
+  }
+  let updateState:UpdateState = {ok:true,status:'idle',message:'尚未检查更新',current_version:frontendVersion,available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''}
   const currentUpdateState = () => {
     if (updateState.status==='downloading') {
       const progress = Math.min(100,Math.floor((Date.now()-updateDownloadStartedAt)/12))
@@ -96,6 +126,82 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   })
 
   return {
+    async get_pc_app_status(appId:string) {
+      await delay()
+      const apps:Record<string,{name:string;install_dir:string}> = {
+        'neewer-control-center':{name:'NEEWER Control Center',install_dir:'C:\\Neewer Control Center\\Neewer'},
+        'neewer-teleprompter':{name:'NEEWER Teleprompter',install_dir:'C:\\Neewer Teleprompter'},
+      }
+      const item=apps[appId]
+      if (!item) return {ok:false,state:'not_installed',name:'',install_dir:'',log_dir:'',message:'未找到应用'}
+      return {ok:true,state:'found',name:item.name,install_dir:item.install_dir,
+        log_dir:item.install_dir+'\\log',message:'日志目录可用 · 演示数据'}
+    },
+    async get_pc_app_details(appId:string) {
+      await delay()
+      const item=appId==='neewer-teleprompter'
+        ? {name:'NEEWER Teleprompter',install_dir:'C:\\Neewer Teleprompter',exe:'NEEWER Teleprompter.exe',version:'2.3'}
+        : appId==='neewer-control-center'
+          ? {name:'NEEWER Control Center',install_dir:'C:\\Neewer Control Center\\Neewer',exe:'NEEWER Control Center.exe',version:'1.11'} : null
+      if (!item) return {ok:false,state:'not_installed',app_id:appId,name:'',install_dir:'',executable_path:'',process_id:0,process_state:'unknown',product_name:'',display_version:'',file_version:'',product_version:'',windows_version:'',windows_build:'',architecture:'',message:'未找到应用'}
+      return {ok:true,state:'found',app_id:appId,name:item.name,install_dir:item.install_dir,executable_path:item.install_dir+'\\'+item.exe,process_id:18420,process_state:'running',product_name:item.name,display_version:item.version,file_version:item.version+'.0.0',product_version:item.version+'.0',windows_version:'Windows 11 Pro',windows_build:'26100',architecture:'x64',message:'应用信息可用 · 演示数据'}
+    },
+    async get_pc_zentao_products() {
+      await delay()
+      return {ok:true,demo:true,products:[
+        {id:'20',name:'NEEWER Home'},
+        {id:'21',name:'NEEWER Control Center'},
+        {id:'22',name:'NEEWER Studio'},
+      ]}
+    },
+    async get_pc_zentao_users() {
+      await delay()
+      return {ok:true,users:[{account:'tester',name:'测试用户'},{account:'dev1',name:'开发一号'}]}
+    },
+    async get_pc_log_files(appId:string) {
+      await delay()
+      return appId==='neewer-control-center' ? {ok:true,files:[...pcLogFiles]}
+        : appId==='neewer-teleprompter' ? {ok:true,files:[...teleprompterLogFiles]}
+        : {ok:false,files:[],message:'未找到应用'}
+    },
+    async stage_submission_image(_dataUrl:string,name:string) {
+      await delay()
+      return {ok:true,item:{path:'D:\\DeskFlow Demo\\submission_images\\'+name}}
+    },
+    async preview_pc_log_excerpt(options:{app_id:string;file_id:string;occurred_at:string;keyword:string}) {
+      await delay(280)
+      const files=options.app_id==='neewer-teleprompter'?teleprompterLogFiles:pcLogFiles
+      if (!files.some(file=>file.id===options.file_id)) return {ok:false,message:'日志文件不存在'}
+      const time=options.occurred_at.replace('T',' ')
+      return {ok:true,message:'演示片段',snapshot_id:'demo-preview',from:time,to:time,
+        source_bytes:files.find(file=>file.id===options.file_id)?.size_bytes||0,excerpt_bytes:1260,
+        record_count:4,collapsed_count:12,lines:[
+          {time:time.slice(11),level:'Debug',message:'CSysBluetooth::write: [BLE] write before writeCharacteristic'},
+          {time:time.slice(11),level:'Debug',message:'CSysBluetooth::write: [BLE] write after writeCharacteristic'},
+          {time:time.slice(11),level:'Debug',message:'onCharacteristicChanged: Characteristic Changed'},
+          {time:time.slice(11),level:'Debug',message:options.keyword ? '匹配关键词：'+options.keyword : '连续事件已按时间窗口整理'},
+        ]}
+    },
+    async submit_pc_log_analysis(options:{app_id:string;file_id:string;snapshot_id:string;product_id:string;project_name:string;system_prompt:string;additional_context:string;supplemental_images:Array<{path:string;role:string}>}) {
+      await delay(180)
+      if (!options.snapshot_id) return {ok:false,message:'日志快照不存在'}
+      if (options.supplemental_images.length > 5) return {ok:false,message:'补充图片不能超过 5 张'}
+      const submissionId='deskflow-pc-demo-'+Date.now()
+      const attachments=[{category:'log',role:'source_log',fileName:options.file_id,mediaType:'text/plain',size:1260,sha256:''},
+        ...options.supplemental_images.map((image,index)=>({category:'screenshot',role:image.role,
+          fileName:`${image.role==='expected_screenshot'?'expected':'actual'}_${index+1}.png`,mediaType:'image/png',size:0,sha256:''}))]
+      pcAnalysis.set(submissionId,{createdAt:Date.now(),response:{ok:true,submissionId,status:'queued',analysis_status:'queued',echo:true,
+        product:{id:Number(options.product_id),name:options.project_name},attachments,message:'日志已进入分析队列',analysis_endpoint:'mock'}})
+      return pcAnalysis.get(submissionId)!.response
+    },
+    async get_pc_log_analysis(submissionId:string) {
+      await delay(80)
+      const entry=pcAnalysis.get(submissionId)
+      if (!entry) return {ok:false,message:'分析任务不存在'}
+      if (Date.now()-entry.createdAt<650) return entry.response
+      entry.response={...entry.response,status:'awaiting_confirmation',analysis_status:'awaiting_confirmation',decisionStatus:'awaiting_confirmation',message:'分析完成，请人工确认是否提单',analysis:{analysisType:'ai',title:'[Test] NCC 日志中的异常事件',summary:'根据所选时间范围的 Windows 日志生成的演示分析结果。',actualResult:'日志中出现异常事件，具体影响需人工确认。',expectedResult:'应用应保持正常运行并完成对应操作。',suspectedCause:'日志证据显示相关模块调用异常，根因待人工结合现场复核。',steps:['复现问题并记录发生时间','查看 NEEWER Control Center 对应日志片段'],confidence:.82,assignedTo:'待人工确认'}}
+      return entry.response
+    },
     async get_config() { await delay(); return {...config} },
     async set_debug_version(version:string) {
       await delay()
@@ -129,7 +235,23 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       const records = serial===devices[0].serial ? logRecords : logRecords.slice(1).map(item=>({...item,device:serial,device_name:'Xiaomi 15'}))
       return {ok:true,records}
     },
+    async get_release_latest(project:string,channel:string) { await delay(120); const artifact=releaseArtifacts.find(item=>item.project===project&&item.channel===channel); return artifact?{ok:true,artifact}:{ok:false,message:'暂无可用测试包'} },
+    async get_release_token_settings() { await delay(50); return config.debug_version_editable?{ok:true,configured:releaseTokenConfigured,source:releaseTokenConfigured?'saved':'none'}:{ok:false,message:'仅调试模式可查看或修改测试包令牌配置'} },
+    async save_release_token(token:string) {
+      await delay(80)
+      if(!config.debug_version_editable) return {ok:false,message:'仅调试模式可修改测试包令牌配置'}
+      if(/\s/.test(token.trim())) return {ok:false,message:'令牌不能包含空白字符'}
+      releaseTokenConfigured=!!token.trim()
+      return {ok:true,configured:releaseTokenConfigured,source:releaseTokenConfigured?'saved':'none',message:releaseTokenConfigured?'测试包读取令牌已保存并立即生效':'已清除本地令牌配置'}
+    },
+    async get_release_history(project:string,channel:string) { await delay(120); return {ok:true,items:releaseArtifacts.filter(item=>item.project===project&&item.channel===channel)} },
+    async get_release_detail(id:string) { await delay(60); const artifact=releaseArtifacts.find(item=>item.id===id); return artifact?{ok:true,artifact}:{ok:false,message:'演示测试包不存在'} },
+    async get_release_download_state() { return currentReleaseDownloadState() },
+    async download_release(id:string) { const artifact=releaseArtifacts.find(item=>item.id===id); if(!artifact)return {ok:false,message:'演示测试包不存在'}; releaseDownloadStartedAt=Date.now(); releaseDownloadState={ok:true,status:'downloading',message:'正在下载测试包',operation_id:crypto.randomUUID(),operation:'download',artifact_id:artifact.id,artifact,serial:'',bytes_received:0,total_bytes:Number(artifact.size||1),progress:0,path:''}; return currentReleaseDownloadState() },
+    async install_release(id:string,serial:string) { const artifact=releaseArtifacts.find(item=>item.id===id); if(!artifact||!serial)return {ok:false,message:'请先选择测试包和设备'}; releaseDownloadStartedAt=Date.now(); releaseDownloadState={ok:true,status:'installing',message:'正在安装测试包',operation_id:crypto.randomUUID(),operation:'install',artifact_id:artifact.id,artifact,serial,bytes_received:0,total_bytes:Number(artifact.size||1),progress:0,path:''}; return currentReleaseDownloadState() },
+    async open_release_download_dir() { return {ok:true,message:'演示下载目录'} },
     async get_device_tool_state() { return deviceToolState() },
+    async get_window_visibility() { return {ok:true,visible:document.visibilityState!=='hidden'} },
     async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
     async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
     async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },
@@ -180,6 +302,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async minimize_window() { return {ok:true} },
     async close_window() { return {ok:true} },
     async toggle_fullscreen() { return {ok:true,fullscreen:false} },
+    async complete_window_transition() { return {ok:true} },
     async set_separate_screen_mode(enabled:boolean) { return {ok:true,separate_screen:enabled,duration:0} },
   }
 }

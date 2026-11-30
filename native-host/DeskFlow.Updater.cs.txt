@@ -17,6 +17,7 @@ namespace DeskFlow.Update
         [STAThread]
         private static void Main(string[] args)
         {
+            Log("updater.start args=" + String.Join(" ", args));
             try
             {
                 Dictionary<string, string> options = Parse(args);
@@ -30,7 +31,9 @@ namespace DeskFlow.Update
                 string application = Path.Combine(target, "DeskFlow.Native.exe");
                 if (!File.Exists(application)) throw new FileNotFoundException("新版本主程序不存在", application);
 
+                Log("updater.wait pid=" + processId + " version=" + version + " target=" + target);
                 WaitForExit(processId);
+                Log("updater.host_exited pid=" + processId);
                 Directory.CreateDirectory(Path.GetDirectoryName(currentFile));
                 Dictionary<string, object> pointer = new Dictionary<string, object>
                 {
@@ -41,6 +44,7 @@ namespace DeskFlow.Update
                     { "updatedAt", DateTime.UtcNow.ToString("o") }
                 };
                 WriteAtomic(currentFile, new JavaScriptSerializer().Serialize(pointer));
+                Log("updater.pointer_saved path=" + currentFile + " version=" + version);
 
                 string executable = File.Exists(launcher) ? launcher : application;
                 Process.Start(new ProcessStartInfo
@@ -50,6 +54,7 @@ namespace DeskFlow.Update
                     Arguments = File.Exists(launcher) ? "" : "--packaged",
                     UseShellExecute = true
                 });
+                Log("updater.application_started executable=" + executable);
             }
             catch (Exception exception)
             {
@@ -119,8 +124,7 @@ namespace DeskFlow.Update
             {
                 string root = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow");
-                Directory.CreateDirectory(root);
-                File.AppendAllText(Path.Combine(root, "update.log"), DateTime.Now.ToString("o") + " " + value + Environment.NewLine);
+                DeskFlow.Native.DiagnosticLog.Write(Path.Combine(root, "update.log"), value);
             }
             catch { }
         }

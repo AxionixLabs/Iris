@@ -1,0 +1,111 @@
+/* Static application surfaces, shared by main and independent windows. */
+
+html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) {
+  --df-normal-background: var(--df-region-page);
+  --df-normal-panel: var(--df-region-panel);
+  --df-theme-transition-background: var(--df-color-page);
+  color: var(--df-text-feature-body);
+}
+html :is(.app-shell, .themed-dialog-root, .screenshot-overlay).theme-light {
+  --df-normal-background: var(--df-region-page);
+  --df-theme-transition-background: var(--df-color-page);
+}
+html .app-shell:not(.dialog-shell),
+html .app-shell.theme-light:not(.dialog-shell) {
+  background: var(--df-normal-background) !important;
+  box-shadow: none;
+}
+
+/* DWM owns the main HWND's rounded clipping. The page root fills that same
+   surface so a second CSS radius cannot leave a mismatched corner inset. */
+html.native-host .app-shell:not(.dialog-shell):not(.window-fullscreen) {
+  border-radius: 0;
+}
+html .app-shell:not(.dialog-shell)::before,
+html .workflow-dialog-root :is(.monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog, .submission-records-dialog, .environment-dialog)::before,
+html .workflow-dialog-root :is(.monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog, .submission-records-dialog, .environment-dialog)::after {
+  content: none;
+}
+html .app-shell:not(.dialog-shell) .topbar { background: var(--df-region-chrome) !important; }
+html .app-shell:not(.dialog-shell) .sidebar { background: var(--df-region-sidebar) !important; }
+html .app-shell:not(.dialog-shell)>footer { background: var(--df-region-footer) !important; }
+html:not(.native-host) .app-shell .main { background: var(--df-region-main) !important; }
+/* Region materials reuse the existing cascade. The settings/device scopes only
+   select their package surface, without adding another scroll or layout root. */
+html .app-shell .settings-page { --df-normal-panel: var(--df-region-settings-panel); }
+html .app-shell .main-device-page { --df-normal-panel: var(--df-region-device-panel); }
+html :is(.themed-dialog-root,.dialog-window) { --df-normal-panel: var(--df-region-dialog); }
+html .app-shell .brand-copy>b,
+html .app-shell .about-card>div>b { color: var(--df-text-app-title); }
+html .app-shell .brand-copy>span { color: var(--df-text-description); }
+/* Screenshot controls have their own translucent material over captured pixels;
+   native Acrylic behind the window cannot blur this in-page canvas. */
+html :is(.app-shell, .themed-dialog-root) :is(
+  .settings-group, .about-card, .searchbox, .clip-card, .result, .tip, .hotkey-card,
+  .device-selector-bar, .device-info-grid>div, .device-action-panel, .device-operation-panel,
+  .monitor-dialog, .device-log-record-panel, .device-log-reason-dialog, .submission-decision-dialog,
+  .submission-records-dialog, .environment-dialog, .screenshot-history-panel, .screenshot-history-sidebar,
+  .screenshot-toolbar-float, .screenshot-toolbar, .environment-tool-item, .submission-decision-facts>div,
+  .submission-decision-remark, .monitor-preview-panel, .monitor-report-fields, .monitor-composer, .monitor-timeline-field
+) {
+  background: var(--df-normal-panel) !important;
+  box-shadow: none !important;
+}
+html .workflow-dialog-root,
+html .workflow-dialog-root.theme-light {
+  background: transparent !important;
+}
+html .workflow-dialog-root :is(
+  .device-log-record-heading, .submission-records-heading, .device-log-reason-dialog>header,
+  .submission-decision-dialog>header, .environment-dialog>header, .monitor-window-titlebar,
+  .device-log-reason-dialog>footer, .submission-decision-dialog>footer, .monitor-dialog-actions, .environment-dialog>footer
+) {
+  background: var(--df-normal-panel) !important;
+  border-color: var(--df-line) !important;
+}
+html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) button {
+  box-shadow: none !important;
+}
+html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) button.primary {
+  background: var(--df-accent) !important;
+}
+html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) button.primary:hover:not(:disabled) {
+  background: var(--df-accent-hover) !important;
+}
+/* Reset decorative hover transforms only; positioned controls use transforms
+   to stay centered and must retain them while hovered. */
+html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) :is(
+  .clip-card:hover, .submission-record-item.clickable:hover, .submission-record-link:hover,
+  .monitor-composer-image-preview:hover>canvas, .primary:hover, .tool:hover,
+  .result:hover, .clip-copy-float:hover, .screenshot-history-item:hover,
+  .screenshot-color-palette button:hover
+) {
+  transform: none;
+}
+
+/* Windows supplies the Acrylic blur. These tints leave the native surface visible
+   while browser previews and detached workflow content keep their own surfaces. */
+html.native-host .app-shell:not(.dialog-shell) {
+  --df-normal-background: var(--df-region-native-page);
+  --df-normal-panel: var(--df-region-native-panel);
+}
+html.native-host .app-shell.theme-light:not(.dialog-shell) {
+  --df-normal-background: var(--df-region-native-page);
+  --df-normal-panel: var(--df-region-native-panel);
+}
+
+/* Detached monitor windows use the same native Acrylic as the main window.
+   The window-sized panel supplies one tint; the WebView root stays clear.
+   These scoped backgrounds override the earlier opaque surface !important. */
+html.native-host .dialog-shell.dialog-window.monitor-workflow-window {
+  --df-normal-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
+  background: transparent !important;
+}
+html.native-host .dialog-shell.dialog-window.monitor-workflow-window.theme-light {
+  --df-normal-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
+}
+html.native-host .monitor-workflow-window .monitor-dialog-window {
+  background: var(--df-normal-background) !important;
+}

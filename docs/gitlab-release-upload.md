@@ -8,12 +8,15 @@
 - GitLab：`http://192.168.2.100:8000`
 - 项目：`toolbox/deskflow`
 
-脚本先校验 `version.json`、`dist/<version>/Version.json`、当前版本更新 ZIP 的大小和 SHA-256，随后把
+脚本先校验 `version.json`、产物目录中的 `Version.json`、当前版本更新 ZIP 的大小和 SHA-256，随后把
 当前版本的安装器、更新 ZIP、元数据和校验清单上传到 GitLab Generic Package Registry，并创建或更新
 `v<version>` Release 及其资源链接。访问令牌不会写入发布配置，而是从 Git 已忽略的
 根目录 `.env` 读取。
 
-新包按 `DeskFlow-<hash6>-<version>.exe/.zip` 命名，`hash6` 为对应文件 SHA-256 后六位。
+新包按 `DeskFlow-<version>-<hash6>.exe/.zip` 命名，`hash6` 为对应文件 SHA-256 后六位。
+正式包目录为 `dist/DeskFlow-<version>-<installer-hash6>/`，与安装器文件名同名。
+发布脚本兼容旧版本目录及旧顺序的哈希目录；同一版本存在多个目录时，必须将现有配置
+`artifactDirectory` 指向具体产物目录，避免误传另一套产物。
 上传脚本从 `Version.json.installerFileName` 和 `downloadUrl` 读取实际文件名，
 并兼容旧版本的 `DeskFlow.exe` 安装器。最新安装器的固定下载地址继续使用文末的链接。
 

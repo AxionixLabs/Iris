@@ -111,7 +111,7 @@ Android 设备功能仍需要 adb、scrcpy 和 ffmpeg。可将这些工具放在
     Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $archive -CompressionLevel Optimal
     $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashSuffix = $archiveHash.Substring($archiveHash.Length - 6)
-    $packageName = "DeskFlow-$hashSuffix-$version"
+    $packageName = "DeskFlow-$version-$hashSuffix"
     $finalStaging = Join-Path $outputBase $packageName
     $finalArchive = Join-Path $outputBase ($packageName + '.zip')
     foreach ($target in @($staging, $finalStaging, $finalArchive)) {

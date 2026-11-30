@@ -14,6 +14,8 @@ namespace DeskFlow.Native
         private readonly string frontendDirectory;
         private readonly string bridgeScript;
         private readonly WebView2 browser;
+        private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
+        private bool nativeBackdropActive;
         private bool initialized;
         private bool closing;
         private bool navigationCompleted;
@@ -37,12 +39,16 @@ namespace DeskFlow.Native
             DialogId = id ?? "";
             DialogType = type ?? "";
 
-            Text = "DeskFlow";
+            Text = WindowTitleFor(DialogType);
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
                 String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
                 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
-            ShowInTaskbar = false;
+            // Workflow windows share the main process's Windows application
+            // identity, so Explorer groups their previews under DeskFlow.
+            // Keep them unowned for independent focus and minimize behavior.
+            ShowInTaskbar = IsWorkflowWindow;
+            if (IsWorkflowWindow) Icon = owner.Icon;
             TopMost = IsClipboardWindow;
             KeyPreview = true;
             BackColor = Color.FromArgb(16, 19, 30);
@@ -53,13 +59,10 @@ namespace DeskFlow.Native
                 Bounds = owner.GetScreenshotWindowBounds();
             else
                 ClientSize = SizeFor(type);
-            // Normal dialogs stay transparent until their first render. The
-            // fullscreen screenshot surface keeps an opaque native window for
-            // its whole lifetime and uses DWM cloaking while it is prepared.
-            // Toggling Form.Opacity would switch WS_EX_LAYERED on reveal and
-            // make DWM recompose the entire desktop, which is visible as a
-            // one-frame flash when the hotkey is pressed.
-            Opacity = IsScreenshotWindow ? 1.0 : 0.0;
+            // Keep the native composition mode stable for every dialog. DWM
+            // cloaking hides preparation without switching WS_EX_LAYERED when
+            // the first frame is revealed.
+            Opacity = 1.0;
 
             browser = new WebView2
             {
@@ -93,14 +96,30 @@ namespace DeskFlow.Native
         internal string DialogId { get; private set; }
         internal string DialogType { get; private set; }
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
+        internal bool CanReuse { get { return !closing && !backgroundWork && !IsDisposed; } }
         private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
         private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
+        private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report" ||
+            DialogType == "submission-records" || DialogType == "device-logs"; } }
+        private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow; } }
+
+        protected override void OnPaintBackground(PaintEventArgs args)
+        {
+            if (nativeBackdropActive)
+            {
+                args.Graphics.Clear(Color.Transparent);
+                return;
+            }
+            base.OnPaintBackground(args);
+        }
 
         protected override CreateParams CreateParams
         {
             get
             {
                 CreateParams value = base.CreateParams;
+                if (IsWorkflowWindow)
+                    value.Style |= 0x00080000 | 0x00020000; // WS_SYSMENU | WS_MINIMIZEBOX
                 if (IsScreenshotWindow && String.IsNullOrEmpty(screenshotRequestId))
                     value.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE during preload
                 return value;
@@ -137,7 +156,7 @@ namespace DeskFlow.Native
             screenshotRequestId = requestId;
             screenshotRequested = true;
             contentReady = false;
-            SetScreenshotCloaked(true);
+            SetContentCloaked(true);
             ShowAndActivate();
             RequestScreenshotFrame();
         }
@@ -173,7 +192,7 @@ namespace DeskFlow.Native
                 // The first visible frame is already painted in WebView2.
                 // Uncloak before activating so DWM presents that frame in the
                 // same composition pass instead of revealing an old surface.
-                SetScreenshotCloaked(false);
+                SetContentCloaked(false);
                 try { NativeMethods.DwmFlush(); } catch { }
                 RemoveScreenshotNoActivateStyle();
                 ShowAndActivate();
@@ -182,7 +201,8 @@ namespace DeskFlow.Native
             else
             {
                 bool hadFocus = Form.ActiveForm == this;
-                Opacity = 1.0;
+                ApplyNativeWindowChrome();
+                SetContentCloaked(false);
                 // React has mounted the dialog and applied its theme, not just
                 // loaded index.html. Respect focus changes made during that work.
                 if (hadFocus && Form.ActiveForm == this) browser.Focus();
@@ -204,7 +224,7 @@ namespace DeskFlow.Native
             Hide();
             if (IsScreenshotWindow)
             {
-                SetScreenshotCloaked(true);
+                SetContentCloaked(true);
                 contentReady = false;
                 screenshotRequested = false;
                 screenshotRequestId = "";
@@ -232,6 +252,7 @@ namespace DeskFlow.Native
             else if (IsScreenshotWindow) Bounds = owner.GetScreenshotWindowBounds();
             if (!Visible) Show();
             WindowState = FormWindowState.Normal;
+            ApplyNativeWindowChrome();
             if (IsScreenshotWindow && !contentReady) return;
             Activate();
             BringToFront();
@@ -245,9 +266,9 @@ namespace DeskFlow.Native
             NativeMethods.SetWindowLong(Handle, NativeMethods.GWL_EXSTYLE, style & ~0x08000000);
         }
 
-        private void SetScreenshotCloaked(bool cloaked)
+        private void SetContentCloaked(bool cloaked)
         {
-            if (!IsScreenshotWindow || !IsHandleCreated) return;
+            if (!IsHandleCreated) return;
             try
             {
                 int value = cloaked ? 1 : 0;
@@ -275,6 +296,7 @@ namespace DeskFlow.Native
         internal void ResizeForType(string type)
         {
             if (IsDisposed || String.IsNullOrWhiteSpace(type)) return;
+            Text = WindowTitleFor(type);
             Point center = new Point(Left + Width / 2, Top + Height / 2);
             Screen screen = Screen.FromControl(this);
             Rectangle area = screen.WorkingArea;
@@ -312,9 +334,34 @@ namespace DeskFlow.Native
 
         internal void ApplyNativeWindowChrome()
         {
-            if (!IsHandleCreated) return;
+            ApplyNativeWindowChromeCore();
+        }
+
+        private void ApplyNativeWindowChromeCore()
+        {
+            if (!IsHandleCreated || closing || IsDisposed) return;
             try
             {
+                // Prepare the backdrop while the HWND is still cloaked. Its
+                // state survives hide/show, CSS theme changes and activation.
+                if (UsesNativeBackdrop)
+                {
+                    if (owner.UsesOpaqueTheme)
+                    {
+                        nativeBackdropActive = false;
+                        backdrop.Disable(Handle);
+                        BackColor = owner.ThemeWindowColor;
+                        browser.DefaultBackgroundColor = BackColor;
+                        MainForm.ApplyOpaqueWindowCorners(Handle, true);
+                        return;
+                    }
+                    BackColor = owner.ThemeWindowColor;
+                    nativeBackdropActive = backdrop.Apply(Handle, true);
+                    Color background = nativeBackdropActive ? Color.Transparent : BackColor;
+                    if (browser.DefaultBackgroundColor != background) browser.DefaultBackgroundColor = background;
+                    return;
+                }
+                if (WindowsAcrylicBackdrop.WindowsBuild < 22000) return;
                 int dark = 1;
                 int round = IsScreenshotWindow ? 1 : 2;
                 NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
@@ -360,9 +407,17 @@ namespace DeskFlow.Native
 
         protected override void OnHandleCreated(EventArgs eventArgs)
         {
+            backdrop.Reset();
             base.OnHandleCreated(eventArgs);
+            SetContentCloaked(!contentReady);
             ApplyNativeWindowChrome();
-            if (IsScreenshotWindow) SetScreenshotCloaked(true);
+        }
+
+        protected override void OnHandleDestroyed(EventArgs eventArgs)
+        {
+            backdrop.Reset();
+            nativeBackdropActive = false;
+            base.OnHandleDestroyed(eventArgs);
         }
 
         protected override void Dispose(bool disposing)
@@ -380,10 +435,20 @@ namespace DeskFlow.Native
             base.Dispose(disposing);
         }
 
+        private static string WindowTitleFor(string type)
+        {
+            if (type == "monitor-confirm") return "DeskFlow - 是否发现 Bug";
+            if (type == "monitor-report") return "DeskFlow - 一键提单";
+            if (type == "submission-records") return "DeskFlow - 提单记录";
+            if (type == "device-logs") return "DeskFlow - 日志记录";
+            return "DeskFlow";
+        }
+
         private static Size SizeFor(string type)
         {
+            if (type == "submission-records" || type == "device-logs") return new Size(630, 544);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
-                return new Size(520, 240);
+                return new Size(520, 168);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
                 return new Size(1180, 900);
             if (String.Equals(type, "monitor-frame-editor", StringComparison.Ordinal))
@@ -393,8 +458,9 @@ namespace DeskFlow.Native
 
         private static Size MinimumSizeFor(string type)
         {
+            if (type == "submission-records" || type == "device-logs") return new Size(620, 420);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
-                return new Size(420, 210);
+                return new Size(420, 147);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
                 return new Size(760, 620);
             if (String.Equals(type, "monitor-frame-editor", StringComparison.Ordinal))

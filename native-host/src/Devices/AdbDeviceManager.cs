@@ -39,6 +39,14 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object>[] Devices { get { return Copy(devices); } }
         internal bool IsOnline(string serial) { return StateOf(serial) == "device"; }
+        internal long ConnectionRevisionOf(string serial)
+        {
+            Dictionary<string, object> device = devices.FirstOrDefault(item =>
+                String.Equals((string)item["serial"], serial, StringComparison.OrdinalIgnoreCase));
+            if (device == null || (string)device["state"] != "device") return 0;
+            object value;
+            return device.TryGetValue("connection_revision", out value) ? Convert.ToInt64(value) : Revision;
+        }
         internal string StateOf(string serial)
         {
             Dictionary<string, object> device = devices.FirstOrDefault(item =>
@@ -70,6 +78,7 @@ namespace DeskFlow.Native
     {
         private readonly object gate = new object();
         private readonly object refreshGate = new object();
+        private readonly object serverGate = new object();
         private readonly Func<string> adbProvider;
         private readonly Action<Process> processTracker;
         private readonly ManualResetEvent stop = new ManualResetEvent(false);
@@ -80,6 +89,8 @@ namespace DeskFlow.Native
         private Thread validationThread;
         private Process trackingProcess;
         private Process validationProcess;
+        private Process preparationProcess;
+        private string preparedAdbPath = "";
         private bool started;
         private bool disposed;
         private bool initialized;
@@ -131,10 +142,15 @@ namespace DeskFlow.Native
         private void ValidateLoop()
         {
             WaitHandle[] waits = { stop, refreshRequested };
+            int retry = retryIntervalMs;
             do
             {
                 Refresh(false);
-            } while (WaitHandle.WaitAny(waits, validationIntervalMs) != 0);
+                bool failed = Current.Error.Length > 0;
+                int delay = failed ? retry : validationIntervalMs;
+                retry = failed ? Math.Min(retry * 2, 30000) : retryIntervalMs;
+                if (WaitHandle.WaitAny(waits, delay) == 0) return;
+            } while (!stop.WaitOne(0));
         }
 
         private void Refresh(bool onlyIfUninitialized)
@@ -159,36 +175,8 @@ namespace DeskFlow.Native
                     if (executable.Length == 0) failure = "未找到 adb，请先安装 Android Platform Tools";
                     else
                     {
-                        using (Process process = CreateProcess(executable, "devices -l"))
-                        {
-                            StringBuilder stdout = new StringBuilder();
-                            StringBuilder stderr = new StringBuilder();
-                            process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                            { if (args.Data != null) lock (stdout) { if (stdout.Length < 1024 * 1024) stdout.AppendLine(args.Data); } };
-                            process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
-                            { if (args.Data != null) lock (stderr) { if (stderr.Length < 4096) stderr.AppendLine(args.Data); } };
-                            lock (gate)
-                            {
-                                if (disposed) return;
-                                if (!process.Start()) throw new IOException("无法启动 adb 设备校验");
-                                validationProcess = process;
-                                if (processTracker != null) processTracker(process);
-                            }
-                            process.BeginOutputReadLine();
-                            process.BeginErrorReadLine();
-                            if (!process.WaitForExit(6000))
-                            {
-                                Kill(process);
-                                failure = "连接 adb 超时，正在重试";
-                            }
-                            else
-                            {
-                                process.WaitForExit();
-                                lock (stdout) output = stdout.ToString();
-                                if (process.ExitCode != 0)
-                                    lock (stderr) failure = stderr.Length > 0 ? stderr.ToString().Trim() : "adb 无法读取设备，正在重试";
-                            }
-                        }
+                        failure = EnsureServerReady(executable);
+                        if (failure.Length == 0) failure = ReadCommand(executable, "devices -l", out output);
                     }
                 }
                 catch (Exception exception) { failure = "adb 设备校验失败：" + exception.Message; }
@@ -228,6 +216,8 @@ namespace DeskFlow.Native
                 {
                     string executable = adbProvider() ?? "";
                     if (executable.Length == 0) throw new FileNotFoundException("未找到 adb");
+                    string preparationError = EnsureServerReady(executable);
+                    if (preparationError.Length > 0) throw new IOException(preparationError);
                     process = CreateProcess(executable, "track-devices -l");
                     process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
                     { if (args.Data != null) lock (diagnostics) { if (diagnostics.Length < 4096) diagnostics.AppendLine(args.Data); } };
@@ -239,9 +229,11 @@ namespace DeskFlow.Native
                         if (processTracker != null) processTracker(process);
                     }
                     process.BeginErrorReadLine();
+                    NativeLog.Event("device.tracking.started", new { adb_path = executable });
+                    using (Stream stream = new AdbTrackingStream(process.StandardOutput.BaseStream))
                     while (!stop.WaitOne(0))
                     {
-                        string payload = ReadSnapshot(process.StandardOutput.BaseStream);
+                        string payload = ReadSnapshot(stream);
                         AdbDeviceSnapshot update;
                         lock (gate)
                         {
@@ -266,6 +258,9 @@ namespace DeskFlow.Native
                     lock (gate) trackingProcess = null;
                     try { if (process != null) process.Dispose(); } catch { }
                 }
+                lock (gate) if (disposed) return;
+                lock (serverGate) preparedAdbPath = "";
+                NativeLog.Event("device.tracking.failed", new { message = failure });
                 AdbDeviceSnapshot interrupted;
                 lock (gate)
                 {
@@ -283,6 +278,71 @@ namespace DeskFlow.Native
             }
         }
 
+        private string EnsureServerReady(string executable)
+        {
+            lock (serverGate)
+            {
+                lock (gate) if (disposed) return "设备服务已关闭";
+                if (String.Equals(preparedAdbPath, executable, StringComparison.OrdinalIgnoreCase)) return "";
+                string output;
+                string failure = ReadCommand(executable, "start-server", out output);
+                if (failure.Length == 0) preparedAdbPath = executable;
+                return failure;
+            }
+        }
+
+        private string ReadCommand(string executable, string arguments, out string output)
+        {
+            output = "";
+            Stopwatch elapsed = Stopwatch.StartNew();
+            using (Process process = CreateProcess(executable, arguments))
+            {
+                StringBuilder stdout = new StringBuilder(), stderr = new StringBuilder();
+                process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args)
+                { if (args.Data != null) lock (stdout) { if (stdout.Length < 1024 * 1024) stdout.AppendLine(args.Data); } };
+                process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args)
+                { if (args.Data != null) lock (stderr) { if (stderr.Length < 4096) stderr.AppendLine(args.Data); } };
+                try
+                {
+                    lock (gate)
+                    {
+                        if (disposed) return "设备服务已关闭";
+                        if (!process.Start()) throw new IOException("无法启动 adb 设备检测");
+                        if (arguments == "start-server") preparationProcess = process;
+                        else validationProcess = process;
+                        // A cold start-server may spawn the shared daemon.
+                        // Keep it out of the kill-on-close child job; only the
+                        // short-lived preparation client is owned by this manager.
+                        if (processTracker != null && arguments != "start-server") processTracker(process);
+                    }
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+                    if (!process.WaitForExit(6000))
+                    {
+                        Kill(process);
+                        NativeLog.Event("device.discovery.command_failed", new { command = arguments, elapsed_ms = elapsed.ElapsedMilliseconds, message = "连接 adb 超时" });
+                        return "连接 adb 超时，正在重试";
+                    }
+                    process.WaitForExit();
+                    lock (stdout) output = stdout.ToString();
+                    string diagnostics;
+                    lock (stderr) diagnostics = stderr.ToString().Trim();
+                    string failure = process.ExitCode == 0 ? "" : diagnostics.Length > 0 ? diagnostics : "adb 设备检测失败，正在重试";
+                    NativeLog.Event("device.discovery.command_complete", new { command = arguments, exit_code = process.ExitCode,
+                        elapsed_ms = elapsed.ElapsedMilliseconds, output = output, stderr = diagnostics, error = failure });
+                    return failure;
+                }
+                finally
+                {
+                    lock (gate)
+                    {
+                        if (preparationProcess == process) preparationProcess = null;
+                        if (validationProcess == process) validationProcess = null;
+                    }
+                }
+            }
+        }
+
         private AdbDeviceSnapshot UpdateLocked(Dictionary<string, object>[] next)
         {
             Dictionary<string, Dictionary<string, object>> before = devices.ToDictionary(item => (string)item["serial"], StringComparer.OrdinalIgnoreCase);
@@ -292,6 +352,13 @@ namespace DeskFlow.Native
             {
                 string previous = before.ContainsKey(serial) ? (string)before[serial]["state"] : "disconnected";
                 string current = after.ContainsKey(serial) ? (string)after[serial]["state"] : "disconnected";
+                if (after.ContainsKey(serial))
+                {
+                    object connectedRevision;
+                    after[serial]["connection_revision"] = current != "device" ? 0L :
+                        previous == "device" && before[serial].TryGetValue("connection_revision", out connectedRevision)
+                            ? Convert.ToInt64(connectedRevision) : revision + 1;
+                }
                 if (previous != current) changes.Add(new Dictionary<string, object>
                 { { "serial", serial }, { "previous_state", previous }, { "state", current } });
             }
@@ -309,6 +376,7 @@ namespace DeskFlow.Native
         {
             if (update == null) return;
             lock (gate) if (disposed) return;
+            NativeLog.Event("device.discovery.changed", update.ToDictionary());
             Action<AdbDeviceSnapshot> handler = Changed;
             if (handler == null) return;
             foreach (Action<AdbDeviceSnapshot> subscriber in handler.GetInvocationList())
@@ -412,6 +480,7 @@ namespace DeskFlow.Native
         {
             Process tracker;
             Process validation;
+            Process preparation;
             lock (gate)
             {
                 if (disposed) return;
@@ -419,9 +488,11 @@ namespace DeskFlow.Native
                 stop.Set();
                 tracker = trackingProcess;
                 validation = validationProcess;
+                preparation = preparationProcess;
             }
             Kill(tracker);
             Kill(validation);
+            Kill(preparation);
             if (trackingThread != null && trackingThread != Thread.CurrentThread) trackingThread.Join(2500);
             if (validationThread != null && validationThread != Thread.CurrentThread) validationThread.Join(2500);
             if ((trackingThread == null || !trackingThread.IsAlive) &&

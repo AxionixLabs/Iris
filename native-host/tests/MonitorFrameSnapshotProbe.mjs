@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
 import {createServer} from 'node:http'
-import {mkdtemp,readFile,rm} from 'node:fs/promises'
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {dirname,join,resolve,sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -12,11 +12,14 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..')
 const temporary=await mkdtemp(join(tmpdir(),'deskflow-frame-snapshot-'))
 const frontend=join(root,'frontend/dist')
 const edge=process.env.DESKFLOW_TEST_BROWSER||'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+const defaultConfig=JSON.parse(await readFile(join(root,'config.json'),'utf8'))
+const evidence=join(root,'.runtime/actual-result-images')
+await mkdir(evidence,{recursive:true})
 let browser,socket,server,evaluate
 const requests=[],networkErrors=[]
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 try{
-  for(const [name,filter] of [['first',"testsrc2=size=720x1600:rate=10:duration=4,select='eq(n,0)+eq(n,7)+eq(n,21)+eq(n,39)'"],['second','color=c=purple:size=720x1600:rate=10:duration=4']]){
+  for(const [name,filter] of [['first',"testsrc2=size=720x1600:rate=10:duration=4,select='eq(n,0)+eq(n,7)+eq(n,21)+eq(n,39)'"],['second','color=c=purple:size=1600x720:rate=10:duration=4']]){
     const generated=spawnSync('ffmpeg',['-hide_banner','-loglevel','error','-y','-f','lavfi','-i',filter,
       '-fps_mode','vfr','-c:v','libx264','-preset','ultrafast','-crf','30','-pix_fmt','yuv420p',join(temporary,`${name}.mp4`)],{windowsHide:true,encoding:'utf8'})
     assert.equal(generated.status,0,generated.stderr||generated.error?.message)
@@ -98,9 +101,9 @@ try{
     window.__setRange=value=>{const input=document.querySelector('.monitor-timeline-field input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,String(value));input.dispatchEvent(new Event('input',{bubbles:true}))};
     window.__fingerprint=()=>{const canvas=document.querySelector('.monitor-defect-frame canvas');if(!canvas)return null;const bytes=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;let hash=0;for(let i=0;i<bytes.length;i++)hash=(hash*31+bytes[i])>>>0;return {second:Number(canvas.dataset.frameSecond),key:canvas.dataset.frameKey,hash,width:canvas.width,height:canvas.height}};
     const methods={
-      get_config:async()=>{await new Promise(resolve=>setTimeout(resolve,160));window.__configReady=true;return null},get_update_state:async()=>({status:'idle'}),get_clipboard_history:async()=>[],
+      get_config:async()=>{await new Promise(resolve=>setTimeout(resolve,160));window.__configReady=true;return {...${JSON.stringify(defaultConfig)},...JSON.parse(localStorage.getItem('frame-test-config')||'{}')}},get_update_state:async()=>({status:'idle'}),get_clipboard_history:async()=>[],
       check_zentao_session:async()=>({configured:false}),get_screenshot_history:async()=>[],
-      get_webview_dialog_context:async()=>({ok:true,analysis_record_id:'snapshot-test',defect_second:1,
+      get_webview_dialog_context:async()=>({ok:true,analysis_record_id:'snapshot-test',defect_second:1,include_defect_frame:localStorage.getItem('frame-test-excluded')!=='true',
         session:{session_id:'snapshot-test',session_path:'snapshot-test',duration_seconds:8,preview_segments:[
           {url:'http://localhost:${port}/first.mp4',start_second:0,duration_seconds:4},
           {url:'http://localhost:${port}/second.mp4',start_second:4,duration_seconds:4}]}}),
@@ -110,7 +113,7 @@ try{
       open_submission_image:async path=>{window.__viewedImages.push(path);return {ok:true}},
       submit_android_log_record_ai_analysis:async(...args)=>{window.__submissions.push(args);return {ok:false,message:'Submission intercepted by test'}},
       hide_webview_dialog:async()=>{window.__dialogLifecycle.push({action:'hide-request',hasContent:!!document.querySelector('.monitor-dialog-window')});await new Promise(resolve=>window.__resolveHide=resolve);window.__dialogLifecycle.push({action:'hidden',hasContent:!!document.querySelector('.monitor-dialog-window')});return {ok:true}},
-      close_webview_dialog:async()=>{window.__dialogLifecycle.push({action:'closed'});return {ok:true}},save_config:async()=>null,
+      close_webview_dialog:async()=>{window.__dialogLifecycle.push({action:'closed'});return {ok:true}},save_config:async patch=>{const config={...${JSON.stringify(defaultConfig)},...JSON.parse(localStorage.getItem('frame-test-config')||'{}'),...patch};localStorage.setItem('frame-test-config',JSON.stringify(config));return config},
       get_android_log_records:async()=>({ok:true,records:[]}),get_android_device_tool_state:async()=>null,
     };
     window.deskflowNative={api:methods};
@@ -124,6 +127,10 @@ try{
   await waitFor(`window.__fingerprint?.()?.second===1`,'Initial actual-result snapshot did not appear')
   await waitFor(`window.__dialogMessages.some(item=>item.message.kind==='webview-dialog-ready')`,'Dialog readiness handshake missing')
   assert.equal(await evaluate(`window.__dialogMessages.filter(item=>item.message.kind==='webview-dialog-ready').every(item=>item.hasContent&&item.configReady)`),true,'Dialog was revealed before its DOM and theme were ready')
+  const previewGeometry=()=>evaluate(`(()=>{const stage=document.querySelector('.monitor-preview-stage'),video=stage.querySelector('video');return {stage:stage.getBoundingClientRect().toJSON(),video:video.getBoundingClientRect().toJSON(),fit:getComputedStyle(video).objectFit,width:video.videoWidth,height:video.videoHeight}})()`)
+  const portraitGeometry=await previewGeometry()
+  assert.equal(portraitGeometry.fit,'contain')
+  assert.deepEqual([portraitGeometry.width,portraitGeometry.height],[720,1600])
   const initial=await evaluate('window.__fingerprint()')
   assert.ok(initial.width<720&&initial.height<=176,'Thumbnail must be downscaled')
   assert.deepEqual(await evaluate('window.__encodes'),{dataUrl:0,blob:0})
@@ -137,11 +144,17 @@ try{
   assert.equal(await evaluate('window.__frameCanvases.length'),1,'Dragging copied full-resolution frames')
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:range.x,y:range.y,button:'left',clickCount:1})
   await waitFor(`window.__fingerprint()?.second===5.2`,'Actual result did not update after pointer release')
+  const landscapeGeometry=await previewGeometry()
+  assert.deepEqual([landscapeGeometry.width,landscapeGeometry.height],[1600,720])
+  assert.equal(landscapeGeometry.fit,'contain')
+  for(const field of ['x','y','width','height'])assert.ok(Math.abs(landscapeGeometry.stage[field]-portraitGeometry.stage[field])<1,`Rotation changed the preview container ${field}`)
+  for(const field of ['width','height'])assert.ok(Math.abs(landscapeGeometry.video[field]-landscapeGeometry.stage[field])<1,`Video box escaped its stage ${field}`)
   const final=await evaluate('window.__fingerprint()')
+  await writeFile(join(evidence,'landscape-preview.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'))
   assert.notEqual(final.hash,initial.hash,'Actual result must reflect the new video segment')
   await evaluate(`document.querySelector('[aria-label="预览缺陷节点实际结果"]').click()`)
   await waitFor('window.__viewedFrames.length===1','Actual result did not open in the system image viewer')
-  assert.deepEqual(await evaluate(`(async()=>{const bitmap=await createImageBitmap(await(await fetch(window.__viewedFrames[0][0])).blob());const size=[bitmap.width,bitmap.height];bitmap.close();return size})()`),[720,1600])
+  assert.deepEqual(await evaluate(`(async()=>{const bitmap=await createImageBitmap(await(await fetch(window.__viewedFrames[0][0])).blob());const size=[bitmap.width,bitmap.height];bitmap.close();return size})()`),[1600,720])
   assert.equal(await evaluate('window.__viewedFrames[0][1]'),5.2)
   assert.equal(await evaluate(`!!document.querySelector('.submission-image-preview-backdrop')`),false,'An internal image preview was opened')
   assert.equal(await evaluate(`document.querySelector('.monitor-defect-frame>span')`),null,'The node-frame badge is still visible')
@@ -194,6 +207,75 @@ try{
   assert.deepEqual(submitted.encodes,{dataUrl:0,blob:3},'Only opening a new snapshot or submitting should encode a PNG')
   await waitFor(`window.__frameCanvases.every(canvas=>canvas.width===0)`,'Snapshot resources were not released after closing')
   assert.deepEqual(await evaluate('window.__dialogLifecycle.map(item=>item.action)'),['hide-request','hidden','closed'])
+  for(const theme of ['dark','light'])for(const accent of ['#F596AA','#813C85']){
+    await evaluate(`localStorage.setItem('frame-test-config',JSON.stringify({theme:${JSON.stringify(theme)},theme_accent:${JSON.stringify(accent)}}))`)
+    await send('Page.reload')
+    await waitFor(`window.__fingerprint?.()?.second===1`,'Actual-image fixture did not reopen')
+    const submitButton='.monitor-dialog-actions .primary'
+    const beforeDeletion=await evaluate(`document.querySelector('.monitor-timeline-field').getBoundingClientRect().top`)
+    await evaluate(`document.querySelector('[aria-label="移除当前帧"]').click()`)
+    await waitFor(`!window.__fingerprint()&&document.querySelector(${JSON.stringify(submitButton)}).disabled`,'Deleted frame still counted as an actual image')
+    assert.ok(await evaluate(`document.querySelector('.monitor-actual-image-required').textContent.includes('请添加至少一张实际结果图片')`))
+    const hintLayout=await evaluate(`(()=>{const hint=document.querySelector('.monitor-actual-image-required'),plus=document.querySelector('[aria-label="添加实际结果图片"]');return {inline:hint.parentElement===plus.parentElement,afterPlus:plus.nextElementSibling===hint,hint:hint.getBoundingClientRect().toJSON(),plus:plus.getBoundingClientRect().toJSON(),timeline:document.querySelector('.monitor-timeline-field').getBoundingClientRect().top}})()`)
+    assert.ok(hintLayout.inline&&hintLayout.afterPlus,'Required hint must follow + in the image strip')
+    assert.ok(Math.abs(hintLayout.timeline-beforeDeletion)<1,'Required hint shifted the timeline below it')
+    assert.ok(hintLayout.hint.y>=hintLayout.plus.y&&hintLayout.hint.bottom<=hintLayout.plus.bottom,'Required hint escaped the attachment row')
+    const before=await evaluate('window.__frameCanvases.length')
+    await evaluate(`window.__setRange(5.2)`)
+    await waitFor(`(()=>{const v=document.querySelector('video');return v?.currentSrc.endsWith('second.mp4')&&!v.seeking&&Math.abs(v.currentTime-1.2)<.05})()`,'Preview stopped following timeline after deletion')
+    assert.equal(await evaluate('window.__frameCanvases.length'),before,'Seeking recreated the removed actual-image snapshot')
+    assert.equal(await evaluate('window.__fingerprint()'),null)
+    await evaluate(`document.querySelector('.monitor-preview-stage').click()`)
+    await waitFor(`window.__viewedFrames.length===1`,'Viewing the current video frame stopped working after deleting its attachment')
+    assert.equal(await evaluate('window.__fingerprint()'),null,'Viewing a frame silently restored its attachment')
+    assert.equal(await evaluate('window.__frameCanvases.filter(c=>c.width>0).length'),0,'Temporary viewer frame was retained after deletion')
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(submitButton)}).disabled`),true)
+    // Guard remains effective if the disabled button handler is invoked directly.
+    await evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(submitButton)});b[Object.keys(b).find(k=>k.startsWith('__reactProps$'))].onClick()})()`)
+    assert.equal(await evaluate('window.__submissions.length'),0)
+    assert.equal(await evaluate('window.__dialogLifecycle.length'),0)
+    const typography=await evaluate(`(()=>{const p=document.querySelector('.monitor-actual-image-required');const s=getComputedStyle(p);return {size:s.fontSize,description:s.getPropertyValue('--df-description-size')}})()`)
+    assert.equal(parseFloat(typography.size),parseFloat(typography.description))
+    await send('Emulation.setDeviceMetricsOverride',{width:720,height:740,deviceScaleFactor:1,mobile:false})
+    await evaluate(`document.querySelector('.monitor-actual-image-required').scrollIntoView({block:'center'})`)
+    await delay(80)
+    await writeFile(join(evidence,`${theme}-${accent.slice(1)}-deleted.png`),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'))
+    await send('Emulation.setDeviceMetricsOverride',{width:1280,height:960,deviceScaleFactor:1,mobile:false})
+    await evaluate(`document.querySelector('[aria-label="恢复当前帧"]').click()`)
+    await waitFor(`window.__fingerprint()?.second===5.2`,'Restore reused the deleted frame instead of the new position')
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(submitButton)}).disabled`),false)
+    await evaluate(`document.querySelector('[aria-label="移除当前帧"]').click()`)
+    // Expected images cannot satisfy the actual-image requirement.
+    for(const [role,path] of [['预期','only-expected.png'],['实际','replacement.png']]){
+      await evaluate(`window.__imageChoices.push([{path:${JSON.stringify(path)},name:${JSON.stringify(path)},size:100,width:10,height:10}]);document.querySelector('[aria-label="添加${role}结果图片"]').click()`)
+      await waitFor(`!!document.querySelector('[aria-label="预览 ${path}"]')`,'Replacement image did not appear')
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(submitButton)}).disabled`),role==='预期')
+      assert.equal(await evaluate(`!!document.querySelector('[aria-label="恢复当前帧"]')`),role==='预期','Uploaded actual image did not hide the frame restore area')
+    }
+    await evaluate(`window.__setRange(2.3)`)
+    await waitFor(`(()=>{const v=document.querySelector('video');return v?.currentSrc.endsWith('first.mp4')&&!v.seeking})()`,'Uploaded-image fixture did not seek')
+    assert.equal(await evaluate(`!!document.querySelector('[aria-label="恢复当前帧"]')`),false,'Seeking brought the restore area back while actual images exist')
+    await evaluate(`document.querySelector('[aria-label="移除 replacement.png"]').click()`)
+    await waitFor(`!!document.querySelector('[aria-label="恢复当前帧"]')&&!!document.querySelector('.monitor-actual-image-required')`,'Removing the last upload did not restore the empty-state controls')
+    assert.equal(await evaluate('window.__fingerprint()'),null,'Removing the upload silently restored a frame')
+    // Restored drafts keep an explicit false; reloading alone must not add a frame.
+    await evaluate(`localStorage.setItem('frame-test-excluded','true')`)
+    await send('Page.reload')
+    await waitFor(`!!document.querySelector('[aria-label="恢复当前帧"]')`,'Restored deletion choice was lost')
+    assert.equal(await evaluate(`!!document.querySelector('.monitor-defect-frame')`),false)
+    await evaluate(`window.__imageChoices.push([{path:'replacement.png',name:'replacement.png',size:100,width:10,height:10}]);document.querySelector('[aria-label="添加实际结果图片"]').click()`)
+    await waitFor(`!!document.querySelector('[aria-label="预览 replacement.png"]')`,'Draft actual image did not load')
+    assert.equal(await evaluate(`!!document.querySelector('[aria-label="恢复当前帧"]')`),false,'Draft upload left the restore area visible')
+    await evaluate(`window.__setRange(2.3);document.querySelector(${JSON.stringify(submitButton)}).click()`)
+    await waitFor(`typeof window.__resolveHide==='function'`,'Replacement-only submission was blocked by frame generation')
+    await evaluate(`window.__resolveHide()`)
+    await waitFor(`window.__submissions.length===1`,'Replacement-only submission was not sent')
+    const replacement=await evaluate('window.__submissions[0]')
+    assert.equal(replacement[9],'','Deleted frame was encoded or submitted')
+    assert.equal(replacement[10],false,'Native host was not told to omit the deleted frame')
+    assert.deepEqual(replacement[8],[{path:'replacement.png',role:'defect_screenshot'}])
+    await evaluate(`localStorage.removeItem('frame-test-excluded')`)
+  }
   await send('Page.reload')
   await waitFor(`window.__fingerprint?.()?.second===1`,'Cancel fixture did not reopen')
   await evaluate(`document.querySelector('.monitor-dialog-actions .tool').click()`)
@@ -213,7 +295,9 @@ try{
   await waitFor(`window.__dialogLifecycle.some(item=>item.action==='closed')`,'No-BUG confirmation did not finish closing')
   assert.deepEqual(await evaluate('window.__dialogLifecycle.map(item=>item.action)'),['hide-request','hidden','closed'])
   assert.equal(exceptions.length,0,JSON.stringify(exceptions))
-  console.log(JSON.stringify({result:'passed',frameCallback:!process.argv.includes('--without-frame-callback'),checks:['painted dialog readiness','native hide before React unmount','background submit lifecycle','cancel hides before unmount','no-BUG confirmation hides before unmount','cross-origin video capture','preview follows rapid dragging across segments','actual result stays unchanged during dragging','actual result updates on release','full-resolution system viewer','snapshot encoding reused','expected and actual uploads open original files','no node-frame badge','paste actual and expected images','pasted roles retained on submission','preview heading without timestamp','variable-frame-rate pixels match preview','paused end frame','lazy asynchronous PNG export','source resolution retained','snapshot resources released'],frameDifference,initial,final,submitted}))
+  const result={result:'passed',frameCallback:!process.argv.includes('--without-frame-callback'),checks:['portrait/landscape keep preview container and contain fit','inline required hint does not shift timeline','upload hides frame restore until last actual is removed','painted dialog readiness','native hide before React unmount','background submit lifecycle','cancel hides before unmount','no-BUG confirmation hides before unmount','cross-origin video capture','preview follows rapid dragging across segments','actual result stays unchanged during dragging','actual result updates on release','full-resolution system viewer','snapshot encoding reused','expected and actual uploads open original files','no node-frame badge','paste actual and expected images','pasted roles retained on submission','preview heading without timestamp','variable-frame-rate pixels match preview','paused end frame','lazy asynchronous PNG export','source resolution retained','snapshot resources released','default-frame deletion persists across seek','temporary viewer frame does not restore attachment','restore captures the newly selected position','missing actual image blocks UI and direct handler','expected-only images remain insufficient','replacement-only submission omits frame and passes explicit false','restored deletion choice retained','dark/light x two accents and narrow viewport'],frameDifference,initial,final,submitted}
+  await writeFile(join(evidence,result.frameCallback?'result.json':'result-without-frame-callback.json'),JSON.stringify(result,null,2))
+  console.log(JSON.stringify(result))
 }catch(error){
   console.error(JSON.stringify({requests,networkErrors}))
   if(evaluate)try{console.error(JSON.stringify(await evaluate(`({text:document.body.innerText.slice(-1500),video:(()=>{const v=document.querySelector('video');return v?{src:v.currentSrc,time:v.currentTime,ready:v.readyState,seeking:v.seeking,error:v.error?.message}:null})(),frame:window.__fingerprint?.(),encodes:window.__encodes})`)))}catch{}

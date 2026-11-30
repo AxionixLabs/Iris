@@ -33,6 +33,12 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 页面根节点、截图覆盖层和弹窗根节点都要沿用这条链路。新增弹窗或独立窗口时，必须接收当前主题和 `styleVariables`，不要另起一套颜色状态。
 
+经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/theme.json` 和 `frontend/src/themes/coast/theme.json`。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色与四类文字的字号、字重仍沿用现有全局配置。
+
+主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内运行时可提供 `Scene`、`icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
+
+主题包文件名和 manifest 字段以 `frontend/src/themes/theme-package.contract.json` 为准，构建阶段必须通过 `theme-package-validator.mjs`。新增主题不能添加未声明的根文件、子目录、manifest 字段或外部代码引用；修改协议时必须同步更新契约、校验器、文档和失败用例。
+
 ### 变量使用规则
 
 优先使用 `frontend/src/styles.css` 已有的语义变量：
@@ -121,6 +127,15 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 - 固定宽度只用于确实需要稳定尺寸的工具栏、按钮或弹窗，页面主体使用 `minmax`、`flex` 和 `max-width`。
 - 隐藏滚动条箭头时只覆盖 `::-webkit-scrollbar-button` 等按钮伪元素，不要误删滚动轨道和拖动滑块；修改后需在主页面、设置页、剪贴板和弹窗分别滚动验证。
 - 不要通过 `overflow:hidden` 掩盖布局溢出。确认内容可达、键盘焦点可滚动后再限制溢出。
+
+## 打包与发布协议约束
+
+- 修改 `native-host/package.ps1`、`scripts/publish-gitlab-release.ps1`、版本清单、校验清单或下载链接时，必须遵守已确认的客户端和服务端协议，不能把本地脚本需要的信息自行扩展成发布字段。
+- **模型不得未经用户明确授权新增发布或更新字段。** “打正式包”“发布到线上”“文件名或文件夹带哈希”等任务，不代表授权扩展协议。删除、重命名字段，改变字段类型、含义或必填规则，也按协议变更处理。
+- 发布产物中的更新清单 `Version.json` 当前字段契约为 `updateAvailable`、`latestVersion`、`downloadUrl`、`sha256`、`size`、`mandatory`、`releaseNotes`。该清单与程序目录中的运行时 `version.json` 是不同契约，不得混用字段；例如不能为了定位安装器就自行向更新清单加入 `installerFileName`。
+- 版本号、文件哈希、文件名、目录和更新日志的常规调整，应通过既有字段、脚本参数及文件命名约定完成。确需新增或调整字段时，先说明字段名、用途、消费方、兼容影响及验证方式，获得用户对该协议变更的明确授权后再实施。
+- 上传前核对字段集合、字段类型、消费端兼容性，以及更新 ZIP 的大小和 SHA-256。发现协议差异时先指出差异，不得先发布再修改消费端来迁就未经授权的字段。
+- 不得擅自放宽服务端或客户端校验、静默过滤字段、生成另一份兼容清单或覆盖线上元数据，以掩盖未经授权的协议改动。处理已出现的兼容问题时，先确定已授权的协议和修复范围。
 
 ## 修改流程与验证
 

@@ -1,0 +1,34 @@
+@property --df-theme-reveal-radius {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.theme-transition-layer {
+  --df-theme-reveal-radius: 0px;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  overflow: hidden;
+  pointer-events: auto;
+  contain: strict;
+  backface-visibility: hidden;
+  background: var(--df-theme-transition-background);
+  mask-image: radial-gradient(circle at var(--df-theme-reveal-x) var(--df-theme-reveal-y),
+    transparent 0, transparent calc(var(--df-theme-reveal-radius) - 28px),
+    rgb(0 0 0 / .58) var(--df-theme-reveal-radius), #000 calc(var(--df-theme-reveal-radius) + 28px), #000 150vmax);
+  animation: deskflow-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both;
+}
+
+.theme-transition-layer > .app-shell { isolation: isolate; }
+.theme-transition-dark-to-light { --df-theme-reveal-x: 100%; --df-theme-reveal-y: 0%; }
+.theme-transition-light-to-dark { --df-theme-reveal-x: 0%; --df-theme-reveal-y: 0%; }
+
+@keyframes deskflow-theme-reveal {
+  from { --df-theme-reveal-radius: 0px; }
+  to { --df-theme-reveal-radius: 150vmax; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-transition-layer { animation: none; }
+}

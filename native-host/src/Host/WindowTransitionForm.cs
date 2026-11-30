@@ -1,108 +1,118 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
+    // A separate HWND covers the destination before the host/WebView resize.
+    // A DOM overlay cannot cover pixels outside the old WebView surface.
     internal sealed class WindowTransitionForm : Form
     {
-        private Bitmap snapshot;
-        private Bitmap backgroundSnapshot;
-        private readonly RectangleF sourceFocus;
-        private readonly RectangleF targetFocus;
-        private double progress;
+        private readonly Timer timeout = new Timer { Interval = 4000 };
+        private readonly Timer animation = new Timer { Interval = 15 };
+        private readonly Stopwatch clock = new Stopwatch();
+        private readonly TaskCompletionSource<bool> completion = new TaskCompletionSource<bool>();
+        private readonly bool reducedMotion;
+        private bool revealed;
 
-        internal WindowTransitionForm(Bitmap image, Rectangle bounds, bool topMost,
-            RectangleF sourceFocusBounds, RectangleF targetFocusBounds)
+        internal WindowTransitionForm(Rectangle bounds, Color background, bool reduceMotion)
         {
-            if (image == null) throw new ArgumentNullException("image");
-            snapshot = image;
-            sourceFocus = sourceFocusBounds;
-            targetFocus = targetFocusBounds;
-            if (HasFocusBounds(sourceFocus) && HasFocusBounds(targetFocus))
-            {
-                backgroundSnapshot = (Bitmap)snapshot.Clone();
-                using (Graphics graphics = Graphics.FromImage(backgroundSnapshot))
-                using (SolidBrush fill = new SolidBrush(Color.FromArgb(16, 20, 28)))
-                    graphics.FillRectangle(fill, Rectangle.Round(sourceFocus));
-            }
+            Text = "DeskFlow 窗口过渡";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            Bounds = bounds;
+            AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
-            TopMost = topMost;
-            BackColor = Color.FromArgb(20, 23, 34);
-            DoubleBuffered = true;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Bounds = bounds;
+            BackColor = background;
+            reducedMotion = reduceMotion;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer, true);
+            timeout.Tick += delegate { Close(); };
+            animation.Tick += Animate;
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
-
-        internal void SetProgress(double value)
-        {
-            progress = Math.Max(0, Math.Min(1, value));
-            Invalidate();
-        }
 
         protected override CreateParams CreateParams
         {
             get
             {
-                const int ToolWindow = 0x00000080;
-                const int NoActivate = 0x08000000;
                 CreateParams value = base.CreateParams;
-                value.ExStyle |= ToolWindow | NoActivate;
+                value.ExStyle |= 0x08000000 | NativeMethods.WS_EX_TOOLWINDOW; // WS_EX_NOACTIVATE
                 return value;
             }
         }
 
-        protected override void OnPaint(PaintEventArgs args)
+        internal void Cover(Form owner)
         {
-            base.OnPaint(args);
-            if (snapshot == null) return;
-            args.Graphics.CompositingMode = CompositingMode.SourceCopy;
-            args.Graphics.CompositingQuality = CompositingQuality.HighSpeed;
-            args.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            args.Graphics.PixelOffsetMode = PixelOffsetMode.HighSpeed;
-            args.Graphics.DrawImage(backgroundSnapshot ?? snapshot, ClientRectangle);
-            if (backgroundSnapshot != null)
+            Show(owner);
+            Update();
+            // The solid cover must reach desktop composition before Bounds
+            // expands the underlying Acrylic window.
+            NativeMethods.DwmFlush();
+            timeout.Start();
+        }
+
+        internal Task<bool> RevealAsync()
+        {
+            if (IsDisposed) return Task.FromResult(false);
+            if (reducedMotion)
             {
-                float eased = (float)(1.0 - Math.Pow(1.0 - progress, 3.0));
-                RectangleF destination = new RectangleF(
-                    Lerp(sourceFocus.X, targetFocus.X, eased),
-                    Lerp(sourceFocus.Y, targetFocus.Y, eased),
-                    Lerp(sourceFocus.Width, targetFocus.Width, eased),
-                    Lerp(sourceFocus.Height, targetFocus.Height, eased));
-                args.Graphics.CompositingMode = CompositingMode.SourceOver;
-                args.Graphics.DrawImage(snapshot, destination, sourceFocus, GraphicsUnit.Pixel);
+                revealed = true;
+                Close();
             }
+            else if (!clock.IsRunning)
+            {
+                clock.Start();
+                animation.Start();
+            }
+            return completion.Task;
+        }
+
+        private void Animate(object sender, EventArgs args)
+        {
+            double progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / 380.0);
+            if (progress >= 1.0)
+            {
+                revealed = true;
+                Close();
+                return;
+            }
+            double eased = 1.0 - Math.Pow(1.0 - progress, 3.0);
+            float x = ClientSize.Width / 2f, y = ClientSize.Height / 2f;
+            double maxX = Math.Max(x, Width - x), maxY = Math.Max(y, Height - y);
+            float radius = (float)(Math.Sqrt(maxX * maxX + maxY * maxY) * eased);
+            Region next = new Region(ClientRectangle);
+            using (GraphicsPath hole = new GraphicsPath())
+            {
+                hole.AddEllipse(x - radius, y - radius, radius * 2, radius * 2);
+                next.Exclude(hole);
+            }
+            Region previous = Region;
+            Region = next;
+            if (previous != null) previous.Dispose();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs args)
+        {
+            timeout.Stop();
+            animation.Stop();
+            base.OnFormClosed(args);
+            completion.TrySetResult(revealed);
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && snapshot != null)
+            if (disposing)
             {
-                snapshot.Dispose();
-                snapshot = null;
-            }
-            if (disposing && backgroundSnapshot != null)
-            {
-                backgroundSnapshot.Dispose();
-                backgroundSnapshot = null;
+                timeout.Dispose();
+                animation.Dispose();
+                completion.TrySetResult(revealed);
             }
             base.Dispose(disposing);
-        }
-
-        private static bool HasFocusBounds(RectangleF value)
-        {
-            return value.Width > 1 && value.Height > 1;
-        }
-
-        private static float Lerp(float start, float end, float progress)
-        {
-            return start + (end - start) * progress;
         }
     }
 }

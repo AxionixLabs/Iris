@@ -31,6 +31,7 @@ namespace DeskFlow.Native
         bool Show(string key, string title, string message, Action activated);
         bool ShowActions(string key, string title, string message,
             IEnumerable<DesktopNotificationAction> actions, Action<string> activated);
+        void Hide(string key);
     }
 
     internal interface IPlatformPaths
@@ -57,6 +58,25 @@ namespace DeskFlow.Native
         void OpenTarget(string target);
         void OpenCustomUri(string uri);
         bool IsLaunchableFile(string path);
+    }
+
+    internal sealed class InstalledAppLocation
+    {
+        internal readonly string State;
+        internal readonly string Directory;
+        internal readonly string Message;
+
+        internal InstalledAppLocation(string state, string directory, string message)
+        {
+            State = state;
+            Directory = directory;
+            Message = message;
+        }
+    }
+
+    internal interface IInstalledAppLocator
+    {
+        InstalledAppLocation Locate(string uninstallKeyName, string expectedDisplayName);
     }
 
     internal interface IGlobalHotkeyService

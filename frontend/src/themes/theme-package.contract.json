@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "format": "deskflow-theme",
+  "idPattern": "^[a-z][a-z0-9-]{0,63}$",
+  "versionPattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$",
+  "packageFiles": {
+    "required": ["theme.json", "index.ts"],
+    "optional": ["styles.css", "palette.ts", "scene.tsx", "renderer.ts", "decorations.ts", "decoration-atlas.ts"],
+    "directories": {
+      "assets": {
+        "filePattern": "^[a-z0-9][a-z0-9._-]{0,127}\\.(ico|svg|png|jpg|jpeg|webp|avif|gif|woff|woff2|ttf|otf)$"
+      }
+    }
+  },
+  "manifest": {
+    "required": ["schemaVersion", "id", "name", "description", "version", "format", "regions", "tones", "typography", "icons", "assets", "window"],
+    "optional": ["scenePalettes"],
+    "regions": ["page", "chrome", "sidebar", "main", "panel", "raised", "control", "inset", "dialog", "footer", "settingsPanel", "devicePanel", "nativePage", "nativePanel", "nativeDialog", "nativeMain", "clipboard", "screenshotPanel"],
+    "tones": ["page", "rootText", "control", "surface", "surfaceRaised", "inset", "border", "borderSubtle", "text", "body", "strong", "muted", "success", "warning", "danger", "dangerIcon", "scrollTrack", "scrollThumb", "scrollThumbHover"],
+    "typography": ["appTitle", "featureTitle", "featureBody", "description"],
+    "icons": ["arrow-up-right", "bug", "camera", "check", "chevron-down", "chevron-left", "chevron-right", "chevron-up", "clock3", "file-search", "info", "circle-alert", "clipboard", "clipboard-copy", "clock", "command", "copy", "download", "eraser", "eye", "eye-off", "file-text", "folder-open", "globe2", "hard-drive", "history", "home", "image", "loader-circle", "maximize2", "minimize2", "minus", "monitor", "moon", "network", "package-open", "package-search", "scene", "pencil-line", "plus", "power", "radio", "redo2", "refresh", "rocket", "rotate-ccw", "save", "scan", "search", "settings", "shield-check", "sliders-horizontal", "phone", "sparkles", "square", "sun", "terminal", "trash2", "type", "undo2", "video", "waves", "brand", "close"],
+    "window": ["material", "background"],
+    "windowMaterials": ["acrylic", "opaque"],
+    "assets": ["logo"],
+    "assetPathPattern": "^\\./assets/[a-z0-9][a-z0-9._-]{0,127}\\.(ico|svg|png|jpg|jpeg|webp|avif|gif)$",
+    "colorPattern": "^#[0-9a-fA-F]{6}$"
+  }
+}

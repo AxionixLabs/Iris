@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
@@ -32,10 +33,10 @@ namespace DeskFlow.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "theme_accent", "visual_mode", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "theme", "theme_accent", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
-            "submission_recording_radius_seconds", "submission_echo",
+            "submission_recording_radius_seconds", "submission_echo", "default_start_tab",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -47,14 +48,20 @@ namespace DeskFlow.Native
         private readonly ScreenshotService screenshot;
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
+        private readonly PcLogService pcLogs;
+        private readonly PcEnvironmentService pcEnvironment;
         private readonly UpdateService updates;
+        private readonly ReleaseArtifactService releases;
         private readonly ZentaoConfigService zentao;
         private readonly IDesktopIntegration desktop;
+        private readonly object phoneMonitoringGate = new object();
+        private bool phoneMonitoringEnabled;
         private bool sessionDebugMode;
 
         internal ApiRouter(MainForm owner, ConfigStore configStore, ClipboardService clipboardService,
             ScreenshotService screenshotService, LauncherService launcherService, AndroidDeviceService deviceService,
-            UpdateService updateService, IDesktopIntegration desktopIntegration)
+            UpdateService updateService, ReleaseArtifactService releaseService, IDesktopIntegration desktopIntegration,
+            PcLogService pcLogService)
         {
             form = owner;
             config = configStore;
@@ -62,20 +69,67 @@ namespace DeskFlow.Native
             screenshot = screenshotService;
             launcher = launcherService;
             devices = deviceService;
+            pcLogs = pcLogService;
+            pcEnvironment = new PcEnvironmentService(new WindowsInstalledAppLocator());
             updates = updateService;
+            releases = releaseService;
             desktop = desktopIntegration;
             zentao = new ZentaoConfigService(configStore.UserDirectory);
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
             config.RemoveKeys("debug_mode_unlocked");
-            ConfigureAutomaticMonitor(config.Get());
+            Dictionary<string, object> savedConfig = config.Get();
+            if (JsonUtil.StringValue(savedConfig.ContainsKey("visual_mode") ? savedConfig["visual_mode"] : null, "normal") != "normal")
+                config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
+            Dictionary<string, object> currentConfig = config.Get();
+            object rawStartTab;
+            phoneMonitoringEnabled = !String.Equals(
+                JsonUtil.StringValue(currentConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
+                "pc-desktop", StringComparison.OrdinalIgnoreCase);
+            if (phoneMonitoringEnabled) ConfigureAutomaticMonitor(currentConfig);
         }
 
-        internal object Invoke(string method, object[] args)
+        internal object Invoke(string method, object[] args, Form requestOwner = null)
         {
             args = args ?? new object[0];
             switch (method)
             {
                 case "get_config": return GetConfig();
+                case "get_pc_app_status": return pcLogs.GetAppStatus(StringArg(args, 0));
+                case "get_pc_app_details": return pcEnvironment.GetAppDetails(StringArg(args, 0));
+                case "get_pc_log_files": return pcLogs.GetLogFiles(StringArg(args, 0));
+                case "preview_pc_log_excerpt":
+                    Dictionary<string, object> previewOptions = DictionaryArg(args, 0);
+                    return pcLogs.Preview(JsonUtil.StringValue(previewOptions.ContainsKey("app_id") ? previewOptions["app_id"] : null, ""),
+                        JsonUtil.StringValue(previewOptions.ContainsKey("file_id") ? previewOptions["file_id"] : null, ""),
+                        JsonUtil.StringValue(previewOptions.ContainsKey("occurred_at") ? previewOptions["occurred_at"] : null, ""),
+                        JsonUtil.IntValue(previewOptions.ContainsKey("before_seconds") ? previewOptions["before_seconds"] : null, 0),
+                        JsonUtil.IntValue(previewOptions.ContainsKey("after_seconds") ? previewOptions["after_seconds"] : null, 0),
+                        JsonUtil.StringValue(previewOptions.ContainsKey("keyword") ? previewOptions["keyword"] : null, ""));
+                case "submit_pc_log_analysis":
+                    Dictionary<string, object> submitOptions = DictionaryArg(args, 0);
+                    return pcLogs.SubmitAnalysis(
+                        JsonUtil.StringValue(submitOptions.ContainsKey("app_id") ? submitOptions["app_id"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("file_id") ? submitOptions["file_id"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("snapshot_id") ? submitOptions["snapshot_id"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("project_name") ? submitOptions["project_name"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("system_prompt") ? submitOptions["system_prompt"] : null, ""),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("additional_context") ? submitOptions["additional_context"] : null, ""),
+                        DictionaryListArg(new[] { submitOptions.ContainsKey("supplemental_images") ? submitOptions["supplemental_images"] : null }, 0),
+                        zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(config.Get()));
+                case "get_pc_log_analysis": return pcLogs.GetAnalysisStatus(StringArg(args, 0), StringArg(args, 1));
+                case "get_pc_zentao_products": return zentao.GetProducts();
+                case "get_pc_zentao_users": return zentao.GetUsers();
+                case "reanalyze_pc_log_analysis":
+                    string pcSubmissionId = StringArg(args, 0);
+                    if (!Regex.IsMatch(pcSubmissionId, @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$"))
+                        return Result(false, "PC 日志分析任务标识无效");
+                    Dictionary<string, object> pcReanalysis = devices.ConfirmMonitorAnalysis(
+                        pcSubmissionId, "reanalyze", StringArg(args, 1), IntArg(args, 2),
+                        StringArg(args, 3), "", StringArg(args, 4));
+                    pcReanalysis["submission_source"] = "pc_log";
+                    pcReanalysis["submissionSource"] = "pc_log";
+                    return pcReanalysis;
+                case "confirm_pc_log_analysis": return ConfirmPcLogAnalysis(args);
                 case "save_config": return SaveConfig(DictionaryArg(args, 0));
                 case "get_zentao_config": return zentao.Get();
                 case "validate_zentao_config": return zentao.Validate(
@@ -85,14 +139,16 @@ namespace DeskFlow.Native
                 case "check_zentao_session": return zentao.CheckSession();
                 case "reconnect_zentao_session": return zentao.ReconnectSession();
                 case "set_window_opacity": return SetOpacity(Arg(args, 0));
-                case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory();
-                case "choose_submission_images": return form.ChooseSubmissionImages();
+                case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory(requestOwner);
+                case "choose_submission_images": return form.ChooseSubmissionImages(requestOwner);
                 case "stage_submission_image": return form.StageSubmissionImage(
                     StringArg(args, 0), StringArg(args, 1));
                 case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
                 case "open_webview_dialog": return form.OpenWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "get_webview_dialog_context": return form.GetWebViewDialogContext(StringArg(args, 0));
+                case "minimize_webview_dialog": return form.MinimizeWebViewDialog(StringArg(args, 0));
+                case "publish_workflow_event": return form.PublishWorkflowEvent(DictionaryArg(args, 0));
                 case "close_webview_dialog": return form.CloseWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "hide_webview_dialog": return form.HideWebViewDialog(
@@ -107,17 +163,29 @@ namespace DeskFlow.Native
                 case "download_update": return updates.StartDownload();
                 case "schedule_update": return form.ScheduleUpdate();
                 case "apply_update": return form.ApplyUpdate();
+                case "get_release_latest": return releases.GetLatest(StringArg(args, 0), StringArg(args, 1));
+                case "get_release_token_settings": return ReleaseTokenSettings(false, null);
+                case "save_release_token": return ReleaseTokenSettings(true, StringArg(args, 0));
+                case "get_release_history": return releases.GetHistory(StringArg(args, 0), StringArg(args, 1), IntArg(args, 2));
+                case "get_release_detail": return releases.GetDetail(StringArg(args, 0));
+                case "get_release_download_state": return releases.GetDownloadState();
+                case "download_release": return releases.StartDownload(StringArg(args, 0));
+                case "install_release": return releases.StartInstall(StringArg(args, 0), StringArg(args, 1));
+                case "open_release_download_dir":
+                    Directory.CreateDirectory(releases.DownloadDirectory);
+                    desktop.OpenTarget(releases.DownloadDirectory);
+                    return Ok();
                 case "set_debug_version": return SetDebugVersion(StringArg(args, 0));
                 case "enable_debug_mode": return EnableDebugMode();
                 case "disable_debug_mode": return DisableDebugMode();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
-                case "get_android_devices": return devices.GetDevices(
-                    StringArg(args, 0), BoolArg(args, 1));
+                case "get_android_devices": return GetAndroidDevices(StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
+                case "get_window_visibility": return form.GetWindowVisibility();
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
-                case "delete_android_log_records": return devices.DeleteLogRecords(
+                case "delete_android_log_records": return DeleteLogRecords(
                     StringArg(args, 0), StringListArg(args, 1));
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
@@ -143,7 +211,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
                     DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 9) == null || BoolArg(args, 9));
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
@@ -154,7 +222,7 @@ namespace DeskFlow.Native
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 10) == null || BoolArg(args, 10));
                 case "submit_screenshot_ai_analysis": return devices.SubmitScreenshotAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3),
                     DictionaryListArg(args, 4), zentao.GetAccessToken(),
@@ -190,11 +258,22 @@ namespace DeskFlow.Native
                 case "minimize_window": form.MinimizeDeskFlow(); return Ok();
                 case "set_separate_screen_mode": return form.SetSeparateScreenMode(BoolArg(args, 0),
                     IntArg(args, 1), IntArg(args, 2), IntArg(args, 3), IntArg(args, 4));
-                case "toggle_fullscreen": return form.ToggleFullscreen();
+                case "toggle_fullscreen": return form.ToggleFullscreen(DictionaryArg(args, 0));
+                case "complete_window_transition": return form.CompleteWindowTransitionAsync(StringArg(args, 0));
                 case "close_window": form.HideDeskFlow(); return Ok();
                 case "quit_app": form.QuitApplication(); return Ok();
                 default: throw new MissingMethodException("Unknown API method: " + method);
             }
+        }
+
+        private object DeleteLogRecords(string serial, IEnumerable<string> ids)
+        {
+            Dictionary<string, object> result = devices.DeleteLogRecords(serial, ids);
+            if (JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+                form.PublishWorkflowEvent(new Dictionary<string, object> {
+                    { "kind", "device-log-records-changed" }, { "device_serial", serial }
+                });
+            return result;
         }
 
         private Dictionary<string, object> GetConfig()
@@ -234,17 +313,23 @@ namespace DeskFlow.Native
                 safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], true);
             if (safe.ContainsKey("submission_echo"))
                 safe["submission_echo"] = JsonUtil.BoolValue(safe["submission_echo"], true);
+            if (safe.ContainsKey("default_start_tab"))
+            {
+                string startTab = JsonUtil.StringValue(safe["default_start_tab"], "device").Trim().ToLowerInvariant();
+                safe["default_start_tab"] = startTab == "pc-desktop" ? "pc-desktop" : "device";
+            }
 
             if (safe.ContainsKey("theme"))
             {
                 string theme = JsonUtil.StringValue(safe["theme"], "dark").ToLowerInvariant();
                 if (theme != "dark" && theme != "light") safe.Remove("theme"); else safe["theme"] = theme;
             }
-            if (safe.ContainsKey("visual_mode"))
+            if (safe.ContainsKey("visual_mode")) safe["visual_mode"] = "normal";
+            if (safe.ContainsKey("scene_theme"))
             {
-                string mode = JsonUtil.StringValue(safe["visual_mode"], "normal").Trim().ToLowerInvariant();
-                if (mode != "normal" && mode != "liquid-glass") safe.Remove("visual_mode");
-                else safe["visual_mode"] = mode;
+                string scene = JsonUtil.StringValue(safe["scene_theme"], "none");
+                if (form.IsThemeAvailable(scene)) safe["scene_theme"] = form.NormalizeThemeSelection(scene);
+                else safe.Remove("scene_theme");
             }
             if (safe.ContainsKey("theme_accent"))
             {
@@ -278,8 +363,9 @@ namespace DeskFlow.Native
             }
 
             Dictionary<string, object> next = config.Update(safe);
-            if (safe.ContainsKey("android_log_apps")) ConfigureAutomaticMonitor(next);
-            if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme")) form.ApplyCurrentBackdrop();
+            if (safe.ContainsKey("android_log_apps") && phoneMonitoringEnabled) ConfigureAutomaticMonitor(next);
+            if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme") || safe.ContainsKey("scene_theme"))
+                form.ApplyCurrentBackdrop();
             if (safe.ContainsKey("hotkey") || safe.ContainsKey("ai_submission_hotkey") ||
                 safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
@@ -289,10 +375,8 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
-            object rawVisualMode;
-            value["visual_mode"] = value.TryGetValue("visual_mode", out rawVisualMode) &&
-                String.Equals(JsonUtil.StringValue(rawVisualMode, "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase)
-                ? "liquid-glass" : "normal";
+            value["visual_mode"] = "normal"; // Legacy configuration compatibility.
+            value["scene_theme"] = form.NormalizeThemeSelection(JsonUtil.StringValue(value.ContainsKey("scene_theme") ? value["scene_theme"] : null, "none"));
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
             List<Dictionary<string, object>> templates = NormalizeAiPromptTemplates(
@@ -309,6 +393,10 @@ namespace DeskFlow.Native
             value.Remove("update_manifest_url");
             value.Remove("auto_check_updates");
             value["startup_enabled"] = desktop.IsStartupEnabled();
+            object rawStartTab;
+            string startTab = value.TryGetValue("default_start_tab", out rawStartTab)
+                ? JsonUtil.StringValue(rawStartTab, "device").Trim().ToLowerInvariant() : "device";
+            value["default_start_tab"] = startTab == "pc-desktop" ? "pc-desktop" : "device";
             value["screenshot_output_dir"] = screenshot.OutputDirectory;
             value["analysis_endpoint_mode"] = form.AnalysisEndpointSelection;
             value["analysis_endpoint_effective_mode"] = form.AnalysisEndpointEffectiveMode;
@@ -356,6 +444,14 @@ namespace DeskFlow.Native
             return result;
         }
 
+        private Dictionary<string, object> ReleaseTokenSettings(bool save, string token)
+        {
+            if (!sessionDebugMode) return new Dictionary<string, object> {
+                { "ok", false }, { "message", "仅调试模式可查看或修改测试包令牌配置" }
+            };
+            return save ? releases.SaveToken(token) : releases.GetTokenSettings();
+        }
+
         private Dictionary<string, object> SetOpacity(object raw)
         {
             double value = form.SetWindowOpacity(raw, true);
@@ -368,6 +464,21 @@ namespace DeskFlow.Native
             settings.TryGetValue("android_log_apps", out raw);
             devices.ConfigureAutomaticMonitor(NormalizeLogApps(raw)
                 .Select(item => JsonUtil.StringValue(item["package"], "")));
+        }
+
+        private object GetAndroidDevices(string serial, bool forceDetails)
+        {
+            lock (phoneMonitoringGate)
+            {
+                if (!phoneMonitoringEnabled)
+                {
+                    phoneMonitoringEnabled = true;
+                    devices.StartDeviceTracking();
+                    ConfigureAutomaticMonitor(config.Get());
+                    form.ActivatePhoneTools();
+                }
+            }
+            return devices.GetDevices(serial, forceDetails);
         }
 
         private Dictionary<string, object> GetAndroidLogApps(string serial)
@@ -628,6 +739,33 @@ namespace DeskFlow.Native
                 }
             }
             catch { }
+        }
+
+        private Dictionary<string, object> ConfirmPcLogAnalysis(object[] args)
+        {
+            string submissionId = StringArg(args, 0);
+            string requestId = StringArg(args, 1);
+            int revision = IntArg(args, 2);
+            string endpoint = StringArg(args, 3);
+            int productId = IntArg(args, 7);
+            string account = StringArg(args, 8);
+            if (!Regex.IsMatch(submissionId, @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$") ||
+                !SubmissionEchoEnabled(config.Get()))
+                return Result(false, "PC 提单任务无效或提单回显已关闭");
+            Dictionary<string, object> task = pcLogs.GetAnalysisStatus(submissionId, endpoint);
+            if (!JsonUtil.BoolValue(task.ContainsKey("ok") ? task["ok"] : null, false)) return task;
+            Dictionary<string, object> directory = zentao.GetUsers();
+            if (!JsonUtil.BoolValue(directory.ContainsKey("ok") ? directory["ok"] : null, false)) return directory;
+            object[] rawUsers = directory["users"] as object[] ?? new object[0];
+            string error = PcLogService.ValidateConfirmation(task, rawUsers.Select(JsonUtil.AsDictionary),
+                productId, account, revision);
+            if (error.Length > 0) return Result(false, error);
+            Dictionary<string, object> result = devices.ConfirmMonitorAnalysis(
+                submissionId, "create_bug", requestId, revision, "", zentao.GetAccessToken(), endpoint,
+                NullableStringListArg(args, 4), NullableStringArg(args, 5), NullableStringArg(args, 6));
+            result["submission_source"] = "pc_log";
+            result["submissionSource"] = "pc_log";
+            return result;
         }
 
         private string MonitorFrameDirectory()

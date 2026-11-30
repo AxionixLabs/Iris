@@ -1,0 +1,113 @@
+/* Scene geometry is specific to this package; all materials and glyphs
+   are supplied by themes/coast/theme.json through the shared theme loader. */
+/* These scoped overrides follow appearance.css, whose material rules use
+   !important. Native Acrylic is also disabled by the host for this theme. */
+/* Legacy native selectors are more specific than the shared region rules.
+   Keep these slots connected to the package's transparent region materials. */
+html.native-host[data-theme-package="coast"] .app-shell:not(.dialog-shell) .topbar {background:var(--df-region-chrome) !important}
+html.native-host[data-theme-package="coast"] .app-shell:not(.dialog-shell) .sidebar {background:var(--df-region-sidebar) !important}
+html.native-host[data-theme-package="coast"] .app-shell:not(.dialog-shell)>.app-footer {background:var(--df-region-footer) !important}
+html[data-theme-package="coast"] .app-shell:not(.dialog-shell):not(.clipboard-popup) {
+  position:relative;
+  isolation:isolate;
+  background:var(--df-region-page) !important;
+}
+.app-shell:not(.dialog-shell)>.coastal-scene {
+  position:absolute;
+  inset:0;
+  z-index:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  opacity:0;
+}
+.app-shell:not(.dialog-shell)>.coastal-scene.is-ready {opacity:1}
+html[data-theme-package="coast"] .app-shell:not(.dialog-shell)>:is(.topbar,.body,.app-footer) {
+  position:relative;
+  z-index:1;
+}
+html[data-theme-package="coast"] .app-shell:not(.dialog-shell) :is(.topbar,.sidebar)::after {content:none}
+html[data-theme-package="coast"] .app-shell:not(.dialog-shell)>.app-footer {--df-ui-muted:var(--df-coast-footer);color:var(--df-coast-footer)}
+html[data-theme-package="coast"] .app-shell .device-empty {
+  background:var(--df-region-dialog);
+  border-color:var(--df-coast-border);
+}
+html[data-theme-package="coast"] :is(.dialog-window,.records-window-backdrop,.workflow-dialog-root) {
+  --df-normal-background:var(--df-region-dialog);
+  --df-normal-panel:var(--df-region-dialog);
+}
+html[data-theme-package="coast"] .app-shell.dialog-window.monitor-workflow-window {
+  background:var(--df-region-dialog) !important;
+}
+html[data-theme-package="coast"] :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.settings-group,.about-card) {
+  border-color:var(--df-coast-border);
+}
+/* Older native light/dark rules set rgba backgrounds directly with !important.
+   Override those panels only inside the explicitly selected scene theme. */
+html[data-theme-package="coast"] :is(.app-shell,.themed-dialog-root):is(.theme-dark,.theme-light) :is(
+  .settings-group,.about-card,.device-selector-bar,.device-action-panel,.device-operation-panel,
+  .clip-card,.result,.tip,.hotkey-card,.environment-tool-item,
+  .monitor-composer,.monitor-report-fields,.monitor-preview-panel,.device-empty
+) {background:var(--df-normal-panel) !important}
+html[data-theme-package="coast"] .app-shell .device-operation-latest {
+  background:var(--df-region-control);
+}
+/* Settings sit on the cached land field. A light wash lets that scene remain
+   continuous without adding a second blur or changing the text hierarchy. */
+html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(.settings-group,.about-card),
+html[data-theme-package="coast"] .app-shell .settings-page :is(.settings-group,.about-card,.settings-category-tabs) {
+  background:var(--df-region-settings-panel) !important;
+  border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
+}
+html[data-theme-package="coast"] .settings-page :is(.settings-category,.setting-row) {
+  border-color:color-mix(in srgb,var(--df-coast-border) 55%,transparent);
+}
+html[data-theme-package="coast"] .settings-page {
+  --df-ui-inset:var(--df-region-inset);
+  --df-ui-control:var(--df-region-control);
+}
+html[data-theme-package="coast"] .main-device-page {
+  --df-normal-panel:var(--df-region-device-panel);
+  --df-ui-inset:var(--df-region-inset);
+  --df-ui-control:var(--df-region-control);
+}
+html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(.release-package-card,.device-select-trigger,select),
+html[data-theme-package="coast"] .app-shell .main-device-page :is(.release-package-card,.device-select-trigger,select) {
+  background:var(--df-region-control);
+  border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
+}
+html[data-theme-package="coast"] .main-device-page :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.release-package-card,.device-empty) {
+  background:var(--df-region-device-panel) !important;
+}
+html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(button,select):focus-visible {
+  border-color:var(--df-accent);
+}
+html.native-host[data-theme-package="coast"] .app-shell .main-device-page :is(.device-select-trigger,select):hover:not(:disabled) {
+  background:var(--df-ui-accent-hover-bg);
+}
+html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(
+  input:not([type="range"]):not([type="checkbox"]),select,textarea,.theme-switch
+),
+html[data-theme-package="coast"] .app-shell .settings-page :is(
+  input:not([type="range"]):not([type="checkbox"]),select,textarea,.theme-switch
+) {
+  background:var(--df-region-control);
+  border-color:color-mix(in srgb,var(--df-coast-border) 80%,transparent);
+}
+html[data-theme-package="coast"] .settings-page :is(.scene-theme-option[aria-pressed="true"],.theme-option.active) {
+  background:var(--df-accent-soft);
+  border-color:var(--df-accent-border);
+}
+html.native-host[data-theme-package="coast"] .app-shell .settings-page :is(input,select,textarea,.scene-theme-option,.tool):focus-visible,
+html[data-theme-package="coast"] .app-shell .settings-page :is(input,select,textarea,.scene-theme-option,.tool):focus-visible {
+  border-color:var(--df-accent);
+}
+html[data-theme-package="coast"] .settings-page :is(.scene-theme-option,.tool):hover:not(:disabled) {
+  background:var(--df-ui-accent-hover-bg);
+}
+html[data-theme-package="coast"] .screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar,.screenshot-hint,.screenshot-toast) {
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  background:var(--df-region-screenshot-panel) !important;
+  box-shadow:none !important;
+}

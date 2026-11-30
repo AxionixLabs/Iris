@@ -1,5 +1,5 @@
 import { type CSSProperties } from 'react'
-import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from '../../themes/icons'
 
 type SystemDialogsModel = Record<string, any>
 
@@ -21,7 +21,7 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
         <footer><button type="button" className="tool" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}>取消</button><button type="button" className="tool danger-action" disabled={clipboardClearBusy} onClick={()=>void clearClipboardHistory()}>{clipboardClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
       </section>
     </div>}
-    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root liquid-glass-dialog-root embedded-liquid-glass-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
+    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
       <section className="environment-dialog" role="dialog" aria-modal="true" aria-labelledby="environment-dialog-title">
         <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><button type="button" title="关闭" aria-label="关闭环境检测" onClick={()=>setEnvironmentDialog(false)}><X size={17}/></button></header>
         <div className="environment-tool-list">

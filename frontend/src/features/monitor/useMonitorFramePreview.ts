@@ -5,6 +5,7 @@ import {captureFrameSnapshot,releaseFrameSnapshot,type MonitorFrameSnapshot} fro
 type PreviewOptions = {
   videoRef:RefObject<HTMLVideoElement|null>
   enabled:boolean
+  snapshotEnabled?:boolean
   sessionKey:string
   segment:MonitorPreviewSegment|null
   second:number
@@ -41,7 +42,7 @@ export function useMonitorFramePreview(options:PreviewOptions) {
   }
   const canCapture=(frame:DecodedFrame)=>{
     const current=latest.current
-    return current.enabled&&!current.interacting&&!!current.sessionKey&&!!current.segment&&
+    return current.enabled&&current.snapshotEnabled!==false&&!current.interacting&&!!current.sessionKey&&!!current.segment&&
       current.videoRef.current===frame.video&&!frame.video.seeking&&frame.video.readyState>=2&&
       Math.abs(current.second-current.confirmedSecond)<.001&&
       Math.abs(frame.target-targetFor(frame.video))<.001&&decoded.current===frame
@@ -132,7 +133,15 @@ export function useMonitorFramePreview(options:PreviewOptions) {
     const video=options.videoRef.current
     if(options.enabled&&options.segment&&video)queueSeek(video)
     return()=>window.cancelAnimationFrame(seekAnimation.current)
-  },[options.enabled,options.segment,options.second,options.confirmedSecond,options.interacting])
+  },[options.enabled,options.segment,options.second,options.confirmedSecond,options.interacting,options.snapshotEnabled])
+  useEffect(()=>{
+    if(options.snapshotEnabled!==false)return
+    cancelCapture()
+    releaseFrameSnapshot(retainedSnapshot.current)
+    retainedSnapshot.current=null
+    setSnapshot(null)
+    setSnapshotError('')
+  },[options.snapshotEnabled])
   useEffect(()=>{
     if(!options.enabled){setState('idle');setSnapshotError('')}
     return()=>{

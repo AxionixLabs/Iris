@@ -1,0 +1,43 @@
+/* Independent record windows reuse the workflow theme and native Acrylic. */
+/* These panels are body portals. The empty dialog shell must neither tint nor
+   intercept them; appearance.css already applies an important shell tint. */
+html .app-shell.dialog-shell.dialog-window.records-workflow-window {
+  background: transparent !important;
+  pointer-events: none;
+}
+.records-window-backdrop {
+  --df-records-window-background: var(--df-region-dialog);
+  padding: 0;
+  display: block;
+}
+.records-window-backdrop .device-log-record-dialog {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
+.records-window-backdrop .device-log-record-heading { grid-template-columns: 17px minmax(0,1fr) auto auto; }
+.records-window-backdrop .submission-records-heading { grid-template-columns: minmax(0,1fr) auto; }
+.records-window-actions { display: flex; gap: var(--df-button-gap); align-items: center; }
+html.native-host .records-window-backdrop {
+  --df-records-window-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
+}
+html.native-host .records-window-backdrop.theme-light {
+  --df-records-window-background: var(--df-region-native-dialog);
+  --df-normal-panel: var(--df-region-native-panel);
+}
+/* appearance.css's :is() includes a class plus a tag. Include the theme root
+   here so its important opaque panel background cannot cover native Acrylic. */
+html .records-window-backdrop:is(.theme-dark,.theme-light) .device-log-record-panel {
+  background: var(--df-records-window-background) !important;
+}
+.records-window-backdrop .device-log-record-heading { min-height: var(--df-button-size-dialog); }
+.records-window-backdrop .submission-record-copy { overflow: hidden; }
+.records-window-backdrop .device-log-record-heading>span { min-width: 0; }
+/* Status text needs deeper semantic colors on the light window surface. */
+.records-window-backdrop.theme-light .submission-record-status:is(.status-awaiting_confirmation,.status-analyzed) { color: #23734d; }
+.records-window-backdrop.theme-light .submission-record-status:is(.status-failed,.status-expired) { color: #ad3e4a; }

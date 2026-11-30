@@ -11,6 +11,7 @@
     <RootNamespace>DeskFlow.Worker</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\native-host\src\Devices\ScrcpyProcessStarter.cs" Link="ScrcpyProcessStarter.cs" />
     <Compile Include="..\native-host\src\Devices\ScrcpyStreamSession.cs" Link="ScrcpyStreamSession.cs" />
     <Compile Include="../native-host/src/Devices/PhoneMonitorService.cs" Link="PhoneMonitorService.cs" />
     <Compile Include="../native-host/src/Devices/LogcatTimeFilter.cs" Link="LogcatTimeFilter.cs" />

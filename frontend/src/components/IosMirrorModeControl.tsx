@@ -1,4 +1,4 @@
-import { Camera, Home, Monitor, Smartphone } from 'lucide-react'
+import { Camera, Home, Monitor, Smartphone } from '../themes/icons'
 import type { IosMirrorMode } from '../platform/nativeApi'
 
 type Props = {

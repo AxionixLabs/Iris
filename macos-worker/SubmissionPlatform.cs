@@ -31,6 +31,7 @@ internal sealed class JavaScriptSerializer
 internal static class JsonUtil
 {
     internal static JavaScriptSerializer CreateSerializer() => new();
+    internal static Dictionary<string, object?> AsDictionary(object? value) => value as Dictionary<string, object?> ?? new();
     internal static string StringValue(object? value, string fallback) => value?.ToString() ?? fallback;
     internal static bool BoolValue(object? value, bool fallback) => bool.TryParse(value?.ToString(), out var b) ? b : fallback;
 }
@@ -67,10 +68,11 @@ internal static class MacMedia
         if (codec is not ("png" or "mjpeg") || stream.GetProperty("width").GetInt32() <= 0 || stream.GetProperty("height").GetInt32() <= 0)
             throw new IOException("只支持有效的 PNG/JPEG 图片");
     }
-    internal static string CreateReference(string source)
+    internal static string CreateReference(string source, string? destination = null)
     {
         ValidateImage(source);
-        var destination = Path.Combine(Path.GetDirectoryName(source)!, Path.GetFileNameWithoutExtension(source) + "_reference.jpg");
+        destination ??= Path.Combine(Path.GetDirectoryName(source)!, Path.GetFileNameWithoutExtension(source) + "_reference.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         Run("ffmpeg", "-y", "-v", "error", "-i", source, "-vf", "scale=240:533", "-frames:v", "1", destination);
         ValidateImage(destination);
         return destination;

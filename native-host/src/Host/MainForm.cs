@@ -27,24 +27,13 @@ namespace DeskFlow.Native
         private const int OriginalMainWindowHeight = 680;
         private const int PreviousMainWindowWidth = 1104;
         private const int PreviousMainWindowHeight = 816;
-        private const int DefaultMainWindowWidth = 1325;
-        private const int DefaultMainWindowHeight = 979;
+        private const int DefaultMainWindowWidth = MainWindowGeometry.DefaultWidth;
+        private static readonly int DefaultMainWindowHeight = MainWindowGeometry.HeightForWidth(DefaultMainWindowWidth);
         private const int WmPowerBroadcast = 0x0218;
         private const int WmClipboardUpdate = 0x031D;
         private const int PowerResumeAutomatic = 0x0012;
-        private const int WmEnterSizeMove = 0x0231;
-        private const int WmExitSizeMove = 0x0232;
         private const int WmSysCommand = 0x0112;
         private const int ScMinimize = 0xF020;
-        private const int DwmDarkMode = 20;
-        private const int DwmCornerPreference = 33;
-        private const int DwmSystemBackdrop = 38;
-        private const int DwmRedirectionBitmapAlpha = 39;
-        private const int DwmDoNotRound = 1;
-        private const int DwmRound = 2;
-        private const int DwmBackdropNone = 1;
-        private const int DwmBackdropTransient = 3;
-        private const int WindowAnimationDurationMs = 280;
         private const int DeviceMeshPreferredViewportWidth = 1280;
         private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
         // Submissions carry the defect frame to the server, so the local
@@ -88,15 +77,14 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly LauncherService launcher;
         private readonly AndroidDeviceService devices;
         private readonly UpdateService updates;
+        private readonly ReleaseArtifactService releases;
         private readonly ApiRouter router;
         private readonly SeparateModeFloatingForm separateModeFloatingWindow;
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
-        private readonly System.Windows.Forms.Timer backdropRefreshTimer;
+        private readonly System.Windows.Forms.Timer deviceNotificationTimer;
+        private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
         private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
-        private readonly System.Windows.Forms.Timer windowMoveVisualTimer;
-        private System.Windows.Forms.Timer windowAnimationTimer;
-        private WindowTransitionForm windowTransitionForm;
         private readonly bool showOnReady;
         private readonly bool selfTest;
         private readonly bool packagedApplication;
@@ -104,8 +92,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private IDesktopNotificationService feedbackNotifications;
         private IDesktopNotificationService deviceNotifications;
         private bool notificationServiceUnavailable;
-        private string lastDeviceNotificationState = "";
+        private DeviceConnectionNotifications deviceConnectionNotifications;
         private bool ready;
+        private bool? reportedWindowVisibility;
+        private long windowVisibilityRevision;
         private bool quitting;
         private bool clipboardListenerRegistered;
         private bool screenshotActive;
@@ -118,15 +108,22 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool mainWindowShown;
         private bool fullScreen;
         private bool separateScreenMode;
+        private int phoneToolsActivated;
         private bool separateOverlayWasVisibleBeforeScreenshot;
-        private bool nativeBackdropActive = Environment.OSVersion.Version.Build >= 17763;
+        private bool nativeBackdropActive;
+        private bool nativeWindowMoveActive;
         private bool externalActivationRequested;
         private bool startupActivationRequested;
+        private bool deviceToolsActivationRequested;
         private double fullScreenScale = 1.0;
-        private int backdropRefreshPasses;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
-        private Rectangle separateScreenRestoreBounds;
+        private Rectangle minimizedMainBounds;
+        private WindowTransitionForm windowTransition;
+        private string windowTransitionId = "";
+        private int mainResizeEdge;
+        private Point mainResizeStartPoint;
+        private Rectangle mainResizeStartBounds;
 
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
@@ -148,26 +145,43 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             string root = AppDomain.CurrentDomain.BaseDirectory;
             config = new ConfigStore(Path.Combine(root, "config.json"), platform.Paths.UserDataDirectory);
             config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
+            Dictionary<string, object> startupConfig = config.Get();
+            object rawStartTab;
+            phoneToolsActivated = String.Equals(
+                JsonUtil.StringValue(startupConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
+                "pc-desktop", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             MigrateMainWindowSize();
             clipboard = new ClipboardService(config);
             PhoneScreenshotCache.Current = new PhoneScreenshotCache(config.UserDirectory);
             screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
             launcher = new LauncherService(platform);
-            devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform);
+            devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform, phoneToolsActivated != 0);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
             devices.RecordingInterrupted += OnRecordingInterrupted;
+            devices.DeviceConnectionChanged += NotifyDeviceConnectionState;
+            devices.DeviceRecordingStarted += OnDeviceRecordingStarted;
             devices.DevicesChanged += delegate(Dictionary<string, object> message)
             {
-                NotifyDeviceConnectionState(message);
                 message["kind"] = "android-devices-changed";
                 PostScreenMirrorMessage(message);
             };
-            devices.DeviceTasksChanged += delegate
+            devices.DeviceTasksChanged += delegate(Dictionary<string, object> state)
             {
-                PostScreenMirrorMessage(new Dictionary<string, object> { { "kind", "device-tools-changed" } });
+                PostScreenMirrorMessage(new Dictionary<string, object>
+                {
+                    { "kind", "device-tools-changed" },
+                    { "state", state }, { "external_scrcpy", state["external_scrcpy"] }
+                });
+                PublishWorkflowEvent(new Dictionary<string, object> {
+                    { "kind", "device-log-records-changed" }, { "device_serial", "" }
+                });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
-            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates, platform.Desktop);
+            releases = new ReleaseArtifactService(platform.Paths, devices);
+            router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates,
+                releases, platform.Desktop, new PcLogService(new WindowsInstalledAppLocator(),
+                    Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
+                    Path.Combine(config.UserDirectory, "submission_images")));
             separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
 
             Text = "DeskFlow";
@@ -175,8 +189,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             catch { }
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
-            MinimumSize = new Size(720, 520);
+            // Keep outer Size as the geometry source before HWND creation;
+            // custom non-client calculation makes it equal to ClientSize.
+            Size = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
+            MinimumSize = MainWindowGeometry.MinimumFor(Screen.PrimaryScreen.WorkingArea);
             BackColor = Color.FromArgb(20, 23, 34);
             Opacity = 0;
             ShowInTaskbar = false;
@@ -190,24 +206,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer = new System.Windows.Forms.Timer();
             clipboardTimer.Interval = 650;
             clipboardTimer.Tick += delegate { PollClipboard(); };
-
-            // React applies the new theme after the save RPC returns. Reapply the
-            // native backdrop on the following composed frame so WebView2 cannot
-            // keep the pre-theme acrylic surface cached until the window is hidden.
-            backdropRefreshTimer = new System.Windows.Forms.Timer();
-            backdropRefreshTimer.Interval = 120;
-            backdropRefreshTimer.Tick += delegate
+            deviceNotificationTimer = new System.Windows.Forms.Timer { Interval = 250 };
+            deviceNotificationTimer.Tick += delegate
             {
-                if (!IsHandleCreated || screenshotActive || quitting || !Visible)
-                {
-                    backdropRefreshTimer.Stop();
-                    backdropRefreshPasses = 0;
-                    return;
-                }
-                ApplyCurrentBackdropCore();
-                RefreshBackdropSurface();
-                backdropRefreshPasses--;
-                if (backdropRefreshPasses <= 0) backdropRefreshTimer.Stop();
+                NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
+                if (deviceConnectionNotifications != null) deviceConnectionNotifications.Tick();
             };
 
             deviceMeshDisposeTimer = new System.Windows.Forms.Timer();
@@ -219,20 +222,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 DisposeDeviceMeshBrowser();
             };
 
-            windowMoveVisualTimer = new System.Windows.Forms.Timer();
-            windowMoveVisualTimer.Interval = 120;
-            windowMoveVisualTimer.Tick += delegate
-            {
-                windowMoveVisualTimer.Stop();
-                SetWindowMovePerformanceMode(false);
-            };
-
             Shown += async delegate { await InitializeWebViewAsync(); };
             VisibleChanged += delegate
             {
-                if (!Visible || !ready || screenshotActive || quitting) return;
-                BeginInvoke(new Action(ApplyCurrentBackdrop));
+                NotifyWindowVisibility();
             };
+            Resize += delegate { NotifyWindowVisibility(); };
             Deactivate += OnWindowDeactivated;
             FormClosing += OnFormClosing;
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -249,6 +244,30 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         }
 
         internal bool PackagedApplication { get { return packagedApplication; } }
+
+        internal Dictionary<string, object> GetWindowVisibility()
+        {
+            bool visible = Visible && WindowState != FormWindowState.Minimized;
+            if (reportedWindowVisibility != visible)
+            {
+                reportedWindowVisibility = visible;
+                windowVisibilityRevision++;
+            }
+            return new Dictionary<string, object>
+            {
+                { "ok", true }, { "visible", visible }, { "revision", windowVisibilityRevision }
+            };
+        }
+
+        private void NotifyWindowVisibility()
+        {
+            if (!IsHandleCreated || quitting) return;
+            long previous = windowVisibilityRevision;
+            Dictionary<string, object> state = GetWindowVisibility();
+            if (previous == windowVisibilityRevision) return;
+            state["kind"] = "host-visibility-changed";
+            PostScreenMirrorMessage(state);
+        }
 
         internal string AnalysisEndpointSelection
         {
@@ -293,6 +312,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void OnHandleCreated(EventArgs e)
         {
+            backdrop.Reset();
             base.OnHandleCreated(e);
             try { clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle); }
             catch { clipboardListenerRegistered = false; }
@@ -301,6 +321,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             // not be lost while the page is still loading.
             ReloadHotkeys();
             ApplyCurrentBackdrop();
+            if (WindowsAcrylicBackdrop.WindowsBuild >= 22000)
+            {
+                // The main page supplies its own rounded surface. Suppress
+                // the remaining one-pixel DWM outline on Windows 11 as well.
+                int noBorder = -2; // DWMWA_COLOR_NONE
+                NativeMethods.DwmSetWindowAttribute(Handle, 34, ref noBorder, sizeof(int));
+            }
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
@@ -310,7 +337,26 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 try { NativeMethods.RemoveClipboardFormatListener(Handle); } catch { }
                 clipboardListenerRegistered = false;
             }
+            backdrop.Reset();
+            nativeBackdropActive = false;
+            nativeWindowMoveActive = false;
+            mainResizeEdge = 0;
             base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            SyncBrowserBounds();
+        }
+
+        private void SyncBrowserBounds()
+        {
+            if (browser == null || browser.IsDisposed || browser.Disposing || IsDisposed || Disposing ||
+                WindowState == FormWindowState.Minimized) return;
+            // Custom chrome changes the client area without a native maximize
+            // layout pass. Size the child before returning the fullscreen RPC.
+            if (browser.Bounds != ClientRectangle) browser.Bounds = ClientRectangle;
         }
 
         protected override CreateParams CreateParams
@@ -322,6 +368,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 // and restore this main window through its taskbar button.
                 const int WsSysMenu = 0x00080000;
                 const int WsMinimizeBox = 0x00020000;
+                // WS_THICKFRAME paints a seven-pixel DWM rim over Acrylic even
+                // with WM_NCCALCSIZE handled. Resize the custom edges below.
                 value.Style |= WsSysMenu | WsMinimizeBox;
                 return value;
             }
@@ -329,17 +377,92 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == WmEnterSizeMove)
+            if (message.Msg == 0x0020 && !fullScreen && WindowState == FormWindowState.Normal) // WM_SETCURSOR
             {
-                windowMoveVisualTimer.Stop();
-                SetWindowMovePerformanceMode(true);
+                int edge = (message.LParam.ToInt32() & 0xffff) - 9;
+                if (edge >= 1 && edge <= 8)
+                {
+                    Cursor.Current = edge <= 2 ? Cursors.SizeWE : edge == 3 || edge == 6 ? Cursors.SizeNS :
+                        edge == 4 || edge == 8 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+                    message.Result = new IntPtr(1);
+                    return;
+                }
             }
-            else if (message.Msg == WmExitSizeMove)
+            if (message.Msg == 0x00A1 && !fullScreen && WindowState == FormWindowState.Normal) // WM_NCLBUTTONDOWN
             {
-                // Resume animations after the final move frame settles. The
-                // acrylic surface stays unchanged throughout the native move loop.
-                windowMoveVisualTimer.Stop();
-                windowMoveVisualTimer.Start();
+                int edge = message.WParam.ToInt32() - 9;
+                if (edge >= 1 && edge <= 8)
+                {
+                    mainResizeEdge = edge;
+                    mainResizeStartPoint = MessagePoint(message.LParam);
+                    mainResizeStartBounds = Bounds;
+                    Capture = true;
+                    SetNativeWindowMoveMode(true);
+                    message.Result = IntPtr.Zero;
+                    return;
+                }
+            }
+            if (mainResizeEdge != 0)
+            {
+                if (message.Msg == 0x0200) // WM_MOUSEMOVE, including outside the window while captured
+                {
+                    Point current = PointToScreen(MessagePoint(message.LParam));
+                    Rectangle proposed = MainWindowGeometry.Drag(mainResizeStartBounds, mainResizeEdge,
+                        current.X - mainResizeStartPoint.X, current.Y - mainResizeStartPoint.Y);
+                    Rectangle area = Screen.FromRectangle(proposed).WorkingArea;
+                    MinimumSize = MainWindowGeometry.MinimumFor(area);
+                    Bounds = MainWindowGeometry.Resize(proposed, mainResizeEdge, area);
+                    message.Result = IntPtr.Zero;
+                    return;
+                }
+                if (message.Msg == 0x0202 || message.Msg == 0x0215 || message.Msg == 0x001F) // button up / capture lost / cancel mode
+                    FinishMainResize(false);
+            }
+            if (message.Msg == WmSysCommand && (message.WParam.ToInt64() & 0xFFF0L) == 0xF120)
+            {
+                Rectangle expected = minimizedMainBounds;
+                base.WndProc(ref message);
+                FinishMainWindowRestore(expected);
+                return;
+            }
+            if (message.Msg == 0x0083) // WM_NCCALCSIZE, including initial HWND creation: keep custom chrome
+            {
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == 0x0084 && !fullScreen && WindowState == FormWindowState.Normal) // WM_NCHITTEST
+            {
+                long point = message.LParam.ToInt64();
+                Point local = PointToClient(new Point((short)(point & 0xffff), (short)((point >> 16) & 0xffff)));
+                const int border = 6;
+                bool left = local.X >= 0 && local.X < border;
+                bool right = local.X < ClientSize.Width && local.X >= ClientSize.Width - border;
+                bool top = local.Y >= 0 && local.Y < border;
+                bool bottom = local.Y < ClientSize.Height && local.Y >= ClientSize.Height - border;
+                int hit = top && left ? 13 : top && right ? 14 : bottom && left ? 16 : bottom && right ? 17 :
+                    left ? 10 : right ? 11 : top ? 12 : bottom ? 15 : 0;
+                if (hit != 0) { message.Result = new IntPtr(hit); return; }
+            }
+            if (message.Msg == 0x0214 && !fullScreen) // WM_SIZING: anchor the opposite edge
+            {
+                NativeMethods.NativeRect proposed = (NativeMethods.NativeRect)Marshal.PtrToStructure(message.LParam, typeof(NativeMethods.NativeRect));
+                Rectangle bounds = Rectangle.FromLTRB(proposed.Left, proposed.Top, proposed.Right, proposed.Bottom);
+                Rectangle area = Screen.FromRectangle(bounds).WorkingArea;
+                MinimumSize = MainWindowGeometry.MinimumFor(area);
+                bounds = MainWindowGeometry.Resize(bounds, message.WParam.ToInt32(), area);
+                proposed.Left = bounds.Left; proposed.Top = bounds.Top;
+                proposed.Right = bounds.Right; proposed.Bottom = bounds.Bottom;
+                Marshal.StructureToPtr(proposed, message.LParam, false);
+                message.Result = new IntPtr(1);
+                return;
+            }
+            if (message.Msg == NativeMethods.WM_ENTERSIZEMOVE)
+            {
+                SetNativeWindowMoveMode(true);
+            }
+            else if (message.Msg == NativeMethods.WM_EXITSIZEMOVE)
+            {
+                SetNativeWindowMoveMode(false);
             }
             else if (message.Msg == NativeMethods.WM_HOTKEY)
             {
@@ -367,6 +490,94 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             base.WndProc(ref message);
+        }
+
+        private static Point MessagePoint(IntPtr value)
+        {
+            long point = value.ToInt64();
+            return new Point((short)(point & 0xffff), (short)((point >> 16) & 0xffff));
+        }
+
+        private void FinishMainResize(bool cancel)
+        {
+            if (mainResizeEdge == 0) return;
+            mainResizeEdge = 0;
+            if (cancel) Bounds = mainResizeStartBounds;
+            Capture = false;
+            SetNativeWindowMoveMode(false);
+            OnResizeEnd(EventArgs.Empty);
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (mainResizeEdge != 0 && keyData == Keys.Escape)
+            {
+                FinishMainResize(true);
+                return true;
+            }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+        {
+            if (!fullScreen && WindowState == FormWindowState.Normal && (specified & BoundsSpecified.Size) != 0)
+            {
+                bool heightOnly = (specified & BoundsSpecified.Width) == 0 || (width == Width && height != Height);
+                int requestedWidth = heightOnly ? (int)Math.Round(height * 8.0 / 5.0) : width;
+                Rectangle area = Screen.FromRectangle(new Rectangle(x, y, Math.Max(1, width), Math.Max(1, height))).WorkingArea;
+                Size size = MainWindowGeometry.FitSize(requestedWidth, area);
+                width = size.Width; height = size.Height;
+                specified |= BoundsSpecified.Size;
+            }
+            base.SetBoundsCore(x, y, width, height, specified);
+            if (ready && !fullScreen && minimizedMainBounds.IsEmpty && WindowState == FormWindowState.Normal && Width > 0 && Height > 0)
+                windowedBounds = Bounds;
+        }
+
+        protected override void OnResizeEnd(EventArgs args)
+        {
+            base.OnResizeEnd(args);
+            if (fullScreen || WindowState != FormWindowState.Normal || !ready) return;
+            windowedBounds = Bounds;
+            config.Update(new Dictionary<string, object> { { "window_width", Width }, { "window_height", Height } });
+        }
+
+        private void RestoreMainWindowState()
+        {
+            Rectangle expected = minimizedMainBounds;
+            WindowState = FormWindowState.Normal;
+            FinishMainWindowRestore(expected);
+        }
+
+        private void FinishMainWindowRestore(Rectangle expected)
+        {
+            if (WindowState != FormWindowState.Normal || expected.IsEmpty) return;
+            // WinForms compensates for the invisible resize frame on restore.
+            // Keep the pre-minimize bounds until the native restore has ended.
+            Bounds = fullScreen ? expected : NormalizeWindowBounds(expected);
+            minimizedMainBounds = Rectangle.Empty;
+            if (!fullScreen) windowedBounds = Bounds;
+        }
+
+        private void SetNativeWindowMoveMode(bool moving)
+        {
+            if (nativeWindowMoveActive == moving) return;
+            nativeWindowMoveActive = moving;
+            backdrop.SetMoving(Handle, moving);
+            // The page-level blurred accent layer is also expensive on the
+            // Windows 10 transparent WebView surface. Keep layout and colors
+            // intact while removing only that large filtered layer.
+            if (WindowsAcrylicBackdrop.WindowsBuild < 22000 &&
+                browser.CoreWebView2 != null)
+            {
+                try
+                {
+                    browser.CoreWebView2.ExecuteScriptAsync(
+                        "document.documentElement.classList.toggle('native-window-moving-w10'," +
+                        (moving ? "true" : "false") + ");");
+                }
+                catch { }
+            }
         }
 
         private async Task InitializeWebViewAsync()
@@ -463,7 +674,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ApplyCurrentBackdrop();
             ReloadHotkeys();
             SetupTray();
-            QueueInitialDeviceNotification();
+            if (phoneToolsActivated != 0)
+            {
+                QueueInitialDeviceNotification();
+                deviceNotificationTimer.Start();
+            }
             clipboardTimer.Start();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
@@ -482,11 +697,28 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 try
                 {
-                    Dictionary<string, object> snapshot = devices.GetDevices() as Dictionary<string, object>;
-                    NotifyDeviceConnectionState(snapshot);
+                    NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
+                    Dictionary<string, object> state = devices.GetState() as Dictionary<string, object>;
+                    Dictionary<string, object> monitor = state == null ? null : Get(state, "monitor") as Dictionary<string, object>;
+                    if (monitor != null && JsonUtil.BoolValue(Get(monitor, "recording_ready"), false))
+                        OnDeviceRecordingStarted(JsonUtil.StringValue(Get(monitor, "device"), ""),
+                            JsonUtil.StringValue(Get(monitor, "device_name"), ""),
+                            Convert.ToInt64(Get(monitor, "connection_revision") ?? 0));
                 }
                 catch (Exception exception) { NativeLog.Write("initial device notification failed: " + exception.Message); }
             });
+        }
+
+        internal void ActivatePhoneTools()
+        {
+            if (Interlocked.Exchange(ref phoneToolsActivated, 1) != 0) return;
+            if (!IsHandleCreated || quitting) return;
+            BeginInvoke(new Action(delegate
+            {
+                if (quitting) return;
+                QueueInitialDeviceNotification();
+                deviceNotificationTimer.Start();
+            }));
         }
 
         private void RestoreStartupWindow()
@@ -498,7 +730,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             bool activateMain = externalActivationRequested || startupActivationRequested;
             externalActivationRequested = false;
             startupActivationRequested = false;
-            if (ConfigBool("separate_screen_mode", true))
+            if (phoneToolsActivated != 0 && ConfigBool("separate_screen_mode", true))
             {
                 if (!separateScreenMode) PositionMainWindow();
                 SetSeparateScreenMode(true);
@@ -605,8 +837,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (kind != "rpc") return;
             object requestId = Get(request, "id");
             string method = JsonUtil.StringValue(Get(request, "method"), "");
-            NativeLog.Write("RPC " + method);
             object[] callArgs = ToArray(Get(request, "args"));
+            Stopwatch rpcTimer = Stopwatch.StartNew();
+            NativeLog.Event("rpc.start", new Dictionary<string, object>
+            {
+                { "id", requestId }, { "method", method }, { "args", LogRedactor.RpcArguments(method, callArgs) }
+            });
             Dictionary<string, object> response = new Dictionary<string, object>
             {
                 { "kind", "rpc-result" }, { "id", requestId }
@@ -615,8 +851,29 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_devices", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_device_tool_state", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_environment_status", StringComparison.Ordinal) ||
+                    String.Equals(method, "start_external_scrcpy", StringComparison.Ordinal) ||
+                    String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_app_status", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_app_details", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_log_files", StringComparison.Ordinal) ||
+                    String.Equals(method, "preview_pc_log_excerpt", StringComparison.Ordinal) ||
+                    String.Equals(method, "submit_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_zentao_products", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_pc_zentao_users", StringComparison.Ordinal) ||
+                    String.Equals(method, "reanalyze_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "confirm_pc_log_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
                     String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_latest", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_history", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_detail", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_release_download_state", StringComparison.Ordinal) ||
+                    String.Equals(method, "download_release", StringComparison.Ordinal) ||
+                    String.Equals(method, "install_release", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
@@ -634,9 +891,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     String.Equals(method, "confirm_android_monitor_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
-                response["result"] = runInBackground
-                    ? await Task.Run(() => router.Invoke(method, callArgs))
-                    : router.Invoke(method, callArgs);
+                object result = runInBackground
+                    ? await Task.Run(() => router.Invoke(method, callArgs, dragOwner))
+                    : router.Invoke(method, callArgs, dragOwner);
+                Task<Dictionary<string, object>> asyncResult = result as Task<Dictionary<string, object>>;
+                response["result"] = asyncResult == null ? result : await asyncResult;
                 Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
                 if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
                     PostConfigChanged(savedConfig);
@@ -649,8 +908,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 response["ok"] = false;
                 response["error"] = exception.InnerException != null ? exception.InnerException.Message : exception.Message;
             }
+            NativeLog.Event("rpc.complete", new Dictionary<string, object>
+            {
+                { "id", requestId }, { "method", method }, { "elapsed_ms", rpcTimer.ElapsedMilliseconds },
+                { "response", LogRedactor.Sanitize(response, method.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0) }
+            });
             try { source.PostWebMessageAsJson(serializer.Serialize(response)); }
-            catch { }
+            catch (Exception exception) { NativeLog.Write("rpc.response.delivery_failed method=" + method + " error=" + exception); }
         }
 
         internal Dictionary<string, object> OpenWebViewDialog(string type, Dictionary<string, object> context)
@@ -663,15 +927,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return new Dictionary<string, object> { { "ok", false }, { "message", "没有待编辑的截图" } };
 
             string existingId = webViewDialogs.Values
-                .Where(item => String.Equals(item.DialogType, type, StringComparison.OrdinalIgnoreCase))
+                .Where(item => item.CanReuse && String.Equals(item.DialogType, type, StringComparison.OrdinalIgnoreCase))
                 .Select(item => item.DialogId)
                 .FirstOrDefault();
             if (!String.IsNullOrWhiteSpace(existingId))
             {
                 WebViewDialogForm existing = webViewDialogs[existingId];
                 if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
+                {
                     existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
-                else if (context == null || context.Count == 0)
+                    return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
+                }
+                else if (context == null || context.Count == 0 || type == "submission-records" ||
+                    (type == "device-logs" && JsonUtil.StringValue(Get(context, "selected_device_serial"), "") ==
+                        JsonUtil.StringValue(Get(webViewDialogContexts[existingId], "selected_device_serial"), "")))
                 {
                     existing.ShowAndActivate();
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
@@ -739,6 +1008,45 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Dictionary<string, object> result = new Dictionary<string, object>(context);
             result["ok"] = true;
             return result;
+        }
+
+        internal Dictionary<string, object> MinimizeWebViewDialog(string id)
+        {
+            WebViewDialogForm dialog;
+            if (!webViewDialogs.TryGetValue(id ?? "", out dialog))
+                return new Dictionary<string, object> { { "ok", false }, { "message", "弹窗不存在" } };
+            dialog.WindowState = FormWindowState.Minimized;
+            return new Dictionary<string, object> { { "ok", true } };
+        }
+
+        internal Dictionary<string, object> PublishWorkflowEvent(Dictionary<string, object> value)
+        {
+            if (quitting || IsDisposed) return new Dictionary<string, object> { { "ok", false } };
+            string kind = JsonUtil.StringValue(Get(value, "kind"), "");
+            Dictionary<string, object> message = new Dictionary<string, object> { { "kind", kind } };
+            if (kind == "submission-task-changed")
+                message["task"] = Get(value, "task");
+            else if (kind == "submission-refresh-requested")
+                message["submission_id"] = JsonUtil.StringValue(Get(value, "submission_id"), "");
+            else if (kind == "submission-refresh-state")
+                message["submission_ids"] = Get(value, "submission_ids") ?? new string[0];
+            else if (kind == "device-log-records-changed")
+                message["device_serial"] = JsonUtil.StringValue(Get(value, "device_serial"), "");
+            else return new Dictionary<string, object> { { "ok", false }, { "message", "不支持的窗口事件" } };
+            Action publish = delegate
+            {
+                if (quitting) return;
+                string json = serializer.Serialize(message);
+                try { if (browser.CoreWebView2 != null) browser.CoreWebView2.PostWebMessageAsJson(json); } catch { }
+                foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
+                    try { if (dialog.CoreWebView != null) dialog.CoreWebView.PostWebMessageAsJson(json); } catch { }
+            };
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(publish); } catch (InvalidOperationException) { }
+            }
+            else publish();
+            return new Dictionary<string, object> { { "ok", true } };
         }
 
         internal Dictionary<string, object> CloseWebViewDialog(string id, Dictionary<string, object> result)
@@ -854,6 +1162,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 item.CoreWebView != null && Object.ReferenceEquals(item.CoreWebView, source));
         }
 
+        internal void ShowDeviceTools()
+        {
+            if (quitting || IsDisposed) return;
+            deviceToolsActivationRequested = true;
+            ShowMainWindow();
+        }
+
         internal void ShowMainWindow()
         {
             if (!ready)
@@ -873,9 +1188,19 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             mainWindowShown = true;
             NativeLog.Write("show main window");
             autoHideOnDeactivate = false;
-            WindowState = FormWindowState.Normal;
+            RestoreMainWindowState();
             string focusScript = "window.focusSearch&&window.focusSearch(" +
                 (reconnectDevice ? "true" : "false") + ")";
+            if (deviceToolsActivationRequested)
+            {
+                deviceToolsActivationRequested = false;
+                HideDeviceMesh();
+                // Toast activation can precede React mounting on a cold start.
+                focusScript = "(function(){var attempts=0;function open(){" +
+                    "if(typeof window.focusSearch==='function'){window.focusSearch(" +
+                    (reconnectDevice ? "true" : "false") + ",'device');return;}" +
+                    "if(attempts++<100)setTimeout(open,50);}open();})();";
+            }
             if (wasVisible)
             {
                 TopMost = false;
@@ -932,72 +1257,42 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return deviceNotifications;
         }
 
-        private void NotifyDeviceConnectionState(Dictionary<string, object> snapshot)
+        private void NotifyDeviceConnectionState(AdbDeviceSnapshot snapshot)
         {
-            if (!ConfigBool("separate_screen_mode", true)) return;
-            if (IsHandleCreated && InvokeRequired)
+            if (quitting || IsDisposed || !IsHandleCreated || snapshot == null) return;
+            if (InvokeRequired)
             {
                 try { BeginInvoke(new Action(delegate { NotifyDeviceConnectionState(snapshot); })); }
                 catch (InvalidOperationException) { }
                 return;
             }
-            IDesktopNotificationService notifications = EnsureDeviceNotifications();
-            if (notifications == null || snapshot == null) return;
-            object rawDevices;
-            if (!snapshot.TryGetValue("devices", out rawDevices)) return;
-
-            List<Dictionary<string, object>> devices = new List<Dictionary<string, object>>();
-            IEnumerable values = rawDevices as IEnumerable;
-            if (values != null && !(rawDevices is string))
-                foreach (object value in values)
-                {
-                    Dictionary<string, object> device = value as Dictionary<string, object>;
-                    if (device != null) devices.Add(device);
-                }
-
-            Dictionary<string, object> online = devices.FirstOrDefault(item =>
-                String.Equals(JsonUtil.StringValue(item.ContainsKey("state") ? item["state"] : null, ""),
-                    "device", StringComparison.OrdinalIgnoreCase));
-            if (online != null)
+            // A notification queued during capture finalization must never be
+            // shown after a newer connection state has already arrived.
+            if (snapshot.Revision < devices.CurrentDeviceSnapshot.Revision) return;
+            if (deviceConnectionNotifications == null)
             {
-                lastDeviceNotificationState = "";
+                IDesktopNotificationService notifications = EnsureDeviceNotifications();
+                if (notifications == null) return;
+                deviceConnectionNotifications = new DeviceConnectionNotifications(notifications, delegate
+                {
+                    try { BeginInvoke(new Action(ShowDeviceTools)); } catch (InvalidOperationException) { }
+                });
+            }
+            deviceConnectionNotifications.Update(snapshot);
+        }
+
+        private void OnDeviceRecordingStarted(string serial, string name, long connectionRevision)
+        {
+            if (quitting || IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { OnDeviceRecordingStarted(serial, name, connectionRevision); })); }
+                catch (InvalidOperationException) { }
                 return;
             }
-
-            Dictionary<string, object> candidate = devices.FirstOrDefault();
-            string state = candidate == null ? "waiting" :
-                JsonUtil.StringValue(candidate.ContainsKey("state") ? candidate["state"] : null, "error");
-            string serial = candidate == null ? "" :
-                JsonUtil.StringValue(candidate.ContainsKey("serial") ? candidate["serial"] : null, "");
-            string stateKey = state + ":" + serial;
-            if (String.Equals(lastDeviceNotificationState, stateKey, StringComparison.Ordinal)) return;
-
-            string title;
-            string message;
-            if (state == "waiting" || state == "disconnected")
-            {
-                title = "等待设备连接";
-                message = "未连接设备";
-            }
-            else
-            {
-                title = "设备连接异常";
-                message = JsonUtil.StringValue(
-                    candidate != null && candidate.ContainsKey("state_message") ? candidate["state_message"] : null,
-                    "设备暂不可用，请检查手机连接");
-            }
-
-            string revision = JsonUtil.StringValue(
-                snapshot.ContainsKey("revision") ? snapshot["revision"] : null, "0");
-            bool shown = notifications.ShowActions("device-state-" + stateKey + "-" + revision,
-                title, message,
-                new[] { new DesktopNotificationAction("查看详情 >", "device-details") },
-                delegate(string argument)
-                {
-                    if (!String.Equals(argument, "device-details", StringComparison.Ordinal)) return;
-                    try { BeginInvoke(new Action(ShowMainWindow)); } catch (InvalidOperationException) { }
-                });
-            if (shown) lastDeviceNotificationState = stateKey;
+            NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
+            if (deviceConnectionNotifications != null)
+                deviceConnectionNotifications.RecordingStarted(serial, name, connectionRevision);
         }
 
         private void OnRecordingInterrupted(Dictionary<string, object> state)
@@ -1212,22 +1507,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
             TopMost = keepTopMost;
-            Opacity = 0;
+            Opacity = 1.0;
+            ApplyCurrentBackdrop();
             if (!Visible) Show();
             Execute(script);
-            System.Windows.Forms.Timer reveal = new System.Windows.Forms.Timer();
-            reveal.Interval = 70;
-            reveal.Tick += delegate
-            {
-                reveal.Stop();
-                reveal.Dispose();
-                if (!Visible || screenshotActive) return;
-                Opacity = 1.0;
-                ApplyCurrentBackdrop();
-                if (activate) ActivateWindow(keepTopMost);
-                else TopMost = keepTopMost;
-            };
-            reveal.Start();
+            // The static surface is ready immediately; no delayed activation may
+            // take focus back from an editor opened after this request.
+            if (activate) ActivateWindow(keepTopMost);
         }
 
         internal Dictionary<string, object> CaptureScreenshot(bool notify)
@@ -1370,12 +1656,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             separateModeFloatingWindow.ResumeAfterScreenshot(
                 separateOverlayWasVisibleBeforeScreenshot, this);
             separateOverlayWasVisibleBeforeScreenshot = false;
+            if (deviceToolsActivationRequested && !quitting)
+                BeginInvoke(new Action(ShowMainWindow));
             return new Dictionary<string, object> { { "ok", true } };
         }
 
         internal void HideDeskFlow()
         {
             if (screenshotActive) return;
+            CancelWindowTransition();
             if (updates.IsScheduled)
             {
                 BeginInvoke(new Action(QuitApplication));
@@ -1399,8 +1688,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void MinimizeDeskFlow()
         {
             if (screenshotActive || !Visible) return;
+            CancelWindowTransition();
             autoHideOnDeactivate = false;
             TopMost = false;
+            if (WindowState != FormWindowState.Minimized) minimizedMainBounds = Bounds;
             WindowState = FormWindowState.Minimized;
         }
 
@@ -1418,7 +1709,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ShowMainWindow();
         }
 
-        private void OnExternalScrcpyExited(string serial, bool deviceOnline)
+        private void OnExternalScrcpyExited(string serial, bool deviceOnline, long connectionRevision)
         {
             if (quitting || IsDisposed) return;
             if (!deviceOnline)
@@ -1433,6 +1724,25 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             // or explicitly disable separate mode from Settings.
             NativeLog.Write("external scrcpy closed; keeping separate mode and main window hidden serial=" +
                 (serial ?? ""));
+            NotifyExternalScreenClosed(serial, connectionRevision);
+        }
+
+        private void NotifyExternalScreenClosed(string serial, long connectionRevision)
+        {
+            if (quitting || IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { NotifyExternalScreenClosed(serial, connectionRevision); })); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            AdbDeviceSnapshot snapshot = devices.CurrentDeviceSnapshot;
+            if (!snapshot.IsOnline(serial) || snapshot.ConnectionRevisionOf(serial) != connectionRevision) return;
+            bool recording = devices.IsRecording(serial);
+            if (!recording) return;
+            NotifyDeviceConnectionState(snapshot);
+            if (deviceConnectionNotifications != null)
+                deviceConnectionNotifications.ExternalScreenClosed(serial, connectionRevision, recording);
         }
 
         internal Dictionary<string, object> SetSeparateScreenMode(bool enabled)
@@ -1466,22 +1776,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "ok", false }, { "separate_screen", separateScreenMode },
                     { "message", "请先退出全屏模式" }
                 };
-            if (windowAnimationTimer != null)
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "separate_screen", separateScreenMode },
-                    { "message", "窗口正在切换，请稍候" }
-                };
             Rectangle target;
-            RectangleF sourceScreen = NormalizeTransitionFocus(
-                new RectangleF(screenX, screenY, screenWidth, screenHeight), ClientSize);
-            RectangleF targetScreen = RectangleF.Empty;
             if (enabled)
             {
-                separateScreenRestoreBounds = Bounds;
+                target = NormalizeWindowBounds(Bounds);
                 separateScreenMode = true;
-                target = SeparateScreenWindowBounds(separateScreenRestoreBounds);
-                targetScreen = ScaleScreenBounds(sourceScreen, ClientSize, target.Size);
                 // Windows Toast owns device waiting and recording recovery.
                 // Keep the old form hidden; it is no longer a status fallback.
                 separateModeFloatingWindow.DisableMode();
@@ -1490,7 +1789,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             else
             {
                 separateScreenMode = false;
-                target = NormalizeWindowBounds(separateScreenRestoreBounds);
+                target = NormalizeWindowBounds(Bounds);
                 separateModeFloatingWindow.DisableMode();
             }
 
@@ -1500,7 +1799,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 bool preserveStartupActivation = startupActivationRequested;
                 Bounds = target;
-                MinimumSize = new Size(720, 520);
+                MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
                 ApplyCurrentBackdrop();
                 HideDeskFlow();
                 if (preserveStartupActivation)
@@ -1516,18 +1815,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "width", target.Width }, { "height", target.Height }, { "duration", 0 }
                 };
             }
-            AnimateWindowBounds(target, delegate
-            {
-                MinimumSize = new Size(720, 520);
-                ApplyCurrentBackdrop();
-                NativeLog.Write("separate screen animation completed bounds=" + Bounds);
-            }, sourceScreen, targetScreen);
+            Bounds = target;
+            MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
+            ApplyCurrentBackdrop();
             NativeLog.Write("separate_screen=" + separateScreenMode + " target=" + target);
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
-                { "duration", LiquidGlassEnabled ? WindowAnimationDurationMs : 0 }
+                { "duration", 0 }
             };
         }
 
@@ -1540,116 +1836,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 { "ok", true }, { "visible", separateModeFloatingWindow.Visible },
                 { "serial", serial ?? "" }
             };
-        }
-
-        private void AnimateWindowBounds(Rectangle target, Action completed)
-        {
-            AnimateWindowBounds(target, completed, RectangleF.Empty, RectangleF.Empty);
-        }
-
-        private void AnimateWindowBounds(Rectangle target, Action completed,
-            RectangleF sourceFocus, RectangleF targetFocus)
-        {
-            StopWindowAnimation();
-            Rectangle start = Bounds;
-            if (!LiquidGlassEnabled || start == target || !Visible || WindowState == FormWindowState.Minimized)
-            {
-                Bounds = target;
-                if (completed != null) completed();
-                return;
-            }
-            Bitmap snapshot = CaptureWindowSnapshot(start);
-            if (snapshot == null)
-            {
-                Bounds = target;
-                if (completed != null) completed();
-                return;
-            }
-            windowTransitionForm = new WindowTransitionForm(snapshot, start, TopMost, sourceFocus, targetFocus);
-            windowTransitionForm.Show(this);
-            windowTransitionForm.BringToFront();
-            Opacity = 0;
-            Bounds = target;
-            Stopwatch clock = Stopwatch.StartNew();
-            windowAnimationTimer = new System.Windows.Forms.Timer();
-            windowAnimationTimer.Interval = 16;
-            windowAnimationTimer.Tick += delegate
-            {
-                double progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / WindowAnimationDurationMs);
-                double eased = 1.0 - Math.Pow(1.0 - progress, 3.0);
-                int left = start.Left + (int)Math.Round((target.Left - start.Left) * eased);
-                int top = start.Top + (int)Math.Round((target.Top - start.Top) * eased);
-                int width = start.Width + (int)Math.Round((target.Width - start.Width) * eased);
-                int height = start.Height + (int)Math.Round((target.Height - start.Height) * eased);
-                Rectangle next = new Rectangle(left, top, Math.Max(1, width), Math.Max(1, height));
-                if (windowTransitionForm != null && next != windowTransitionForm.Bounds)
-                    windowTransitionForm.Bounds = next;
-                if (windowTransitionForm != null) windowTransitionForm.SetProgress(progress);
-                if (progress < 1.0) return;
-                Bounds = target;
-                StopWindowAnimation();
-                if (completed != null) completed();
-            };
-            windowAnimationTimer.Start();
-        }
-
-        private void StopWindowAnimation()
-        {
-            if (windowAnimationTimer != null)
-            {
-                windowAnimationTimer.Stop();
-                windowAnimationTimer.Dispose();
-                windowAnimationTimer = null;
-            }
-            if (windowTransitionForm != null)
-            {
-                WindowTransitionForm transition = windowTransitionForm;
-                windowTransitionForm = null;
-                Opacity = 1.0;
-                Invalidate(true);
-                transition.Close();
-                transition.Dispose();
-            }
-        }
-
-        private static Bitmap CaptureWindowSnapshot(Rectangle bounds)
-        {
-            if (bounds.Width <= 0 || bounds.Height <= 0) return null;
-            try
-            {
-                Bitmap image = new Bitmap(bounds.Width, bounds.Height,
-                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using (Graphics graphics = Graphics.FromImage(image))
-                    graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
-                return image;
-            }
-            catch (Exception exception)
-            {
-                NativeLog.Write("window transition snapshot failed: " + exception.Message);
-                return null;
-            }
-        }
-
-        private static RectangleF NormalizeTransitionFocus(RectangleF value, Size clientSize)
-        {
-            if (value.Width <= 1 || value.Height <= 1 || clientSize.Width <= 1 || clientSize.Height <= 1)
-                return RectangleF.Empty;
-            RectangleF client = new RectangleF(0, 0, clientSize.Width, clientSize.Height);
-            RectangleF clipped = RectangleF.Intersect(client, value);
-            return clipped.Width > 1 && clipped.Height > 1 ? clipped : RectangleF.Empty;
-        }
-
-        private static RectangleF ScaleScreenBounds(RectangleF source, Size sourceSize, Size targetSize)
-        {
-            if (source.Width <= 1 || source.Height <= 1 || sourceSize.Width <= 1 || sourceSize.Height <= 1)
-                return RectangleF.Empty;
-            float scale = Math.Min((float)targetSize.Width / sourceSize.Width,
-                (float)targetSize.Height / sourceSize.Height);
-            float centerX = (source.X + source.Width / 2f) * targetSize.Width / sourceSize.Width;
-            float centerY = (source.Y + source.Height / 2f) * targetSize.Height / sourceSize.Height;
-            float width = source.Width * scale;
-            float height = source.Height * scale;
-            return new RectangleF(centerX - width / 2f, centerY - height / 2f, width, height);
         }
 
         internal Dictionary<string, object> ApplyUpdate()
@@ -1668,6 +1854,11 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         internal Dictionary<string, object> ToggleFullscreen()
         {
+            return ToggleFullscreen(null);
+        }
+
+        internal Dictionary<string, object> ToggleFullscreen(Dictionary<string, object> transitionOptions)
+        {
             if (screenshotActive)
                 return new Dictionary<string, object>
                 {
@@ -1675,33 +1866,131 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     { "message", "截图编辑器已打开" }
                 };
 
-            if (!fullScreen)
+            if (windowTransition != null)
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "fullscreen", fullScreen }, { "message", "窗口正在切换" }
+                };
+
+            if (transitionOptions != null && transitionOptions.Count > 0 && Visible && browser.CoreWebView2 != null)
             {
-                windowedBounds = Bounds;
-                fullScreenBounds = Screen.FromControl(this).Bounds;
-                fullScreenScale = Math.Max(1.0, Math.Min(
-                    (double)fullScreenBounds.Width / Math.Max(1, windowedBounds.Width),
-                    (double)fullScreenBounds.Height / Math.Max(1, windowedBounds.Height)));
-                fullScreen = true;
-                MinimumSize = Size.Empty;
-                WindowState = FormWindowState.Normal;
-                Bounds = fullScreenBounds;
-            }
-            else
-            {
-                fullScreen = false;
-                fullScreenScale = 1.0;
-                MinimumSize = new Size(720, 520);
-                WindowState = FormWindowState.Normal;
-                RestoreWindowedBounds();
+                Color background;
+                try { background = ColorTranslator.FromHtml(JsonUtil.StringValue(Get(transitionOptions, "background"), "")); }
+                catch { background = BackColor; }
+                background = Color.FromArgb(255, background.R, background.G, background.B);
+                Rectangle target = fullScreen ? NormalizeWindowBounds(windowedBounds) : Screen.FromControl(this).Bounds;
+                WindowTransitionForm cover = new WindowTransitionForm(target, background,
+                    JsonUtil.BoolValue(Get(transitionOptions, "reducedMotion"), false));
+                windowTransition = cover;
+                windowTransitionId = Guid.NewGuid().ToString("N");
+                cover.FormClosed += delegate
+                {
+                    if (!Object.ReferenceEquals(windowTransition, cover)) return;
+                    windowTransition = null;
+                    windowTransitionId = "";
+                };
+                try
+                {
+                    cover.Cover(this);
+                    NativeLog.Write("window.transition.cover_ready id=" + windowTransitionId + " bounds=" + cover.Bounds);
+                }
+                catch
+                {
+                    CancelWindowTransition();
+                    throw;
+                }
             }
 
-            ApplyCurrentBackdrop();
+            try
+            {
+                if (!fullScreen)
+                {
+                    windowedBounds = Bounds;
+                    fullScreenBounds = Screen.FromControl(this).Bounds;
+                    fullScreenScale = Math.Max(1.0, Math.Min(
+                        (double)fullScreenBounds.Width / Math.Max(1, windowedBounds.Width),
+                        (double)fullScreenBounds.Height / Math.Max(1, windowedBounds.Height)));
+                    fullScreen = true;
+                    MinimumSize = Size.Empty;
+                    WindowState = FormWindowState.Normal;
+                    Bounds = fullScreenBounds;
+                    SyncBrowserBounds();
+                }
+                else
+                {
+                    fullScreen = false;
+                    fullScreenScale = 1.0;
+                    MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(windowedBounds).WorkingArea);
+                    WindowState = FormWindowState.Normal;
+                    RestoreWindowedBounds();
+                    SyncBrowserBounds();
+                }
+
+                ApplyCurrentBackdrop();
+            }
+            catch
+            {
+                CancelWindowTransition();
+                throw;
+            }
             NativeLog.Write("fullscreen=" + fullScreen + " bounds=" + Bounds);
             return new Dictionary<string, object>
             {
-                { "ok", true }, { "fullscreen", fullScreen }, { "scale", fullScreenScale }
+                { "ok", true }, { "fullscreen", fullScreen }, { "scale", fullScreenScale },
+                { "transition_id", windowTransitionId }, { "width", browser.ClientSize.Width }, { "height", browser.ClientSize.Height }
             };
+        }
+
+        internal async Task<Dictionary<string, object>> CompleteWindowTransitionAsync(string id)
+        {
+            WindowTransitionForm cover = windowTransition;
+            if (cover == null || String.IsNullOrEmpty(id) || id != windowTransitionId)
+                return new Dictionary<string, object> { { "ok", false }, { "message", "窗口过渡已结束" } };
+            MemoryStream image = new MemoryStream();
+            try
+            {
+                // React has committed its layout. Ask the renderer for a real
+                // frame as well; DOM dimensions alone do not prove it painted.
+                Task capture = browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
+                if (await Task.WhenAny(capture, Task.Delay(1500)) != capture)
+                {
+                    MemoryStream lateImage = image;
+                    Task cleanup = capture.ContinueWith(delegate(Task completed)
+                    {
+                        lateImage.Dispose();
+                        if (completed.IsFaulted) NativeLog.Write("late transition capture failed: " + completed.Exception.Message);
+                    }, TaskScheduler.Default);
+                    image = null;
+                    throw new TimeoutException("WebView transition frame timed out");
+                }
+                await capture;
+                image.Position = 0;
+                using (Image frame = Image.FromStream(image))
+                {
+                    if (frame.Size != browser.ClientSize)
+                        throw new InvalidOperationException("WebView transition frame has stale dimensions: " + frame.Size);
+                    NativeLog.Write("window.transition.frame_ready id=" + id + " size=" + frame.Size);
+                }
+                NativeMethods.DwmFlush();
+                bool revealed = await cover.RevealAsync();
+                NativeLog.Write("window.transition.completed id=" + id + " revealed=" + revealed);
+                return new Dictionary<string, object> { { "ok", revealed } };
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("window.transition.failed id=" + id + " error=" + exception.Message);
+                if (Object.ReferenceEquals(windowTransition, cover)) CancelWindowTransition();
+                return new Dictionary<string, object> { { "ok", false }, { "message", "窗口过渡未完成" } };
+            }
+            finally { if (image != null) image.Dispose(); }
+        }
+
+        private void CancelWindowTransition()
+        {
+            WindowTransitionForm cover = windowTransition;
+            windowTransition = null;
+            windowTransitionId = "";
+            if (cover != null && !cover.IsDisposed) cover.Close();
         }
 
         internal Dictionary<string, object> StartAndroidScreenMirror(string serial)
@@ -1757,7 +2046,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             finally
             {
                 focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
-                ActivateWindow(false);
+                if (Form.ActiveForm == this) ActivateWindow(false);
                 System.Windows.Forms.Timer release = new System.Windows.Forms.Timer();
                 release.Interval = 500;
                 release.Tick += delegate
@@ -1765,7 +2054,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     release.Stop();
                     release.Dispose();
                     suspendAutoHide = false;
-                    if (Visible) ActivateWindow(false);
+                    if (Visible && Form.ActiveForm == this) ActivateWindow(false);
                 };
                 release.Start();
             }
@@ -1778,9 +2067,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return opacity;
         }
 
-        internal Dictionary<string, object> ChooseScreenshotOutputDirectory()
+        internal DialogResult ShowPlatformDialog(CommonDialog dialog, Form requestOwner)
         {
+            bool previousSuspend = suspendAutoHide;
             suspendAutoHide = true;
+            try { return dialog.ShowDialog(requestOwner != null && !requestOwner.IsDisposed ? requestOwner : this); }
+            finally
+            {
+                suspendAutoHide = previousSuspend;
+                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
+            }
+        }
+
+        internal Dictionary<string, object> ChooseScreenshotOutputDirectory(Form requestOwner = null)
+        {
             try
             {
                 using (FolderBrowserDialog dialog = new FolderBrowserDialog())
@@ -1788,7 +2088,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     dialog.Description = "选择截图保存文件夹";
                     dialog.SelectedPath = screenshot.OutputDirectory;
                     dialog.ShowNewFolderButton = true;
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    if (ShowPlatformDialog(dialog, requestOwner) != DialogResult.OK)
                         return new Dictionary<string, object> { { "ok", false }, { "cancelled", true } };
                     string path = screenshot.SetOutputDirectory(dialog.SelectedPath);
                     config.Update(new Dictionary<string, object> { { "screenshot_output_dir", path } });
@@ -1802,17 +2102,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
             }
-            finally
-            {
-                suspendAutoHide = false;
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
-                ActivateWindow(false);
-            }
         }
 
-        internal Dictionary<string, object> ChooseSubmissionImages()
+        internal Dictionary<string, object> ChooseSubmissionImages(Form requestOwner = null)
         {
-            suspendAutoHide = true;
             try
             {
                 using (OpenFileDialog dialog = new OpenFileDialog())
@@ -1822,7 +2115,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     dialog.Multiselect = true;
                     dialog.CheckFileExists = true;
                     dialog.RestoreDirectory = true;
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                    if (ShowPlatformDialog(dialog, requestOwner) != DialogResult.OK)
                         return new Dictionary<string, object> { { "ok", false }, { "cancelled", true } };
                     if (dialog.FileNames.Length > 5)
                         return new Dictionary<string, object>
@@ -1848,12 +2141,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 {
                     { "ok", false }, { "message", "无法添加补充图片：" + exception.Message }
                 };
-            }
-            finally
-            {
-                suspendAutoHide = false;
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
-                ActivateWindow(false);
             }
         }
 
@@ -1993,124 +2280,63 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         internal void ApplyCurrentBackdrop()
         {
             if (!IsHandleCreated || screenshotActive) return;
-            backdropRefreshTimer.Stop();
-            backdropRefreshPasses = 0;
             ApplyCurrentBackdropCore();
             RefreshBackdropSurface();
-            if (ready && Visible && nativeBackdropActive)
-            {
-                // WebView2 and DWM commit on different compositor frames. Reapply across
-                // two frames so light-theme surfaces cannot retain the previous opaque bitmap.
-                backdropRefreshPasses = 2;
-                backdropRefreshTimer.Start();
-            }
-        }
-
-        private void SetWindowMovePerformanceMode(bool moving)
-        {
-            if (!ready || browser == null || browser.CoreWebView2 == null) return;
-            Execute("(function(){var root=document.documentElement; if(root) root.classList.toggle('native-window-moving'," +
-                (moving ? "true" : "false") + ");})();");
         }
 
         private void RefreshBackdropSurface()
         {
-            browser.DefaultBackgroundColor = nativeBackdropActive ? Color.Transparent : BackColor;
-            browser.Invalidate(true);
-            Invalidate(true);
+            Color background = nativeBackdropActive ? Color.Transparent : BackColor;
+            if (browser.DefaultBackgroundColor != background) browser.DefaultBackgroundColor = background;
         }
 
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
-            if (!LiquidGlassEnabled)
+            if (UsesOpaqueTheme)
             {
                 nativeBackdropActive = false;
-                bool light = String.Equals(JsonUtil.StringValue(ConfigValue("theme"), "dark"), "light", StringComparison.OrdinalIgnoreCase);
-                BackColor = light ? Color.FromArgb(243, 245, 248) : Color.FromArgb(16, 19, 30);
-                NativeMethods.Margins plainMargins = new NativeMethods.Margins();
-                NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref plainMargins);
-                int noBackdrop = DwmBackdropNone;
-                int plainCorner = fullScreen ? DwmDoNotRound : DwmRound;
-                int plainDark = light ? 0 : 1;
-                NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref noBackdrop, sizeof(int));
-                NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref plainCorner, sizeof(int));
-                NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref plainDark, sizeof(int));
-                SetAccent(NativeMethods.AccentState.Disabled, 0);
+                backdrop.Disable(Handle);
+                BackColor = ThemeWindowColor;
+                ApplyOpaqueWindowCorners(Handle, !fullScreen);
                 return;
             }
-            // Keep the native acrylic surface stable across web theme changes. The
-            // WebView applies light/dark tinting; rebuilding DWM here exposes an
-            // intermediate compositor frame through transparent controls.
-            BackColor = Color.FromArgb(44, 46, 52);
-            NativeMethods.Margins margins = new NativeMethods.Margins
-            {
-                Left = -1,
-                Right = -1,
-                Top = -1,
-                Bottom = -1
-            };
-            int dark = 1;
-            int corner = fullScreen ? DwmDoNotRound : DwmRound;
-            int resetBackdrop = DwmBackdropNone;
-            int disableRedirectionAlpha = 0;
-            int frameResult = NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
-            int darkResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmDarkMode, ref dark, sizeof(int));
-            int cornerResult = NativeMethods.DwmSetWindowAttribute(Handle, DwmCornerPreference, ref corner, sizeof(int));
-            int alphaResult = NativeMethods.DwmSetWindowAttribute(
-                Handle, DwmRedirectionBitmapAlpha, ref disableRedirectionAlpha, sizeof(int));
-            // Keep one compositor path active. Combining AccentPolicy Acrylic with
-            // DWMWA_SYSTEMBACKDROP_TYPE leaves a solid light fallback after theme changes
-            // on some Windows 11/LTSC builds.
-            SetAccent(NativeMethods.AccentState.Disabled, 0);
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref resetBackdrop, sizeof(int));
-            int accentResult = SetAccent(
-                NativeMethods.AccentState.Acrylic,
-                0x664A4642u);
-            int backdropResult = 0;
-            if (accentResult == 0)
-            {
-                int backdrop = DwmBackdropTransient;
-                backdropResult = NativeMethods.DwmSetWindowAttribute(
-                    Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
-            }
-            nativeBackdropActive = accentResult != 0 || backdropResult == 0;
-            int flushResult = NativeMethods.DwmFlush();
-            NativeLog.Write("backdrop theme=neutral" +
-                " frame=" + frameResult + " dark=" + darkResult + " corner=" + cornerResult +
-                " alpha=" + alphaResult + " accent=" + accentResult + " fallback=" + backdropResult +
-                " flush=" + flushResult);
+            BackColor = ThemeWindowColor;
+            // Keep the native rounded window as the single outer corner. The
+            // page root fills that clipped surface instead of drawing a second,
+            // differently-sized corner inside it.
+            nativeBackdropActive = backdrop.Apply(Handle, !fullScreen);
+        }
+
+        private readonly ThemePackageCatalog themePackages = new ThemePackageCatalog(
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "frontend", "dist"));
+
+        internal string NormalizeThemeSelection(string selection) { return themePackages.NormalizeSelection(selection); }
+        internal bool IsThemeAvailable(string selection) { return themePackages.IsAvailable(selection); }
+
+        internal bool UsesOpaqueTheme
+        {
+            get { return themePackages.UsesOpaqueWindow(JsonUtil.StringValue(ConfigValue("scene_theme"), "none")); }
+        }
+
+        internal Color ThemeWindowColor
+        {
+            get { return themePackages.WindowColor(JsonUtil.StringValue(ConfigValue("scene_theme"), "none"),
+                JsonUtil.StringValue(ConfigValue("theme"), "dark")); }
+        }
+
+        internal static void ApplyOpaqueWindowCorners(IntPtr window, bool rounded)
+        {
+            if (WindowsAcrylicBackdrop.WindowsBuild < 22000) return;
+            int corner = rounded ? 2 : 1;
+            NativeMethods.DwmSetWindowAttribute(window, 33, ref corner, sizeof(int));
         }
 
         private void ApplyScreenshotBackdrop()
         {
             nativeBackdropActive = false;
             BackColor = Color.Black;
-            NativeMethods.Margins margins = new NativeMethods.Margins();
-            NativeMethods.DwmExtendFrameIntoClientArea(Handle, ref margins);
-            int backdrop = DwmBackdropNone;
-            NativeMethods.DwmSetWindowAttribute(Handle, DwmSystemBackdrop, ref backdrop, sizeof(int));
-            SetAccent(NativeMethods.AccentState.Disabled, 0);
-        }
-
-        private int SetAccent(NativeMethods.AccentState state, uint tint)
-        {
-            NativeMethods.AccentPolicy policy = new NativeMethods.AccentPolicy();
-            policy.State = state;
-            policy.Flags = 2;
-            policy.GradientColor = tint;
-            int size = Marshal.SizeOf(policy);
-            IntPtr pointer = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.StructureToPtr(policy, pointer, false);
-                NativeMethods.WindowCompositionAttributeData data = new NativeMethods.WindowCompositionAttributeData();
-                data.Attribute = NativeMethods.WindowCompositionAttribute.AccentPolicy;
-                data.Data = pointer;
-                data.SizeOfData = size;
-                return NativeMethods.SetWindowCompositionAttribute(Handle, ref data);
-            }
-            finally { Marshal.FreeHGlobal(pointer); }
+            backdrop.Disable(Handle);
         }
 
         private void PositionMainWindow()
@@ -2125,63 +2351,41 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             Rectangle area = Screen.PrimaryScreen.WorkingArea;
-            MinimumSize = new Size(720, 520);
-            int width = Math.Min(area.Width, Math.Max(720,
-                JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth)));
-            int height = Math.Min(area.Height, Math.Max(520,
-                JsonUtil.IntValue(ConfigValue("window_height"), DefaultMainWindowHeight)));
-            Rectangle normalBounds = new Rectangle(area.Left + (area.Width - width) / 2,
-                area.Top + (area.Height - height) / 2, width, height);
-            Bounds = separateScreenMode ? SeparateScreenWindowBounds(
-                separateScreenRestoreBounds.Width >= 720 ? separateScreenRestoreBounds : normalBounds) : normalBounds;
-        }
-
-        private Rectangle SeparateScreenWindowBounds(Rectangle source)
-        {
-            Rectangle normalized = NormalizeWindowBounds(source);
-            Rectangle area = Screen.FromRectangle(normalized).WorkingArea;
-            int width = Math.Min(area.Width, Math.Max(820, Math.Min(960, normalized.Width - 320)));
-            int height = Math.Min(area.Height, Math.Max(520, normalized.Height));
-            int centerX = normalized.Left + normalized.Width / 2;
-            int left = Math.Max(area.Left, Math.Min(centerX - width / 2, area.Right - width));
-            int top = Math.Max(area.Top, Math.Min(normalized.Top, area.Bottom - height));
-            return new Rectangle(left, top, width, height);
+            if (windowedBounds.Width > 0)
+            {
+                area = Screen.FromRectangle(windowedBounds).WorkingArea;
+                MinimumSize = MainWindowGeometry.MinimumFor(area);
+                Bounds = MainWindowGeometry.FitBounds(windowedBounds, area);
+                return;
+            }
+            MinimumSize = MainWindowGeometry.MinimumFor(area);
+            Size size = MainWindowGeometry.FitSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), area);
+            Bounds = new Rectangle(area.Left + (area.Width - size.Width) / 2,
+                area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
         }
 
         private Rectangle NormalizeWindowBounds(Rectangle source)
         {
-            if (source.Width < 720 || source.Height < 520)
+            if (source.Width <= 0 || source.Height <= 0)
             {
                 Rectangle primary = Screen.PrimaryScreen.WorkingArea;
-                int defaultWidth = Math.Min(primary.Width, Math.Max(720,
-                    JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth)));
-                int defaultHeight = Math.Min(primary.Height, Math.Max(520,
-                    JsonUtil.IntValue(ConfigValue("window_height"), DefaultMainWindowHeight)));
-                return new Rectangle(primary.Left + (primary.Width - defaultWidth) / 2,
-                    primary.Top + (primary.Height - defaultHeight) / 2, defaultWidth, defaultHeight);
+                Size size = MainWindowGeometry.FitSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), primary);
+                return new Rectangle(primary.Left + (primary.Width - size.Width) / 2,
+                    primary.Top + (primary.Height - size.Height) / 2, size.Width, size.Height);
             }
             Rectangle area = Screen.FromRectangle(source).WorkingArea;
-            int width = Math.Min(area.Width, source.Width);
-            int height = Math.Min(area.Height, source.Height);
-            int left = Math.Max(area.Left, Math.Min(source.Left, area.Right - width));
-            int top = Math.Max(area.Top, Math.Min(source.Top, area.Bottom - height));
-            return new Rectangle(left, top, width, height);
+            return MainWindowGeometry.FitBounds(source, area);
         }
 
         private void RestoreWindowedBounds()
         {
-            if (windowedBounds.Width < 720 || windowedBounds.Height < 520)
+            if (windowedBounds.Width <= 0 || windowedBounds.Height <= 0)
             {
                 PositionMainWindow();
                 return;
             }
 
-            Rectangle area = Screen.FromRectangle(windowedBounds).WorkingArea;
-            int width = Math.Min(area.Width, windowedBounds.Width);
-            int height = Math.Min(area.Height, windowedBounds.Height);
-            int left = Math.Max(area.Left, Math.Min(windowedBounds.Left, area.Right - width));
-            int top = Math.Max(area.Top, Math.Min(windowedBounds.Top, area.Bottom - height));
-            Bounds = new Rectangle(left, top, width, height);
+            Bounds = NormalizeWindowBounds(windowedBounds);
         }
 
         private void MigrateMainWindowSize()
@@ -2368,11 +2572,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
-        private bool LiquidGlassEnabled
-        {
-            get { return String.Equals(JsonUtil.StringValue(ConfigValue("visual_mode"), "normal"), "liquid-glass", StringComparison.OrdinalIgnoreCase); }
-        }
-
         private void PostConfigChanged(Dictionary<string, object> configValue)
         {
             if (configValue == null || quitting) return;
@@ -2386,6 +2585,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 try
                 {
+                    dialog.ApplyNativeWindowChrome();
                     if (dialog.CoreWebView != null)
                         dialog.CoreWebView.PostWebMessageAsJson(message);
                 }
@@ -2464,15 +2664,16 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (quitting) return;
             quitting = true;
+            CancelWindowTransition();
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");
             clipboardTimer.Stop();
-            StopWindowAnimation();
+            deviceNotificationTimer.Stop();
+            deviceNotificationTimer.Dispose();
             deviceMeshDisposeTimer.Stop();
-            windowMoveVisualTimer.Stop();
-            windowMoveVisualTimer.Dispose();
             ShowInTaskbar = false;
             Hide();
+            try { releases.Dispose(); } catch { }
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 platform.Hotkeys.Unregister(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
@@ -2504,6 +2705,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             separateModeFloatingWindow.DisableMode();
             separateModeFloatingWindow.Dispose();
             devices.RecordingInterrupted -= OnRecordingInterrupted;
+            devices.DeviceConnectionChanged -= NotifyDeviceConnectionState;
+            devices.DeviceRecordingStarted -= OnDeviceRecordingStarted;
             devices.Dispose();
             try { PhoneScreenshotCache.Current.Collect(); } catch (Exception ex) { NativeLog.Write("Screenshot cache cleanup: " + ex.Message); }
             NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);

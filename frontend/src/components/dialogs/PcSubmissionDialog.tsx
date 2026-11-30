@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { FileText, LoaderCircle, Plus, Sparkles, X } from '../../themes/icons'
+import { defaultPcAiPromptTemplate, includePcAiPromptTemplate } from '../../app/config'
+import type { AiPromptTemplate, PcLogFile, PcLogPreview, PcSoftware, PcSubmissionOptions, PcZentaoProduct } from '../../domain/types'
+import { hasApiMethod, waitForApi } from '../../platform/nativeApi'
+
+type Props = {
+  software:PcSoftware; file:PcLogFile; preview:PcLogPreview; templates:AiPromptTemplate[]; description:string
+  activeTheme:string; accent:string; styleVariables:CSSProperties; onClose:()=>void; onSubmit:(options:PcSubmissionOptions)=>Promise<void>
+}
+type ImageRole = 'expected_screenshot'|'defect_screenshot'
+type DraftImage = {id:string; file:File; url:string; role:ImageRole}
+const maxImages = 5
+const maxImageBytes = 10 * 1024 * 1024
+const readImageDataUrl = (file:File):Promise<string> => new Promise((resolve,reject) => {
+  const reader = new FileReader()
+  reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('无法读取补充图片'))
+  reader.onerror = () => reject(new Error('无法读取补充图片'))
+  reader.readAsDataURL(file)
+})
+
+export function PcSubmissionDialog({software,file,preview,templates,description,activeTheme,accent,styleVariables,onClose,onSubmit}:Props) {
+  const dialogRef = useRef<HTMLElement>(null)
+  const pcTemplates = includePcAiPromptTemplate(templates)
+  const initialTemplate = pcTemplates.find(item => item.name === software.name)
+    || pcTemplates.find(item => item.id === defaultPcAiPromptTemplate.id) || pcTemplates[0]
+  const [targets, setTargets] = useState<PcZentaoProduct[]>([])
+  const [targetId, setTargetId] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [targetError, setTargetError] = useState('')
+  const [demo, setDemo] = useState(false)
+  const [templateId, setTemplateId] = useState(initialTemplate?.id || '')
+  const [systemPrompt, setSystemPrompt] = useState(initialTemplate?.prompt || '')
+  const [supplement, setSupplement] = useState(description)
+  const [images, setImages] = useState<DraftImage[]>([])
+  const imagesRef = useRef<DraftImage[]>([])
+  const [imageError, setImageError] = useState('')
+  const [submitBusy, setSubmitBusy] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const [expandedImageId, setExpandedImageId] = useState('')
+  const expectedInputRef = useRef<HTMLInputElement>(null)
+  const actualInputRef = useRef<HTMLInputElement>(null)
+  const expandedImageRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => () => { imagesRef.current.forEach(item => URL.revokeObjectURL(item.url)) }, [])
+  useEffect(() => { if (expandedImageId) expandedImageRef.current?.scrollIntoView({block:'nearest'}) }, [expandedImageId])
+
+  const addImages = (files:File[], role:ImageRole) => {
+    const next = [...imagesRef.current]
+    let error = ''
+    for (const file of files) {
+      if (next.length >= maxImages) { error = '补充图片最多保留 5 张'; break }
+      if (!['image/png','image/jpeg'].includes(file.type) || !/\.(png|jpe?g)$/i.test(file.name)) {
+        error = '只支持 PNG、JPG 或 JPEG 图片'; continue
+      }
+      if (file.size === 0 || file.size > maxImageBytes) { error = '每张图片不能超过 10 MiB'; continue }
+      if (next.some(item => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)) {
+        error = '重复图片已忽略'; continue
+      }
+      next.push({id:Math.random().toString(36).slice(2),file,url:URL.createObjectURL(file),role})
+    }
+    imagesRef.current = next
+    setImages(next)
+    setImageError(error)
+  }
+  const pasteImages = (event:ClipboardEvent<HTMLElement>, role:ImageRole) => {
+    const files = Array.from(event.clipboardData.items).flatMap(item => {
+      if (item.kind !== 'file' || !item.type.startsWith('image/')) return []
+      const file = item.getAsFile()
+      return file ? [file] : []
+    })
+    if (!files.length) return
+    event.preventDefault()
+    addImages(files,role)
+  }
+  const removeImage = (id:string) => {
+    const removed = imagesRef.current.find(item => item.id === id)
+    imagesRef.current = imagesRef.current.filter(item => item.id !== id)
+    setImages(imagesRef.current)
+    if (expandedImageId === id) setExpandedImageId('')
+    if (removed) URL.revokeObjectURL(removed.url)
+    setImageError('')
+  }
+
+  useEffect(() => {
+    let active = true
+    setTargets([])
+    setTargetId('')
+    setTargetError('')
+    setLoading(true)
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialogRef.current?.querySelector<HTMLSelectElement>('select')?.focus()
+    void (async () => {
+      try {
+        const native = await waitForApi(1200)
+        if (!hasApiMethod(native, 'get_pc_zentao_products')) throw new Error('当前版本无法读取禅道产品')
+        const result = await native.get_pc_zentao_products() as {ok:boolean; products:PcZentaoProduct[]; demo?:boolean; message?:string}
+        if (!result.ok) throw new Error(result.message || '无法读取禅道产品')
+        if (!active) return
+        const items = Array.isArray(result.products) ? result.products : []
+        if (!items.length) throw new Error('当前禅道账号没有可用产品')
+        setTargets(items)
+        setDemo(!!result.demo)
+        setTargetId(items.find(item => item.name === software.target_name)?.id || '')
+      } catch (error) { if (active) setTargetError(error instanceof Error ? error.message : '无法读取禅道产品') }
+      finally { if (active) setLoading(false) }
+    })()
+    return () => { active = false; previousFocus?.focus() }
+  }, [software.id,software.target_name])
+
+  const submit = async () => {
+    if (submitBusy || loading || !targetId || !systemPrompt.trim()) return
+    setSubmitBusy(true); setSubmitError('')
+    try {
+      const product = targets.find(item=>item.id===targetId)
+      if (!product) throw new Error('请选择有效的禅道产品')
+      const native = await waitForApi(1200)
+      if (imagesRef.current.length && !hasApiMethod(native,'stage_submission_image'))
+        throw new Error('本地图片暂存服务尚未接入')
+      const supplementalImages:PcSubmissionOptions['supplemental_images'] = []
+      for (const image of imagesRef.current) {
+        const staged = await native!.stage_submission_image(await readImageDataUrl(image.file),image.file.name)
+        if (!staged?.ok || !staged.item?.path)
+          throw new Error(staged?.message || `无法暂存图片：${image.file.name}`)
+        supplementalImages.push({path:String(staged.item.path),role:image.role})
+      }
+      await onSubmit({app_id:software.id,file_id:file.id,snapshot_id:preview.snapshot_id,
+        product_id:product.id,project_name:product.name,system_prompt:systemPrompt.trim(),
+        additional_context:supplement.trim(),supplemental_images:supplementalImages})
+      onClose()
+    } catch (cause) { setSubmitError(cause instanceof Error ? cause.message : '提交 AI 分析失败') }
+    finally { setSubmitBusy(false) }
+  }
+
+  useEffect(() => {
+    const closeOnEscape = (event:globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      if (expandedImageId) setExpandedImageId('')
+      else onClose()
+    }
+    window.addEventListener('keydown',closeOnEscape)
+    return () => window.removeEventListener('keydown',closeOnEscape)
+  }, [expandedImageId,onClose])
+
+  const handleKeyDown = (event:KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),select:not(:disabled),textarea:not(:disabled)') || [])
+    if (!controls.length) return
+    if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls[controls.length-1].focus() }
+    else if (!event.shiftKey && document.activeElement === controls[controls.length-1]) { event.preventDefault(); controls[0].focus() }
+  }
+
+  const renderImageGroup = (role:ImageRole, label:string) => <div className="pc-image-group" role="group"
+    aria-label={label + '图片'} tabIndex={0} onPaste={event => pasteImages(event,role)}>
+    <div className="pc-image-heading"><span>{label}</span><small>{images.filter(item => item.role === role).length} 张</small></div>
+    <div className="pc-image-list">{images.filter(item => item.role === role).map(item => <div className="pc-image-item" key={item.id}>
+      <button type="button" className="pc-image-thumb" title={'预览 ' + item.file.name} aria-label={'预览 ' + item.file.name}
+        onClick={() => setExpandedImageId(item.id)}><img src={item.url} alt={item.file.name}/></button>
+      <button type="button" className="pc-image-remove" title="移除图片" aria-label={'移除 ' + item.file.name}
+        onClick={() => removeImage(item.id)}><X size={12}/></button>
+    </div>)}
+      {images.length < maxImages && <button type="button" className="pc-image-add" title={'添加' + label + '图片'}
+        aria-label={'添加' + label + '图片'} onClick={() => (role === 'expected_screenshot' ? expectedInputRef : actualInputRef).current?.click()}><Plus size={18}/></button>}
+    </div>
+    <input ref={role === 'expected_screenshot' ? expectedInputRef : actualInputRef} type="file" multiple
+      accept=".png,.jpg,.jpeg,image/png,image/jpeg" className="pc-image-input" aria-label={'选择' + label + '图片'}
+      onChange={event => { addImages(Array.from(event.target.files || []),role); event.target.value = '' }}/>
+  </div>
+
+  const expandedImage = images.find(item => item.id === expandedImageId)
+
+  return createPortal(<div className={'pc-submission-backdrop themed-dialog-root theme-' + activeTheme}
+    data-theme-accent={accent} style={styleVariables} role="presentation" onKeyDown={handleKeyDown}
+    onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+    <section ref={dialogRef} className="pc-submission-dialog" role="dialog" aria-modal="true" aria-labelledby="pc-submission-title">
+      <header><div><Sparkles size={18}/><h2 id="pc-submission-title">AI 一键提单</h2></div>
+        <button type="button" title="关闭" aria-label="关闭 PC 提单窗口" onClick={onClose}><X size={17}/></button></header>
+      <div className="pc-submission-body">
+        <div className="pc-submission-source"><FileText size={17}/><div><b>{software.name}</b><span>{file.name} · {preview.record_count} 条日志</span></div><time>{preview.from}</time></div>
+        <div className="pc-submission-fields">
+          <label><span>禅道产品</span><select aria-label="禅道产品" value={targetId} disabled={loading || !targets.length}
+            onChange={event => setTargetId(event.target.value)}><option value="">{loading ? '正在读取产品' : '请选择禅道产品'}</option>
+            {targets.map(item => <option key={item.id} value={item.id}>{item.name} (#{item.id})</option>)}</select></label>
+          {targetError && <p className="pc-target-error" role="alert">{targetError}</p>}
+          {demo && <p className="pc-target-demo">演示产品列表</p>}
+          <label><span>提示词模板</span><select aria-label="提示词模板" value={templateId} onChange={event => {
+            const next = pcTemplates.find(item => item.id === event.target.value)
+            setTemplateId(next?.id || ''); setSystemPrompt(next?.prompt || '')
+          }}><option value="">请选择提示词模板</option>{pcTemplates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label><span>系统提示词</span><textarea rows={5} maxLength={12000} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)}/></label>
+          <label><span>补充说明</span><textarea rows={4} maxLength={4000} value={supplement} onChange={event => setSupplement(event.target.value)}
+            onPaste={event => pasteImages(event,'expected_screenshot')} placeholder="描述复现操作和实际表现"/></label>
+          <div className="pc-image-groups" aria-label="补充图片">{renderImageGroup('expected_screenshot','预期结果')}{renderImageGroup('defect_screenshot','实际结果')}</div>
+          {imageError && <p className="pc-target-error" role="alert">{imageError}</p>}
+          {submitError && <p className="pc-target-error" role="alert">{submitError}</p>}
+          {expandedImage && <div ref={expandedImageRef} className="pc-image-expanded"><div><b>{expandedImage.file.name}</b>
+            <button type="button" title="关闭图片预览" aria-label="关闭图片预览" onClick={() => setExpandedImageId('')}><X size={15}/></button></div>
+            <img src={expandedImage.url} alt={expandedImage.file.name}/></div>}
+        </div>
+      </div>
+      <footer><button type="button" onClick={onClose} disabled={submitBusy}>取消</button><button type="button" className="primary"
+        disabled={loading || submitBusy || !targetId || !systemPrompt.trim()} onClick={() => void submit()}>
+        {loading || submitBusy ? <LoaderCircle className="spinning" size={15}/> : <Sparkles size={15}/>}提交 AI 分析</button></footer>
+    </section>
+  </div>, document.body)
+}

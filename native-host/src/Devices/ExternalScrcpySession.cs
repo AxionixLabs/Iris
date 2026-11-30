@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 
 namespace DeskFlow.Native
 {
@@ -11,13 +12,13 @@ namespace DeskFlow.Native
         private readonly string serial;
         private readonly string title;
         private readonly Action<Process> trackProcess;
-        private readonly Action<string> exitedHandler;
+        private readonly Action<ExternalScrcpySession, int> exitedHandler;
         private Process process;
         private string error = "";
         private bool disposed;
 
         internal ExternalScrcpySession(string executablePath, string deviceSerial, string windowTitle,
-            Action<Process> processTracker, Action<string> processExited)
+            Action<Process> processTracker, Action<ExternalScrcpySession, int> processExited)
         {
             executable = executablePath;
             serial = deviceSerial;
@@ -56,12 +57,10 @@ namespace DeskFlow.Native
                     started.OutputDataReceived += LogOutput;
                     started.ErrorDataReceived += LogOutput;
                     started.Exited += OnExited;
-                    if (!started.Start()) throw new InvalidOperationException("scrcpy 进程启动失败");
                     process = started;
                     error = "";
-                    if (trackProcess != null) trackProcess(started);
-                    started.BeginOutputReadLine();
-                    started.BeginErrorReadLine();
+                    ScrcpyProcessStarter.Start(started, serial, trackProcess);
+                    if (HasExited(started)) throw new InvalidOperationException("scrcpy 服务连接失败");
                     NativeLog.Write("external scrcpy started serial=" + serial + " pid=" + started.Id);
                     return State(true, "分离画面已打开");
                 }
@@ -107,22 +106,27 @@ namespace DeskFlow.Native
             Process exited = sender as Process;
             int exitCode = -1;
             try { exitCode = exited == null ? -1 : exited.ExitCode; } catch { }
-            bool notify;
-            lock (gate)
+            // Process raises Exited from its own completion synchronization.
+            // Do not wait there for Start's session lock or dispose the process.
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                notify = !disposed;
-                if (!disposed && exitCode != 0 && error.Length == 0)
-                    error = "scrcpy 已退出（" + exitCode + "）";
-            }
-            NativeLog.Write("external scrcpy exited serial=" + serial + " code=" + exitCode);
-            if (notify && exitedHandler != null)
-            {
-                try { exitedHandler(serial); }
-                catch (Exception exception)
+                bool notify;
+                lock (gate)
                 {
-                    NativeLog.Write("external scrcpy exit handler failed serial=" + serial + " error=" + exception.Message);
+                    notify = !disposed;
+                    if (!disposed && exitCode != 0 && error.Length == 0)
+                        error = "scrcpy 已退出（" + exitCode + "）";
                 }
-            }
+                NativeLog.Write("external scrcpy exited serial=" + serial + " code=" + exitCode);
+                if (notify && exitedHandler != null)
+                {
+                    try { exitedHandler(this, exitCode); }
+                    catch (Exception exception)
+                    {
+                        NativeLog.Write("external scrcpy exit handler failed serial=" + serial + " error=" + exception.Message);
+                    }
+                }
+            });
         }
 
         private void LogOutput(object sender, DataReceivedEventArgs args)

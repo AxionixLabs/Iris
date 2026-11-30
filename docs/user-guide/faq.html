@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="DeskFlow 用户操作说明" />
+  <title>常见问题 · DeskFlow 操作说明</title>
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem('deskflow-guide-theme')==='dark'?'dark':'light';const p=localStorage.getItem('deskflow-guide-palette');document.documentElement.dataset.palette=['sage','sky','rose','lavender','christmas'].includes(p)?p:'sage'}catch{}</script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body data-page="faq">
+  <a class="skip-link" href="#content">跳到手册内容</a>
+  <header class="topbar">
+    <a class="brand" href="./index.html"><span class="brand-mark">D</span><span>DeskFlow<small>用户操作说明</small></span></a>
+    <div class="search-wrap"><label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索功能、快捷键或关键词" aria-label="搜索说明" aria-controls="searchResults" aria-expanded="false" autocomplete="off" /><kbd>Ctrl K</kbd></label><div class="search-popover" id="searchPopover" hidden><div class="search-summary"><span id="searchStatus" role="status"></span><button id="clearSearch" type="button">清空搜索</button></div><div id="searchResults" aria-label="搜索结果"></div></div></div>
+    <div class="header-actions"><label class="palette-field header-palette"><span>主题色</span><select data-palette-control aria-label="手册主题色"><option value="sage">鼠尾草绿</option><option value="sky">天空蓝</option><option value="rose">玫瑰粉</option><option value="lavender">雾紫</option><option value="christmas">圣诞红</option></select></label><button class="theme-button" id="themeButton" type="button" aria-pressed="false">◐ <span>切换暗色</span></button><button class="menu-button" id="menuButton" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">☰</button></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <p class="eyebrow">快速导航</p>
+      <nav id="nav" aria-label="手册目录"><a href="./index.html" data-page="home">首页</a><a href="./connect.html" data-page="device">连接手机</a><a href="./submission.html" data-page="submission-flow">提单</a><a href="./settings.html" data-page="settings">设置</a><a href="./shortcuts.html" data-page="hotkeys">快捷键</a><a href="./faq.html" data-page="faq">常见问题</a></nav>
+
+    </aside>
+    <main id="content"><section class="guide-category section" id="faq" data-title="常见问题 FAQ adb scrcpy 设备连接">
+        <header class="page-story"><span class="eyebrow">DESKFLOW FIELD GUIDE · 06 / 06</span><h1>遇到卡点，我们逐项排查。</h1><p>按现象找到问题，从最容易确认的一步开始。排查结束后，继续你刚才的操作。</p></header><div class="faq-tools"><label>按问题关键词查找<input id="faqFilter" type="search" placeholder="例如：设备、截图、提单" /></label><button type="button" id="expandFaq">展开全部</button><button type="button" id="collapseFaq">收起全部</button></div><p id="faqStatus" role="status"></p><details><summary>Web 截图提单需要连接手机吗？</summary><p>不需要。先完成<a href="./submission.html#submission-config">提单配置</a>，再按截图快捷键，点击截图工具栏的“一键提单”。<a href="./submission.html#submission">查看适用场景</a>。</p></details><details><summary>截图快捷键找不到或没有反应？</summary><p>反引号键通常位于 Esc 下方、数字 1 左侧。若改过快捷键，请在应用「设置 → 快捷与截图」确认。<a href="./shortcuts.html#screenshot">查看按键位置</a>。</p></details><details open><summary>设备列表为空怎么办？</summary><p>确认 USB 调试已开启、手机已允许电脑调试，并检查数据线是否支持数据传输。也可以在终端运行 <code>adb devices</code> 验证 ADB。</p></details><details><summary>没有实时画面怎么办？</summary><p>确认 scrcpy 已安装且在 PATH 中，或放在应用目录、Android SDK 目录中。重启 DeskFlow 后重新选择设备。</p></details><details><summary>在哪里找到截图、日志和录屏？</summary><p>手机工具数据默认位于 <code>%USERPROFILE%\Documents\DeskFlow\DeviceTools</code>，截图默认位于 <code>%USERPROFILE%\Pictures\DeskFlow</code>。</p></details><details><summary>如何修改提单内容？</summary><p>在设置中配置禅道连接和提示词模板。提单回显开启时，AI 分析完成后可以确认、重新分析或补充截图。</p></details>
+      <div class="chapter-next"><span>接下来</span><a href="./submission.html#submission-flow">排查完成，回到提单流程 →</a></div></section><nav class="page-pagination" aria-label="相邻页面"><a href="./shortcuts.html"><span>上一章</span><b>← 快捷键</b></a><a href="./index.html"><span>回到起点</span><b>首页 →</b></a></nav><footer><span>DeskFlow 用户操作说明</span><span>常见问题 · 06 / 06</span></footer></main></div><div class="reading-actions"><a id="backToTop" href="#content" hidden aria-label="返回页面顶部">↑ 顶部</a></div><script src="./guide-search.js"></script><script src="./app.js"></script></body></html>
