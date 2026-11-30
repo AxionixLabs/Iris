@@ -1,4 +1,3 @@
-import { type CSSProperties } from 'react'
 import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from '../../themes/icons'
 
 type SystemDialogsModel = Record<string, any>

@@ -79,7 +79,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly UpdateService updates;
         private readonly ReleaseArtifactService releases;
         private readonly ApiRouter router;
-        private readonly SeparateModeFloatingForm separateModeFloatingWindow;
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
@@ -109,7 +108,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool fullScreen;
         private bool separateScreenMode;
         private int phoneToolsActivated;
-        private bool separateOverlayWasVisibleBeforeScreenshot;
         private bool nativeBackdropActive;
         private bool nativeWindowMoveActive;
         private bool externalActivationRequested;
@@ -182,7 +180,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 releases, platform.Desktop, new PcLogService(new WindowsInstalledAppLocator(),
                     Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
                     Path.Combine(config.UserDirectory, "submission_images")));
-            separateModeFloatingWindow = new SeparateModeFloatingForm(delegate { ShowMainWindow(); });
 
             Text = "DeskFlow";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
@@ -1526,7 +1523,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 NativeLog.Write("capture screenshot");
                 screenshotActive = true;
                 HideClipboardWindows();
-                separateOverlayWasVisibleBeforeScreenshot = separateModeFloatingWindow.SuspendForScreenshot();
                 Hide();
                 // Wait for the desktop compositor to remove hidden surfaces,
                 // without a fixed sleep or changing the main window's alpha.
@@ -1555,9 +1551,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 HideScreenshotWindows();
                 Hide();
                 if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
-                separateModeFloatingWindow.ResumeAfterScreenshot(
-                    separateOverlayWasVisibleBeforeScreenshot, this);
-                separateOverlayWasVisibleBeforeScreenshot = false;
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
             }
         }
@@ -1653,9 +1646,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             screenshotActive = false;
             pendingScreenshot = null;
             if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
-            separateModeFloatingWindow.ResumeAfterScreenshot(
-                separateOverlayWasVisibleBeforeScreenshot, this);
-            separateOverlayWasVisibleBeforeScreenshot = false;
             if (deviceToolsActivationRequested && !quitting)
                 BeginInvoke(new Action(ShowMainWindow));
             return new Dictionary<string, object> { { "ok", true } };
@@ -1782,15 +1772,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 target = NormalizeWindowBounds(Bounds);
                 separateScreenMode = true;
                 // Windows Toast owns device waiting and recording recovery.
-                // Keep the old form hidden; it is no longer a status fallback.
-                separateModeFloatingWindow.DisableMode();
                 QueueInitialDeviceNotification();
             }
             else
             {
                 separateScreenMode = false;
                 target = NormalizeWindowBounds(Bounds);
-                separateModeFloatingWindow.DisableMode();
             }
 
             MinimumSize = Size.Empty;
@@ -1824,17 +1811,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 { "ok", true }, { "separate_screen", separateScreenMode },
                 { "width", target.Width }, { "height", target.Height },
                 { "duration", 0 }
-            };
-        }
-
-        internal Dictionary<string, object> UpdateSeparateScreenOverlay(string serial, string deviceName,
-            string captureDuration, string accent)
-        {
-            separateModeFloatingWindow.UpdateDevice(deviceName, captureDuration, accent);
-            return new Dictionary<string, object>
-            {
-                { "ok", true }, { "visible", separateModeFloatingWindow.Visible },
-                { "serial", serial ?? "" }
             };
         }
 
@@ -2332,13 +2308,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             NativeMethods.DwmSetWindowAttribute(window, 33, ref corner, sizeof(int));
         }
 
-        private void ApplyScreenshotBackdrop()
-        {
-            nativeBackdropActive = false;
-            BackColor = Color.Black;
-            backdrop.Disable(Handle);
-        }
-
         private void PositionMainWindow()
         {
             if (fullScreen)
@@ -2702,8 +2671,6 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             webViewDialogContexts.Clear();
             webViewDialogParents.Clear();
             webViewDialogResultSent.Clear();
-            separateModeFloatingWindow.DisableMode();
-            separateModeFloatingWindow.Dispose();
             devices.RecordingInterrupted -= OnRecordingInterrupted;
             devices.DeviceConnectionChanged -= NotifyDeviceConnectionState;
             devices.DeviceRecordingStarted -= OnDeviceRecordingStarted;
