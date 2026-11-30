@@ -1,6 +1,6 @@
 # DeskFlow macOS 迁移进度
 
-最后更新：2026-11-05
+最后更新：2026-11-30（按当前 Windows 源码和已有验收记录核对；本次未重跑功能测试）
 
 本文档是 macOS 迁移的唯一进度来源。每完成一个平台能力，必须先完成对应自测，再更新状态和进度日志。接口已经创建但缺少实现或测试时，不能标记为“完成”。
 
@@ -34,23 +34,27 @@
 
 ## 当前进度
 
+Windows 自测列汇总已有记录，不代表 macOS 已完成；状态仍以跨平台契约、macOS 实现和对应验证为门槛。旧的“仅启动验证”已按后续专项更新，真实设备、多屏/DPI、休眠及权限场景仍保留人工验证要求。
+
 | 能力 | 契约 | Windows 实现 | Windows 自测 | macOS 实现 | macOS 自测 | 当前状态 | 下一步 |
 |---|---|---|---|---|---|---|---|
 | 系统路径 | 已有 `IPlatformPaths` | 已接入 | 平台冒烟通过 | 未开始 | 未开始 | Windows 已实现 | 增加 macOS Application Support、Caches、Pictures 路径实现 |
 | 桌面集成 | 已有 `IDesktopIntegration` | 已接入 | 只完成无副作用检查 | 未开始 | 未开始 | 待验证 | 补启动项切换、URL 和文件打开回归；扩展启动项状态 |
 | 全局快捷键 | 已有 `IGlobalHotkeyService` | 已接入 | 四个快捷键注册成功 | 未开始 | 未开始 | 设计中 | 去掉 `IntPtr` 窗口句柄，改成回调式注册接口 |
 | ADB/scrcpy/FFmpeg 发现与安装 | 已有 `IDeviceToolProvider` | 已接入 | 环境冒烟通过 | 未开始 | 未开始 | Windows 已实现 | 实现 macOS 路径、Homebrew/内置工具策略 |
-| 子进程托管 | 已有 `IProcessSupervisor` | Job Object 已接入 | 容器创建通过，生命周期测试不足 | 未开始 | 未开始 | 待验证 | 增加子进程退出与强制清理测试；设计 macOS 进程组实现 |
+| 子进程托管 | 已有 `IProcessSupervisor` | Job Object 已接入 | 已有模拟 ADB/子进程生命周期回归；真实多工具长时运行待人工 | 未开始 | 未开始 | 待验证 | 增加子进程退出与强制清理测试；设计 macOS 进程组实现 |
 | 进程窗口控制 | 未建立 | 直接使用 Win32 窗口句柄 | 未覆盖 | 未开始 | 未开始 | 未开始 | 建立 `IProcessController`，移除 `ShowWindow/PostMessage` 依赖 |
-| 窗口、焦点、置顶、全屏 | 未建立 | 位于 `MainForm` | 仅启动验证 | 未开始 | 未开始 | 未开始 | 建立 `IWindowHost`，将窗口状态从 RPC 路由中分离 |
-| 托盘、休眠恢复和毛玻璃 | 未建立 | WinForms、SystemEvents、DWM | 首次亮色及亮暗切换捕获通过 | 未开始 | 未开始 | 待验证 | 拆分 `ITrayService`、`IPowerEventService`、`IBackdropService`，补多版本 Windows 人工回归 |
-| Web 宿主与 RPC | 未建立 | WebView2 专用 | 宿主 self-test 通过 | 未开始 | 未开始 | 未开始 | 建立 `IWebViewHost/IWebMessageBridge`，兼容 WKWebView |
+| 窗口、焦点、置顶、全屏 | 未建立 | MainForm / WebViewDialogForm / MainWindowGeometry / WindowTransitionForm | 已有普通/分离、恢复、独立窗口、主题及最大化专项记录；混合 DPI 待验证 | 未开始 | 未开始 | 未开始 | 建立 `IWindowHost`，将窗口状态从 RPC 路由中分离 |
+| 托盘、休眠恢复和毛玻璃 | 未建立 | WinForms、SystemEvents、DWM | 已有托盘/窗口恢复、两包亮暗材质记录；休眠与多版本待人工 | 未开始 | 未开始 | 待验证 | 拆分 `ITrayService`、`IPowerEventService`、`IBackdropService`，补多版本 Windows 人工回归 |
+| Web 宿主与 RPC | 未建立 | WebView2 专用 | 已有真实隔离 WebView2、RPC/事件及独立窗口专项 | 未开始 | 未开始 | 未开始 | 建立 `IWebViewHost/IWebMessageBridge`，兼容 WKWebView |
 | 文件与文件夹选择器 | 未建立 | WinForms 对话框 | 未覆盖 | 未开始 | 未开始 | 未开始 | 建立异步 `IFileDialogService` |
-| 剪贴板 | 未建立 | WinForms Clipboard、Win32 序列号 | 未覆盖真实剪贴板 | 未开始 | 未开始 | 未开始 | 分离历史业务与 `IClipboardProvider` |
-| 屏幕截图 | 未建立 | `Screen`、`Graphics.CopyFromScreen` | 未覆盖真实截图 | 未开始 | 未开始 | 未开始 | 建立 `IScreenCaptureProvider`；macOS 使用 ScreenCaptureKit |
-| 图片编解码与缩放 | 未建立 | `System.Drawing` | 图片暂存冒烟通过 | 未开始 | 未开始 | 未开始 | 建立 `IImageProcessor`，迁移到 SkiaSharp 或 ImageSharp |
-| 视频取帧、裁剪与拼接 | 未建立 | Windows.Media + FFmpeg fallback | 现有测试仅覆盖 Windows 路径 | 未开始 | 未开始 | 未开始 | 建立 `IMediaProcessor`，优先统一到 FFmpeg |
-| 禅道密码和 Token 安全存储 | 未建立 | Windows DPAPI | Windows 配置冒烟通过 | 未开始 | 未开始 | 未开始 | 建立 `ISecretStore`；macOS 使用 Keychain |
+| 剪贴板 | 未建立 | WinForms Clipboard、Win32 序列号 | 独立窗口已有专项，真实剪贴板读写仍需人工 | 未开始 | 未开始 | 未开始 | 分离历史业务与 `IClipboardProvider` |
+| 屏幕截图 | 未建立 | `Screen`、`Graphics.CopyFromScreen` | 已有合成截图/首帧专项；真实多屏/DPI 待验证 | 未开始 | 未开始 | 未开始 | 建立 `IScreenCaptureProvider`；macOS 使用 ScreenCaptureKit |
+| 图片编解码与缩放 | 未建立 | `System.Drawing` | 已有实际结果图片、参考图与原图像素回归记录 | 未开始 | 未开始 | 未开始 | 建立 `IImageProcessor`，迁移到 SkiaSharp 或 ImageSharp |
+| 视频取帧、裁剪与拼接 | 未建立 | Windows.Media + FFmpeg fallback | 已有 Windows 方向切换、取帧与片段专项；macOS 未覆盖 | 未开始 | 未开始 | 未开始 | 建立 `IMediaProcessor`，优先统一到 FFmpeg |
+| 禅道密码和 Token 安全存储 | 未建立 | Windows DPAPI | 已有 Windows 配置/测试包令牌密文专项记录 | 未开始 | 未开始 | 未开始 | 建立 `ISecretStore`；macOS 使用 Keychain |
+| 桌面通知 | 已有 IDesktopNotificationService | Windows Toast 已接入 | 已有模拟通知状态与激活回归；实际显示受系统设置影响 | 未开始 | 未开始 | Windows 已实现 | 增加 macOS 通知实现与权限验证 |
+| 已安装应用发现 | 已有 IInstalledAppLocator | WindowsInstalledAppLocator | 需沿用桌面工具专项并补平台契约验证 | 未开始 | 未开始 | Windows 已实现 | 实现 macOS 应用发现策略 |
 | JSON 与 HTTP 基础设施 | 未建立统一契约 | JavaScriptSerializer、HttpWebRequest | 业务冒烟通过 | 不适用 | 不适用 | 未开始 | 迁移到 System.Text.Json、HttpClient |
 | SDK 风格工程 | 未建立 | .NET Framework `csc.exe` 脚本 | Windows 构建通过 | 未开始 | 未开始 | 未开始 | 建立共享 Core、Windows Host、macOS Host 项目 |
 | macOS 打包发布 | 未建立 | 仅有 Windows EXE 打包 | Windows 打包可用 | 未开始 | 未开始 | 未开始 | 增加 `.app`、Info.plist、签名、公证和 DMG 流程 |
@@ -78,9 +82,9 @@
 2. 重构全局快捷键契约，避免暴露 Windows 句柄。
 3. 抽离窗口生命周期、焦点、全屏、毛玻璃和窗口定位。
 
-### 阶段 4：Avalonia 与 macOS 宿主
+### 阶段 4：macOS 宿主（候选路线需重新核实）
 
-1. 建立 Avalonia 主窗口和 NativeWebView。
+1. 原候选为 Avalonia 与 NativeWebView；正式实施前重新核实支持版本、许可、WKWebView 与窗口集成能力，再确定宿主方案。
 2. 将 WebView2 的 `window.chrome.webview` 桥替换为跨平台消息桥。
 3. 实现 `Platform/MacOS`：WKWebView、Keychain、ScreenCaptureKit、登录启动和快捷键。
 4. 验证主页面、剪贴板、截图、实时屏幕、日志与提交流程。
@@ -163,6 +167,13 @@
 - 生产验证：尚未连接线上发布服务器；实际发布前仍需用真实 `Version.json`、更新 ZIP 和签名包做一次端到端验证。
 - 已知限制：更新服务仍依赖 Windows 更新助手；macOS 需要独立的 `.app` 替换和签名更新流程。
 - 状态变更：Windows 待验证 -> 本地冒烟通过，生产验证待完成。
+
+## 2026-11-30 文档状态核对
+
+- 当前仓库仍为 WinForms/WebView2、.NET Framework csc 脚本，没有 macOS 宿主或 SDK 风格共享工程，跨平台完成项仍为零。
+- 补录已存在的通知、应用发现契约，以及 Windows 窗口、主题、图片和合成截图等后续验收范围；不将 Windows 实现记为 macOS 完成。
+- 当前主题按包加载，原生材质由包内 window 配置提供；macOS 迁移还需实现等效材质与窗口策略，不能固定假设所有主题启用 Acrylic。
+- 本次只核对源码和既有记录，没有执行新的平台测试、跨屏操作、手机操作或发布。最新 Windows 验收入口见 [主题加载](theme-package-loading.md)、[窗口过渡](window-maximize-transition.md)、[图片](submission-actual-images.md) 和 [测试包](test-packages.md)。
 
 ## 进度更新模板
 

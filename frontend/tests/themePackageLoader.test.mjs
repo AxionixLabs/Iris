@@ -1,0 +1,39 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {ThemePackageLoader} from '../src/themes/themePackageLoader.ts'
+
+const definition=id=>({manifest:{id,schemaVersion:2,format:'deskflow-theme',assets:{logo:'/assets/'+id+'.ico'}}})
+
+test('only selected package is imported, concurrent reads share the entry and scenes are opt-in',async()=>{
+ let classic=0,coast=0,scenes=0
+ const Scene=()=>null
+ const loader=new ThemePackageLoader({classic:async()=>{classic++;return{default:definition('classic')}},coast:async()=>{coast++;return{default:{...definition('coast'),loadScene:async()=>{scenes++;return Scene}}}}})
+ await Promise.all([loader.load('classic'),loader.load('classic')])
+ assert.equal(classic,1);assert.equal(coast,0)
+ assert.equal((await loader.load('coast')).runtime.Scene,null);assert.equal(scenes,0)
+ const [a,b]=await Promise.all([loader.load('coast',true),loader.load('coast',true)])
+ assert.equal(a.runtime.Scene,Scene);assert.equal(a,b);assert.equal(coast,1);assert.equal(scenes,1)
+ assert.equal((await loader.load('coast')).runtime.Scene,null)
+})
+
+test('failed entry and scene loads can retry without dropping a valid base package',async()=>{
+ let entries=0,scenes=0
+ const loader=new ThemePackageLoader({coast:async()=>{
+  if(++entries===1)throw Error('entry unavailable')
+  return{default:{...definition('coast'),loadScene:async()=>{if(++scenes===1)throw Error('scene unavailable');return()=>null}}}
+ }})
+ await assert.rejects(loader.load('coast'),/entry unavailable/)
+ await loader.load('coast')
+ await assert.rejects(loader.load('coast',true),/scene unavailable/)
+ assert.equal((await loader.load('coast')).runtime.Scene,null)
+ assert.equal(typeof(await loader.load('coast',true)).runtime.Scene,'function')
+ assert.equal(entries,2);assert.equal(scenes,2)
+})
+
+test('entry identity, unresolved assets, unexpected fields and absent packages fail clearly',async()=>{
+ const loader=new ThemePackageLoader({wrong:async()=>({default:definition('different')}),unresolved:async()=>({default:{...definition('unresolved'),manifest:{...definition('unresolved').manifest,assets:{logo:'./assets/logo.ico'}}}}),unknown:async()=>({default:{...definition('unknown'),Scene:()=>null}})})
+ await assert.rejects(loader.load('wrong'),/入口配置无效/)
+ await assert.rejects(loader.load('unresolved'),/未解析品牌资源/)
+ await assert.rejects(loader.load('unknown'),/未定义字段/)
+ await assert.rejects(loader.load('missing'),/不存在/)
+})

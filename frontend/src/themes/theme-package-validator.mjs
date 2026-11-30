@@ -56,10 +56,11 @@ function validateCode(directory,id,errors){
   for(const file of walk(directory).filter(name=>/\.(?:ts|tsx)$/.test(name))){
     const path=join(directory,file)
     const source=readFileSync(path,'utf8')
-    if(file==='index.ts'&&!/export\s+default\b/.test(source))errors.push(`${id}/index.ts 必须导出默认 ThemeRuntime`)
-    for(const match of source.matchAll(/from\s+['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]/g)){
-      const target=match[1]||match[2]
-      if(target.startsWith('../')&&!target.startsWith('../types'))errors.push(`${id}/${file} 不允许引用主题包外部路径 ${target}`)
+    if(file==='index.ts'&&!/export\s+default\b/.test(source))errors.push(`${id}/index.ts 必须导出默认 ThemePackageDefinition`)
+    if(file==='index.ts'&&!/from\s+['"]\.\/theme\.json['"]/.test(source))errors.push(`${id}/index.ts 必须导入包内 ./theme.json`)
+    for(const match of source.matchAll(/from\s+['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]/g)){
+      const target=match[1]||match[2]||match[3]
+      if(target.startsWith('../')&&!['../types','../types.ts'].includes(target))errors.push(`${id}/${file} 不允许引用主题包外部路径 ${target}`)
     }
   }
 }

@@ -32,7 +32,12 @@ async function open(id,tone,{native=true,accent='#F596AA',width=960,dialog='',fi
     body=body.replace('async save_config(patch) {','async save_config(patch) { await delay(200);')
     await route.fulfill({response,body})
   })
-  if(fixture)await context.route('**/src/themes/'+id+'/theme.json*',route=>route.fulfill({contentType:'text/javascript',body:'export default '+JSON.stringify(fixture)}))
+  if(fixture){
+    await context.route('**/src/themes/'+id+'/theme.json*',route=>route.fulfill({contentType:'text/javascript',body:'export default '+JSON.stringify(fixture)}))
+    // Exercise the supported image-load fallback while keeping a valid manifest.
+    await context.route('**/src/themes/'+id+'/assets/logo.ico*',route=>route.request().resourceType()==='image'
+      ?route.fulfill({status:404,body:''}):route.continue())
+  }
   const page=await context.newPage()
   page.on('pageerror',error=>errors.push(error.message))
   await page.goto(baseUrl+(dialog?'/?dialog='+dialog+'&dialogId=theme-test':''))
@@ -131,7 +136,6 @@ try {
     Object.assign(fixture.typography,{appTitle:'#d1d2d3',featureTitle:'#c1c2c3',featureBody:'#b1b2b3',description:'#a1a2a3'})
     Object.assign(fixture.icons,{phone:'bug',refresh:'clock',close:'check',scene:'wrench'})
     fixture.metrics.button6='18px'
-    fixture.assets.logo=''
     const {page,context,errors}=await open(id,tone,{fixture})
     try {
       assert.equal(await style(page,'.topbar'),'rgb(18, 52, 86)')

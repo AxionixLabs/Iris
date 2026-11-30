@@ -115,3 +115,13 @@ test('validator rejects nonobject manifests and unknown tone containers',async()
   for(const field of ['interaction','palette','effects','regions','tones'])assert.match(errors,new RegExp(field+'\\.unknown 是未定义字段'))
  }finally{await rm(root,{recursive:true,force:true})}
 })
+
+test('package entry owns its manifest and lazy imports stay inside the package',async()=>{
+ const {root,directory}=await fixture()
+ try{
+  await writeFile(join(directory,'index.ts'),"export default {loadScene:()=>import('../../App')}")
+  const errors=validateThemePackage(directory,'fixture').join('\n')
+  assert.match(errors,/必须导入包内/)
+  assert.match(errors,/不允许引用主题包外部路径/)
+ }finally{await rm(root,{recursive:true,force:true})}
+})

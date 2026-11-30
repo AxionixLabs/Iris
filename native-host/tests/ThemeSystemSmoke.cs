@@ -26,6 +26,7 @@ internal static partial class DisplayModeSmoke
                 for(int i=0;dialog.CoreWebView==null&&i<100;i++)await Task.Delay(40);
                 await WaitRecordUi(dialog.CoreWebView,"document.documentElement.dataset.themePackage==='"+package+"'&&document.querySelector('.theme-"+tone+"')","theme reaches "+type);
                 await RequireJs(dialog.CoreWebView,"getComputedStyle(document.querySelector('.theme-"+tone+"')).getPropertyValue('--df-accent').trim().length>0","dialog resolves package colors");
+                await RequireJs(dialog.CoreWebView,"!performance.getEntriesByType('resource').some(r=>/assets\\/scene-.*\\.js/.test(r.name))","independent window does not load scene code");
                 dialog.Close();
             }
             typeof(MainForm).GetField("pendingScreenshot",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(form,ToolbarCapture(System.Drawing.Color.FromArgb(40,90,110)));
@@ -33,6 +34,7 @@ internal static partial class DisplayModeSmoke
             var shotDialog=((Dictionary<string,WebViewDialogForm>)Get(form,"webViewDialogs"))[(string)shot["dialog_id"]];
             for(int i=0;shotDialog.CoreWebView==null&&i<100;i++)await Task.Delay(40);
             await WaitRecordUi(shotDialog.CoreWebView,"document.querySelector('.screenshot-overlay.theme-"+tone+" .screenshot-canvas')","screenshot initializes with theme");
+            await RequireJs(shotDialog.CoreWebView,"!performance.getEntriesByType('resource').some(r=>/assets\\/scene-.*\\.js/.test(r.name))","screenshot does not load scene code");
             form.CloseScreenshot(true);
         }
         web.Reload();

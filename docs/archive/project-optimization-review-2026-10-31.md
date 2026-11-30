@@ -1,7 +1,9 @@
 # DeskFlow 项目优化审查
 
-> 审查日期：2026-10-31  
-> 审查范围：原生 WinForms/WebView2 宿主、React 前端、本地存储、Android 工具链与单文件打包流程  
+> 已于 2026-11-30 归档。历史初审，已不作为当前实施清单。依赖版本、线程调度、单实例及主题等已有后续实现；未完成事项见 [当前审计](../hardcoded-parameters-audit.md)，现行边界见 [工程架构](../architecture.md)。正文保留当时结论，旧建议不构成新增协议字段的授权。
+
+> 审查日期：2026-10-31
+> 审查范围：原生 WinForms/WebView2 宿主、React 前端、本地存储、Android 工具链与单文件打包流程
 > 文档性质：技术债与改进路线，不代表所有项目都必须立即配置化
 
 ## 1. 结论
@@ -25,10 +27,10 @@
 
 ### 当前情况
 
-- 原生桥通过 `AddScriptToExecuteOnDocumentCreatedAsync` 注入到每一个 WebView 文档：[MainForm.cs](../native-host/src/Host/MainForm.cs#L183)。
-- RPC 消息处理没有校验 `CoreWebView2WebMessageReceivedEventArgs.Source`：[MainForm.cs](../native-host/src/Host/MainForm.cs#L230)。
+- 原生桥通过 `AddScriptToExecuteOnDocumentCreatedAsync` 注入到每一个 WebView 文档：[MainForm.cs](../../native-host/src/Host/MainForm.cs#L183)。
+- RPC 消息处理没有校验 `CoreWebView2WebMessageReceivedEventArgs.Source`：[MainForm.cs](../../native-host/src/Host/MainForm.cs#L230)。
 - WebView 没有注册 `NavigationStarting`、`NewWindowRequested` 和权限拦截器。
-- 本地资源映射使用 `CoreWebView2HostResourceAccessKind.Allow`：[MainForm.cs](../native-host/src/Host/MainForm.cs#L188)。
+- 本地资源映射使用 `CoreWebView2HostResourceAccessKind.Allow`：[MainForm.cs](../../native-host/src/Host/MainForm.cs#L188)。
 
 ### 风险
 
@@ -53,7 +55,7 @@
 
 ### 当前情况
 
-目前只有禅道验证通过 `Task.Run` 在后台执行，其他 RPC 仍直接运行在 UI 线程：[MainForm.cs](../native-host/src/Host/MainForm.cs#L288)。
+目前只有禅道验证通过 `Task.Run` 在后台执行，其他 RPC 仍直接运行在 UI 线程：[MainForm.cs](../../native-host/src/Host/MainForm.cs#L288)。
 
 设备工具包含多项同步等待：
 
@@ -65,7 +67,7 @@
 | 分辨率、电池、存储查询 | 每项约 5 秒 |
 | ffmpeg 裁剪或拼接 | 180 秒 |
 
-相关实现位于 [AndroidDeviceService.cs](../native-host/src/Devices/AndroidDeviceService.cs#L67) 和 [PhoneMonitorService.cs](../native-host/src/Devices/PhoneMonitorService.cs#L787)。
+相关实现位于 [AndroidDeviceService.cs](../../native-host/src/Devices/AndroidDeviceService.cs#L67) 和 [PhoneMonitorService.cs](../../native-host/src/Devices/PhoneMonitorService.cs#L787)。
 
 ### 影响
 
@@ -85,9 +87,9 @@
 
 ### 当前情况
 
-单文件启动器按内嵌包哈希释放到版本目录：[DeskFlow.Launcher.cs.txt](../native-host/DeskFlow.Launcher.cs.txt#L30)。开机启动注册表记录的却是当前 `DeskFlow.Native.exe` 路径：[ApiRouter.cs](../native-host/src/Host/ApiRouter.cs#L231)。
+单文件启动器按内嵌包哈希释放到版本目录：[DeskFlow.Launcher.cs.txt](../../native-host/DeskFlow.Launcher.cs.txt#L30)。开机启动注册表记录的却是当前 `DeskFlow.Native.exe` 路径：[ApiRouter.cs](../../native-host/src/Host/ApiRouter.cs#L231)。
 
-应用通过固定互斥锁阻止第二实例：[Program.cs](../native-host/src/Host/Program.cs#L29)，第二实例只退出，不会通知旧实例显示窗口或执行新版本切换。
+应用通过固定互斥锁阻止第二实例：[Program.cs](../../native-host/src/Host/Program.cs#L29)，第二实例只退出，不会通知旧实例显示窗口或执行新版本切换。
 
 ### 风险
 
@@ -109,9 +111,9 @@
 
 以下文件均存在直接覆盖写入：
 
-- 应用配置：[JsonStore.cs](../native-host/src/Infrastructure/JsonStore.cs#L111)
-- 剪贴板历史：[ClipboardService.cs](../native-host/src/Services/ClipboardService.cs#L217)
-- 截图历史：[ScreenshotService.cs](../native-host/src/Services/ScreenshotService.cs#L215)
+- 应用配置：[JsonStore.cs](../../native-host/src/Infrastructure/JsonStore.cs#L111)
+- 剪贴板历史：[ClipboardService.cs](../../native-host/src/Services/ClipboardService.cs#L217)
+- 截图历史：[ScreenshotService.cs](../../native-host/src/Services/ScreenshotService.cs#L215)
 
 部分写入和读取异常被静默忽略，损坏的 JSON 会被当作空数据或默认配置。
 
@@ -130,9 +132,9 @@
 
 当前默认值至少分布在三处：
 
-- [config.json](../config.json)
-- [App.tsx](../frontend/src/App.tsx#L100)
-- [MainForm.cs](../native-host/src/Host/MainForm.cs#L23)
+- [config.json](../../config.json)
+- [App.tsx](../../frontend/src/App.tsx#L100)
+- [MainForm.cs](../../native-host/src/Host/MainForm.cs#L23)
 
 例如快捷键、窗口大小、字体大小和历史栏比例在多个位置分别声明，修改时容易遗漏。
 
@@ -153,10 +155,10 @@
 
 证据位置：
 
-- 录屏限制：[AndroidDeviceService.cs](../native-host/src/Devices/AndroidDeviceService.cs#L422)
-- 监听切片与质量：[PhoneMonitorService.cs](../native-host/src/Devices/PhoneMonitorService.cs#L19)
-- 工具路径发现：[AndroidDeviceService.cs](../native-host/src/Devices/AndroidDeviceService.cs#L973)
-- 固定快捷入口：[LauncherService.cs](../native-host/src/Services/LauncherService.cs#L93)
+- 录屏限制：[AndroidDeviceService.cs](../../native-host/src/Devices/AndroidDeviceService.cs#L422)
+- 监听切片与质量：[PhoneMonitorService.cs](../../native-host/src/Devices/PhoneMonitorService.cs#L19)
+- 工具路径发现：[AndroidDeviceService.cs](../../native-host/src/Devices/AndroidDeviceService.cs#L973)
+- 固定快捷入口：[LauncherService.cs](../../native-host/src/Services/LauncherService.cs#L93)
 
 ### 6.3 只需集中管理、不建议开放给用户的策略
 
@@ -173,7 +175,7 @@
 
 ### 设置写入
 
-透明度和历史栏尺寸滑块在每次 `onChange` 时调用 `save_config`：[App.tsx](../frontend/src/App.tsx#L928)。拖动一次滑块可能产生大量 RPC 和 JSON 写入。
+透明度和历史栏尺寸滑块在每次 `onChange` 时调用 `save_config`：[App.tsx](../../frontend/src/App.tsx#L928)。拖动一次滑块可能产生大量 RPC 和 JSON 写入。
 
 建议：
 
@@ -184,7 +186,7 @@
 
 ### 剪贴板监听
 
-剪贴板当前每 650ms 在 UI 线程轮询：[MainForm.cs](../native-host/src/Host/MainForm.cs#L136)。遇到图片后会执行 PNG 保存、再次 PNG 编码计算哈希、生成缩略图和更新历史：[ClipboardService.cs](../native-host/src/Services/ClipboardService.cs#L145)。
+剪贴板当前每 650ms 在 UI 线程轮询：[MainForm.cs](../../native-host/src/Host/MainForm.cs#L136)。遇到图片后会执行 PNG 保存、再次 PNG 编码计算哈希、生成缩略图和更新历史：[ClipboardService.cs](../../native-host/src/Services/ClipboardService.cs#L145)。
 
 建议：
 
@@ -195,7 +197,7 @@
 
 ## 8. P2：前端结构与样式维护
 
-[App.tsx](../frontend/src/App.tsx#L74) 已超过 1200 行，同时包含主窗口、设置、剪贴板、截图编辑器和手机工具状态。设置页 JSX 也存在超长单行结构，回归和冲突概率会继续上升。
+[App.tsx](../../frontend/src/App.tsx#L74) 已超过 1200 行，同时包含主窗口、设置、剪贴板、截图编辑器和手机工具状态。设置页 JSX 也存在超长单行结构，回归和冲突概率会继续上升。
 
 建议拆分为：
 
@@ -224,7 +226,7 @@ frontend/src/
 
 ### 构建工具链
 
-[build.ps1](../native-host/build.ps1) 已固定使用官方 NuGet `Microsoft.Web.WebView2`，依赖恢复到仓库忽略的 `.packages` 缓存，不再依赖其他运行环境提供程序集。当前仍使用 Windows 固定位置的 `.NET Framework64\v4.0.30319\csc.exe` 和 WinMetadata。
+[build.ps1](../../native-host/build.ps1) 已固定使用官方 NuGet `Microsoft.Web.WebView2`，依赖恢复到仓库忽略的 `.packages` 缓存，不再依赖其他运行环境提供程序集。当前仍使用 Windows 固定位置的 `.NET Framework64\v4.0.30319\csc.exe` 和 WinMetadata。
 
 后续可以迁移为 SDK 风格 `.csproj`：
 
@@ -234,19 +236,19 @@ frontend/src/
 
 ### 前端依赖未固定
 
-[package.json](../frontend/package.json#L12) 中依赖均使用 `latest`。虽然当前 lock 文件记录了具体版本，但重新解析依赖或更新 lock 时可能一次跨越多个大版本。
+[package.json](../../frontend/package.json#L12) 中依赖均使用 `latest`。虽然当前 lock 文件记录了具体版本，但重新解析依赖或更新 lock 时可能一次跨越多个大版本。
 
 建议固定明确版本，CI 使用 `npm ci`，依赖升级单独提交并执行回归测试。
 
 ### 在线字体
 
-[styles.css](../frontend/src/styles.css#L1) 启动时请求 Google Fonts，与“本地优先”和离线运行目标不一致，也可能在受限网络中产生延迟。
+[styles.css](../../frontend/src/styles.css#L1) 启动时请求 Google Fonts，与“本地优先”和离线运行目标不一致，也可能在受限网络中产生延迟。
 
 建议使用系统字体，或将确实需要的字体文件随应用一起发布。
 
 ## 10. P2：禅道凭据边界
 
-密码在磁盘中已经使用 Windows DPAPI 加密，这是正确方向。但读取配置时，后端会解密密码并返回前端：[ZentaoConfigService.cs](../native-host/src/Services/ZentaoConfigService.cs#L48)，随后保存在 React 状态中：[App.tsx](../frontend/src/App.tsx#L476)。
+密码在磁盘中已经使用 Windows DPAPI 加密，这是正确方向。但读取配置时，后端会解密密码并返回前端：[ZentaoConfigService.cs](../../native-host/src/Services/ZentaoConfigService.cs#L48)，随后保存在 React 状态中：[App.tsx](../../frontend/src/App.tsx#L476)。
 
 建议：
 
@@ -258,7 +260,7 @@ frontend/src/
 
 ## 11. P2：版本与发布信息
 
-版本号目前出现在前端、`package.json`、启动器程序集属性和说明文档中，例如 [App.tsx](../frontend/src/App.tsx) 和 [DeskFlow.Launcher.cs.txt](../native-host/DeskFlow.Launcher.cs.txt#L11)，发布时仍可能遗漏同步。
+版本号目前出现在前端、`package.json`、启动器程序集属性和说明文档中，例如 [App.tsx](../../frontend/src/App.tsx) 和 [DeskFlow.Launcher.cs.txt](../../native-host/DeskFlow.Launcher.cs.txt#L11)，发布时仍可能遗漏同步。
 
 建议：
 

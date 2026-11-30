@@ -25,3 +25,11 @@ export type ThemeRuntime = {
   icons?:Record<string,LucideIcon>
   Brand?:ComponentType
 }
+export type ThemePackageSummary = Pick<ThemeManifest,'id'|'name'|'description'|'version'> & {
+  preview:Record<ThemeTone,string>
+}
+export type ThemePackageDefinition = Omit<ThemeRuntime,'Scene'> & {
+  manifest:ThemeManifest
+  loadScene?:()=>Promise<ComponentType<ThemeSceneProps>|null>
+}
+export type LoadedThemePackage = {manifest:ThemeManifest;runtime:ThemeRuntime}

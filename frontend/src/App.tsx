@@ -47,6 +47,7 @@ import {MonitorDialog} from './components/dialogs/MonitorDialog'
 import {normalizeThemePackage,themePackages,type SceneTheme} from './themes/themePackages'
 import {useThemeManager} from './themes/useThemeManager'
 import {ThemePackageProvider} from './themes/ThemePackageProvider'
+import {useInitialTheme} from './themes/ThemeBootstrap'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   const reader = new FileReader()
   reader.onload = () => typeof reader.result==='string' ? resolve(reader.result) : reject(new Error('无法读取粘贴图片'))
@@ -80,6 +81,7 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
 type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|RecordsDialogMode
 
 export default function App() {
+  const initialTheme=useInitialTheme()
   const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
   const clipboardDialog = dialogMode === 'clipboard'
@@ -157,7 +159,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false, ...initialTheme.config }))
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -679,10 +681,6 @@ export default function App() {
     }
   }, [clipboardPopup,clipboardDialog])
   useEffect(() => {
-    document.body.classList.toggle('theme-light', config.theme === 'light')
-    return () => document.body.classList.remove('theme-light')
-  }, [config.theme])
-  useEffect(() => {
     document.body.classList.toggle('webview-dialog-window', !!dialogMode)
     return () => document.body.classList.remove('webview-dialog-window')
   }, [dialogMode])
@@ -790,7 +788,7 @@ export default function App() {
       const a = await waitForApi()
       if (!active || !a) return
       try {
-        let nextConfig = await a.get_config()
+        let nextConfig = initialTheme.config as typeof config
         if (active && nextConfig && !dialogMode) {
           try {
             const seedKey = 'deskflow.pc-templates-seeded.v2'
@@ -805,7 +803,7 @@ export default function App() {
               else if (withPcTemplate !== templates && hasApiMethod(a, 'save_config')) {
                 const saved = await a.save_config({ai_prompt_templates:withPcTemplate})
                 if (Array.isArray(saved?.ai_prompt_templates)) {
-                  nextConfig = saved
+                  nextConfig = {...nextConfig,ai_prompt_templates:saved.ai_prompt_templates}
                   if (hasBothTemplates(saved.ai_prompt_templates)) window.localStorage.setItem(seedKey, '1')
                 }
               }
@@ -3486,7 +3484,6 @@ export default function App() {
     } finally { setSubmissionEchoBusy(false) }
   }
   const changeTheme = async (nextTheme:'dark'|'light') => {
-    if(nextTheme===config.theme)return
     try{await themeManager.change({theme:nextTheme},true)}catch(error){showToast(error instanceof Error?error.message:'主题保存失败','error')}
   }
   const saveDebugVersion = async () => {
@@ -3751,6 +3748,7 @@ export default function App() {
     void call('save_config', {[key]:nextValue})
   }
   const themeManager=useThemeManager(config,setConfig,patch=>call('save_config',patch))
+  useEffect(()=>{if(themeManager.error)showToast(themeManager.error,'error')},[themeManager.error])
   const activeTheme=themeManager.tone
   const sceneTheme=themeManager.scene
   const activeThemePackage=themeManager.manifest
@@ -3817,7 +3815,7 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
-  return <ThemePackageProvider value={activeThemePackage}>
+  return <ThemePackageProvider value={activeThemePackage} runtime={themeManager.runtime}>
     {screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
@@ -3934,7 +3932,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>

@@ -1,5 +1,7 @@
 # DeskFlow 场景主题可行性
 
+> 已于 2026-11-30 归档。历史设计与实施过程。固定 none/coast 名单、独立强调色设置及旧入口描述已被替代。现行实现见 [主题包规范](../theme-packages.md)、[按需加载](../theme-package-loading.md) 和 [场景区域标记](../scene-region-markers.md)。
+
 分析日期：2026-11-28。
 
 用户方向：参照 Deskland 的壁纸设计逻辑，为 DeskFlow 设计应用主题；该新主题不保留毛玻璃。已实现海岸主题第一版，后续按反馈改为透明窗口分区和轻薄面板；原有经典主题保留。实现与自测记录见第 6 节。
@@ -58,7 +60,7 @@ Deskland 当前开源 Preview 只提供 Beach 和 Meadow 的完整实现，另�
 5. 主要区域几何信息通过布局引用及 ResizeObserver 获取，只在布局变化时更新；不逐帧读取全部控件位置。
 6. 独立弹窗继续接收统一主题与 styleVariables；截图覆盖层保留真实截图语义，不把场景绘制进截图画面。
 
-相关代码：[主题强调色](../frontend/src/app/config.ts)、[页面布局](../frontend/src/components/views/DeviceToolsView.tsx)、[材质与背景规则](../frontend/src/styles/appearance.css)、[主窗口背景策略](../native-host/src/Host/MainForm.cs)、[独立窗口背景策略](../native-host/src/Host/WebViewDialogForm.cs)。
+相关代码：[主题强调色](../../frontend/src/app/config.ts)、[页面布局](../../frontend/src/components/views/DeviceToolsView.tsx)、[材质与背景规则](../../frontend/src/styles/appearance.css)、[主窗口背景策略](../../native-host/src/Host/MainForm.cs)、[独立窗口背景策略](../../native-host/src/Host/WebViewDialogForm.cs)。
 
 ## 4. 性能方向与预期
 
@@ -266,6 +268,6 @@ WebGL 实例缓冲区与每帧数据容量同步提升到最多 13 个，仍使�
 
 ## 12. 通用页面场景标记（2026-11-30）
 
-桌面工具未生成对应海岛的原因，是此前仅识别 `data-coast-landmark` 与设置页类名。现已将页面和主题包统一迁移至 `data-scene-region`、`data-scene-key`、`data-scene-decoration`，具体语义、适用区域和验证记录见 [页面场景区域标记](scene-region-markers.md)。
+桌面工具未生成对应海岛的原因，是此前仅识别 `data-coast-landmark` 与设置页类名。现已将页面和主题包统一迁移至 `data-scene-region`、`data-scene-key`、`data-scene-decoration`，具体语义、适用区域和验证记录见 [页面场景区域标记](../scene-region-markers.md)。
 
 桌面工具的五个主要分组参与地形；可见区域优先、滚动更新，未列入任何业务类名白名单的新区域也能按标记生成海岛。窗口栏、导航、工具区和媒体明确参与保护，点缀仍按安全空间安置。现有主题清单字段集合、原生窗口材质和独立弹窗静态策略保持原有契约。

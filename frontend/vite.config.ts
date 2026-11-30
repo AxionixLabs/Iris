@@ -6,5 +6,8 @@ import {themePackageAssets} from './themePackageAssets.ts'
 export default defineConfig({
   base: './',
   plugins: [react(),themePackageAssets()],
+  build: {rolldownOptions:{output:{codeSplitting:{groups:[
+    {name:'react-vendor',test:/node_modules[\\/](react|react-dom|scheduler)[\\/]/,priority:30},
+  ]}}}},
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
 })

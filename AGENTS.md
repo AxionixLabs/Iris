@@ -35,7 +35,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/theme.json` 和 `frontend/src/themes/coast/theme.json`。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色由包内 interaction 决定；四类文字字号、字重继续使用现有全局用户设置。
 
-主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内运行时可提供 `Scene`、`icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
+主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内入口通过 `loadScene` 提供场景，并可提供 `icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
 
 主题包文件名和 manifest 字段以 `frontend/src/themes/theme-package.contract.json` 为准，构建阶段必须通过 `theme-package-validator.mjs`。新增主题不能添加未声明的根文件、子目录、manifest 字段或外部代码引用；修改协议时必须同步更新契约、校验器、文档和失败用例。
 
@@ -179,3 +179,5 @@ cd native-host
 ## 主题 v2 与迁移验收
 
 主题包字段扩展必须同步 contract、校验器、类型、内置包和文档。共享 CSS 的颜色/间距/圆角/描边/阴影/动效使用包内 Tokens；禁止重新写入界面色值。系统对比度和减少动画策略优先于装饰；四类字体与媒体内容边界继续遵守上文。实施记录见 docs/theme-system-migration.md，每项自测通过后再进入下一项。
+
+主题按需加载：公共层只保留构建生成的目录/预览和入口加载函数，禁止同步导入全部清单、运行时或场景。包内 index.ts 默认导出 ThemePackageDefinition，自行组织 manifest、资源、CSS、icons/Brand 和 loadScene；绘制依赖通过包内动态导入。独立窗口只加载基础主题。首次挂载等待选中包就绪，切换先准备再应用，失败保留旧主题，过期加载不得覆盖新配置。验收见 docs/theme-package-loading.md；涉及加载边界时执行开发/生产请求检查和新增主题目录回归。

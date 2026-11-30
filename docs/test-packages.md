@@ -13,7 +13,7 @@
 
 令牌使用 Windows 当前用户的 DPAPI 加密，保存在 `%APPDATA%\DeskFlow\release_token.dat`，不写入 `config.json`、源码或发布清单。保存的本机配置优先于启动时的 `DESKFLOW_RELEASE_READ_TOKEN` / `RELEASE_READ_TOKEN` 环境变量；“清除配置”删除本机密文，并恢复使用启动时的环境变量（如有）。下载或安装正在执行时禁止修改令牌。保存 RPC 的参数在日志记录前脱敏。缺少令牌、密文无法解密、无权限、版本被移除、网络失败时，显示具体错误并允许重新配置或刷新。
 
-当前按提供的接口说明消费单个元数据对象及历史数组，`id` 必须存在；界面读取 `fileName`、`version`、`build`、`size`、`uploadedAt`、`releaseNotes`、`packageName` / `bundleId` 等可选元数据。有 `size`、`sha256` 时下载后校验；未提供 SHA-256 时不会复用旧缓存。真实服务的完整元数据响应尚未提供，字段映射仍需真实接口联调确认。
+当前按提供的接口说明消费单个元数据对象及历史数组，`id` 必须存在；界面读取 `fileName`、`version`、`build`、`size`、`uploadedAt`、`releaseNotes`、`packageName` / `bundleId` 等可选元数据。有 `size`、`sha256` 时下载后校验；未提供 SHA-256 时不会复用旧缓存。真实字段映射、下载和手机安装的已知验证范围以文末 2026-11-27 联调记录为准，本次文档整理没有重新查询服务或将当时的空列表/404 视为当前状态。
 
 下载过程在后台执行，卡片显示字节数、进度和结果；切换页面不取消任务，WebView 重载后会恢复观察宿主中的任务。先写入 `.partial` 文件，通过校验后才进入缓存；失败会删除临时文件。同一制品的有效缓存可供后续下载和安装复用，缓存按制品 ID 隔离。
 

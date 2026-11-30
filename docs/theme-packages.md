@@ -4,13 +4,15 @@
 
 - classic/：经典主题包，包含固定文件 theme.json、index.ts 和 assets/logo.ico。
 - coast/：海岛主题包，包含固定文件 theme.json、index.ts、styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts 和 assets/logo.ico。
-- themePackages.ts：自动发现所有子目录中的 theme.json 和 index.ts，输出供主页面、截图和独立弹窗共用的配置。
+- themePackages.ts：轻量目录、预览及公共变量解析入口，不同步导入各包运行时。
+- themePackageRegistry.ts / themePackageLoader.ts：自动发现包入口、按需导入、缓存与失败重试。
+- ThemeBootstrap.tsx / useThemeManager.ts：首次主题就绪、切换准备、统一应用及跨窗口同步。
 - theme-package.contract.json：主题包文件和清单字段的唯一机器可读契约。
 - theme-package-validator.mjs：构建前和手动校验共用的实现。
 
 海岛包的完整实现均位于 coast/ 内：
 
-- index.ts：唯一运行时入口，必须 default export ThemeRuntime；只能引用包内文件和共享的 themes/types.ts。
+- index.ts：唯一运行时入口，必须 default export ThemePackageDefinition；导入自身清单、样式和资源，使用 loadScene 延迟加载场景。相对代码引用只能指向包内文件和共享的 themes/types.ts，React 等公共依赖继续共用。
 - theme.json、palette.ts：区域、字体颜色、图标、原生窗口材质与海岛配色。
 - scene.tsx：场景生命周期、布局避让、可见性与动画开关。
 - renderer.ts：WebGL2 海水、岸线、海浪和场景合成。
@@ -50,7 +52,7 @@ schemaVersion 当前固定为整数 2；format 当前固定为 deskflow-theme；
 
 Windows 原生毛玻璃还使用 nativePage、nativePanel、nativeDialog、nativeMain，分别控制主窗口、内容面板、独立弹窗和内容区域的着色。经典主题保留现有的 --df-native-shell-alpha 和 --df-native-panel-alpha；海岛主题使用场景材质。配置普通区域时，请同时检查对应的原生区域。
 
-加载链路为保存的 scene_theme/theme → ThemeManager → 自动发现的主题包 → 公共组件插槽与 ThemePackageProvider → 各窗口的 styleVariables、主题组件和图标。经典保留旧保存值 none，其他主题直接保存包 ID，不再限制为 coast。主题切换、重新打开窗口和重载时都从同一配置恢复。React Portal 继续继承主题上下文，独立 WebView 窗口则各自加载保存的配置。
+加载链路为保存的 scene_theme/theme → 自动发现的轻量目录 → 动态导入选中包 index.ts → ThemeManager → ThemePackageProvider → 各窗口的 styleVariables、主题组件和图标。包内 loadScene 只在主窗口需要场景时调用，截图、剪贴板及其他独立窗口只加载基础配置/图标/品牌。经典保留旧保存值 none，其他主题直接保存包 ID，不再限制为 coast。主题切换、重新打开窗口和重载时都从同一配置恢复。React Portal 继续继承主题上下文，独立 WebView 窗口则各自加载保存的配置。
 
 业务组件从 themes/icons.tsx 导入图标，继续使用原来的尺寸、className、ref 和事件属性。修改清单的 icons.phone、icons.refresh、icons.close 等映射即可替换所有对应图标；内置图形名称见该文件的 themeIconRegistry。主题也可在自身 index.ts 的 icons 中提供全新的 SVG 组件，然后在自身清单中引用，无需修改公共图标注册表。图标的颜色、悬停、禁用和焦点继续使用语义变量及控件状态规则。
 
@@ -60,10 +62,28 @@ Windows 原生毛玻璃还使用 nativePage、nativePanel、nativeDialog、nativ
 
 1. 在 frontend/src/themes/ 新增一个目录，例如 aurora；复制经典清单作为完整配置起点，并将 id 改成 aurora。ID 必须与目录同名，使用小写字母、数字和连字符，不能使用保留值 none。
 2. 在包内修改 theme.json 的名称、描述、区域、文字颜色、图标和原生材质。
-3. 保留必需的 index.ts，默认导出 ThemeRuntime。可提供 Scene（背景绘制与动画组件）、icons（自定义图标）和 Brand（自定义品牌组件）；类型位于 themes/types.ts。index.ts 可导入自身 styles.css 和运行时组件，包内组件需要 JSX 时使用 .tsx 文件。
+3. 保留必需的 index.ts，默认导出 ThemePackageDefinition：manifest 为必填，必须导入自身 theme.json 并将 assets.logo 解析为构建后的资源 URL；icons、Brand、loadScene 可选。loadScene 动态导入自己的场景组件，不能在入口顶层静态导入绘制模块。类型位于 themes/types.ts，模板见下文。
 4. 样式使用 html[data-theme-package="aurora"] 限定作用范围，保证切换后不会影响其他主题。CSS 可以定义新的区域材质、形状、背景与装饰；文字继续使用四类全局角色。Scene 通过 tone、visible、videoActive、layoutKey 获得运行状态；不可见时应暂停动画并在卸载时释放资源。
 5. 图片、字体和程序绘图资源放在自己的 assets/ 中。assets.logo 可使用 ./assets/logo.svg 这类包内相对路径，构建器自动生成资源 URL；CSS 和组件也可以直接导入包内资源。
 6. 重新构建前端及宿主资源。设置页自动出现新主题；新增主题不需要修改 App.tsx、设置页、公共 CSS、图标注册表、Vite 配置或原生代码。
+
+包入口模板（存在 styles.css、scene.tsx 时）：
+
+```ts
+import manifest from './theme.json'
+import type {ThemeManifest,ThemePackageDefinition} from '../types'
+import './styles.css'
+
+const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',query:'?url'})
+export default {
+  manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}} as ThemeManifest,
+  loadScene:()=>import('./scene').then(module=>module.AuroraScene),
+} satisfies ThemePackageDefinition
+```
+
+纯静态主题省略 loadScene 和对应场景文件；自定义 icons/Brand 直接在包入口提供。这里的资源 URL glob 只属于当前包，包入口被选中后才执行；真实图片和字体仍在实际使用时读取。ThemeManifest 断言用于处理 TypeScript 对 JSON 字面量的类型扩宽，构建校验器仍严格检查实际 JSON。
+
+JSON schemaVersion 仍为 2，字段和包文件名称不变；旧的默认导出空对象或直接导出 Scene 的入口需要改为上述运行时结构。运行时固定字段记录在 contract.runtime；静态检查要求入口导入自身清单，动态导入也不得越出包目录，加载时继续检查身份、资源解析及未知入口字段。
 
 构建器自动将每包的 theme.json 输出到 frontend/dist/themes/<id>/theme.json。原生宿主从这份包内元数据读取可用 ID、窗口材质和底色，因此后续添加主题也不需要修改宿主中的主题名单或颜色常量。
 
@@ -78,6 +98,8 @@ Windows 原生毛玻璃还使用 nativePage、nativePanel、nativeDialog、nativ
 验证命令：npm.cmd run validate:themes、npm.cmd run typecheck、npm.cmd run build、node --test frontend/tests/*.test.mjs。实际渲染回归为 frontend/tests/themePackages.browser.mjs，沿用 DESKFLOW_PLAYWRIGHT_MODULE 和 DESKFLOW_UI_TEST_URL 环境变量，覆盖主题切换、清单配置修改、原生材质和独立窗口。
 
 themeExtension.browser.mjs 会临时增加第三个完整主题目录，验证自动发现、设置入口、自定义场景/图标/图片/CSS、亮暗模式、切换与重载、截图浮层和原生元数据输出；完成后自动清理该测试主题。测试后重新构建前端以移除构建产物中的临时主题。
+
+按需加载验收见 [主题包加载记录](theme-package-loading.md)。themeLoading.browser.mjs 验证启动等待、请求隔离、失败重试、保存回滚及配置竞争；themeLoading.production.mjs 使用真实生产分块和内存模拟 API 验证资源请求、五类独立窗口与每个 JS 小于 500 kB，不连接真实业务服务。
 
 页面场景区域统一使用 `data-scene-region`、`data-scene-key` 和 `data-scene-decoration`，定义和现有接入范围见 [页面场景区域标记](scene-region-markers.md)。新页面按功能分组声明语义，不需要向海岛追加业务类名白名单。该约定属于页面 DOM，不扩展主题 JSON 清单字段；独立弹窗和截图仍按各窗口的原有场景策略执行。
 

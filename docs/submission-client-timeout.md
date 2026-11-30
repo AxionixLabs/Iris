@@ -26,7 +26,9 @@
 
 ## 重试边界
 
-当前接口未提供独立的重试/取消能力。本次客户端改动不自动重传附件或重复调用提单接口。保留原任务、附件关联路径、草稿及服务端 `failure.retryable` 信息，等待服务端提供可防重复的重试接口后再接入。创建缺陷等待超时显示“提单结果待核实”，需要先确认结果。
+服务端已支持部分失败场景的独立重试，但当前客户端尚未接入 POST /submissions/{submissionId}/retry；已接入的待确认结果 reanalyze 决策属于另一条链路，不能据此描述为所有失败任务都可重试。客户端仍保留原任务、附件路径、草稿与 failure.retryable 信息，不自动重传附件或重复提单，也没有独立取消入口。创建缺陷等待超时继续显示“提单结果待核实”，需要先确认结果。
+
+缺少指派人的服务端重试需要补充 assignedTo，并由服务端创建新的重新分析尝试；该能力仍需单独接入客户端和验证缺参拦截、请求去重及状态恢复。本文档不将服务端能力记作客户端已完成。
 
 ## 验证
 
@@ -46,4 +48,4 @@ git diff --check
 
 调整方向：保持已有提单超时行为，先验证夜间提交的隔离快照。前端类型检查与生产构建通过；`node --test frontend/tests/operationActivity.test.mjs frontend/tests/submissionWait.test.mjs` 共 20 条通过；`node native-host/tests/SubmissionTimeoutProbe.mjs` 返回 `result=passed`，覆盖 10 组行为检查和四组主题/宽度布局。所有命令退出码为 0。
 
-接口使用本地 HTTP fixture 和模拟原生 RPC，没有创建真实禅道缺陷或触发真实设备采集。截图保存在隔离工作树 `artifacts/submission-timeout/`；完整阶段记录见 [硬编码审计文末](hardcoded-parameters-audit.md#11-逐项调整与自测记录)。下一步在初始 MR 发布后按审计文档第 1 项调整配置来源，调整后重新执行相关回归。
+接口使用本地 HTTP fixture 和模拟原生 RPC，没有创建真实禅道缺陷或触发真实设备采集。截图保存在当时隔离工作树的 artifacts/submission-timeout/；完整阶段记录见 [原始审计的自测记录](archive/hardcoded-parameters-audit-2026-11-24.md#11-逐项调整与自测记录)。其中夜间提交与后续安排属于历史计划，当前待办见 [最新审计](hardcoded-parameters-audit.md)。

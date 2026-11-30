@@ -21,7 +21,10 @@ React UI
 
 `frontend/src` 按以下职责组织：
 
-- `app`：应用启动配置、主题定义和跨页面状态的读写。
+- `app`：业务启动配置、功能可见性和跨页面状态的读写。
+- `themes`：主题包、自动目录、按需加载、ThemeManager、Provider 和设计 Tokens 解析。
+- `features`：设备同步、提单轮询、录屏预览、测试包等功能逻辑。
+- `components`：布局、页面、截图和弹窗展示组件。
 - `domain`：业务类型、提交任务状态、草稿持久化和领域规则。
 - `platform`：WebView2 原生 API 的发现、类型声明和调用入口。
 - `shared`：格式化、字节处理等不依赖业务的纯函数。
@@ -29,16 +32,18 @@ React UI
 
 新增原生调用应先扩展 `NativeApi`，再由页面调用。可复用业务规则应放入 `domain`，与具体页面无关的函数放入 `shared`。
 
+启动先读取配置并准备选中的主题，再挂载 App；公共层只同步读取轻量目录与预览，完整配置、CSS、图标和品牌由包内 `index.ts` 管理。动态场景由包内 `loadScene` 提供，独立窗口只加载基础主题。主题切换、失败回滚和窗口配置同步由 ThemeManager 统一协调，规范见 [主题包](theme-packages.md) 与 [加载验收](theme-package-loading.md)。
+
 ## 原生宿主
 
 `native-host/src` 按以下职责组织：
 
 - `Host`：进程入口、WinForms 主窗口、WebView2 生命周期和 RPC 路由。
 - `Devices`：ADB 设备、scrcpy 视频流、logcat 与监听会话。
-- `Services`：剪贴板、截图、快捷启动和禅道配置。
+- `Services`：剪贴板、截图、快捷启动、禅道配置、测试包、应用更新及桌面日志服务。
 - `Infrastructure`：本地 JSON、日志、子进程生命周期等技术设施。
 - `Interop`：Windows P/Invoke 声明。
-- `Platform/Abstractions`：桌面集成、系统路径、全局快捷键、设备工具和子进程托管契约。
+- `Platform/Abstractions`：桌面集成、系统路径、全局快捷键、设备工具、应用发现、通知和子进程托管契约。
 - `Platform/Windows`：注册表、WinGet、Windows Job Object、Win32 热键等 Windows 实现。
 
 `Host` 负责创建 `IPlatformServices` 并组合服务。`ApiRouter`、`LauncherService` 和
@@ -50,10 +55,10 @@ Windows 宿主能力，后续迁移时应继续下沉到对应的平台实现。
 
 ```powershell
 cd frontend
-npm ci
-npm run typecheck
+npm.cmd ci
+npm.cmd run typecheck
 cd ..
-.\\native-host\\build.ps1
+.\native-host\build.ps1
 ```
 
 `build.ps1` 会递归编译 `native-host/src`，不会将 `tests` 编入正式宿主。只有发布时才运行 `native-host/package.ps1`。

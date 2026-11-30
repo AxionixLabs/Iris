@@ -1,33 +1,63 @@
-import {useLayoutEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction} from 'react'
 import {flushSync} from 'react-dom'
-import {themePackages,themeBundles,themePackageVariables,sceneThemeValue} from './themePackages'
+import {themePackages,resolveThemeVariables,sceneThemeValue} from './themePackages'
+import {themePackageLoader} from './themePackageRegistry'
 import {ThemeManager,resolveFontVariables,resolveThemeSelection,type ThemeConfig} from './themeManager'
 import {transitionTheme} from '../features/theme/themeTransition'
 import {useSystemThemePreferences} from './useSystemThemePreferences'
+import {useInitialTheme} from './ThemeBootstrap'
+import type {LoadedThemePackage,ThemeTone} from './types'
+
+type AppliedTheme={loaded:LoadedThemePackage;tone:ThemeTone}
 
 export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispatch<SetStateAction<T>>,save:(patch:ThemeConfig)=>Promise<ThemeConfig|null>){
+  const initial=useInitialTheme()
+  const [view,setView]=useState<AppliedTheme>(()=>({loaded:initial.loaded,tone:initial.config.theme==='light'?'light':'dark'}))
+  const viewRef=useRef(view)
+  const generation=useRef(0)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState(initial.error)
   const [busy,setBusy]=useState(false)
   const system=useSystemThemePreferences()
   const pending=useRef(0)
-  const callbacks=useRef({save,setConfig});callbacks.current={save,setConfig}
+  const commit=(value:AppliedTheme)=>{generation.current++;viewRef.current=value;setView(value);setLoading(false);setError('')}
+  const callbacks=useRef({save,setConfig,commit});callbacks.current={save,setConfig,commit}
   const manager=useRef<ThemeManager|null>(null)
-  if(!manager.current)manager.current=new ThemeManager(config,patch=>callbacks.current.save(patch),patch=>callbacks.current.setConfig(current=>({...current,...patch})))
+  if(!manager.current)manager.current=new ThemeManager(config,patch=>callbacks.current.save(patch),patch=>callbacks.current.setConfig(current=>({...current,...patch})),async desired=>{
+    const selection=resolveThemeSelection(desired,themePackages)
+    const loaded=await themePackageLoader.load(selection.id,initial.includeScene)
+    const previous=viewRef.current
+    return{apply:()=>callbacks.current.commit({loaded,tone:selection.tone}),rollback:()=>callbacks.current.commit(previous)}
+  })
   manager.current.synchronize(config)
+  const desired=resolveThemeSelection(config,themePackages)
+  useEffect(()=>{
+    if(viewRef.current.loaded.manifest.id===desired.id&&viewRef.current.tone===desired.tone)return
+    const ticket=++generation.current
+    setLoading(true)
+    void themePackageLoader.load(desired.id,initial.includeScene).then(loaded=>{
+      if(ticket===generation.current)commit({loaded,tone:desired.tone})
+    },reason=>{
+      if(ticket!==generation.current)return
+      setLoading(false);setError('主题加载失败：'+String(reason instanceof Error?reason.message:reason))
+      const previous=viewRef.current
+      callbacks.current.setConfig(current=>({...current,theme:previous.tone,scene_theme:sceneThemeValue(previous.loaded.manifest.id)}))
+    })
+    return()=>{if(ticket===generation.current)generation.current++}
+  },[desired.id,desired.tone,initial.includeScene])
   const resolved=useMemo(()=>{
-    const selection=resolveThemeSelection(config,themePackages)
+    const {manifest,runtime}=view.loaded
     const accessibility:Record<string,string>={}
-    if(system.reducedMotion)for(const key of Object.keys(selection.manifest.effects[selection.tone]))if(key.startsWith('duration'))accessibility['--df-effect-'+key]='0s'
-    return {...selection,...system,scene:sceneThemeValue(selection.id),Scene:themeBundles[selection.id].Scene,
-      variables:{...resolveFontVariables(config),...themePackageVariables(selection.id,selection.tone),
-        ...accessibility,
+    if(system.reducedMotion)for(const key of Object.keys(manifest.effects[view.tone]))if(key.startsWith('duration'))accessibility['--df-effect-'+key]='0s'
+    return {id:manifest.id,tone:view.tone,manifest,runtime,...system,scene:sceneThemeValue(manifest.id),Scene:runtime.Scene,
+      variables:{...resolveFontVariables(config),...resolveThemeVariables(manifest,view.tone),...accessibility,
         '--df-native-shell-alpha':'0.6','--df-native-panel-alpha':String(Math.max(0,Math.min(1,Number(config.window_opacity)||0)))}}
-  },[config,system])
+  },[config,view,system])
   useLayoutEffect(()=>{
     const root=document.documentElement
     root.dataset.sceneTheme=resolved.scene;root.dataset.themePackage=resolved.id
     root.dataset.themeContrast=resolved.contrast?'forced':'normal'
     root.dataset.reducedMotion=String(resolved.reducedMotion)
-    // Body portals and the document background share primitive package tokens.
     for(const [name,value] of Object.entries(resolved.variables))root.style.setProperty(name,String(value))
     document.body.classList.toggle('theme-light',resolved.tone==='light')
     return()=>{delete root.dataset.sceneTheme;delete root.dataset.themePackage}
@@ -37,5 +67,5 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
     try{await manager.current!.change(patch,animated?apply=>transitionTheme(patch.theme==='light'?'light':'dark',()=>flushSync(apply)):undefined)}
     finally{pending.current--;setBusy(pending.current>0)}
   }
-  return {...resolved,busy,change,receiveExternal:(value:ThemeConfig)=>manager.current!.receiveExternal(value)}
+  return {...resolved,error,busy:busy||loading,change,receiveExternal:(value:ThemeConfig)=>manager.current!.receiveExternal(value)}
 }

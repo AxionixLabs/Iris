@@ -1,5 +1,27 @@
 # GitLab Release 上传
 
+核对日期：2026-11-30。本页明确区分约定协议与脚本现状；当前存在尚未修复的字段冲突，不能直接将脚本生成的清单认定为符合发布协议。本次仅整理文档，未改脚本或线上数据。
+
+## 已约定的更新清单
+
+Version.json 仅包含以下字段，与程序目录中的运行时 version.json 分开维护：
+
+| 字段 | 类型 | 用途 |
+| --- | --- | --- |
+| updateAvailable | boolean | 是否存在更新 |
+| latestVersion | string | 最新版本 |
+| downloadUrl | string | 更新 ZIP 文件名或服务端提供的下载地址，按相应消费端处理 |
+| sha256 | string | 更新 ZIP 的 SHA-256 |
+| size | number | 更新 ZIP 字节数 |
+| mandatory | boolean | 是否强制更新 |
+| releaseNotes | string[] | 非空更新说明列表 |
+
+当前 package.ps1 仍额外写入 installerFileName，publish-gitlab-release.ps1 仍读取该字段定位安装器。这与 AGENTS.md 中确认的字段集合冲突，属于待修复差异，不能保留为“默认支持的发布字段”。后续应通过现有命名规则或脚本参数定位安装器，并核对清单、大小、哈希与消费端；不能放宽校验、另造兼容清单或修改服务端掩盖差异。
+
+以下真实上传命令仅作为差异修复后的流程说明；DryRun 可检查脚本现有逻辑，但当前脚本的大小/哈希检查不能代替约定字段集合检查。未经明确授权，不新增、删除、重命名或改变更新协议字段。
+
+## 配置与产物
+
 当前发布配置为：
 
 - 产物来源：`local`
@@ -17,8 +39,7 @@
 正式包目录为 `dist/DeskFlow-<version>-<installer-hash6>/`，与安装器文件名同名。
 发布脚本兼容旧版本目录及旧顺序的哈希目录；同一版本存在多个目录时，必须将现有配置
 `artifactDirectory` 指向具体产物目录，避免误传另一套产物。
-上传脚本从 `Version.json.installerFileName` 和 `downloadUrl` 读取实际文件名，
-并兼容旧版本的 `DeskFlow.exe` 安装器。最新安装器的固定下载地址继续使用文末的链接。
+上传脚本目前从 downloadUrl 读取更新 ZIP 文件名；安装器定位仍存在上述协议差异，并有旧 DeskFlow.exe 名称回退。最新安装器的稳定链接格式见文末，发布前仍需核对实际 Release 资源。
 
 当前 GitLab 地址使用内网 HTTP，令牌会通过该网络连接传输。生产环境应将 GitLab
 配置为 HTTPS 后再使用长期有效令牌。
@@ -40,7 +61,7 @@ GITLAB_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
 支持 Releases API 的个人、项目或 CI Job Token，因此本地发布推荐使用 `api` scope
 的个人或项目访问令牌。
 
-## 发布
+## 检查与发布流程（协议差异修复后）
 
 先检查当前源码版本会上传的文件，不修改 GitLab：
 
@@ -78,7 +99,7 @@ GITLAB_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
 .\scripts\publish-gitlab-release.ps1 -Build -Version 0.2.1 -ReleaseNotes "本次更新内容"
 ```
 
-版本覆盖仅写入本次二进制和 `dist/<version>/Version.json`，不会修改仓库根目录与前端包的源码版本。
+版本覆盖仅写入本次二进制和相应 `dist/DeskFlow-<version>-<installer-hash6>/Version.json`，不会修改仓库根目录与前端包的源码版本。
 更新日志为必填项。打包时至少提供一条非空日志；上传时脚本会再次校验
 `Version.json.releaseNotes`，为空则拒绝发布。相同日志也会写入 GitLab Release 描述。
 

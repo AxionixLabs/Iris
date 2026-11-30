@@ -37,12 +37,13 @@ try {
   ].join('\n'))
   await writeFile(join(directory,'index.ts'),[
     "import {createElement,forwardRef} from 'react'",
-    "import type {ThemeRuntime} from '../types'",
+    "import type {ThemeManifest,ThemePackageDefinition} from '../types'",
     "import type {LucideProps} from 'lucide-react'",
-    "import {AuroraScene} from './scene'",
+    "import manifest from './theme.json'",
+    "import logo from './assets/logo.svg'",
     "import './styles.css'",
     "const AuroraPhone=forwardRef<SVGSVGElement,LucideProps>((props,ref)=>createElement('svg',{...props,ref,viewBox:'0 0 24 24','data-extension-icon':'phone'},createElement('path',{d:'M12 2 21 12 12 22 3 12Z',fill:'none',stroke:'currentColor'})))",
-    "export default {Scene:AuroraScene,icons:{'aurora-phone':AuroraPhone}} satisfies ThemeRuntime",
+    "export default {manifest:{...manifest,assets:{logo}} as ThemeManifest,loadScene:()=>import('./scene').then(m=>m.AuroraScene),icons:{'aurora-phone':AuroraPhone}} satisfies ThemePackageDefinition",
   ].join('\n'))
   await writeFile(join(directory,'styles.css'),[
     'html[data-theme-package="'+id+'"] .app-shell .sidebar .nav {border-radius:20px}',

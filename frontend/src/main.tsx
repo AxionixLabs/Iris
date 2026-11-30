@@ -8,8 +8,8 @@ import './styles/main-window.css'
 import './styles/keyboard-focus.css'
 import './styles/pc-desktop.css'
 import './styles/theme-packages.css'
-// Package styles load after shared materials so their scoped rules take effect.
 import App from './App'
+import {ThemeBootstrap} from './themes/ThemeBootstrap'
 import './styles/theme-accessibility.css'
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)
+createRoot(document.getElementById('root')!).render(<React.StrictMode><ThemeBootstrap><App /></ThemeBootstrap></React.StrictMode>)
