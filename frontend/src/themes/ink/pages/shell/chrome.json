@@ -1,0 +1,188 @@
+{
+  "themeLight": {
+    "base": {
+      "submissionWarning": "#8a5900",
+      "colorPage": "#f3f3f3",
+      "colorRootText": "#303030",
+      "colorControl": "#eaeaea",
+      "colorSurface": "#fafafa",
+      "colorSurfaceRaised": "#f5f5f5",
+      "colorInset": "#efefef",
+      "colorBorder": "#7f7f7f",
+      "colorBorderSubtle": "#cdcdcd",
+      "colorText": "#414141",
+      "colorBody": "#383838",
+      "colorStrong": "#252525",
+      "colorMuted": "#646464",
+      "colorSuccess": "#476a4e",
+      "colorWarning": "#85602d",
+      "colorDanger": "#a14132",
+      "colorDangerIcon": "#a14132",
+      "colorScrollTrack": "#eeeeee",
+      "colorScrollThumb": "#b3b3b3",
+      "colorScrollThumbHover": "#707070"
+    }
+  },
+  "topbar": {
+    "base": {
+      "padding": "0 22px",
+      "gap": "12px",
+      "borderBottom": "1px solid #2f2f2f",
+      "background": "rgba(28,28,28,.9)",
+      "paddingBlock": "10px",
+      "shadow": "0 1px 0 color-mix(in srgb,var(--df-accent) 8%,transparent)"
+    }
+  },
+  "brandMark": {
+    "base": {
+      "borderRadius": "10px",
+      "background": "linear-gradient(145deg,#909090,#686868)",
+      "text": "#f2f2f2",
+      "shadow": "0 6px 20px color-mix(in srgb,var(--df-accent) 25%,transparent),0 1px 0 rgba(242,242,242,.24) inset",
+      "border": "1px solid color-mix(in srgb,var(--df-accent-hover) 36%,transparent)"
+    }
+  },
+  "brandCopy": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "dragHint": {
+    "base": {
+      "text": "#6f6f6f"
+    }
+  },
+  "windowActions": {
+    "base": {
+      "gap": "3px",
+      "marginLeft": "6px"
+    }
+  },
+  "statusDot": {
+    "base": {
+      "background": "#67d6a1",
+      "marginRight": "7px",
+      "shadow": "0 0 8px #67d6a14d"
+    }
+  },
+  "main": {
+    "base": {
+      "scrollbarColor": "color-mix(in srgb,var(--df-accent) 48%,#464646) transparent"
+    }
+  },
+  "view": {
+    "base": {
+      "padding": "38px 42px 26px",
+      "narrowWindow": {
+        "padding": "30px 25px"
+      }
+    }
+  },
+  "eyebrow": {
+    "base": {
+      "text": "#949494",
+      "marginBottom": "10px"
+    }
+  },
+  "subheading": {
+    "base": {
+      "text": "#8f8f8f",
+      "margin": "10px 0 25px"
+    }
+  },
+  "sectionRow": {
+    "base": {
+      "margin": "25px 2px 10px",
+      "text": "#b6b6b6"
+    }
+  },
+  "muted": {
+    "base": {
+      "text": "#707070"
+    }
+  },
+  "imageClip": {
+    "base": {
+      "padding": "8px",
+      "gap": "8px"
+    }
+  },
+  "primary": {
+    "base": {
+      "paddingBlock": "5px"
+    }
+  },
+  "versionPill": {
+    "base": {
+      "border": "1px solid #4b4b4b",
+      "borderRadius": "5px",
+      "padding": "4px 7px",
+      "text": "#aaaaaa",
+      "borderColor": "color-mix(in srgb,var(--df-accent) 34%,#4b4b4b)",
+      "background": "color-mix(in srgb,var(--df-accent) 9%,#323232)"
+    }
+  },
+  "toast": {
+    "base": {
+      "gap": "8px",
+      "padding": "11px 14px",
+      "border": "1px solid #464646",
+      "background": "#303030",
+      "borderRadius": "9px",
+      "text": "#d8d8d8",
+      "shadow": "0 8px 20px rgba(6,6,6,.2),inset 3px 0 0 var(--df-accent)"
+    }
+  },
+  "toastSvg": {
+    "base": {
+      "text": "#77dfb0"
+    }
+  },
+  "themeSwitch": {
+    "base": {
+      "gap": "3px",
+      "padding": "3px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "8px"
+    }
+  },
+  "selectionHandle": {
+    "base": {
+      "border": "1px solid #252525",
+      "borderRadius": "2px",
+      "background": "#c0c0c0",
+      "shadow": "0 0 0 1px rgba(242,242,242,.75)"
+    }
+  },
+  "textClip": {
+    "base": {
+      "paddingRight": "50px"
+    }
+  },
+  "themeAccentPicker": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "themeAccentPickerButtonSpan": {
+    "base": {
+      "shadow": "0 0 0 1px rgba(242,242,242,.2),0 2px 7px rgba(6,6,6,.25)"
+    }
+  },
+  "themeAccentPickerButtonActiveSpan": {
+    "base": {
+      "shadow": "0 0 0 2px var(--df-ui-surface),0 0 0 4px var(--theme-accent-swatch),0 3px 9px rgba(6,6,6,.32)"
+    }
+  },
+  "toastError": {
+    "base": {
+      "borderColor": "color-mix(in srgb,#e56d76 56%,var(--df-line))",
+      "shadow": "0 8px 20px rgba(1,8,7,.2),inset 3px 0 0 #e56d76"
+    }
+  },
+  "toastErrorSvg": {
+    "base": {
+      "text": "#e56d76"
+    }
+  }
+}

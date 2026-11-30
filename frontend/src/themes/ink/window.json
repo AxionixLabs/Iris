@@ -1,0 +1,15 @@
+{
+  "material": "opaque",
+  "background": {
+    "dark": "#191919",
+    "light": "#f3f3f3"
+  },
+  "acrylicTint": {
+    "dark": "#191919ff",
+    "light": "#f3f3f3ff"
+  },
+  "darkMode": {
+    "dark": true,
+    "light": false
+  }
+}

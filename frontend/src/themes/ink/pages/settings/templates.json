@@ -1,0 +1,88 @@
+{
+  "aiTemplateManager": {
+    "base": {
+      "gap": "14px",
+      "padding": "16px 0"
+    }
+  },
+  "aiTemplateListPanel": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    },
+    "light": {
+      "background": "#eaeaea"
+    }
+  },
+  "aiTemplateListHeading": {
+    "base": {
+      "padding": "0 10px",
+      "borderBottom": "1px solid var(--df-ui-border-subtle)",
+      "text": "#afafaf",
+      "paddingBlock": "6px"
+    },
+    "light": {
+      "borderColor": "#d7d7d7"
+    }
+  },
+  "aiTemplateListHeadingButton": {
+    "base": {
+      "background": "#333333",
+      "text": "#b3b3b3"
+    },
+    "light": {
+      "background": "#dddddd",
+      "text": "#717171"
+    }
+  },
+  "aiTemplateListHeadingButtonHoverDisabled": {
+    "base": {
+      "background": "#404040",
+      "text": "#e6e6e6"
+    }
+  },
+  "aiTemplateList": {
+    "base": {
+      "padding": "6px"
+    }
+  },
+  "aiTemplateListButton": {
+    "base": {
+      "paddingBlock": "6px"
+    }
+  },
+  "aiTemplateListButtonActiveSvg": {
+    "base": {
+      "text": "#a4a4a4"
+    }
+  },
+  "aiTemplateEditor": {
+    "base": {
+      "gap": "13px",
+      "padding": "14px"
+    }
+  },
+  "aiTemplateEditorLabel": {
+    "base": {
+      "gap": "7px",
+      "text": "#afafaf"
+    }
+  },
+  "aiTemplateEditorInput": {
+    "base": {
+      "padding": "9px 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "aiTemplateEditorFooter": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "aiTemplateEditorFooterDiv": {
+    "base": {
+      "gap": "8px"
+    }
+  }
+}

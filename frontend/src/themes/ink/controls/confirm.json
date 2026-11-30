@@ -1,0 +1,90 @@
+{
+  "dark": {
+    "states": {
+      "default": {
+        "background": "var(--df-accent)",
+        "border": "var(--df-accent)",
+        "text": "var(--df-accent-foreground)",
+        "icon": "var(--df-accent-foreground)"
+      },
+      "hover": {
+        "background": "var(--df-accent-hover)",
+        "border": "var(--df-accent)"
+      },
+      "pressed": {
+        "background": "var(--df-accent-pressed)",
+        "border": "var(--df-accent)"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "selected": {
+        "background": "var(--df-accent-pressed)",
+        "border": "var(--df-accent)",
+        "text": "var(--df-accent-foreground)",
+        "icon": "var(--df-accent-foreground)"
+      }
+    }
+  },
+  "light": {
+    "states": {
+      "default": {
+        "background": "var(--df-accent)",
+        "border": "var(--df-accent)",
+        "text": "var(--df-accent-foreground)",
+        "icon": "var(--df-accent-foreground)"
+      },
+      "hover": {
+        "background": "var(--df-accent-hover)",
+        "border": "var(--df-accent)"
+      },
+      "pressed": {
+        "background": "var(--df-accent-pressed)",
+        "border": "var(--df-accent)"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "selected": {
+        "background": "var(--df-accent-pressed)",
+        "border": "var(--df-accent)",
+        "text": "var(--df-accent-foreground)",
+        "icon": "var(--df-accent-foreground)"
+      }
+    }
+  }
+}

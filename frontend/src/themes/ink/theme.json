@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 5,
+  "id": "ink",
+  "name": "墨隐山水",
+  "description": "黑白山水，留白生云。依界面几何生成山势，以距离场拼接云气，逐帧绘制皴纹、积墨与洇染。",
+  "version": "1.1.0",
+  "format": "deskflow-theme",
+  "assets": {
+    "logo": "./assets/logo.svg"
+  }
+}

@@ -1,0 +1,78 @@
+/* Package-owned materials. The scoped !important rules replace existing
+   appearance.css native material declarations, which also use !important. */
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) {
+  position:relative;
+  isolation:isolate;
+  background:var(--df-region-page) !important;
+}
+/* The shared stacking rule positions non-coastal children relatively. This
+   package selector keeps its own scene outside the flex layout. */
+html[data-theme-package="ink"] .app-shell>.ink-landscape {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  z-index:0;
+  pointer-events:none;
+}
+.ink-landscape[data-visible="false"] {display:none}
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell)>:is(.topbar,.body,.app-footer) {
+  position:relative;
+  z-index:1;
+}
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell) :is(.topbar,.sidebar)::after {content:none}
+html.native-host[data-theme-package="ink"] .app-shell:not(.dialog-shell) .topbar {
+  background:var(--df-region-chrome) !important;
+}
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell) .sidebar {
+  background:color-mix(in srgb,var(--df-region-sidebar) 78%,transparent) !important;
+}
+html.native-host[data-theme-package="ink"] .app-shell:not(.dialog-shell)>.app-footer {
+  background:var(--df-region-footer) !important;
+}
+html[data-theme-package="ink"] :is(.dialog-window,.records-window-backdrop,.workflow-dialog-root,.clipboard-popup) {
+  --df-normal-background:var(--df-region-dialog);
+  --df-normal-panel:var(--df-region-dialog);
+}
+html[data-theme-package="ink"] .app-shell.dialog-window.monitor-workflow-window {
+  background:var(--df-region-dialog) !important;
+}
+/* Ink banks use diffused distance fields. UI contours stay restrained;
+   no scalloped outlines, pill shapes or cloud-shaped cards. */
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+  [data-control="card"],[data-scene-region="panel"]:not([data-control])
+) {
+  border-radius:6px 9px 5px 8px / 8px 5px 9px 6px;
+}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+  [data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="list-item"]
+) {border-radius:4px 7px 3px 6px / 6px 3px 7px 4px}
+/* Existing appearance.css panels use important materials. Clear just those
+   semantic panels once their opaque cloud backing has been painted. */
+html[data-theme-package="ink"] .app-shell[data-ink-scene-ready="true"] main [data-scene-region="panel"] {
+  background:transparent !important;
+  border-color:transparent;
+}
+html[data-theme-package="ink"] .app-shell[data-ink-scene-ready="true"] main [data-scene-region="panel"]:not(:focus-visible) {
+  box-shadow:none;
+}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+  input[type="checkbox"],input[type="range"]
+) {accent-color:var(--df-accent)}
+/* Detached windows and media tools keep a static cloud material. */
+html[data-theme-package="ink"] .screenshot-overlay :is(
+  .screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar,.screenshot-hint,.screenshot-toast
+) {
+  background:var(--df-region-screenshot-panel) !important;
+  border-color:var(--df-color-border);
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+}
+@media (forced-colors:active),(prefers-contrast:more) {
+  html[data-theme-package="ink"] .app-shell>.ink-landscape {display:none}
+  html[data-theme-package="ink"] .app-shell[data-ink-scene-ready="true"] main [data-scene-region="panel"] {
+    background:var(--df-region-panel) !important;
+    border-color:var(--df-color-border);
+  }
+  html[data-theme-package="ink"] .app-shell:not(.dialog-shell) .sidebar {background:var(--df-region-sidebar) !important}
+}

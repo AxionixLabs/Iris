@@ -1,0 +1,141 @@
+{
+  "workspaceDeviceSelectorBar": {
+    "base": {
+      "padding": "12px",
+      "gap": "12px"
+    }
+  },
+  "pageHeading": {
+    "base": {
+      "gap": "20px",
+      "marginBottom": "22px",
+      "mediumPanel": {
+        "marginBottom": "10px"
+      }
+    }
+  },
+  "pageActions": {
+    "base": {
+      "gap": "8px",
+      "phoneWidth": {
+        "gap": "5px"
+      }
+    }
+  },
+  "folderButton": {
+    "base": {
+      "marginTop": "3px"
+    }
+  },
+  "selectorBar": {
+    "base": {
+      "gap": "10px",
+      "padding": "10px 10px 10px 14px",
+      "largeWindow": {
+        "padding": "10px 12px 10px 16px"
+      },
+      "expandedWindow": {
+        "padding": "12px 14px 12px 19px"
+      }
+    }
+  },
+  "selectorCopy": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "selectorCopySvg": {
+    "base": {
+      "text": "#9a9a9a"
+    },
+    "light": {
+      "text": "#757575"
+    }
+  },
+  "selectorCopyDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "selectorBarSelect": {
+    "base": {
+      "padding": "0 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "selectorBarSelectFocus": {
+    "base": {
+      "borderColor": "#878787"
+    }
+  },
+  "selectTrigger": {
+    "base": {
+      "gap": "8px",
+      "paddingBlock": "5px"
+    }
+  },
+  "selectMenu": {
+    "base": {
+      "padding": "5px"
+    }
+  },
+  "selectMenuButton": {
+    "base": {
+      "gap": "9px",
+      "padding": "8px 9px"
+    }
+  },
+  "selectMenuButtonSpan": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "selectMenuButtonSvg": {
+    "base": {
+      "text": "#bfbfbf"
+    }
+  },
+  "selectorIdentity": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "selectorIcon": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  },
+  "selectorIconDeviceStateDot": {
+    "base": {
+      "border": "2px solid var(--df-ui-surface)"
+    }
+  },
+  "selectorIdentityDiv": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "selectorIdentityEm": {
+    "base": {
+      "padding": "4px 7px",
+      "borderRadius": "5px",
+      "background": "#2a2a2a",
+      "text": "#bcbcbc"
+    },
+    "light": {
+      "background": "#e3e3e3",
+      "text": "#6c6c6c"
+    }
+  },
+  "selectorIdentityDeviceStateDotOfflineEm": {
+    "base": {
+      "background": "#252525",
+      "text": "#a6a6a6"
+    },
+    "light": {
+      "background": "#dbdbdb",
+      "text": "#666666"
+    }
+  }
+}

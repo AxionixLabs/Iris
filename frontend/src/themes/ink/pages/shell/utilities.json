@@ -1,0 +1,116 @@
+{
+  "toolbar": {
+    "base": {
+      "gap": "7px",
+      "marginBottom": "13px"
+    }
+  },
+  "tool": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "shadow": "var(--df-control-shadow)"
+    },
+    "light": {
+      "text": "#616161"
+    }
+  },
+  "toolHover": {
+    "base": {
+      "borderColor": "#767676",
+      "background": "#3b3b3b",
+      "text": "#dedede"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 48%,#cacaca)",
+      "background": "color-mix(in srgb,var(--df-accent) 13%,#ececec)",
+      "text": "#585858"
+    }
+  },
+  "toolDivider": {
+    "base": {
+      "background": "#3d3d3d",
+      "margin": "0 3px"
+    }
+  },
+  "textAnnotation": {
+    "base": {
+      "padding": "8px 10px",
+      "background": "#232323",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px",
+      "text": "#dfdfdf",
+      "marginBottom": "10px"
+    },
+    "light": {
+      "borderColor": "#cacaca"
+    }
+  },
+  "canvasWrap": {
+    "base": {
+      "border": "1px dashed #404040",
+      "borderRadius": "11px",
+      "background": "repeating-linear-gradient(45deg,var(--df-ui-surface),var(--df-ui-surface) 10px,#1e1e1e 10px,#1e1e1e 20px)"
+    },
+    "light": {
+      "borderColor": "#cacaca",
+      "background": "repeating-linear-gradient(45deg,#e4e4e4,#e4e4e4 10px,#e0e0e0 10px,#e0e0e0 20px)"
+    }
+  },
+  "cameraOrb": {
+    "base": {
+      "background": "#2f2f2f",
+      "border": "1px solid #474747",
+      "text": "#a5a5a5",
+      "borderRadius": "18px",
+      "marginBottom": "4px"
+    },
+    "light": {
+      "background": "#e0e0e0",
+      "borderColor": "#cacaca",
+      "text": "#787878"
+    }
+  },
+  "rangeControl": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "rangeControlInputTypeRange": {
+    "base": {
+      "accentColor": "#8b8b8b"
+    },
+    "light": {
+      "accentColor": "#7a7a7a"
+    }
+  },
+  "rangeControlOutput": {
+    "base": {
+      "text": "#bababa"
+    },
+    "light": {
+      "text": "#6e6e6e"
+    }
+  },
+  "sliderTrack": {
+    "base": {
+      "borderRadius": "999px"
+    }
+  },
+  "rangeControlInputTypeRangeBrowserSliderThumb": {
+    "base": {
+      "marginTop": "-5px",
+      "border": "2px solid color-mix(in srgb,var(--df-accent) 76%,transparent)",
+      "shadow": "0 0 0 3px color-mix(in srgb,var(--df-accent) 18%,transparent)"
+    }
+  },
+  "sliderThumbHover": {
+    "base": {
+      "shadow": "0 0 0 5px color-mix(in srgb,var(--df-accent) 24%,transparent)"
+    }
+  },
+  "toolHoverDisabled": {
+    "base": {
+      "shadow": "0 5px 14px color-mix(in srgb,var(--df-accent) 10%,transparent)"
+    }
+  }
+}

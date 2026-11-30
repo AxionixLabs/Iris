@@ -1,0 +1,186 @@
+{
+  "searchbox": {
+    "base": {
+      "gap": "12px",
+      "padding": "0 15px",
+      "paddingBlock": "6px",
+      "background": "#232323",
+      "border": "1px solid #3f3f3f",
+      "borderRadius": "11px",
+      "text": "#979797",
+      "shadow": "0 8px 24px #06060614"
+    },
+    "light": {
+      "borderColor": "#cacaca",
+      "text": "#7b7b7b",
+      "shadow": "0 8px 24px rgba(69,69,69,.08)"
+    }
+  },
+  "searchboxFocusWithin": {
+    "base": {
+      "borderColor": "#878787"
+    },
+    "light": {
+      "borderColor": "#818181"
+    }
+  },
+  "searchboxInput": {
+    "base": {
+      "text": "#e8e8e8"
+    },
+    "light": {
+      "text": "#2d2d2d"
+    }
+  },
+  "searchboxInputPlaceholder": {
+    "base": {
+      "text": "#6e6e6e"
+    },
+    "light": {
+      "text": "#8f8f8f"
+    }
+  },
+  "searchboxKbd": {
+    "base": {
+      "background": "#323232",
+      "border": "1px solid #454545",
+      "text": "#a0a0a0",
+      "padding": "3px 6px",
+      "borderRadius": "5px"
+    },
+    "light": {
+      "background": "#e4e4e4",
+      "borderColor": "#d3d3d3",
+      "text": "#747474"
+    }
+  },
+  "resultList": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "result": {
+    "base": {
+      "gap": "12px",
+      "padding": "0 12px",
+      "border": "1px solid #323232",
+      "borderRadius": "10px"
+    },
+    "light": {
+      "borderColor": "#d7d7d7"
+    }
+  },
+  "resultHover": {
+    "base": {
+      "borderColor": "#585858",
+      "background": "#292929",
+      "shadow": "0 10px 24px color-mix(in srgb,var(--df-accent) 9%,rgba(6,6,6,.18))"
+    },
+    "light": {
+      "borderColor": "#b3b3b3",
+      "background": "#e8e8e8",
+      "shadow": "0 10px 24px color-mix(in srgb,var(--df-accent) 8%,rgba(62,62,62,.12))"
+    }
+  },
+  "resultIcon": {
+    "base": {
+      "borderRadius": "9px",
+      "background": "#323232",
+      "text": "#aaaaaa"
+    },
+    "light": {
+      "background": "#dfdfdf",
+      "text": "#757575"
+    }
+  },
+  "resultIconWeb": {
+    "base": {
+      "background": "#333333",
+      "text": "#b7b7b7"
+    },
+    "light": {
+      "background": "#e0e0e0",
+      "text": "#747474"
+    }
+  },
+  "resultIconFolder": {
+    "base": {
+      "background": "#343434",
+      "text": "#bebebe"
+    },
+    "light": {
+      "background": "#dfdfdf",
+      "text": "#7e7e7e"
+    }
+  },
+  "resultCopy": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "resultCopySpan": {
+    "base": {
+      "text": "#797979"
+    },
+    "light": {
+      "text": "#868686"
+    }
+  },
+  "resultGo": {
+    "base": {
+      "text": "#666666"
+    },
+    "light": {
+      "text": "#8d8d8d"
+    }
+  },
+  "tip": {
+    "base": {
+      "marginTop": "22px",
+      "gap": "9px",
+      "padding": "12px 14px",
+      "borderRadius": "9px",
+      "text": "#868686"
+    },
+    "light": {
+      "background": "#e1e1e1",
+      "text": "#747474"
+    }
+  },
+  "tipIcon": {
+    "base": {
+      "text": "#a7a7a7"
+    },
+    "light": {
+      "text": "#727272"
+    }
+  },
+  "empty": {
+    "base": {
+      "gap": "10px",
+      "padding": "65px 0",
+      "text": "#777777"
+    },
+    "light": {
+      "text": "#878787"
+    }
+  },
+  "emptyB": {
+    "base": {
+      "text": "#c2c2c2"
+    },
+    "light": {
+      "text": "#4f4f4f"
+    }
+  },
+  "applicationSearchbox": {
+    "base": {
+      "shadow": "var(--df-elevated-shadow)"
+    }
+  },
+  "windowResultHover": {
+    "base": {
+      "shadow": "0 10px 24px var(--df-ui-hover-shadow)"
+    }
+  }
+}

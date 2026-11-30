@@ -1,0 +1,88 @@
+{
+  "footer": {
+    "base": {
+      "borderTop": "1px solid #2e2e2e",
+      "background": "#1d1d1d",
+      "padding": "0 17px",
+      "text": "#707070",
+      "paddingBlock": "4px"
+    },
+    "light": {
+      "borderColor": "#d9d9d9",
+      "background": "#e1e1e1",
+      "text": "#818181"
+    }
+  },
+  "footerB": {
+    "base": {
+      "text": "#a4a4a4",
+      "marginLeft": "5px"
+    },
+    "light": {
+      "text": "#6a6a6a"
+    }
+  },
+  "appFooterMeta": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "appFooterVersion": {
+    "base": {
+      "marginLeft": "3px"
+    }
+  },
+  "appFooterFeedbackTrigger": {
+    "base": {
+      "gap": "5px",
+      "padding": "0 2px"
+    }
+  },
+  "appFooterFeedbackPopover": {
+    "base": {
+      "gap": "3px",
+      "padding": "8px",
+      "border": "1px solid color-mix(in srgb,var(--df-accent) 22%,rgba(242,242,242,.22))",
+      "borderRadius": "9px",
+      "background": "rgba(34,34,34,.68)",
+      "shadow": "0 14px 32px rgba(6,6,6,.3)"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 20%,rgba(100,100,100,.22))",
+      "background": "rgba(236,236,236,.72)",
+      "shadow": "0 14px 32px rgba(72,72,72,.18)"
+    }
+  },
+  "appFooterFeedbackPopoverAfter": {
+    "base": {
+      "borderRight": "1px solid color-mix(in srgb,var(--df-accent) 22%,rgba(242,242,242,.22))",
+      "borderBottom": "1px solid color-mix(in srgb,var(--df-accent) 22%,rgba(242,242,242,.22))",
+      "background": "rgba(34,34,34,.78)"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 20%,rgba(100,100,100,.22))",
+      "background": "rgba(236,236,236,.86)"
+    }
+  },
+  "appFooterFeedbackTitle": {
+    "base": {
+      "padding": "2px 7px 5px",
+      "text": "#858585"
+    },
+    "light": {
+      "text": "#818181"
+    }
+  },
+  "appShellFooter": {
+    "native": {
+      "background": "rgba(29,29,29,var(--df-native-shell-alpha,.28))",
+      "borderColor": "rgba(87,87,87,.36)"
+    }
+  },
+  "appShellThemeLightFooter": {
+    "lightNative": {
+      "background": "rgba(225,225,225,var(--df-native-shell-alpha,.32))",
+      "borderColor": "rgba(185,185,185,.5)"
+    }
+  }
+}

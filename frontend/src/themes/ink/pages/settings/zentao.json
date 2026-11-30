@@ -1,0 +1,64 @@
+{
+  "zentaoAccountStatus": {
+    "base": {
+      "gap": "10px",
+      "padding": "0 4px"
+    }
+  },
+  "zentaoAccountName": {
+    "base": {
+      "text": "#c4c4c4"
+    }
+  },
+  "zentaoAccountState": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "zentaoAccountStatusOnlineZentaoAccountState": {
+    "base": {
+      "text": "#adadad"
+    }
+  },
+  "zentaoAccountStatusExpiredZentaoAccountState": {
+    "base": {
+      "text": "#9c9c9c"
+    }
+  },
+  "zentaoPasswordControlZentaoInput": {
+    "base": {
+      "paddingRight": "40px"
+    }
+  },
+  "zentaoConfigFooter": {
+    "base": {
+      "gap": "18px"
+    }
+  },
+  "zentaoStatusSuccess": {
+    "base": {
+      "text": "#62d39a"
+    },
+    "light": {
+      "text": "#29865f"
+    }
+  },
+  "zentaoStatusError": {
+    "base": {
+      "text": "#f08b91"
+    },
+    "light": {
+      "text": "#bc4e58"
+    }
+  },
+  "zentaoActions": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "zentaoCategoryToggleFocusVisible": {
+    "base": {
+      "borderRadius": "6px"
+    }
+  }
+}

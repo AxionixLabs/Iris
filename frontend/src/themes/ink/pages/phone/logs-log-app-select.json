@@ -1,0 +1,348 @@
+{
+  "logAppSelect": {
+    "base": {
+      "gap": "8px",
+      "paddingLeft": "10px",
+      "border": "1px solid #323232",
+      "borderRadius": "6px"
+    }
+  },
+  "logAppTrigger": {
+    "base": {
+      "gap": "6px",
+      "padding": "0 7px",
+      "borderLeft": "1px solid var(--df-ui-border)"
+    }
+  },
+  "logAppSelectOpen": {
+    "base": {
+      "borderColor": "#878787"
+    }
+  },
+  "logAppMenu": {
+    "base": {
+      "padding": "5px",
+      "border": "1px solid #454545",
+      "borderRadius": "8px",
+      "background": "#252525",
+      "shadow": "0 12px 30px rgba(6,6,6,.34)"
+    }
+  },
+  "logAppMenuButton": {
+    "base": {
+      "gap": "8px",
+      "padding": "7px 8px"
+    }
+  },
+  "logAppMenuButtonSpan": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "logAppMenuSvg": {
+    "base": {
+      "text": "#bfbfbf"
+    }
+  },
+  "logRecordPanel": {
+    "base": {
+      "border": "1px solid #363636",
+      "borderRadius": "8px"
+    }
+  },
+  "logRecordHeading": {
+    "base": {
+      "gap": "7px",
+      "padding": "0 6px 0 10px",
+      "borderBottom": "1px solid #333333",
+      "paddingBlock": "6px"
+    }
+  },
+  "logRecordHeadingSpan": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "logRecordHeadingSpanSvg": {
+    "base": {
+      "text": "#9a9a9a"
+    },
+    "light": {
+      "text": "#767676"
+    }
+  },
+  "logSelectAllSpan": {
+    "base": {
+      "border": "1px solid #5b5b5b",
+      "borderRadius": "3px"
+    },
+    "light": {
+      "borderColor": "#b0b0b0",
+      "background": "#f2f2f2"
+    }
+  },
+  "logSelectAllInputCheckedSpan": {
+    "base": {
+      "borderColor": "#8c8c8c",
+      "background": "#8c8c8c",
+      "shadow": "inset 0 0 0 2px var(--df-ui-inset)"
+    },
+    "light": {
+      "borderColor": "#818181",
+      "background": "#818181",
+      "shadow": "inset 0 0 0 2px #f2f2f2"
+    }
+  },
+  "logRecordList": {
+    "base": {
+      "padding": "3px 5px",
+      "scrollbarColor": "#474747 transparent"
+    },
+    "light": {
+      "scrollbarColor": "#c0c0c0 transparent"
+    }
+  },
+  "logRecordListBrowserScrollbarThumb": {
+    "base": {
+      "borderRadius": "4px",
+      "background": "#474747"
+    },
+    "light": {
+      "background": "#c0c0c0"
+    }
+  },
+  "logRecordItem": {
+    "base": {
+      "gap": "7px",
+      "padding": "4px 5px",
+      "borderRadius": "5px"
+    }
+  },
+  "logRecordItemHover": {
+    "base": {
+      "background": "rgba(61,61,61,.42)"
+    },
+    "light": {
+      "background": "rgba(220,220,220,.7)"
+    }
+  },
+  "logRecordCopySpan": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "logRecordCopyEm": {
+    "base": {
+      "padding": "1px 4px",
+      "borderRadius": "4px",
+      "background": "#313131",
+      "text": "#b7b7b7"
+    },
+    "light": {
+      "background": "#e3e3e3",
+      "text": "#6c6c6c"
+    }
+  },
+  "logRecordCopySvg": {
+    "base": {
+      "text": "#919191"
+    },
+    "light": {
+      "text": "#818181"
+    }
+  },
+  "logRecordCopySmall": {
+    "base": {
+      "marginTop": "3px",
+      "text": "#777777"
+    },
+    "light": {
+      "text": "#8e8e8e"
+    }
+  },
+  "logTitleButton": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "logRecordCopyEmAnalysisStatusQueued": {
+    "base": {
+      "background": "#323232",
+      "text": "#a8a8a8"
+    },
+    "light": {
+      "background": "#dedede",
+      "text": "#6a6a6a"
+    }
+  },
+  "logRecordCopyEmAnalysisStatusCreatingBug": {
+    "base": {
+      "background": "#373737",
+      "text": "#c8c8c8"
+    },
+    "light": {
+      "background": "#e5e5e5",
+      "text": "#6d6d6d"
+    }
+  },
+  "logRecordCopyEmAnalysisStatusAnalyzed": {
+    "base": {
+      "background": "#313131",
+      "text": "#b7b7b7"
+    }
+  },
+  "logRecordCopyEmAnalysisStatusFailed": {
+    "base": {
+      "background": "#2e2e2e",
+      "text": "#adadad"
+    },
+    "light": {
+      "background": "#dbdbdb",
+      "text": "#666666"
+    }
+  },
+  "logAnalysisResult": {
+    "base": {
+      "paddingRight": "6px"
+    }
+  },
+  "logAnalysisResultButton": {
+    "base": {
+      "gap": "4px",
+      "text": "#a0a0a0"
+    },
+    "light": {
+      "text": "#707070"
+    }
+  },
+  "logAnalysisResultButtonHover": {
+    "base": {
+      "text": "#c6c6c6"
+    }
+  },
+  "logAnalysisResultFailed": {
+    "base": {
+      "text": "#9f9f9f"
+    },
+    "light": {
+      "text": "#666666"
+    }
+  },
+  "logAnalyze": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "logDialogBackdrop": {
+    "base": {
+      "padding": "24px",
+      "background": "rgba(15,15,15,.66)"
+    },
+    "light": {
+      "background": "rgba(53,53,53,.38)"
+    }
+  },
+  "logRecordDialog": {
+    "base": {
+      "shadow": "0 24px 70px rgba(6,6,6,.48)"
+    },
+    "light": {
+      "shadow": "0 24px 70px rgba(61,61,61,.24)"
+    }
+  },
+  "logRecordDialogDeviceLogRecordHeading": {
+    "base": {
+      "gap": "9px",
+      "padding": "6px 12px 6px 15px",
+      "mediumPanel": {
+        "paddingInline": "10px"
+      }
+    }
+  },
+  "logRecordDialogDeviceLogRecordHeadingSpan": {
+    "base": {
+      "gap": "9px"
+    }
+  },
+  "logRecordDialogDeviceLogRecordHeadingSmall": {
+    "base": {
+      "marginLeft": "4px"
+    }
+  },
+  "logRecordDialogDeviceLogRecordList": {
+    "base": {
+      "padding": "8px"
+    }
+  },
+  "logRecordDialogDeviceLogRecordItem": {
+    "base": {
+      "padding": "6px 8px"
+    }
+  },
+  "logReasonBackdrop": {
+    "base": {
+      "padding": "24px",
+      "background": "rgba(15,15,15,.58)"
+    },
+    "light": {
+      "background": "rgba(53,53,53,.34)"
+    }
+  },
+  "logReasonDialog": {
+    "base": {
+      "border": "1px solid #444444",
+      "borderRadius": "8px",
+      "shadow": "0 28px 80px rgba(6,6,6,.56)"
+    },
+    "light": {
+      "borderColor": "#d4d4d4",
+      "shadow": "0 28px 80px rgba(61,61,61,.26)"
+    }
+  },
+  "logReasonDialogHeader": {
+    "base": {
+      "gap": "20px",
+      "padding": "20px 22px 17px 24px",
+      "borderBottom": "1px solid var(--df-ui-border-subtle)"
+    }
+  },
+  "logReasonDialogHeaderSpan": {
+    "base": {
+      "gap": "6px",
+      "text": "#bababa"
+    }
+  },
+  "logReasonDialogHeaderH": {
+    "base": {
+      "margin": "7px 0 4px",
+      "text": "#e5e5e5"
+    }
+  },
+  "logReasonContent": {
+    "base": {
+      "padding": "22px 24px"
+    }
+  },
+  "logReasonContentSpan": {
+    "base": {
+      "marginBottom": "8px",
+      "text": "#868686"
+    }
+  },
+  "logReasonContentP": {
+    "base": {
+      "paddingLeft": "12px",
+      "borderLeft": "3px solid #9d9d9d"
+    },
+    "light": {
+      "borderColor": "#959595"
+    }
+  },
+  "logReasonSteps": {
+    "base": {
+      "marginTop": "20px",
+      "paddingTop": "16px",
+      "borderTop": "1px solid var(--df-ui-border-subtle)"
+    }
+  }
+}

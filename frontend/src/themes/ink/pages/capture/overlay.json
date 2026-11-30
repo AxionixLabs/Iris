@@ -1,0 +1,64 @@
+{
+  "dialogFields": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "overlayButton": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "overlayButtonInputSelectTextareaFocusVisible": {
+    "base": {
+      "forcedColors": {
+        "outline": "solid 2px Highlight"
+      }
+    }
+  },
+  "overlay": {
+    "base": {
+      "background": "#131313",
+      "text": "#e5e5e5",
+      "screenshotControlGloss": "rgba(242,242,242,.08)"
+    }
+  },
+  "surface": {
+    "light": {
+      "text": "#2d2d2d",
+      "screenshotControlGloss": "rgba(242,242,242,.45)"
+    }
+  },
+  "selection": {
+    "base": {
+      "border": "2px solid #9d9d9d",
+      "shadow": "0 0 0 1px rgba(242,242,242,.75)"
+    }
+  },
+  "textInput": {
+    "base": {
+      "padding": "0 7px",
+      "border": "1px solid #545454",
+      "borderRadius": "7px"
+    }
+  },
+  "bodyScreenshotActive": {
+    "base": {
+      "background": "#131313"
+    },
+    "native": {
+      "background": "#131313"
+    }
+  },
+  "bodyScreenshotActiveRoot": {
+    "native": {
+      "background": "#131313"
+    }
+  },
+  "overlaySelectionHandle": {
+    "base": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 64%,#252525)",
+      "background": "color-mix(in srgb,var(--df-accent) 68%,white)"
+    }
+  }
+}

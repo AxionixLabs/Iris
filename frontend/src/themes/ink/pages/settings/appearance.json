@@ -1,0 +1,122 @@
+{
+  "sceneThemeSettingSceneThemeOptions": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "sceneThemeOption": {
+    "base": {
+      "padding": "6px var(--df-button-padding-inline)"
+    }
+  },
+  "sceneThemeSwatch": {
+    "base": {
+      "borderRadius": "4px",
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "sceneThemeSetting": {
+    "base": {
+      "narrowWindow": {
+        "gap": "10px"
+      }
+    }
+  },
+  "hotkeyCard": {
+    "light": {
+      "background": "#e1e1e1",
+      "borderColor": "#d0d0d0",
+      "text": "#777777"
+    }
+  },
+  "hotkeyCardKbd": {
+    "light": {
+      "text": "#636363",
+      "background": "#d9d9d9",
+      "borderColor": "#c9c9c9"
+    }
+  },
+  "category": {
+    "light": {
+      "borderColor": "#dbdbdb"
+    }
+  },
+  "categorySvg": {
+    "light": {
+      "background": "#dfdfdf",
+      "text": "#757575"
+    }
+  },
+  "settingRow": {
+    "light": {
+      "borderColor": "#dbdbdb"
+    }
+  },
+  "settingRowInputTypeCheckbox": {
+    "light": {
+      "accentColor": "#7a7a7a"
+    }
+  },
+  "themeOption": {
+    "base": {
+      "gap": "6px",
+      "paddingBlock": "3px"
+    }
+  },
+  "fontSettingControl": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "fontSettingControlInputTypeNumber": {
+    "base": {
+      "padding": "5px 8px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "fontSettingControlLabel": {
+    "base": {
+      "gap": "5px",
+      "text": "#8d8d8d"
+    }
+  },
+  "fontSettingControlLabelInputTypeCheckbox": {
+    "base": {
+      "accentColor": "#8b8b8b"
+    }
+  },
+  "navLabel": {
+    "light": {
+      "text": "#404040"
+    }
+  },
+  "categoryTabs": {
+    "light": {
+      "background": "#e4e4e4"
+    }
+  },
+  "hotkeyCaptureInputPlaceholder": {
+    "light": {
+      "text": "#919191"
+    }
+  },
+  "hotkeyCaptureActionsButton": {
+    "light": {
+      "borderColor": "#c8c8c8",
+      "text": "#7b7b7b"
+    }
+  },
+  "hotkeyCaptureActionsButtonHover": {
+    "light": {
+      "borderColor": "#9f9f9f",
+      "background": "#dedede",
+      "text": "#5b5b5b"
+    }
+  },
+  "windowCategorySvg": {
+    "light": {
+      "background": "color-mix(in srgb,var(--df-accent) 12%,#e4e4e4)"
+    }
+  }
+}

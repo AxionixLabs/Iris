@@ -1,0 +1,117 @@
+{
+  "workspaceDeviceToolsAndRecords": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "workspaceSeparateScreenDeviceToolsAndRecords": {
+    "base": {
+      "gap": "16px"
+    }
+  },
+  "screenPanel": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  },
+  "screenNative": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "screenStatus": {
+    "base": {
+      "text": "#9c9c9c",
+      "textShadow": "0 1px 3px #060606",
+      "border": "1px solid rgba(242,242,242,.3)",
+      "borderRadius": "16px",
+      "background": "rgba(242,242,242,.05)",
+      "shadow": "0 15px 30px rgba(6,6,6,.15)",
+      "padding": "0 10px"
+    }
+  },
+  "screenStatusSpan": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "screenStatusSpanBefore": {
+    "base": {
+      "background": "#8f8f8f",
+      "shadow": "0 0 0 2px #8f8f8f18"
+    }
+  },
+  "screenStatusReady": {
+    "base": {
+      "text": "#bcbcbc"
+    }
+  },
+  "screenStatusReadySpanBefore": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "screenStatusError": {
+    "base": {
+      "text": "#f09299"
+    }
+  },
+  "screenStatusErrorSpanBefore": {
+    "base": {
+      "shadow": "none"
+    }
+  },
+  "screenViewport": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "screenCanvas": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "screenCanvasScreenRevealing": {
+    "base": {
+      "webkitMaskImage": "radial-gradient(circle at 50% 50%,#060606 0 66%,rgba(6,6,6,.8) 76%,rgba(6,6,6,.38) 88%,transparent 100%)",
+      "maskImage": "radial-gradient(circle at 50% 50%,#060606 0 66%,rgba(6,6,6,.8) 76%,rgba(6,6,6,.38) 88%,transparent 100%)"
+    }
+  },
+  "screenPlaceholder": {
+    "base": {
+      "gap": "8px",
+      "padding": "18px",
+      "text": "#6f6f6f"
+    }
+  },
+  "screenPlaceholderSvg": {
+    "base": {
+      "text": "#898989"
+    }
+  },
+  "screenPlaceholderB": {
+    "base": {
+      "text": "#c2c2c2"
+    }
+  },
+  "windowScreenStatus": {
+    "base": {
+      "textShadow": "0 1px 3px rgba(6,6,6,.35)"
+    }
+  },
+  "windowScreenStatusSpanBefore": {
+    "base": {
+      "shadow": "0 0 0 3px color-mix(in srgb,var(--df-accent) 20%,transparent),0 0 10px color-mix(in srgb,var(--df-accent) 52%,transparent)"
+    }
+  },
+  "windowScreenStatusError": {
+    "base": {
+      "text": "#f09299"
+    }
+  },
+  "windowScreenStatusErrorSpanBefore": {
+    "base": {
+      "shadow": "0 0 0 3px rgba(233,116,125,.18),0 0 10px rgba(233,116,125,.42)"
+    }
+  }
+}

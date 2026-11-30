@@ -1,0 +1,94 @@
+{
+  "actionGrid": {
+    "base": {
+      "gap": "10px",
+      "marginTop": "12px"
+    }
+  },
+  "actionPanel": {
+    "base": {
+      "padding": "14px"
+    }
+  },
+  "actionHeading": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "actionHeadingSpan": {
+    "base": {
+      "borderRadius": "8px",
+      "background": "#323232",
+      "text": "#a3a3a3"
+    },
+    "light": {
+      "background": "#dfdfdf",
+      "text": "#757575"
+    }
+  },
+  "actionHeadingDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "actionHeadingIRunning": {
+    "base": {
+      "text": "#bebebe"
+    },
+    "light": {
+      "text": "#787878"
+    }
+  },
+  "actionControls": {
+    "base": {
+      "gap": "10px",
+      "marginTop": "10px"
+    }
+  },
+  "taskPath": {
+    "base": {
+      "padding": "8px 9px",
+      "border": "1px solid #323232",
+      "borderRadius": "6px",
+      "text": "#777777"
+    },
+    "light": {
+      "text": "#727272"
+    }
+  },
+  "toolsPage": {
+    "base": {
+      "padding": "10px 28px 8px",
+      "gap": "6px",
+      "mediumPanel": {
+        "padding": "20px"
+      }
+    }
+  },
+  "actionCompact": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "actionLabel": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "actionLabelSpan": {
+    "base": {
+      "borderRadius": "8px",
+      "background": "#323232",
+      "text": "#a3a3a3"
+    },
+    "light": {
+      "background": "#dfdfdf",
+      "text": "#757575"
+    }
+  },
+  "actionCopy": {
+    "base": {
+      "gap": "3px"
+    }
+  }
+}
