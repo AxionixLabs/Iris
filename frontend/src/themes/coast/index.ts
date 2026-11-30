@@ -1,4 +1,4 @@
-import {CoastalScene} from './CoastalScene'
+import {CoastalScene} from './scene'
 import type {ThemeRuntime} from '../types'
 import './styles.css'
 

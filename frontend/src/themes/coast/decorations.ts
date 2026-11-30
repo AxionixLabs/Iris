@@ -1,6 +1,6 @@
-import {createDecorationAtlas} from './assets/decorationAtlas.ts'
+import {createDecorationAtlas} from './decoration-atlas'
 import type {CoastalPalette} from './palette'
-import type {CoastRect} from './coastalRenderer'
+import type {CoastRect} from './renderer'
 
 type Kind='palm'|'boat'|'bird'
 export type CoastDecoration={kind:Kind;x:number;y:number;width:number;height:number;phase:number;bounds:CoastRect;anchor?:CoastRect;anchorIndex?:number}
@@ -167,3 +167,5 @@ export function createCoastalDecorations(gl:WebGL2RenderingContext,palette:Coast
     },dispose,
   }
 }
+
+

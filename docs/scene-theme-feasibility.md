@@ -95,7 +95,7 @@ Deskland 当前开源 Preview 只提供 Beach 和 Meadow 的完整实现，另�
 ### 实现范围
 
 - `themes/coast/theme.json` 定义场景和面板配色，`themes/coast/palette.ts` 读取场景配色，区域材质统一通过现有 styleVariables 传递到主窗口和独立窗口。
-- `themes/coast/CoastalScene.tsx` 管理可见性、减少动态效果、上下文丢失与恢复；同目录的 `coastalRenderer.ts` 用 WebGL2 绘制海岸和海浪。
+- `themes/coast/scene.tsx` 管理可见性、减少动态效果、上下文丢失与恢复；同目录的 `renderer.ts` 用 WebGL2 绘制海岸和海浪，`decorations.ts` 与 `decoration-atlas.ts` 负责鸟、船、树。
 - 岸线根据主要面板的实际几何尺寸生成低分辨率距离场，只在布局变化后更新，使用两张纹理做约 650 ms 插值；海浪动画不更新 React 状态。
 - 背景画布限制约 90 万像素，常规上限为 30 FPS，内嵌投屏活跃时为 15 FPS。隐藏时停止动画，减少动态效果时保持静帧；WebGL 不可用时保留 CSS 静态背景。
 - 原生宿主与独立提单、日志、剪贴板窗口关闭该主题的 Acrylic，WebView2 使用不透明背景；窗口圆角继续由 DWM 负责。截图像素不绘制海岸效果。

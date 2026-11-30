@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {coastalPalettes} from './palette'
-import {createCoastalRenderer,type CoastRect} from './coastalRenderer'
+import {createCoastalRenderer,type CoastRect} from './renderer'
 
 import type {ThemeSceneProps} from '../types'
 const landmarks='[data-coast-landmark],.settings-group,.about-card'
@@ -113,3 +113,4 @@ export function CoastalScene({tone,visible,videoActive,layoutKey}:ThemeSceneProp
   return <canvas ref={canvasRef} className={`coastal-scene${available?' is-ready':''}`} aria-hidden="true"
     data-scene-motion={!visible?'paused':reducedMotion?'still':available?'running':'fallback'} data-scene-fps={videoActive?15:30}/>
 }
+

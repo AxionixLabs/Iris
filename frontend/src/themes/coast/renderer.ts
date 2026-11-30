@@ -1,5 +1,5 @@
 import type {CoastalPalette} from './palette'
-import {createCoastalDecorations,planCoastalDecorations,type CoastDecoration,type CoastDecorationPlan,type CoastPalmPlacement} from './coastalDecorations'
+import {createCoastalDecorations,planCoastalDecorations,type CoastDecoration,type CoastDecorationPlan,type CoastPalmPlacement} from './decorations'
 
 export type CoastRect = {x:number;y:number;width:number;height:number}
 const gridStep = 10
@@ -203,3 +203,4 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
     dispose(){disposed=true;active=false;release()},
   }
 }
+

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {planCoastalDecorations,coastalDecorationPose} from '../../frontend/src/themes/coast/coastalDecorations.ts'
+import {planCoastalDecorations,coastalDecorationPose} from '../../frontend/src/themes/coast/decorations.ts'
 
 let layouts=0,samples=0
 for(const [width,height] of [[1325,828],[1000,625],[1920,1200],[800,500]]){

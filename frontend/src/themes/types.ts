@@ -6,7 +6,7 @@ export type ThemeTone = 'dark'|'light'
 export type ThemeIconRole = keyof typeof classic.icons
 export type ThemeSceneProps = {tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string}
 export type ThemeManifest = {
-  id:string;name:string;description:string;version:string;format:string
+  schemaVersion:1; id:string;name:string;description:string;version:string;format:'deskflow-theme'
   window:{material:'acrylic'|'opaque';background:Record<ThemeTone,string>}
   regions:Record<ThemeTone,typeof classic.regions.dark>
   tones:Record<ThemeTone,typeof classic.tones.dark>

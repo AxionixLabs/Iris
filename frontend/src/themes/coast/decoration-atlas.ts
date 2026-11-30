@@ -1,4 +1,4 @@
-import type {CoastalPalette} from '../palette'
+import type {CoastalPalette} from './palette'
 
 export function createDecorationAtlas(palette:CoastalPalette){
   const canvas=document.createElement('canvas');canvas.width=768;canvas.height=384
@@ -41,3 +41,4 @@ export function createDecorationAtlas(palette:CoastalPalette){
   })
   return canvas
 }
+

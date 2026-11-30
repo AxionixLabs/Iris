@@ -1,22 +1,28 @@
 # DeskFlow 主题包
 
-主题包源文件使用 JSON，目录为 frontend/src/themes/：
+主题包协议固定为 schemaVersion 1，源文件目录为 frontend/src/themes/：
 
-- classic/：经典主题包，包含 theme.json 与组件入口 index.ts。
-- coast/：海岛主题包，包含配置、场景绘制、样式和程序绘制资源。
+- classic/：经典主题包，包含固定文件 theme.json、index.ts 和 assets/logo.ico。
+- coast/：海岛主题包，包含固定文件 theme.json、index.ts、styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts 和 assets/logo.ico。
 - themePackages.ts：自动发现所有子目录中的 theme.json 和 index.ts，输出供主页面、截图和独立弹窗共用的配置。
+- theme-package.contract.json：主题包文件和清单字段的唯一机器可读契约。
+- theme-package-validator.mjs：构建前和手动校验共用的实现。
 
 海岛包的完整实现均位于 coast/ 内：
 
-- index.ts：组件入口，声明场景组件并加载包内样式。
+- index.ts：唯一运行时入口，必须 default export ThemeRuntime；只能引用包内文件和共享的 themes/types.ts。
 - theme.json、palette.ts：区域、字体颜色、图标、原生窗口材质与海岛配色。
-- CoastalScene.tsx：场景生命周期、布局避让、可见性与动画开关。
-- coastalRenderer.ts：WebGL2 海水、岸线、海浪和场景合成。
-- coastalDecorations.ts：鸟、船、树的位置、数量、动画和实例绘制。
-- assets/decorationAtlas.ts：用 Canvas 绘制鸟、帆船和棕榈树并生成纹理图集。这些资源在运行时生成，没有单独的 PNG/SVG 素材文件。
+- scene.tsx：场景生命周期、布局避让、可见性与动画开关。
+- renderer.ts：WebGL2 海水、岸线、海浪和场景合成。
+- decorations.ts：鸟、船、树的位置、数量、动画和实例绘制。
+- decoration-atlas.ts：用 Canvas 绘制鸟、帆船和棕榈树并生成纹理图集。这些资源在运行时生成，没有单独的 PNG/SVG 素材文件。
 - styles.css：海岛专属区域材质与样式。
 
 每份清单包含包标识、名称、版本、区域配置、亮暗配色、四类文字颜色、图标映射和品牌资源。它们都由实际组件消费。
+
+theme.json 只允许固定顶层字段：schemaVersion、id、name、description、version、format、regions、tones、typography、icons、assets、window，以及可选的 scenePalettes。未知顶层字段、未知区域字段、未知文字字段、未知图标角色和错误类型都会被拒绝。
+
+schemaVersion 当前固定为整数 1；format 当前固定为 deskflow-theme；id 必须与包目录相同，只允许小写字母、数字和连字符，且 none 是保留值；version 使用三段数字版本，可带预发布后缀。
 
 | 配置 | 生效范围 |
 | --- | --- |
@@ -31,6 +37,8 @@
 | scenePalettes | 海岛渲染器、场景预览及海岛材质共用的海水、陆地和装饰物配色 |
 | window.material | 原生窗口使用 acrylic（Windows 毛玻璃）或 opaque（不透明场景） |
 | window.background.dark / light | 原生窗口的实色底色，使用六位十六进制颜色 |
+
+固定文件规则：每个包必须有 theme.json 和 index.ts；可选文件只有 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts。资源只能放在 assets/ 下，使用小写文件名和 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf 扩展名；logo 必须通过 ./assets/<文件名> 声明。未声明的文件、目录、大小写变体和主题包外部代码引用都视为不兼容。
 
 区域配置包括：page（应用背景）、chrome（标题栏）、sidebar（侧边栏）、main（内容区）、panel（通用面板）、raised（浮起表面）、control（控件）、inset（内嵌表面）、dialog（弹窗）、footer（状态栏）、settingsPanel（设置卡片）、devicePanel（设备卡片）、clipboard（剪贴板）、screenshotPanel（截图浮层）。
 
@@ -53,12 +61,14 @@ Windows 原生毛玻璃还使用 nativePage、nativePanel、nativeDialog、nativ
 
 构建器自动将每包的 theme.json 输出到 frontend/dist/themes/<id>/theme.json。原生宿主从这份包内元数据读取可用 ID、窗口材质和底色，因此后续添加主题也不需要修改宿主中的主题名单或颜色常量。
 
+校验在 npm.cmd run build 的 Vite 插件阶段自动执行；也可以单独运行 npm.cmd run validate:themes。校验失败会列出包目录、文件路径和字段路径，构建会立即停止。
+
 文字字号和字重继续由现有四类全局文字配置控制，强调色继续来自 app/config.ts 的 themeAccents。主题包只选择颜色，不新增文字类别或局部字号。
 
 当前为随应用构建的内置主题源文件，修改后需重新构建前端；尚无外部主题导入或 ZIP 安装功能。
 
 “只改主题包”指源码扩展边界。应用安装后直接复制主题 ZIP 并即时加载，属于另一套尚未实现的安装机制。
 
-验证命令：npm.cmd run typecheck、npm.cmd run build、node --test frontend/tests/themeTokens.test.mjs。实际渲染回归为 frontend/tests/themePackages.browser.mjs，沿用 DESKFLOW_PLAYWRIGHT_MODULE 和 DESKFLOW_UI_TEST_URL 环境变量，覆盖主题切换、清单配置修改、原生材质和独立窗口。
+验证命令：npm.cmd run validate:themes、npm.cmd run typecheck、npm.cmd run build、node --test frontend/tests/*.test.mjs。实际渲染回归为 frontend/tests/themePackages.browser.mjs，沿用 DESKFLOW_PLAYWRIGHT_MODULE 和 DESKFLOW_UI_TEST_URL 环境变量，覆盖主题切换、清单配置修改、原生材质和独立窗口。
 
 themeExtension.browser.mjs 会临时增加第三个完整主题目录，验证自动发现、设置入口、自定义场景/图标/图片/CSS、亮暗模式、切换与重载、截图浮层和原生元数据输出；完成后自动清理该测试主题。测试后重新构建前端以移除构建产物中的临时主题。

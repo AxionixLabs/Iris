@@ -31,17 +31,19 @@ try {
   await mkdir(join(directory,'assets'),{recursive:true})
   await writeFile(join(directory,'theme.json'),JSON.stringify(manifest,null,2))
   await writeFile(join(directory,'assets/logo.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#d8f7ff" d="m12 1 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/></svg>')
-  await writeFile(join(directory,'runtime.tsx'),[
-    "import {forwardRef} from 'react'",
-    "import type {ThemeRuntime,ThemeSceneProps} from '../types'",
-    "import type {LucideProps} from 'lucide-react'",
-    "import './styles.css'",
-    "const AuroraPhone=forwardRef<SVGSVGElement,LucideProps>((props,ref)=> <svg {...props} ref={ref} viewBox='0 0 24 24' data-extension-icon='phone'><path d='M12 2 21 12 12 22 3 12Z' fill='none' stroke='currentColor'/></svg>)",
-    "const Scene=({visible}:ThemeSceneProps)=><div className='aurora-extension-scene' data-extension-scene data-active={String(visible)} aria-hidden='true'/>",
-    "export default {Scene,icons:{'aurora-phone':AuroraPhone}} satisfies ThemeRuntime",
+  await writeFile(join(directory,'scene.tsx'),[
+    "import type {ThemeSceneProps} from '../types'",
+    "export function AuroraScene({visible}:ThemeSceneProps){return <div className='aurora-extension-scene' data-extension-scene data-active={String(visible)} aria-hidden='true'/>}",
   ].join('\n'))
-  // JSX belongs in a TSX implementation; the discovered entry stays index.ts.
-  await writeFile(join(directory,'index.ts'),"export {default} from './runtime'\n")
+  await writeFile(join(directory,'index.ts'),[
+    "import {createElement,forwardRef} from 'react'",
+    "import type {ThemeRuntime} from '../types'",
+    "import type {LucideProps} from 'lucide-react'",
+    "import {AuroraScene} from './scene'",
+    "import './styles.css'",
+    "const AuroraPhone=forwardRef<SVGSVGElement,LucideProps>((props,ref)=>createElement('svg',{...props,ref,viewBox:'0 0 24 24','data-extension-icon':'phone'},createElement('path',{d:'M12 2 21 12 12 22 3 12Z',fill:'none',stroke:'currentColor'})))",
+    "export default {Scene:AuroraScene,icons:{'aurora-phone':AuroraPhone}} satisfies ThemeRuntime",
+  ].join('\n'))
   await writeFile(join(directory,'styles.css'),[
     'html[data-theme-package="'+id+'"] .app-shell .sidebar .nav {border-radius:20px}',
     'html[data-theme-package="'+id+'"] .app-shell:not(.dialog-shell) {position:relative;isolation:isolate}',

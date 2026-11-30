@@ -68,6 +68,7 @@ namespace DeskFlow.Native
             {
                 manifest = JsonUtil.CreateSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
                 object value;
+                if (manifest == null || !manifest.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 1) return false;
                 if (manifest == null || !manifest.TryGetValue("id", out value) || JsonUtil.StringValue(value, "") != id) return false;
                 if (!manifest.TryGetValue("format", out value) || JsonUtil.StringValue(value, "") != "deskflow-theme") return false;
                 if (!manifest.TryGetValue("window", out value)) return false;

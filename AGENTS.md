@@ -37,6 +37,8 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内运行时可提供 `Scene`、`icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
 
+主题包文件名和 manifest 字段以 `frontend/src/themes/theme-package.contract.json` 为准，构建阶段必须通过 `theme-package-validator.mjs`。新增主题不能添加未声明的根文件、子目录、manifest 字段或外部代码引用；修改协议时必须同步更新契约、校验器、文档和失败用例。
+
 ### 变量使用规则
 
 优先使用 `frontend/src/styles.css` 已有的语义变量：

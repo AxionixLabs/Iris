@@ -10,7 +10,7 @@ export const themePackages:Record<string,ThemeManifest> = Object.create(null)
 export const themeBundles:Record<string,ThemeRuntime & {Scene:ComponentType<ThemeSceneProps>|null}> = Object.create(null)
 for(const [path,manifest] of Object.entries(manifests)) {
   const folder=path.split('/')[1]
-  if(!/^[a-z][a-z0-9-]{0,63}$/.test(manifest.id)||manifest.id==='none'||manifest.id!==folder||manifest.format!=='deskflow-theme')
+  if(manifest.schemaVersion!==1||!/^[a-z][a-z0-9-]{0,63}$/.test(manifest.id)||manifest.id==='none'||manifest.id!==folder||manifest.format!=='deskflow-theme')
     throw new Error('无效的主题包标识：'+path)
   if(!['acrylic','opaque'].includes(manifest.window.material))throw new Error('主题包缺少有效窗口材质：'+folder)
   const logo=manifest.assets.logo
