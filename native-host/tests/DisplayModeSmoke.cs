@@ -23,6 +23,7 @@ internal static partial class DisplayModeSmoke
     [STAThread]
     private static int Main(string[] args)
     {
+        if(args.Contains("--theme-catalog-only")) { ThemePackageCatalogSmoke.Run(); return 0; }
         string root = Path.Combine(Path.GetTempPath(), "DeskFlow.DisplayMode." + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "user"));
         File.WriteAllText(Path.Combine(root, "user", "config.json"), "{\"separate_screen_mode\":false,\"visual_mode\":\"liquid-glass\",\"window_opacity\":0.7,\"scene_theme\":\"" +
@@ -46,7 +47,8 @@ internal static partial class DisplayModeSmoke
                 try
                 {
                     ThemePackageCatalogSmoke.Run();
-                    if (args.Contains("--coastal-only")) await RunCoastalTheme(form);
+                    if (args.Contains("--theme-system-only")) await RunThemeSystem(form);
+                    else if (args.Contains("--coastal-only")) await RunCoastalTheme(form);
                     else if (args.Contains("--screenshot-toolbar-only")) await RunScreenshotToolbarTheme(form);
                     else if (args.Contains("--records-only")) await RunRecordWindows(form);
                     else await Run(form, !args.Contains("--skip-screen-capture"));
@@ -78,7 +80,7 @@ internal static partial class DisplayModeSmoke
             if(expected.visual_mode!=='normal'||expected.window_opacity!==(patch.window_opacity??0.8))throw Error('Legacy mode accepted');
             for(let attempt=0;attempt<100;attempt++){
               const shell=document.querySelector('.app-shell');
-              if(shell?.classList.contains('theme-'+expected.theme)&&shell.dataset.themeAccent===expected.theme_accent){
+              if(shell?.classList.contains('theme-'+expected.theme)&&shell.dataset.themeAccent==='#DE7622'){
                 await new Promise(resolve=>setTimeout(resolve,200));return;
               }
               await new Promise(resolve=>setTimeout(resolve,50));
@@ -95,7 +97,7 @@ internal static partial class DisplayModeSmoke
               await apply({theme_accent:'#F596AA'});
               const second=colors(),nextIcon=getComputedStyle(document.querySelector('.settings-category>svg')).color;
               if(JSON.stringify(first)!==JSON.stringify(second))throw Error('Text color changed with accent: '+theme);
-              if(icon===nextIcon)throw Error('Icon accent stopped following palette: '+theme);
+              if(icon!==nextIcon)throw Error('Obsolete accent changed package icon color: '+theme);
               if(document.querySelector('.theme-transition-layer'))throw Error('Config synchronization unexpectedly animated the theme');
             }
             return true;
@@ -168,7 +170,7 @@ internal static partial class DisplayModeSmoke
                   if(!layer||!layer.inert||layer.getAttribute('aria-hidden')!=='true')throw Error('Missing inert outgoing theme');
                   const mirror=layer.querySelector('.app-shell');
                   if(!root.classList.contains('theme-'+next)||!mirror.classList.contains('theme-'+previous))throw Error('Wrong theme in live/copy roots');
-                  if(mirror.dataset.themeAccent!=='" + accent + @"')throw Error('Lost accent');
+                  if(mirror.dataset.themeAccent!=='#DE7622')throw Error('Lost accent');
                   if(layer.querySelector('[id]'))throw Error('Duplicate IDs in transition copy');
                   if(mirror.querySelector('.main').scrollTop!==scroll||main.scrollTop!==scroll)throw Error('Scroll position changed');
                   const rect=root.getBoundingClientRect(),copyRect=mirror.getBoundingClientRect();
@@ -311,7 +313,7 @@ internal static partial class DisplayModeSmoke
                     await Task.Delay(300);
                     await RequireJs(dialog.CoreWebView, @"(()=>{
                       const root=document.querySelector('" + (type == "clipboard" ? ".app-shell.clipboard-popup" : ".monitor-workflow-window") + @".theme-" + theme + @"');
-                      if(!root||root.dataset.themeAccent!=='" + accent + @"')return false;
+                      if(!root||root.dataset.themeAccent!=='#DE7622')return false;
                       const alpha=element=>{
                         const value=getComputedStyle(element).backgroundColor;
                         return value.startsWith('rgba(')?Number(value.match(/,\s*([\d.]+)\)$/)[1]):1;

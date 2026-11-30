@@ -49,6 +49,30 @@ namespace DeskFlow.Native
             return Color.FromArgb(44, 46, 52);
         }
 
+        internal uint AcrylicTint(string selection, string tone)
+        {
+            object value;
+            Dictionary<string, object> colors;
+            if(Window(selection).TryGetValue("acrylicTint",out value) && (colors=value as Dictionary<string,object>)!=null && colors.TryGetValue(tone,out value))
+            {
+                string color=JsonUtil.StringValue(value,"");
+                if(Regex.IsMatch(color,"^#[0-9a-fA-F]{8}$"))
+                {
+                    uint rgba=Convert.ToUInt32(color.Substring(1),16);
+                    // CSS #RRGGBBAA to Windows AccentPolicy #AABBGGRR.
+                    return ((rgba&255)<<24)|((rgba>>8&255)<<16)|((rgba>>16&255)<<8)|(rgba>>24);
+                }
+            }
+            return 0;
+        }
+
+        internal bool DarkMode(string selection,string tone)
+        {
+            object value;
+            Dictionary<string,object> modes;
+            return Window(selection).TryGetValue("darkMode",out value) && (modes=value as Dictionary<string,object>)!=null && modes.TryGetValue(tone,out value) && JsonUtil.BoolValue(value,false);
+        }
+
         private Dictionary<string, object> Window(string selection)
         {
             Dictionary<string, object> manifest;
@@ -68,7 +92,7 @@ namespace DeskFlow.Native
             {
                 manifest = JsonUtil.CreateSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
                 object value;
-                if (manifest == null || !manifest.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 1) return false;
+                if (manifest == null || !manifest.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 2) return false;
                 if (manifest == null || !manifest.TryGetValue("id", out value) || JsonUtil.StringValue(value, "") != id) return false;
                 if (!manifest.TryGetValue("format", out value) || JsonUtil.StringValue(value, "") != "deskflow-theme") return false;
                 if (!manifest.TryGetValue("window", out value)) return false;

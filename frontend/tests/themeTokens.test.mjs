@@ -45,3 +45,10 @@ test('shared palette exposes dark and light surface, text, border and status tok
   assert.match(css, /\.theme-light\s*\{[\s\S]*--df-color-page:/)
   assert.match(css, /--df-ui-inset:var\(--df-region-inset\)/)
 })
+
+test('shared CSS color literals are supplied only by package foundation tokens',()=>{
+  for(const file of cssFiles.filter(file=>!file.includes('themes'))){
+    const declarations=[...readFileSync(file,'utf8').matchAll(/\{([^{}]*)\}/g)].map(match=>match[1]).join('\n')
+    assert.doesNotMatch(declarations,/#[0-9a-fA-F]{3,8}\b|\brgba?\(/,file)
+  }
+})

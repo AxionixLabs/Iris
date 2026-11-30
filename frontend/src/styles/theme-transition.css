@@ -16,8 +16,8 @@
   background: var(--df-theme-transition-background);
   mask-image: radial-gradient(circle at var(--df-theme-reveal-x) var(--df-theme-reveal-y),
     transparent 0, transparent calc(var(--df-theme-reveal-radius) - 28px),
-    rgb(0 0 0 / .58) var(--df-theme-reveal-radius), #000 calc(var(--df-theme-reveal-radius) + 28px), #000 150vmax);
-  animation: deskflow-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both;
+    var(--df-palette-color010) var(--df-theme-reveal-radius), var(--df-palette-color011) calc(var(--df-theme-reveal-radius) + 28px), var(--df-palette-color011) 150vmax);
+  animation: deskflow-theme-reveal var(--df-effect-duration001) var(--df-effect-easing001) both;
 }
 
 .theme-transition-layer > .app-shell { isolation: isolate; }

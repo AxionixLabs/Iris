@@ -75,7 +75,7 @@ internal static partial class DisplayModeSmoke
         {
             if (theme == "light" && accent == "#813C85") form.Size = new System.Drawing.Size(832, 520);
             await main.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
-            await WaitRecordUi(main, "document.querySelector('.app-shell:not(.dialog-shell).theme-" + theme + "')?.dataset.themeAccent==='" + accent + "'", "header theme");
+            await WaitRecordUi(main, "document.querySelector('.app-shell:not(.dialog-shell).theme-" + theme + "')?.dataset.themeAccent==='#DE7622'", "header theme");
             await main.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":0,\"y\":0}");
             await main.ExecuteScriptAsync(@"(()=>{const button=document.querySelector('.topbar-submission-records');
               window.__recordHeaderColor=getComputedStyle(button).color;window.__recordHeaderBounds=button.getBoundingClientRect().toJSON();})()");
@@ -131,7 +131,7 @@ internal static partial class DisplayModeSmoke
         foreach (string theme in new[] { "dark", "light" }) foreach (string accent in new[] { "#F596AA", "#813C85" })
         {
             await main.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
-            await WaitRecordUi(web, "document.querySelector('.records-window-backdrop.theme-" + theme + "')?.dataset.themeAccent==='" + accent + "'", "record window theme synchronizes");
+            await WaitRecordUi(web, "document.querySelector('.records-window-backdrop.theme-" + theme + "')?.dataset.themeAccent==='#DE7622'", "record window theme synchronizes");
             submissions.Size = new System.Drawing.Size(630, 544);
             await CheckRecordGlass(submissions);
             await RequireJs(web, @"(()=>{const root=document.querySelector('.records-window-backdrop'),panel=root.querySelector('.device-log-record-panel'),list=root.querySelector('.device-log-record-list');
@@ -217,7 +217,7 @@ internal static partial class DisplayModeSmoke
         foreach (string theme in new[] { "dark", "light" }) foreach (string accent in new[] { "#F596AA", "#813C85" })
         {
             await main.ExecuteScriptAsync("deskflowNative.api.save_config({theme:'" + theme + "',theme_accent:'" + accent + "'})");
-            await WaitRecordUi(web, "document.querySelector('.records-window-backdrop.theme-" + theme + "')?.dataset.themeAccent==='" + accent + "'", "log window theme synchronizes");
+            await WaitRecordUi(web, "document.querySelector('.records-window-backdrop.theme-" + theme + "')?.dataset.themeAccent==='#DE7622'", "log window theme synchronizes");
             logs.Size = new System.Drawing.Size(630, 544);
             await CheckRecordGlass(logs);
             await RequireJs(web, @"(()=>{const list=document.querySelector('.device-log-record-list');list.scrollTop=list.scrollHeight;

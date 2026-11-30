@@ -1,10 +1,10 @@
-:root{--df-submission-warning:#e5ad46}
-.theme-light{--df-submission-warning:#8a5900}
+:root{--df-submission-warning:var(--df-palette-color001)}
+.theme-light{--df-submission-warning:var(--df-palette-color002)}
 .submission-refresh-button.tool{display:inline-flex;align-items:center;justify-content:center;gap:var(--df-button-gap);height:var(--df-button-size-compact);padding:0 var(--df-button-padding-inline);border-radius:var(--df-button-radius);color:var(--df-ui-text);font-size:var(--df-feature-body-size);font-weight:var(--df-feature-body-weight);white-space:nowrap}
 .submission-refresh-button.tool.compact{width:var(--df-button-size-compact);min-width:var(--df-button-size-compact);padding:0}
 .submission-refresh-button svg{flex-shrink:0;color:var(--df-ui-accent-icon)}
 .submission-record-actions,.device-operation-latest-actions{display:flex;align-items:center;gap:var(--df-button-gap)}
-.submission-record-copy>.submission-wait-message{margin:4px 0 0;color:var(--df-ui-muted);font-size:var(--df-description-size);font-weight:var(--df-description-weight);white-space:normal;overflow-wrap:anywhere}
+.submission-record-copy>.submission-wait-message{margin:var(--df-metric-space4) 0 0;color:var(--df-ui-muted);font-size:var(--df-description-size);font-weight:var(--df-description-weight);white-space:normal;overflow-wrap:anywhere}
 .submission-record-status-mark.status-warning{background:var(--df-submission-warning)}
 .submission-record-status.status-warning,.analysis-status.warning{color:var(--df-submission-warning)}
 .device-operation-item.device-operation-latest.warning{--operation-status:var(--df-submission-warning)}

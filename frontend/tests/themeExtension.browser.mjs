@@ -20,7 +20,7 @@ const manifest=JSON.parse(snapshot)
 manifest.id=id
 manifest.name='极光扩展验证'
 manifest.description='包内独立场景、样式、SVG 图标和品牌资源'
-manifest.window={material:'opaque',background:{dark:'#10203a',light:'#f0f5ff'}}
+manifest.window={...manifest.window,material:'opaque',background:{dark:'#10203a',light:'#f0f5ff'}}
 manifest.assets.logo='./assets/logo.svg'
 manifest.icons.phone='aurora-phone'
 for(const tone of ['dark','light'])Object.assign(manifest.regions[tone],{

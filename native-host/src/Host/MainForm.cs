@@ -373,6 +373,14 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
+            if(message.Msg==0x001A && ready && !quitting) // WM_SETTINGCHANGE: accessibility preferences.
+            {
+                BeginInvoke(new Action(delegate {
+                    if(quitting)return;
+                    ApplyCurrentBackdrop();
+                    foreach(WebViewDialogForm dialog in webViewDialogs.Values.ToArray())dialog.ApplyNativeWindowChrome();
+                }));
+            }
             if (message.Msg == 0x0020 && !fullScreen && WindowState == FormWindowState.Normal) // WM_SETCURSOR
             {
                 int edge = (message.LParam.ToInt32() & 0xffff) - 9;
@@ -2268,6 +2276,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void ApplyCurrentBackdropCore()
         {
             if (!IsHandleCreated || screenshotActive) return;
+            ApplyThemeMode(Handle,ThemeDarkMode);
+            if(SystemInformation.HighContrast){nativeBackdropActive=false;backdrop.Disable(Handle);BackColor=SystemColors.Window;return;}
             if (UsesOpaqueTheme)
             {
                 nativeBackdropActive = false;
@@ -2280,7 +2290,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             // Keep the native rounded window as the single outer corner. The
             // page root fills that clipped surface instead of drawing a second,
             // differently-sized corner inside it.
-            nativeBackdropActive = backdrop.Apply(Handle, !fullScreen);
+            nativeBackdropActive = backdrop.Apply(Handle, !fullScreen, ThemeAcrylicTint, ThemeDarkMode);
         }
 
         private readonly ThemePackageCatalog themePackages = new ThemePackageCatalog(
@@ -2300,11 +2310,20 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 JsonUtil.StringValue(ConfigValue("theme"), "dark")); }
         }
 
+        internal uint ThemeAcrylicTint { get { return themePackages.AcrylicTint(JsonUtil.StringValue(ConfigValue("scene_theme"),"none"),JsonUtil.StringValue(ConfigValue("theme"),"dark")); } }
+        internal bool ThemeDarkMode { get { return themePackages.DarkMode(JsonUtil.StringValue(ConfigValue("scene_theme"),"none"),JsonUtil.StringValue(ConfigValue("theme"),"dark")); } }
+
         internal static void ApplyOpaqueWindowCorners(IntPtr window, bool rounded)
         {
             if (WindowsAcrylicBackdrop.WindowsBuild < 22000) return;
             int corner = rounded ? 2 : 1;
             NativeMethods.DwmSetWindowAttribute(window, 33, ref corner, sizeof(int));
+        }
+
+        internal static void ApplyThemeMode(IntPtr window,bool darkMode)
+        {
+            if(WindowsAcrylicBackdrop.WindowsBuild<22000)return;
+            int value=darkMode?1:0;NativeMethods.DwmSetWindowAttribute(window,20,ref value,sizeof(int));
         }
 
         private void PositionMainWindow()

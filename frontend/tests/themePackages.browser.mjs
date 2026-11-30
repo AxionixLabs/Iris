@@ -47,7 +47,7 @@ async function style(page,selector,property='backgroundColor') {
 }
 async function screenshot(page) {
   await page.waitForFunction(()=>typeof window.openScreenshot==='function')
-  await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=960;canvas.height=600;canvas.getContext('2d').fillRect(0,0,960,600);window.openScreenshot(canvas.toDataURL())})
+  await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=960;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='rgb(40 90 110)';ctx.fillRect(0,0,960,600);window.openScreenshot(canvas.toDataURL())})
   await page.locator('.screenshot-history-panel').waitFor()
   await page.waitForFunction(()=>document.querySelector('.screenshot-canvas')?.width>0)
   await page.mouse.move(350,200)
@@ -55,6 +55,11 @@ async function screenshot(page) {
   await page.mouse.move(610,420)
   await page.mouse.up()
   await page.locator('.screenshot-toolbar-float').waitFor()
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  const pixel=await page.locator('.screenshot-canvas').evaluate(canvas=>{
+    const rect=canvas.getBoundingClientRect();return [...canvas.getContext('2d').getImageData(Math.round((470-rect.x)*canvas.width/rect.width),Math.round((310-rect.y)*canvas.height/rect.height),1,1).data]
+  })
+  assert.deepEqual(pixel,[40,90,110,255],'selected screenshot pixels retain original colors')
 }
 
 try {
@@ -64,6 +69,8 @@ try {
     const {page,context,errors}=await open(id,tone,{native,accent,width:accent==='#813C85'?720:960})
     try {
       await page.getByRole('button',{name:'设置',exact:true}).click()
+      assert.equal(await page.getByRole('radiogroup',{name:'主题色',exact:true}).count(),0)
+      assert.equal(await page.locator('.app-shell:not(.dialog-shell)').evaluate(e=>getComputedStyle(e).getPropertyValue('--df-accent').trim()),packages[id].interaction[tone].accent)
       assert.equal(await page.locator('.sidebar [data-theme-icon="settings"]').getAttribute('class').then(value=>value.includes('lucide-sliders-horizontal')),true)
       const chrome=await style(page,'.topbar')
       if(id==='coast')assert.equal(chrome,'rgba(0, 0, 0, 0)')
@@ -123,6 +130,7 @@ try {
     Object.assign(fixture.regions[tone],{chrome:'#123456',sidebar:'#234567',footer:'#345678',settingsPanel:'#456789',devicePanel:'#56789a',dialog:'#6789ab',nativeDialog:'#6789ab',screenshotPanel:'#789abc',control:'#89abcd'})
     Object.assign(fixture.typography,{appTitle:'#d1d2d3',featureTitle:'#c1c2c3',featureBody:'#b1b2b3',description:'#a1a2a3'})
     Object.assign(fixture.icons,{phone:'bug',refresh:'clock',close:'check',scene:'wrench'})
+    fixture.metrics.button6='18px'
     fixture.assets.logo=''
     const {page,context,errors}=await open(id,tone,{fixture})
     try {
@@ -137,6 +145,7 @@ try {
       assert.equal(await style(page,'.device-selector-bar'),'rgb(86, 120, 154)')
       await page.getByRole('button',{name:'设置',exact:true}).click()
       assert.equal(await style(page,'.scene-theme-setting-group'),'rgb(69, 103, 137)')
+      assert.equal(await style(page,'.scene-theme-option','borderRadius'),'18px')
       assert.equal(await style(page,'.font-setting-control input[type="number"]'),'rgb(137, 171, 205)')
       assert.equal(await style(page,'.scene-theme-option','color'),'rgb(177, 178, 179)')
       assert(await page.locator('.brand-mark [data-theme-icon="brand"]').count()>0)
@@ -159,6 +168,24 @@ try {
         checks++
       }finally{await context.close()}
     }
+  }
+  for(const id of ['classic','coast'])for(const tone of ['dark','light']) {
+    if(filter&&!('accessibility-'+id+'-'+tone).includes(filter))continue
+    const {page,context,errors}=await open(id,tone)
+    try{
+      await page.emulateMedia({forcedColors:'active',reducedMotion:'reduce'})
+      await page.waitForFunction(()=>document.documentElement.dataset.themeContrast==='forced')
+      const duration=await page.locator('.device-refresh').evaluate(e=>getComputedStyle(e).transitionDuration)
+      assert(duration.split(',').every(value=>parseFloat(value)===0))
+      await page.getByRole('button',{name:'设置',exact:true}).click()
+      await page.keyboard.press('Tab')
+      await page.locator('.scene-theme-option').first().focus()
+      assert.equal(await page.locator('.scene-theme-option').first().evaluate(e=>getComputedStyle(e).outlineStyle),'solid',JSON.stringify({id,tone,focus:await page.locator('.scene-theme-option').first().evaluate(e=>e.matches(':focus-visible'))}))
+      if(id==='coast')assert.equal(await style(page,'.coastal-scene','display'),'none')
+      await page.emulateMedia({forcedColors:'none',reducedMotion:'no-preference'})
+      await page.waitForFunction(()=>document.documentElement.dataset.themeContrast==='normal'&&document.documentElement.dataset.reducedMotion==='false')
+      assert.deepEqual(errors,[]);checks++
+    }finally{await context.close()}
   }
   console.log('PASS theme packages: '+checks+' browser cases (themes, tones, accents, native surfaces, manifest edits and standalone windows)')
 }finally{await browser.close()}

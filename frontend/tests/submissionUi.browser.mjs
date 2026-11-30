@@ -1,3 +1,4 @@
+// Legacy theme_accent fixture values intentionally verify they cannot override package colors.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {mkdir,writeFile} from 'node:fs/promises'
@@ -35,10 +36,10 @@ try{
         window.focus=()=>{window.__focusCalls++}
       })
       await page.goto(baseUrl)
-      await page.waitForFunction(({bodySize,accent})=>{
+      await page.waitForFunction(({bodySize})=>{
         const root=document.querySelector('.app-shell:not(.dialog-shell)')
         return typeof window.focusSearch==='function'&&root&&!document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')&&
-          root.dataset.themeAccent===accent&&
+          root.dataset.themeAccent==='#DE7622'&&
           parseFloat(getComputedStyle(root).getPropertyValue('--df-feature-body-size'))===bodySize
       },{bodySize,accent})
       await page.waitForFunction(()=>document.querySelector('.device-operation-latest-copy>p')?.textContent.includes('正在常驻抓取'))

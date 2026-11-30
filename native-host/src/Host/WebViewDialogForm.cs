@@ -340,6 +340,8 @@ namespace DeskFlow.Native
         private void ApplyNativeWindowChromeCore()
         {
             if (!IsHandleCreated || closing || IsDisposed) return;
+            MainForm.ApplyThemeMode(Handle,owner.ThemeDarkMode);
+            if(SystemInformation.HighContrast){nativeBackdropActive=false;backdrop.Disable(Handle);BackColor=SystemColors.Window;browser.DefaultBackgroundColor=BackColor;return;}
             try
             {
                 // Prepare the backdrop while the HWND is still cloaked. Its
@@ -356,13 +358,13 @@ namespace DeskFlow.Native
                         return;
                     }
                     BackColor = owner.ThemeWindowColor;
-                    nativeBackdropActive = backdrop.Apply(Handle, true);
+                    nativeBackdropActive = backdrop.Apply(Handle, true, owner.ThemeAcrylicTint, owner.ThemeDarkMode);
                     Color background = nativeBackdropActive ? Color.Transparent : BackColor;
                     if (browser.DefaultBackgroundColor != background) browser.DefaultBackgroundColor = background;
                     return;
                 }
                 if (WindowsAcrylicBackdrop.WindowsBuild < 22000) return;
-                int dark = 1;
+                int dark = owner.ThemeDarkMode?1:0;
                 int round = IsScreenshotWindow ? 1 : 2;
                 NativeMethods.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
                 NativeMethods.DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));

@@ -17,8 +17,6 @@ namespace DeskFlow.Native
         private const string LegacyDefaultAiPromptTemplateName = "通用移动端缺陷";
         private const string LegacyDefaultAiPrompt = "你是一名移动端软件缺陷分析助手。请结合日志、缺陷发生节点截图和录屏，识别最可能的故障现象与根因，并生成可直接提交到禅道的 Bug 信息，包括标题、复现步骤、实际结果、预期结果、影响范围和关键分析依据。不要编造附件中不存在的事实。";
         private const string DefaultAiPrompt = "项目上下文使用规则\r\n\r\n1. 当前测试项目为 Neewer Home AI 集成测试。\r\n2. 当前测试轮次为第一轮。\r\n3. Android 开发负责人为陈仕奇。\r\n4. iOS 开发负责人为陈仕奇。\r\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\r\n6. 根据开发人员信息进行初步判定缺陷归属人。";
-        private const string LegacySafflowerAccent = "#EC2D7A";
-        private const string SafflowerAccent = "#C65D7B";
         private const int MaxMonitorFrameFiles = 20;
         private const long MaxMonitorFrameBytes = 20L * 1024L * 1024L;
         private static readonly HashSet<string> DingTalkContactUrls = new HashSet<string>(
@@ -33,7 +31,7 @@ namespace DeskFlow.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "theme_accent", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "theme", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds", "submission_echo", "default_start_tab",
@@ -273,16 +271,7 @@ namespace DeskFlow.Native
         private Dictionary<string, object> GetConfig()
         {
             Dictionary<string, object> value = config.Get();
-            object rawAccent;
-            if (value.TryGetValue("theme_accent", out rawAccent) &&
-                String.Equals(JsonUtil.StringValue(rawAccent, ""), LegacySafflowerAccent,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                value = config.Update(new Dictionary<string, object>
-                {
-                    { "theme_accent", SafflowerAccent }
-                });
-            }
+            value.Remove("theme_accent");
             return DecorateConfig(value);
         }
 
@@ -325,13 +314,6 @@ namespace DeskFlow.Native
                 if (form.IsThemeAvailable(scene)) safe["scene_theme"] = form.NormalizeThemeSelection(scene);
                 else safe.Remove("scene_theme");
             }
-            if (safe.ContainsKey("theme_accent"))
-            {
-                string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
-                if (accent == LegacySafflowerAccent) accent = SafflowerAccent;
-                string[] allowedAccents = { "#DE7622", SafflowerAccent, "#80766E", "#813C85", "#F596AA", "#F2A900" };
-                if (!allowedAccents.Contains(accent)) safe.Remove("theme_accent"); else safe["theme_accent"] = accent;
-            }
             if (safe.ContainsKey("window_opacity"))
                 safe["window_opacity"] = form.SetWindowOpacity(safe["window_opacity"], false);
             if (safe.ContainsKey("screenshot_output_dir"))
@@ -369,6 +351,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
+            value.Remove("theme_accent");
             value["visual_mode"] = "normal"; // Legacy configuration compatibility.
             value["scene_theme"] = form.NormalizeThemeSelection(JsonUtil.StringValue(value.ContainsKey("scene_theme") ? value["scene_theme"] : null, "none"));
             value["submission_echo"] = SubmissionEchoEnabled(value);

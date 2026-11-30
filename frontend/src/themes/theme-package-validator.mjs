@@ -68,7 +68,10 @@ function validateManifest(directory,id,errors){
   let manifest
   try{manifest=JSON.parse(readFileSync(path,'utf8'))}catch(error){errors.push(`${id}/theme.json 不是有效 JSON：${error.message}`);return}
   const schema=contract.manifest
+  if(!manifest||typeof manifest!=='object'||Array.isArray(manifest)){errors.push(`${id}/theme.json 必须是对象`);return}
+  checkStringMap(manifest.metrics,schema.metrics,`${id}/theme.json.metrics`,errors)
   checkExact(manifest,schema.required,`${id}/theme.json`,errors,schema.optional)
+  for(const field of ['interaction','palette','effects','regions','tones'])checkExact(manifest[field],['dark','light'],`${id}/theme.json.${field}`,errors)
   if(manifest.schemaVersion!==contract.schemaVersion)errors.push(`${id}/theme.json.schemaVersion 必须是 ${contract.schemaVersion}`)
   checkString(manifest.id,`${id}/theme.json.id`,errors,{pattern:contract.idPattern,maxLength:64})
   if(manifest.id!==id)errors.push(`${id}/theme.json.id 必须与目录名一致`)
@@ -77,6 +80,9 @@ function validateManifest(directory,id,errors){
   checkString(manifest.version,`${id}/theme.json.version`,errors,{pattern:contract.versionPattern,maxLength:80})
   if(manifest.format!==contract.format)errors.push(`${id}/theme.json.format 必须是 ${contract.format}`)
   for(const tone of ['dark','light']){
+    checkStringMap(manifest.effects?.[tone],schema.effects,`${id}/theme.json.effects.${tone}`,errors)
+    checkStringMap(manifest.palette?.[tone],schema.palette,`${id}/theme.json.palette.${tone}`,errors)
+    checkStringMap(manifest.interaction?.[tone],schema.interaction,`${id}/theme.json.interaction.${tone}`,errors)
     checkStringMap(manifest.regions?.[tone],schema.regions,`${id}/theme.json.regions.${tone}`,errors)
     checkStringMap(manifest.tones?.[tone],schema.tones,`${id}/theme.json.tones.${tone}`,errors)
   }
@@ -86,6 +92,12 @@ function validateManifest(directory,id,errors){
   if(!schema.windowMaterials.includes(manifest.window?.material))errors.push(`${id}/theme.json.window.material 只能是 ${schema.windowMaterials.join(' / ')}`)
   if(!manifest.window?.background||!checkExact(manifest.window.background,['dark','light'],`${id}/theme.json.window.background`,errors)){}
   for(const tone of ['dark','light'])checkString(manifest.window?.background?.[tone],`${id}/theme.json.window.background.${tone}`,errors,{pattern:schema.colorPattern,maxLength:7})
+  checkExact(manifest.window?.acrylicTint,['dark','light'],`${id}/theme.json.window.acrylicTint`,errors)
+  checkExact(manifest.window?.darkMode,['dark','light'],`${id}/theme.json.window.darkMode`,errors)
+  for(const tone of ['dark','light']){
+    checkString(manifest.window?.acrylicTint?.[tone],`${id}/theme.json.window.acrylicTint.${tone}`,errors,{pattern:'^#[0-9a-fA-F]{8}$',maxLength:9})
+    if(typeof manifest.window?.darkMode?.[tone]!=='boolean')errors.push(`${id}/theme.json.window.darkMode.${tone} 必须是布尔值`)
+  }
   if(!checkExact(manifest.assets,schema.assets,`${id}/theme.json.assets`,errors)){}
   checkString(manifest.assets?.logo,`${id}/theme.json.assets.logo`,errors,{pattern:schema.assetPathPattern,maxLength:180})
   if(typeof manifest.assets?.logo==='string'){

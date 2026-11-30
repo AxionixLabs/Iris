@@ -15,9 +15,11 @@ internal static class ThemePackageCatalogSmoke
             Directory.CreateDirectory(theme);
             string path = Path.Combine(theme, "theme.json");
             var manifest = new Dictionary<string, object> {
-                {"schemaVersion", 1},
+                {"schemaVersion", 2},
                 {"id", "new-package"}, {"format", "deskflow-theme"},
                 {"window", new Dictionary<string, object> {
+                    {"acrylicTint",new Dictionary<string,object>{{"dark","#42464a66"},{"light","#eff3f8bb"}}},
+                    {"darkMode",new Dictionary<string,object>{{"dark",true},{"light",false}}},
                     {"material", "opaque"}, {"background", new Dictionary<string, object> {
                         {"dark", "#123456"}, {"light", "#abcdef"}
                     }}
@@ -28,6 +30,8 @@ internal static class ThemePackageCatalogSmoke
             Require(catalog.IsAvailable("new-package"), "new package discovery");
             Require(catalog.NormalizeSelection("new-package") == "new-package", "custom selection persists");
             Require(catalog.UsesOpaqueWindow("new-package"), "custom opaque material");
+            Require(catalog.AcrylicTint("new-package","dark")==0x664A4642u,"CSS tint converts to native ABGR");
+            Require(catalog.DarkMode("new-package","dark")&&!catalog.DarkMode("new-package","light"),"native dark mode follows package");
             Require(catalog.WindowColor("new-package", "dark").ToArgb() == Color.FromArgb(0x12,0x34,0x56).ToArgb(), "custom dark background");
             Require(catalog.WindowColor("new-package", "light").ToArgb() == Color.FromArgb(0xab,0xcd,0xef).ToArgb(), "custom light background");
             ((Dictionary<string, object>)manifest["window"])["material"] = "acrylic";

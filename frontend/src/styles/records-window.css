@@ -39,5 +39,5 @@ html .records-window-backdrop:is(.theme-dark,.theme-light) .device-log-record-pa
 .records-window-backdrop .submission-record-copy { overflow: hidden; }
 .records-window-backdrop .device-log-record-heading>span { min-width: 0; }
 /* Status text needs deeper semantic colors on the light window surface. */
-.records-window-backdrop.theme-light .submission-record-status:is(.status-awaiting_confirmation,.status-analyzed) { color: #23734d; }
-.records-window-backdrop.theme-light .submission-record-status:is(.status-failed,.status-expired) { color: #ad3e4a; }
+.records-window-backdrop.theme-light .submission-record-status:is(.status-awaiting_confirmation,.status-analyzed) { color: var(--df-palette-color008); }
+.records-window-backdrop.theme-light .submission-record-status:is(.status-failed,.status-expired) { color: var(--df-palette-color009); }

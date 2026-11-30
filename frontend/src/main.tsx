@@ -10,5 +10,6 @@ import './styles/pc-desktop.css'
 import './styles/theme-packages.css'
 // Package styles load after shared materials so their scoped rules take effect.
 import App from './App'
+import './styles/theme-accessibility.css'
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)

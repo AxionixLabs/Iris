@@ -113,6 +113,73 @@ internal static partial class DisplayModeSmoke
         Console.WriteLine("PASS semantic PC scene: 5 functional panels, light/dark x 2 accents, live scrolling, materials, class independence and stable decorations");
     }
 
+    private static async Task CheckActivityPanelSizing(MainForm form,CoreWebView2 web)
+    {
+        var originalSize=form.Size;
+        var originalMinimum=form.MinimumSize;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo failure=null;
+        await RequireJs(web,@"(async()=>{window.__activityConfig=await window.deskflowNative.api.get_config();return true})()","save isolated activity configuration");
+        try
+        {
+            foreach(bool separate in new[]{false,true})
+            foreach(string tone in new[]{"light","dark"})
+            {
+                await RequireJs(web,"(async()=>{await window.deskflowNative.api.save_config({separate_screen_mode:"+(separate?"true":"false")+",theme:'"+tone+"',theme_accent:'"+(tone=="light"?"#F596AA":"#813C85")+"'});return true})()","activity panel mode and tone");
+                await Task.Delay(350);form.ShowMainWindow();await Task.Delay(350);
+                await RequireJs(web,@"(()=>{
+                  const source=document.querySelector('[data-scene-key=phone-activity]'),panel=source.cloneNode(true);source.style.display='none';source.after(panel);
+                  const list=panel.querySelector('.device-operation-list'),count=panel.querySelector('.device-operation-clear-slot small');
+                  const latest='<div class=""device-operation-item device-operation-latest success""><i class=""device-operation-latest-status""></i><div class=""device-operation-latest-copy""><span class=""device-operation-latest-head""><span><b>安装测试包</b><em>最近任务</em><em class=""operation-state success"">已完成</em></span><time>10:30:00</time></span><p>示例操作已完成</p><small>位置：C:\\SceneFixture\\records</small></div></div>';
+                  const history=i=>'<div class=""device-operation-item device-operation-history info""><i></i><div class=""device-operation-history-copy""><b>手机监听</b><em>示例操作记录 '+i+'</em></div><span class=""device-operation-history-tail""><time>10:29:00</time></span></div>';
+                  window.__activityProbe={source,panel,list,set(n){list.innerHTML=n?latest+Array.from({length:n-1},(_,i)=>history(i)).join(''):'<div class=""device-operation-empty"">操作功能后，结果会显示在这里</div>';count.textContent=n+'条';list.scrollTop=0}};
+                  return true;
+                })()","isolated activity layout fixture");
+                await RequireJs(web,@"(async()=>{
+                  const p=window.__activityProbe;p.set(0);await new Promise(r=>setTimeout(r,250));p.emptyHeight=p.panel.getBoundingClientRect().height;
+                  if(p.emptyHeight<127||p.emptyHeight>160)throw Error('Empty history is not compact: '+p.emptyHeight);
+                  return true;
+                })()","empty activity remains compact");
+                await Task.Delay(700);await Capture(web,"coast-activity-"+(separate?"separate":"normal")+"-"+tone+"-empty.png");
+                await RequireJs(web,@"(async()=>{
+                  const p=window.__activityProbe;p.set(1);await new Promise(r=>setTimeout(r,150));p.oneHeight=p.panel.getBoundingClientRect().height;
+                  p.set(2);await new Promise(r=>setTimeout(r,250));p.twoHeight=p.panel.getBoundingClientRect().height;
+                  if(p.oneHeight<p.emptyHeight-1||p.twoHeight<p.oneHeight+10||p.twoHeight>260)throw Error(JSON.stringify({empty:p.emptyHeight,one:p.oneHeight,two:p.twoHeight}));
+                  const canvas=document.querySelector('.coastal-scene'),field=JSON.parse(canvas.dataset.sceneRegions).find(r=>r.key==='phone-activity');
+                  if(!field||Math.abs(field.height-p.twoHeight*canvas.clientHeight/canvas.getBoundingClientRect().height)>1)throw Error('Island did not follow compact activity height');
+                  return true;
+                })()","one/two records grow naturally and shoreline follows");
+                await Task.Delay(700);await Capture(web,"coast-activity-"+(separate?"separate":"normal")+"-"+tone+"-two.png");
+                await RequireJs(web,@"(async()=>{
+                  const p=window.__activityProbe;p.set(60);await new Promise(r=>setTimeout(r,250));
+                  const box=p.panel.getBoundingClientRect(),host=p.panel.parentElement.getBoundingClientRect();
+                  if(box.bottom>host.bottom+1||p.list.scrollHeight<=p.list.clientHeight+20)throw Error(JSON.stringify({height:box.height,bottom:box.bottom,hostBottom:host.bottom,scroll:p.list.scrollHeight,client:p.list.clientHeight}));
+                  p.list.scrollTop=p.list.scrollHeight;const last=p.list.lastElementChild.getBoundingClientRect();
+                  if(last.bottom>p.list.getBoundingClientRect().bottom+1)throw Error('Last activity is unreachable');
+                  p.set(0);await new Promise(r=>setTimeout(r,250));if(Math.abs(p.panel.getBoundingClientRect().height-p.emptyHeight)>1)throw Error('Clearing history left a tall empty island');
+                  return true;
+                })()","long history scrolls within available space and clearing shrinks it");
+                if(tone=="dark")
+                {
+                    form.MinimumSize=System.Drawing.Size.Empty;form.Size=new System.Drawing.Size(800,500);await Task.Delay(350);
+                    await RequireJs(web,@"(async()=>{
+                      const p=window.__activityProbe,page=document.querySelector('.main-device-page');p.set(60);await new Promise(r=>setTimeout(r,250));
+                      if(page.scrollWidth>page.clientWidth+1||getComputedStyle(p.list).overflowY!=='visible')throw Error('Narrow history: '+JSON.stringify({width:page.clientWidth,scroll:page.scrollWidth,overflow:getComputedStyle(p.list).overflowY,layout:getComputedStyle(p.panel.parentElement).display,viewport:innerWidth}));
+                      page.scrollTop=page.scrollHeight;await new Promise(r=>setTimeout(r,150));
+                      if(p.list.lastElementChild.getBoundingClientRect().bottom>page.getBoundingClientRect().bottom+1)throw Error('Narrow history last row is unreachable');
+                      p.set(0);page.scrollTop=0;return true;
+                    })()","narrow activity uses page scrolling and keeps the last row reachable");
+                    form.Size=originalSize;form.MinimumSize=originalMinimum;await Task.Delay(300);
+                }
+                await web.ExecuteScriptAsync("window.__activityProbe.panel.remove();window.__activityProbe.source.style.display='';delete window.__activityProbe;");
+                Console.WriteLine("PASS activity panel "+(separate?"separate":"normal")+" "+tone+": empty/one/two/60 records, shoreline, final-row access and clear");
+            }
+        }
+        catch(Exception exception){failure=System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);}
+        await RequireJs(web,@"(async()=>{if(window.__activityProbe){window.__activityProbe.panel.remove();window.__activityProbe.source.style.display='';delete window.__activityProbe}const c=window.__activityConfig;await window.deskflowNative.api.save_config({separate_screen_mode:c.separate_screen_mode,theme:c.theme,theme_accent:c.theme_accent});delete window.__activityConfig;return true})()","restore activity layout fixture and configuration");
+        form.Size=originalSize;form.MinimumSize=originalMinimum;form.ShowMainWindow();await Task.Delay(300);
+        if(failure!=null)failure.Throw();
+    }
+
     private static async Task RunCoastalTheme(MainForm form)
     {
         var view=(WebView2)Get(form,"browser");
@@ -258,6 +325,7 @@ internal static partial class DisplayModeSmoke
         await RequireJs(web,@"(async()=>{const start=window.__coastDraws,started=performance.now();await new Promise(r=>setTimeout(r,1100));const count=window.__coastDraws-start,elapsed=performance.now()-started;window.__coastVideoFrameSample={count,elapsed,fps:count*1000/elapsed};if(window.__coastVideoFrameSample.fps>17)throw Error(JSON.stringify(window.__coastVideoFrameSample));return count>=3||document.hidden||!document.hasFocus()})()","active preview keeps scene within 15 FPS budget");
         await Capture(web,"coast-normal-light.png");
         await RequireJs(web,"document.querySelector('[data-scene-key=\"phone-monitor\"][data-scene-region=\"panel\"]')!==null","monitor panel joins island geometry");
+        await CheckActivityPanelSizing(form,web);
 
         await RequireJs(web,@"(async()=>{
           const c=document.querySelector('.coastal-scene');window.__coastContextControl=c.getContext('webgl2').getExtension('WEBGL_lose_context');window.__coastContextControl.loseContext();

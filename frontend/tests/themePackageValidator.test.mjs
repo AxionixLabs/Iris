@@ -48,7 +48,7 @@ test('validator rejects malformed JSON, schema version, missing files and invali
     await writeFile(join(directory,'theme.json'),JSON.stringify(manifest))
     await rm(join(directory,'index.ts'))
     errors=validateThemePackage(directory,'fixture')
-    assert.match(errors.join('\n'),/schemaVersion 必须是 1/)
+    assert.match(errors.join('\n'),/schemaVersion 必须是 2/)
     assert.match(errors.join('\n'),/index\.ts 缺少必填文件/)
 
     await cp(join(sourceRoot,'index.ts'),join(directory,'index.ts'))
@@ -69,4 +69,49 @@ test('validator rejects bad nested types and missing declared assets',async()=>{
     assert.match(errors.join('\n'),/regions\.dark\.panel 必须是字符串/)
     assert.match(errors.join('\n'),/指向的资源不存在/)
   }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('v2 requires complete interaction states and rejects the old schema',async()=>{
+  const {root,directory}=await fixture()
+  try{
+    const manifest=JSON.parse(await readFile(join(directory,'theme.json'),'utf8'))
+    manifest.id='fixture'
+    manifest.schemaVersion=1
+    delete manifest.interaction.light.focus
+    await writeFile(join(directory,'theme.json'),JSON.stringify(manifest))
+    const errors=validateThemePackage(directory,'fixture')
+    assert.match(errors.join('\n'),/schemaVersion 必须是 2/)
+    assert.match(errors.join('\n'),/interaction.light.focus 缺少必填字段/)
+  }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('v2 validates metric/effect keys, native tint and boolean mode',async()=>{
+ const {root,directory}=await fixture()
+ try{
+  const manifest=JSON.parse(await readFile(join(directory,'theme.json'),'utf8'))
+  manifest.id='fixture';manifest.window.darkMode.light='false';manifest.window.acrylicTint.dark='#fff'
+  manifest.metrics.unknown='1px';delete manifest.effects.dark.duration001
+  await writeFile(join(directory,'theme.json'),JSON.stringify(manifest))
+  const errors=validateThemePackage(directory,'fixture').join('\n')
+  assert.match(errors,/darkMode.light 必须是布尔值/)
+  assert.match(errors,/acrylicTint.dark/)
+  assert.match(errors,/metrics.unknown 是未定义字段/)
+  assert.match(errors,/effects.dark.duration001 缺少必填字段/)
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('validator rejects nonobject manifests and unknown tone containers',async()=>{
+ const {root,directory}=await fixture()
+ try{
+  const source=JSON.parse(await readFile(join(directory,'theme.json'),'utf8'))
+  for(const value of [null,[],42]){
+   await writeFile(join(directory,'theme.json'),JSON.stringify(value))
+   assert.match(validateThemePackage(directory,'fixture').join('\n'),/theme.json 必须是对象/)
+  }
+  source.id='fixture'
+  for(const field of ['interaction','palette','effects','regions','tones'])source[field].unknown={}
+  await writeFile(join(directory,'theme.json'),JSON.stringify(source))
+  const errors=validateThemePackage(directory,'fixture').join('\n')
+  for(const field of ['interaction','palette','effects','regions','tones'])assert.match(errors,new RegExp(field+'\\.unknown 是未定义字段'))
+ }finally{await rm(root,{recursive:true,force:true})}
 })

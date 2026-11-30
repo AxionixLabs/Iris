@@ -1,4 +1,4 @@
-import type { AiPromptTemplate, MainTab, MainViewState, PcSoftware, SettingsSection, ThemeAccent } from '../domain/types'
+import type { AiPromptTemplate, MainTab, MainViewState, PcSoftware, SettingsSection } from '../domain/types'
 
 const mainViewStorageKey = 'deskflow.main-view.v1'
 
@@ -11,14 +11,6 @@ export const defaultMainView:MainViewState = {tab:'device',settingsSection:'appe
 export const pcSoftwareCatalog:PcSoftware[] = [
   {id:'neewer-control-center',name:'NEEWER Control Center',target_name:'NEEWER Control Center',prompt_template_id:'default-pc-ncc'},
   {id:'neewer-teleprompter',name:'NEEWER Teleprompter',target_name:'NEEWER Teleprompter',prompt_template_id:'default-pc-teleprompter'},
-]
-export const themeAccents:ThemeAccent[] = [
-  {name:'麂棕',color:'#DE7622',foreground:'#FFFFFF'},
-  {name:'藏花红',color:'#C65D7B',foreground:'#241116'},
-  {name:'雁灰',color:'#80766E',foreground:'#FFFFFF'},
-  {name:'桔梗紫',color:'#813C85',foreground:'#FFFFFF'},
-  {name:'桃',color:'#F596AA',foreground:'#351D23'},
-  {name:'北瓜黄',color:'#F2A900',foreground:'#332400'},
 ]
 
 export const loadMainViewState = ():MainViewState => {

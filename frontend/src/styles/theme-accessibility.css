@@ -1,0 +1,28 @@
+/* System contrast takes priority over package decoration. Scoped important
+   rules override existing material/inline tokens only in forced-colors mode. */
+@media (forced-colors:active) {
+  html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) {
+    --df-normal-background:Canvas !important;
+    --df-normal-panel:Canvas !important;
+    --df-ui-text:CanvasText !important;
+    --df-ui-strong:CanvasText !important;
+    --df-ui-muted:CanvasText !important;
+    --df-ui-accent-icon:ButtonText !important;
+    --df-ui-accent-border:ButtonText !important;
+    --df-ui-accent-hover-bg:Highlight !important;
+    --df-accent:Highlight !important;
+    --df-accent-foreground:HighlightText !important;
+  }
+  html .app-shell:not(.dialog-shell),html .themed-dialog-root [role="dialog"] {background:Canvas !important;color:CanvasText !important}
+  html .coastal-scene {display:none}
+  html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(button,input,select,textarea):focus-visible {
+    outline:solid var(--df-metric-stroke2) Highlight !important;
+  }
+  html :is(.app-shell,.themed-dialog-root) .nav.active {background:Highlight !important;color:HighlightText !important}
+}
+@media (prefers-reduced-motion:reduce) {
+  html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) *,html .theme-transition-layer {
+    animation-duration:0s !important;
+    transition-duration:0s !important;
+  }
+}

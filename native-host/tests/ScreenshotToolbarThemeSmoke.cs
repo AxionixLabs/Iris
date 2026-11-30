@@ -151,7 +151,7 @@ internal static partial class DisplayModeSmoke
             bool narrow=accent=="#F596AA";
             dialog.ClientSize=new Size(narrow?720:1280,narrow?520:720);
             await Task.Delay(150);
-            await WaitRecordUi(web,"document.querySelector('.screenshot-overlay.theme-"+theme+"')?.dataset.themeAccent==='"+accent+"'","screenshot theme/accent");
+            await WaitRecordUi(web,"document.querySelector('.screenshot-overlay.theme-"+theme+"')?.dataset.themeAccent==='#DE7622'","screenshot theme/accent");
             await RequireJs(web,@"['.screenshot-hint','.screenshot-history-panel'].every(selector=>{
               const e=document.querySelector(selector);if(!e)return false;const s=getComputedStyle(e);
               return s.backdropFilter.includes('blur(')&&s.backgroundImage!=='none'&&s.boxShadow!=='none'

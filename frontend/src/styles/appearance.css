@@ -49,7 +49,7 @@ html :is(.app-shell, .themed-dialog-root) :is(
   .submission-decision-remark, .monitor-preview-panel, .monitor-report-fields, .monitor-composer, .monitor-timeline-field
 ) {
   background: var(--df-normal-panel) !important;
-  box-shadow: none !important;
+  box-shadow:var(--df-effect-shadow001)!important;
 }
 html .workflow-dialog-root,
 html .workflow-dialog-root.theme-light {
@@ -64,7 +64,7 @@ html .workflow-dialog-root :is(
   border-color: var(--df-line) !important;
 }
 html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) button {
-  box-shadow: none !important;
+  box-shadow:var(--df-effect-shadow001)!important;
 }
 html :is(.app-shell, .themed-dialog-root, .screenshot-overlay) button.primary {
   background: var(--df-accent) !important;

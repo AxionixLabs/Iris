@@ -115,7 +115,7 @@ html[data-theme-package="coast"] .screenshot-overlay :is(.screenshot-history-pan
 /* Semantic panels share the package material, including newly added pages.
    The scoped override follows older native panel rules using !important. */
 html[data-theme-package="coast"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"] {
-  background:var(--df-region-panel) !important;
+  background:var(--df-normal-panel) !important;
   border-color:color-mix(in srgb,var(--df-coast-border) 65%,transparent);
   border-radius:8px;
   --df-ui-inset:var(--df-region-inset);

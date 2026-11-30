@@ -93,4 +93,3 @@ export type MainTab = 'settings'|'device'|'devicemesh'|'pc-desktop'
 export type AppTab = MainTab|'clipboard'|'screenshot'
 export type SettingsSection = 'appearance'|'hotkeys'|'zentao'|'system'
 export type MainViewState = { tab:MainTab; settingsSection:SettingsSection }
-export type ThemeAccent = { name:string; color:string; foreground:string }

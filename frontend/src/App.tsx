@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUpRight, Camera, Check, ChevronDown, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, X } from './themes/icons'
-import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, themeAccents, uiFeatureVisibility } from './app/config'
+import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, uiFeatureVisibility } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
@@ -25,7 +25,6 @@ import {ReleasePackageCard} from './components/ReleasePackageCard'
 import {useReleasePackages} from './features/releases/useReleasePackages'
 import {useDeviceToolStateSync} from './features/devices/useDeviceToolStateSync'
 import {deviceDiscoveryMessage} from './features/devices/deviceDiscovery'
-import {transitionTheme} from './features/theme/themeTransition'
 import {waitForWindowViewport} from './features/window/windowTransition'
 import {mergeDeviceOperation} from './domain/deviceOperations'
 import {externalScrcpyFailureMessage, type ExternalScrcpyState} from './domain/externalScrcpy'
@@ -45,7 +44,8 @@ import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionD
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
 import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
 import {MonitorDialog} from './components/dialogs/MonitorDialog'
-import {normalizeSceneTheme,type SceneTheme,normalizeThemePackage,themePackageVariables,themePackages,themeBundles} from './themes/themePackages'
+import {normalizeThemePackage,themePackages,type SceneTheme} from './themes/themePackages'
+import {useThemeManager} from './themes/useThemeManager'
 import {ThemePackageProvider} from './themes/ThemePackageProvider'
 const readFileDataUrl = (file:File) => new Promise<string>((resolve,reject) => {
   const reader = new FileReader()
@@ -98,7 +98,6 @@ export default function App() {
   const [windowScale, setWindowScale] = useState(1)
   const [windowLayoutTransition, setWindowLayoutTransition] = useState(false)
   const [separateScreenBusy, setSeparateScreenBusy] = useState(false)
-  const [sceneThemeBusy,setSceneThemeBusy] = useState(false)
   const [submissionEchoBusy, setSubmissionEchoBusy] = useState(false)
   const windowLayoutTransitionRef = useRef(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(initialMainView.settingsSection)
@@ -107,7 +106,6 @@ export default function App() {
   const [hotkeyDraft, setHotkeyDraft] = useState('')
   const hotkeyOriginalRef = useRef('')
   const debugUnlockClicksRef = useRef<number[]>([])
-  const themeSaveBusyRef = useRef(false)
   const [clips, setClips] = useState<Clip[]>([])
   const [clipQuery, setClipQuery] = useState('')
   const [androidDevices, setAndroidDevices] = useState<AndroidDevice[]>([])
@@ -159,7 +157,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', theme_accent: '#DE7622', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
+  const [config, setConfig] = useState({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false })
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
   const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
@@ -1020,7 +1018,7 @@ export default function App() {
       if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth
       if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight
       ctx.drawImage(image, 0, 0)
-      ctx.fillStyle = 'rgba(10, 13, 22, .56)'
+      ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--df-capture-dim').trim() || 'transparent'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
       const activeSelection = selectionDraft || selection
       if (activeSelection) {
@@ -1855,6 +1853,7 @@ export default function App() {
       const message = event.data || {}
       if (message.kind === 'clipboard-updated' && tab === 'clipboard') void refreshClips(clipQueryRef.current)
       if (message.kind === 'config-updated' && message.config && typeof message.config === 'object') {
+        themeManager.receiveExternal(message.config)
         setConfig(current => ({...current, ...message.config}))
       }
     }
@@ -3463,7 +3462,13 @@ export default function App() {
       }
     } finally { setScreenshotActionBusy(null) }
   }
-  const saveConfig = async (patch:Record<string,any>) => {setConfig(current=>({...current,...patch}));const r=await call('save_config',patch);if(r){setConfig(current=>({...current,...r}));showToast('配置已保存')}}
+  const saveConfig = async (patch:Record<string,any>) => {
+    if(Object.keys(patch).length>0&&Object.keys(patch).every(key=>key==='window_opacity'||key.startsWith('font_'))){
+      try{await themeManager.change(patch);showToast('配置已保存')}catch(error){showToast(error instanceof Error?error.message:'配置保存失败','error')}
+      return
+    }
+    setConfig(current=>({...current,...patch}));const r=await call('save_config',patch);if(r){setConfig(current=>({...current,...r}));showToast('配置已保存')}
+  }
   const changeSubmissionEcho = async (enabled:boolean) => {
     if (submissionEchoBusy) return
     const previous = config.submission_echo!==false
@@ -3481,19 +3486,8 @@ export default function App() {
     } finally { setSubmissionEchoBusy(false) }
   }
   const changeTheme = async (nextTheme:'dark'|'light') => {
-    if (nextTheme===config.theme||themeSaveBusyRef.current) return
-    themeSaveBusyRef.current=true
-    try {
-      await Promise.all([
-        transitionTheme(nextTheme,()=>{
-          document.body.classList.toggle('theme-light',nextTheme==='light')
-          flushSync(()=>setConfig(current=>({...current,theme:nextTheme})))
-        }),
-        call('save_config',{theme:nextTheme}).then(result=>{
-          if (result) setConfig(current=>({...current,...result}))
-        }),
-      ])
-    } finally { themeSaveBusyRef.current=false }
+    if(nextTheme===config.theme)return
+    try{await themeManager.change({theme:nextTheme},true)}catch(error){showToast(error instanceof Error?error.message:'主题保存失败','error')}
   }
   const saveDebugVersion = async () => {
     const version = debugVersionDraft.trim()
@@ -3749,66 +3743,34 @@ export default function App() {
     return <label className="setting-row hotkey-setting-row" key={key}><div><b>{label}</b><span>{description}</span></div><div className={`hotkey-capture${editing?' is-editing':''}`}><input className="text-field hotkey-capture-input" readOnly value={value ? formatHotkey(value) : ''} placeholder="点击后按下快捷键" onClick={()=>beginHotkeyEdit(key)} onFocus={()=>{if(!editing)beginHotkeyEdit(key)}} onKeyDown={captureHotkey} aria-label={`${label}快捷键`}/>{editing&&<div className="hotkey-capture-actions"><button type="button" className="hotkey-capture-confirm" title="保存快捷键" aria-label="保存快捷键" onMouseDown={e=>e.preventDefault()} onClick={()=>void commitHotkey(key)}><Check size={15}/></button><button type="button" className="hotkey-capture-cancel" title="取消修改" aria-label="取消修改" onMouseDown={e=>e.preventDefault()} onClick={cancelHotkeyEdit}><X size={15}/></button></div>}</div></label>
   }
   const updateFontSetting = (key:string, value:number|boolean) => {
-    setConfig(current => ({...current, [key]:value}))
-    void call('save_config', {[key]:value})
+    void themeManager.change({[key]:value}).catch(error=>showToast(error instanceof Error?error.message:'字体设置保存失败','error'))
   }
   const updatePanelPercent = (key:'clipboard_history_width'|'screenshot_history_height', value:number) => {
     const nextValue = clampPanelPercent(value)
     setConfig(current => ({...current, [key]:nextValue}))
     void call('save_config', {[key]:nextValue})
   }
-  const activeTheme = config.theme === 'light' ? 'light' : 'dark'
-  const sceneTheme = normalizeSceneTheme(config.scene_theme)
-  const themePackageId = normalizeThemePackage(sceneTheme)
-  const activeThemePackage = themePackages[themePackageId]
-  const ThemeScene = themeBundles[themePackageId].Scene
-  useLayoutEffect(()=>{
-    document.documentElement.dataset.sceneTheme=sceneTheme
-    document.documentElement.dataset.themePackage=themePackageId
-    return()=>{delete document.documentElement.dataset.sceneTheme;delete document.documentElement.dataset.themePackage}
-  },[sceneTheme,themePackageId])
+  const themeManager=useThemeManager(config,setConfig,patch=>call('save_config',patch))
+  const activeTheme=themeManager.tone
+  const sceneTheme=themeManager.scene
+  const activeThemePackage=themeManager.manifest
+  const ThemeScene=themeManager.Scene
+  const sceneThemeBusy=themeManager.busy
   const changeSceneTheme = async (next:SceneTheme) => {
-    if(sceneThemeBusy||next===sceneTheme)return
-    const previous=sceneTheme
-    setSceneThemeBusy(true)
-    setConfig(current=>({...current,scene_theme:next}))
+    if(next===sceneTheme)return
     try{
-      const saved=await call('save_config',{scene_theme:next})
-      if(!saved)throw new Error('界面风格保存失败')
-      setConfig(current=>({...current,...saved}))
+      await themeManager.change({scene_theme:next})
       showToast('已切换到'+themePackages[normalizeThemePackage(next)].name+'主题')
-    }catch(error){
-      setConfig(current=>({...current,scene_theme:previous}))
-      showToast(error instanceof Error?error.message:'界面风格保存失败')
-    }finally{setSceneThemeBusy(false)}
+    }catch(error){showToast(error instanceof Error?error.message:'界面风格保存失败','error')}
   }
-  const requestedThemeAccent = String(config.theme_accent||'').toUpperCase()
-  const normalizedThemeAccent = requestedThemeAccent==='#EC2D7A' ? '#C65D7B' : requestedThemeAccent
-  const activeThemeAccent = themeAccents.find(item=>item.color===normalizedThemeAccent) || themeAccents[0]
+  const activeThemeAccent = {color:activeThemePackage.interaction[activeTheme].accent,foreground:activeThemePackage.interaction[activeTheme].foreground}
   const screenMirrorMessage = (screenMirror.error || '').split(/\r?\n/).filter(Boolean).pop() || ''
   const openSettings = () => {
     setClipboardPopup(false)
     setSettingsSection('appearance')
     setTab('settings')
   }
-  const fontVariables = {
-    '--df-app-title-size': `${config.font_app_title_size || 14}px`,
-    '--df-app-title-weight': config.font_app_title_bold ? '700' : '400',
-    '--df-feature-title-size': `${config.font_feature_title_size || 25}px`,
-    '--df-feature-title-weight': config.font_feature_title_bold ? '700' : '400',
-    '--df-feature-body-size': `${config.font_feature_body_size || 12}px`,
-    '--df-feature-body-weight': config.font_feature_body_bold ? '700' : '400',
-    '--df-description-size': `${config.font_description_size || 10}px`,
-    '--df-description-weight': config.font_description_bold ? '700' : '400',
-  } as React.CSSProperties
-  const panelVariables = {
-    '--df-screenshot-history-height': `${clampPanelPercent(config.screenshot_history_height)}%`,
-    '--df-native-shell-alpha': '0.6',
-    '--df-native-panel-alpha': String(Math.max(0,Math.min(1,Number(config.window_opacity??0)))),
-    '--df-accent': activeThemeAccent.color,
-    '--df-accent-foreground': activeThemeAccent.foreground,
-  } as React.CSSProperties
-  const styleVariables = {...fontVariables, ...panelVariables,...themePackageVariables(themePackageId,activeTheme), '--df-window-scale':String(windowScale)} as React.CSSProperties
+  const styleVariables = {...themeManager.variables,'--df-screenshot-history-height':`${clampPanelPercent(config.screenshot_history_height)}%`,'--df-window-scale':String(windowScale)} as React.CSSProperties
   const submissionDialogBug = submissionDecisionDialog?.response.outcome?.action === 'create_bug'
     ? submissionDecisionDialog.response.outcome
     : null
@@ -3867,7 +3829,7 @@ export default function App() {
     }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
 
     {ThemeScene&&!clipboardPopup&&<ThemeScene tone={activeTheme}
-      visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition}
+      visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
       videoActive={tab==='device'&&!config.separate_screen_mode&&screenMirror.active}
       layoutKey={`${tab}:${settingsSection}:${config.separate_screen_mode}:${selectedDeviceSerial}:${!!selectedDevice}`}/>}
     <AppHeader model={{zentaoConnection, submissionRecordsOpen, openSubmissionRecords, call, windowFullscreen, toggleWindowFullscreen}} />
@@ -3972,7 +3934,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, activeThemeAccent, themeAccents, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>

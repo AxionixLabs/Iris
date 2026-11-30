@@ -1,3 +1,4 @@
+// Legacy theme_accent fixture values intentionally verify they cannot override package colors.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {mkdir,writeFile} from 'node:fs/promises'
@@ -44,7 +45,7 @@ try{
       await page.waitForSelector('.device-operation-latest-copy>small')
       await page.waitForFunction(({fonts})=>{
         const root=document.querySelector('.app-shell:not(.dialog-shell)')
-        if(!root||root.dataset.themeAccent!==(fonts.theme==='dark'?'#F596AA':'#813C85')||document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas'))return false
+        if(!root||root.dataset.themeAccent!=='#DE7622'||document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas'))return false
         const s=getComputedStyle(root)
         return[['app-title',fonts.app],['feature-title',fonts.title],['feature-body',fonts.body],['description',fonts.description]]
           .every(([role,size])=>parseFloat(s.getPropertyValue(`--df-${role}-size`))===size)
@@ -158,6 +159,7 @@ try{
       throw error
     }finally{await context.close()}
   }
+  assert(results.length>0,'No font/layout cases matched DESKFLOW_FONT_CASE')
   await writeFile(`${output}/results.json`,JSON.stringify(results,null,2))
   console.log(`PASS: ${results.length} font/layout combinations, complete status lines, auto-height cards and text controls, both themes, device modes and legacy display configurations, 960/720px windows; log/environment/clipboard dialogs and screenshot toolbar bounds/hover/annotation expansion`)
 }finally{await browser.close()}

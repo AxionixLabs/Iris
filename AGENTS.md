@@ -25,7 +25,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 ### 唯一来源和传递链路
 
-主题色的定义集中在 `frontend/src/app/config.ts` 的 `themeAccents`。`App.tsx` 根据保存的主题设置得到 `activeThemeAccent`，同时计算 `styleVariables`，并在应用根节点设置：
+主题颜色唯一来源是 `frontend/src/themes/<id>/theme.json` 的 v2 亮暗配置。`ThemeManager` / `useThemeManager` 根据保存的主题与模式生成颜色、尺寸、效果和字体变量，`App.tsx` 与独立窗口消费同一结果，并在根节点设置：
 
 - `theme-dark` 或 `theme-light` 类名；
 - `data-theme-accent` 属性；
@@ -33,7 +33,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 页面根节点、截图覆盖层和弹窗根节点都要沿用这条链路。新增弹窗或独立窗口时，必须接收当前主题和 `styleVariables`，不要另起一套颜色状态。
 
-经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/theme.json` 和 `frontend/src/themes/coast/theme.json`。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色与四类文字的字号、字重仍沿用现有全局配置。
+经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/theme.json` 和 `frontend/src/themes/coast/theme.json`。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色由包内 interaction 决定；四类文字字号、字重继续使用现有全局用户设置。
 
 主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内运行时可提供 `Scene`、`icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
 
@@ -78,8 +78,8 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 ### 修改主题时的检查
 
-1. 从 `themeAccents` 和变量传递链路开始检查，不在组件里复制主题状态。
-2. 在暗色和亮色下分别切换至少一个浅色强调色和深色强调色。
+1. 从包内 interaction/tones/palette 和 ThemeManager 解析链路开始检查，不在组件里复制主题状态，不重新引入 theme_accent 设置。
+2. 验证经典和海岛两包的亮暗模式；通过包内夹具修改浅色/深色强调色，检查控件状态，不依赖用户强调色选择器。
 3. 检查侧边栏选中/未选中、主按钮、输入框焦点、卡片悬停、弹窗按钮和禁用态。
 4. 检查截图、剪贴板、提单记录等独立窗口是否继续使用同一主题色。
 5. 检查浏览器重载和窗口重新拉起后主题仍从配置恢复。
@@ -162,7 +162,7 @@ cd native-host
 
 每次界面改动至少验证：
 
-- 暗色/亮色和两种对比明显的主题色；
+- 经典/海岛两套主题的暗色与亮色，以及包内浅色/深色强调色夹具；
 - 选中/未选中、悬停、焦点、禁用状态；
 - 正常主窗口、剪贴板窗口、全屏截图窗口和涉及的弹窗；
 - 窄窗口、内容较长、滚动和窗口重新拉起；
@@ -175,3 +175,7 @@ cd native-host
 - 先定位现有状态来源和 CSS 级联，再修改；不要用重复规则盲目覆盖问题。
 - 保留用户已有的未提交代码，发现冲突时缩小改动范围并在最终说明。
 - 业务行为变更和视觉调整分开描述；最终说明改了什么、为什么改、执行了哪些验证，以及仍存在的限制。
+
+## 主题 v2 与迁移验收
+
+主题包字段扩展必须同步 contract、校验器、类型、内置包和文档。共享 CSS 的颜色/间距/圆角/描边/阴影/动效使用包内 Tokens；禁止重新写入界面色值。系统对比度和减少动画策略优先于装饰；四类字体与媒体内容边界继续遵守上文。实施记录见 docs/theme-system-migration.md，每项自测通过后再进入下一项。

@@ -7,8 +7,12 @@ export type ThemeSceneRegion = 'panel'|'media'|'chrome'|'toolbar'|'overlay'
 export type ThemeIconRole = keyof typeof classic.icons
 export type ThemeSceneProps = {tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string}
 export type ThemeManifest = {
-  schemaVersion:1; id:string;name:string;description:string;version:string;format:'deskflow-theme'
-  window:{material:'acrylic'|'opaque';background:Record<ThemeTone,string>}
+  schemaVersion:2; id:string;name:string;description:string;version:string;format:'deskflow-theme'
+  window:{material:'acrylic'|'opaque';background:Record<ThemeTone,string>;acrylicTint:Record<ThemeTone,string>;darkMode:Record<ThemeTone,boolean>}
+  interaction:Record<ThemeTone,Record<'accent'|'foreground'|'hover'|'pressed'|'soft'|'muted'|'border'|'background'|'icon'|'hoverBackground'|'hoverBorder'|'disabledBackground'|'disabledText'|'focus'|'captureDim',string>>
+  palette:Record<ThemeTone,Record<string,string>>
+  metrics:Record<string,string>
+  effects:Record<ThemeTone,Record<string,string>>
   regions:Record<ThemeTone,typeof classic.regions.dark>
   tones:Record<ThemeTone,typeof classic.tones.dark>
   typography:typeof classic.typography

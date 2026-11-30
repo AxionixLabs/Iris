@@ -12,16 +12,21 @@ namespace DeskFlow.Native
         private bool active;
         private bool rounded;
         private bool moving;
+        private uint tint;
+        private bool darkMode;
 
         internal WindowsAcrylicBackdrop() : this(WindowsBuild) { }
         internal WindowsAcrylicBackdrop(int build) { windowsBuild = build; }
 
-        internal bool Apply(IntPtr window, bool useRoundedCorners)
+        internal bool Apply(IntPtr window, bool useRoundedCorners, uint themeTint, bool themeDarkMode)
         {
             if (window == IntPtr.Zero) return false;
             if (initialized && appliedWindow == window)
             {
                 if (rounded != useRoundedCorners) ApplyCorners(window, useRoundedCorners);
+                if(tint!=themeTint && windowsBuild>=17134)SetAccent(window,moving?NativeMethods.AccentState.Gradient:NativeMethods.AccentState.Acrylic,themeTint);
+                if(darkMode!=themeDarkMode && windowsBuild>=22000){int value=themeDarkMode?1:0;NativeMethods.DwmSetWindowAttribute(window,20,ref value,sizeof(int));}
+                tint=themeTint;darkMode=themeDarkMode;
                 return active;
             }
             appliedWindow = window;
@@ -31,7 +36,8 @@ namespace DeskFlow.Native
             {
                 Left = -1, Right = -1, Top = -1, Bottom = -1
             };
-            int dark = 1;
+            tint=themeTint;darkMode=themeDarkMode;
+            int dark = themeDarkMode?1:0;
             int noBackdrop = 1;
             int redirectionAlpha = 0;
             int frameResult = NativeMethods.DwmExtendFrameIntoClientArea(window, ref margins);
@@ -47,7 +53,7 @@ namespace DeskFlow.Native
             if (windowsBuild >= 22621)
                 NativeMethods.DwmSetWindowAttribute(window, 38, ref noBackdrop, sizeof(int));
             int accentResult = windowsBuild >= 17134
-                ? SetAccent(window, NativeMethods.AccentState.Acrylic, 0x664A4642u) : 0;
+                ? SetAccent(window, NativeMethods.AccentState.Acrylic, tint) : 0;
             int backdropResult = -1;
             if (accentResult == 0 && windowsBuild >= 22621)
             {
@@ -88,7 +94,7 @@ namespace DeskFlow.Native
                 moving == isMoving) return;
             int result = SetAccent(window,
                 isMoving ? NativeMethods.AccentState.Gradient : NativeMethods.AccentState.Acrylic,
-                0x664A4642u);
+                tint);
             if (result != 0) moving = isMoving;
         }
 

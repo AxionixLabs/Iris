@@ -16,7 +16,6 @@
   "theme": "dark",
   "scene_theme": "none",
   "visual_mode": "normal",
-  "theme_accent": "#DE7622",
   "screenshot_output_dir": "%USERPROFILE%\\Pictures\\DeskFlow",
   "android_log_apps": [],
   "ai_prompt_templates": [
