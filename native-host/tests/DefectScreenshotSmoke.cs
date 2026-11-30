@@ -32,9 +32,11 @@ internal static class DefectScreenshotSmoke
         Console.WriteLine("SCREENSHOT=" + output);
         Console.WriteLine("BYTES=" + new FileInfo(output).Length);
 
-        MethodInfo createReference = service.GetMethod("CreateReferenceScreenshot",
+        MethodInfo createReference = service.GetMethod("WriteReferenceScreenshot",
             BindingFlags.Static | BindingFlags.NonPublic);
-        string referenceOutput = Convert.ToString(createReference.Invoke(null, new object[] { output }));
+        string referencePath = Path.Combine(Path.GetDirectoryName(output),
+            Path.GetFileNameWithoutExtension(output) + "_reference_240x533.jpg");
+        string referenceOutput = Convert.ToString(createReference.Invoke(null, new object[] { output, referencePath }));
         if (!File.Exists(referenceOutput))
             throw new InvalidOperationException("Reference screenshot was not created");
         using (Image reference = Image.FromFile(referenceOutput))

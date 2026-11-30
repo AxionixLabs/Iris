@@ -1,4 +1,4 @@
-import {createDecorationAtlas} from './decoration-atlas'
+import {createDecorationAtlas} from './decoration-atlas.ts'
 import type {CoastalPalette} from './palette'
 import type {CoastRect} from './renderer'
 

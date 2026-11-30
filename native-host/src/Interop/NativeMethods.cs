@@ -7,8 +7,6 @@ namespace DeskFlow.Native
     internal static class NativeMethods
     {
         internal const int WM_HOTKEY = 0x0312;
-        internal const int WM_SIZE = 0x0005;
-        internal const int SIZE_RESTORED = 0;
         internal const int WM_CLOSE = 0x0010;
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
         internal const int WM_ENTERSIZEMOVE = 0x0231;

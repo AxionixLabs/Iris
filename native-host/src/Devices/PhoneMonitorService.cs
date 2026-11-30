@@ -1616,14 +1616,6 @@ namespace DeskFlow.Native
             return "";
         }
 
-        private static string CreateReferenceScreenshot(string sourcePath)
-        {
-            if (String.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath)) return "";
-            string destination = Path.Combine(Path.GetDirectoryName(sourcePath),
-                Path.GetFileNameWithoutExtension(sourcePath) + "_reference_240x533.jpg");
-            return WriteReferenceScreenshot(sourcePath, destination);
-        }
-
         private static string WriteReferenceScreenshot(string sourcePath, string destination)
         {
             try
@@ -3078,22 +3070,6 @@ namespace DeskFlow.Native
         {
             string safe = Regex.Replace(value ?? "device", "[\\\\/:*?\"<>|\\x00-\\x1F]", "_").Trim().Trim('.');
             return safe.Length > 0 ? safe : "device";
-        }
-        private static string BugTypeName(string value)
-        {
-            switch (value)
-            {
-                case "codeerror": return "代码错误";
-                case "config": return "配置相关";
-                case "install": return "安装部署";
-                case "security": return "安全相关";
-                case "performance": return "性能问题";
-                case "standard": return "标准规范";
-                case "automation": return "测试脚本";
-                case "designdefect": return "设计缺陷";
-                case "others": return "其他";
-                default: return "";
-            }
         }
         private static string Number(double value) { return value.ToString("0.###", CultureInfo.InvariantCulture); }
         private static bool HasExited(Process process) { try { return process.HasExited; } catch { return true; } }

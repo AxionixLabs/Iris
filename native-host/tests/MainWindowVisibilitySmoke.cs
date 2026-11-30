@@ -51,8 +51,6 @@ internal static partial class MainWindowVisibilitySmoke
             {
                 // The state tests need window handles but no browser process or page.
                 DisableBrowserStartup(form);
-                SeparateModeFloatingForm overlay = (SeparateModeFloatingForm)Field("separateModeFloatingWindow").GetValue(form);
-                overlay.Opacity = 0;
                 Set(form, "separateScreenMode", true);
                 try
                 {
@@ -66,7 +64,7 @@ internal static partial class MainWindowVisibilitySmoke
                     Invoke(form, "SetupTray");
                     form.MinimizeDeskFlow();
                     Require(form.Visible && form.ShowInTaskbar && NativeMethods.IsIconic(form.Handle) &&
-                        form.WindowState == FormWindowState.Minimized && !overlay.Visible,
+                        form.WindowState == FormWindowState.Minimized && !AuxiliaryWindowVisible(form),
                         "Separate-mode minimize removed the main taskbar window or revived the legacy overlay");
 
                     SendSystemCommand(form, 0xF120);
@@ -77,25 +75,25 @@ internal static partial class MainWindowVisibilitySmoke
                         "Taskbar minimize hid the main window instead of minimizing it");
 
                     ClickTray(form, MouseButtons.Right);
-                    Require(!overlay.Visible, "Right-clicking the tray revived the legacy overlay");
+                    Require(!AuxiliaryWindowVisible(form), "Right-clicking the tray revived the legacy overlay");
                     ClickTray(form, MouseButtons.Left);
-                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible,
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !AuxiliaryWindowVisible(form),
                         "Tray click did not restore the main window for native notifications");
 
                     SendSystemCommand(form, 0xF120);
                     System.Drawing.Rectangle detailsBounds = form.Bounds;
                     ClickTray(form, MouseButtons.Left);
-                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible &&
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !AuxiliaryWindowVisible(form) &&
                         form.Bounds == detailsBounds,
                         "Opening the details window changed the existing main window");
                     ClickTray(form, MouseButtons.Left);
-                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible &&
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !AuxiliaryWindowVisible(form) &&
                         form.Bounds == detailsBounds,
                         "Repeated tray click changed the open details window");
 
                     form.HideDeskFlow();
                     ClickTray(form, MouseButtons.Left);
-                    Require(form.Visible && !overlay.Visible,
+                    Require(form.Visible && !AuxiliaryWindowVisible(form),
                         "Tray click did not restore a hidden main window in separate mode");
                     ((NotifyIcon)Field("trayIcon").GetValue(form)).ContextMenuStrip.Items[0].PerformClick();
                     Require(form.Visible && form.WindowState == FormWindowState.Normal,
@@ -104,7 +102,7 @@ internal static partial class MainWindowVisibilitySmoke
                     Set(form, "screenshotActive", true);
                     ClickTray(form, MouseButtons.Left);
                     SendSystemCommand(form, 0xF020);
-                    Require(!overlay.Visible && form.Visible && form.WindowState == FormWindowState.Normal,
+                    Require(!AuxiliaryWindowVisible(form) && form.Visible && form.WindowState == FormWindowState.Normal,
                         "Tray click or minimize interrupted an active screenshot");
                     Set(form, "screenshotActive", false);
                     form.Close();
@@ -112,17 +110,16 @@ internal static partial class MainWindowVisibilitySmoke
                         "Native close no longer hides the main window");
                     typeof(MainForm).GetMethod("OnExternalScrcpyExited", BindingFlags.Instance | BindingFlags.NonPublic)
                         .Invoke(form, new object[] { "alpha", true, 1L });
-                    Require(!form.Visible && !overlay.Visible && (bool)Field("separateScreenMode").GetValue(form),
+                    Require(!form.Visible && !AuxiliaryWindowVisible(form) && (bool)Field("separateScreenMode").GetValue(form),
                         "Closing the external projection revealed the main window or changed separate mode");
 
                     Set(form, "separateScreenMode", false);
-                    overlay.DisableMode();
                     form.ShowMainWindow();
                     SendSystemCommand(form, 0xF020);
                     Require(form.Visible && form.WindowState == FormWindowState.Minimized,
                         "Standard mode no longer minimizes to the taskbar");
                     SendSystemCommand(form, 0xF120);
-                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !overlay.Visible,
+                    Require(form.Visible && form.WindowState == FormWindowState.Normal && !AuxiliaryWindowVisible(form),
                         "Taskbar restore opened the overlay in standard mode");
                     ClickTray(form, MouseButtons.Left);
                     Require(form.Visible && form.WindowState == FormWindowState.Normal,
@@ -194,6 +191,11 @@ internal static partial class MainWindowVisibilitySmoke
         protected override bool RunDialog(IntPtr owner) { OwnerHandle = owner; return false; }
     }
 
+    private static bool AuxiliaryWindowVisible(Form main)
+    {
+        return Application.OpenForms.Cast<Form>().Any(window => window != main && window.Visible);
+    }
+
     private static void CheckStartup(string root, string name, bool separated, bool show, string activation)
     {
         string directory = Path.Combine(root, name);
@@ -203,8 +205,6 @@ internal static partial class MainWindowVisibilitySmoke
         using (MainForm form = new MainForm(show, false, false, new IsolatedPlatform(directory)))
         {
             DisableBrowserStartup(form);
-            SeparateModeFloatingForm overlay = (SeparateModeFloatingForm)Field("separateModeFloatingWindow").GetValue(form);
-            overlay.Opacity = 0;
             int mainReveals = 0;
             form.VisibleChanged += delegate { if (form.Visible) mainReveals++; };
             try
@@ -218,7 +218,7 @@ internal static partial class MainWindowVisibilitySmoke
                 bool expectedMain = activation.Length > 0 || (show && !separated);
                 Require(form.Visible == expectedMain, name + ": wrong startup surface");
                 Require(mainReveals == (expectedMain ? 1 : 0), name + ": main window flashed during startup");
-                Require(!overlay.Visible, name + ": legacy floating window must stay hidden");
+                Require(!AuxiliaryWindowVisible(form), name + ": legacy floating window must stay hidden");
                 Require((bool)Field("separateScreenMode").GetValue(form) == separated,
                     name + ": native layout did not restore the saved mode");
                 Require(form.WindowState == FormWindowState.Normal, name + ": startup minimized the main window");
@@ -233,7 +233,7 @@ internal static partial class MainWindowVisibilitySmoke
                 Require(Convert.ToInt32(sync["duration"]) == 0 && form.Visible == expectedMain &&
                     mainReveals == (expectedMain ? 1 : 0), name + ": late config synchronization changed visibility");
                 Console.WriteLine("PASS startup=" + name + " main_reveals=" + mainReveals +
-                    " floating_visible=" + overlay.Visible);
+                    " auxiliary_visible=" + AuxiliaryWindowVisible(form));
             }
             finally { form.QuitApplication(); }
         }
@@ -266,15 +266,12 @@ internal static partial class MainWindowVisibilitySmoke
         using (MainForm form = new MainForm(true, false, false, platform))
         using (Timer timer = new Timer { Interval = 40 })
         {
-            SeparateModeFloatingForm overlay = (SeparateModeFloatingForm)Field("separateModeFloatingWindow").GetValue(form);
-            overlay.Opacity = 0;
             int mainReveals = 0;
-            int overlayReveals = 0;
+            int auxiliaryReveals = 0;
             form.VisibleChanged += delegate
             {
                 if (form.Visible && (bool)Field("ready").GetValue(form)) mainReveals++;
             };
-            overlay.VisibleChanged += delegate { if (overlay.Visible) overlayReveals++; };
             DateTime deadline = DateTime.UtcNow.AddSeconds(30);
             DateTime settled = DateTime.MaxValue;
             form.Shown += delegate
@@ -287,6 +284,7 @@ internal static partial class MainWindowVisibilitySmoke
             {
                 try
                 {
+                    if (AuxiliaryWindowVisible(form)) auxiliaryReveals++;
                     if (DateTime.UtcNow > deadline) throw new TimeoutException("WebView startup timed out: " + name);
                     if (!(bool)Field("ready").GetValue(form)) return;
                     if (settled == DateTime.MaxValue) settled = DateTime.UtcNow.AddSeconds(2);
@@ -295,7 +293,7 @@ internal static partial class MainWindowVisibilitySmoke
                     bool expectedMain = !separated || earlyActivation || earlyDetails;
                     Require(form.Visible == expectedMain && mainReveals == (expectedMain ? 1 : 0),
                         name + ": navigation or React config flashed/re-hid the main window (reveals=" + mainReveals + ")");
-                    Require(overlayReveals == 0, name + ": React briefly enabled the legacy floating window");
+                    Require(auxiliaryReveals == 0, name + ": React enabled an unexpected auxiliary window");
                     Require((bool)Field("separateScreenMode").GetValue(form) == separated,
                         name + ": wrong mode after React synchronization");
                     WebView2 browser = (WebView2)Field("browser").GetValue(form);
@@ -334,7 +332,7 @@ internal static partial class MainWindowVisibilitySmoke
                     {
                         form.HideDeskFlow();
                         ClickTray(form, MouseButtons.Left);
-                        Require(form.Visible && !overlay.Visible && form.Bounds == restoredBounds,
+                        Require(form.Visible && !AuxiliaryWindowVisible(form) && form.Bounds == restoredBounds,
                             name + ": tray did not restore the main window for native notifications");
                     }
                     await Task.Delay(350);
