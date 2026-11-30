@@ -700,7 +700,7 @@ namespace DeskFlow.Native
                 result["path"] = "";
                 result["session_path"] = "";
                 result["log_path"] = "";
-                result["submission_id"] = submissionId;
+                if (!result.ContainsKey("submission_id")) result["submission_id"] = submissionId;
                 result["submission_source"] = submissionSource;
                 result["screenshot_path"] = path;
                 result["screenshot_available"] = true;
@@ -873,7 +873,7 @@ namespace DeskFlow.Native
                 result["path"] = sessionPath;
                 result["session_path"] = sessionPath;
                 result["log_path"] = filteredLog;
-                result["submission_id"] = submissionId;
+                if (!result.ContainsKey("submission_id")) result["submission_id"] = submissionId;
                 result["submission_source"] = submissionSource;
                 result["screenshot_path"] = screenshotPath;
                 result["screenshot_available"] = screenshotPath.Length > 0;
@@ -2267,6 +2267,12 @@ namespace DeskFlow.Native
             string zentaoToken, string prompt, bool echo = true)
         {
             string endpoint = SubmissionEndpoint;
+            if (PhoneScreenshotCache.Current != null)
+            {
+                string existing = PhoneScreenshotCache.Current.Begin(submissionId,
+                    attachments.Select(item => new KeyValuePair<string,string>(item.Path,item.FileName)), endpoint);
+                if (existing.Length > 0) return GetAnalysisStatus(existing, PhoneScreenshotCache.Current.Endpoint(existing));
+            }
             try
             {
                 using (HttpClientHandler handler = new HttpClientHandler
@@ -2315,10 +2321,11 @@ namespace DeskFlow.Native
             }
             catch (System.Threading.Tasks.TaskCanceledException)
             {
-                return EndpointResult(false, "日志分析接口请求超时", endpoint);
+                var failure = EndpointResult(false, "日志分析接口请求超时；已保留附件，请查询原任务结果后重试", endpoint);
+                failure["submission_id"] = submissionId; return failure;
             }
-            catch (HttpRequestException exception) { return EndpointResult(false, "无法连接日志分析接口：" + exception.Message, endpoint); }
-            catch (Exception exception) { return EndpointResult(false, "提交附件失败：" + exception.Message, endpoint); }
+            catch (HttpRequestException exception) { var failure = EndpointResult(false, "无法连接日志分析接口：" + exception.Message, endpoint); failure["submission_id"] = submissionId; return failure; }
+            catch (Exception exception) { var failure = EndpointResult(false, "提交附件失败：" + exception.Message, endpoint); failure["submission_id"] = submissionId; return failure; }
         }
 
         internal Dictionary<string, object> GetAnalysisStatus(string submissionId, string requestedEndpoint = "")
@@ -2364,8 +2371,9 @@ namespace DeskFlow.Native
                         return result;
                     }
                 }
-                return EndpointResult(false, exception.Status == WebExceptionStatus.Timeout
+                var failure = EndpointResult(false, exception.Status == WebExceptionStatus.Timeout
                     ? "查询日志分析状态超时" : "无法查询日志分析状态：" + exception.Message, endpoint);
+                failure["submission_id"] = submissionId; return failure;
             }
         }
 
@@ -2532,6 +2540,8 @@ namespace DeskFlow.Native
             result["http_status"] = code;
             result["submission_id"] = submissionId;
             result["analysis_status"] = analysisStatus;
+            try { if (PhoneScreenshotCache.Current != null) PhoneScreenshotCache.Current.Observe(submissionId, result); }
+            catch (Exception ex) { NativeLog.Write("Screenshot evidence cleanup deferred: " + ex.Message); }
             if (analysisStatus == "awaiting_confirmation") result["decisionStatus"] = "awaiting_confirmation";
             return result;
         }

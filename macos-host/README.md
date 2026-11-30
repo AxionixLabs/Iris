@@ -13,6 +13,10 @@ AppKit + WKWebView 宿主，加载共享 React 前端，通过 Unix domain socke
 
 设备能力见 `../macos-worker/README.md`。已接入提单配置、Android AI 一键提单和历史记录提单，复用共享前端并在主窗口中展示提单弹窗；补充图片使用原生 NSOpenPanel。iOS 设备尝试通过 `idevicescreenshot` 在主窗口显示低帧率实时预览；若设备未挂载匹配的 Developer Disk Image，界面会在有限重试后显示原因和处理建议，触控控制仍不支持。DeviceMesh 复用 Windows 的局域网服务地址，在主内容区使用独立 WKWebView 展示，离开页面 30 秒后释放；服务不可达时显示连接错误。Windows 分离窗口编排、AI 全局快捷键和自动更新尚未适配，未实现 RPC 返回错误。
 
+## iOS 双模式
+
+原生镜像与 WDA 独立控制的安装依赖、现有 Runner 注册、运行方式和验收边界见 [iOS 独立控制模式](../docs/ios-independent-control.md)。该模式只复用设备上已安装的 Runner，不在运行时构建、签名或安装 WDA。下方较早日期的 iOS 限制为历史记录。
+
 ## 构建
 
 在仓库根目录执行，需要 Node、Swift 和 .NET 8 SDK：

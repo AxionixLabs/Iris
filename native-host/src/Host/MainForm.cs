@@ -157,6 +157,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 "pc-desktop", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             MigrateMainWindowSize();
             clipboard = new ClipboardService(config);
+            PhoneScreenshotCache.Current = new PhoneScreenshotCache(config.UserDirectory);
             screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
             launcher = new LauncherService(platform);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform, phoneToolsActivated != 0);
@@ -2801,6 +2802,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             devices.DeviceConnectionChanged -= NotifyDeviceConnectionState;
             devices.DeviceRecordingStarted -= OnDeviceRecordingStarted;
             devices.Dispose();
+            try { PhoneScreenshotCache.Current.Collect(); } catch (Exception ex) { NativeLog.Write("Screenshot cache cleanup: " + ex.Message); }
             NativeLog.Write("shutdown cleanup completed ms=" + shutdown.ElapsedMilliseconds);
             Close();
             Application.Exit();

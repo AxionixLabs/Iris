@@ -1,45 +1,17 @@
-/**
- * 原生宿主 RPC 桥与全局窗口回调类型声明及等待封装。
- * 生产环境通过 window.deskflowNative.api 与 WinForms/WebView2 通信，开发模式回退到 browserMock。
- */
 import { createBrowserMockApi } from './browserMock'
-import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
 
-type ReleaseFailure = {ok:false;message:string}
-export type ThemeBundleApi={
- get_theme_packages:()=>Promise<{ok:boolean;items?:import('../themes/types').ThemePackageSummary[];message?:string}>
- import_theme_package:()=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
- export_theme_package:(id:string)=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
+export type IosMirrorMode = 'native' | 'wda'
+export const iosMirrorBackend = (mode:IosMirrorMode) => mode === 'wda' ? 'ios-wda' : 'ios-native-window'
+
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & {
+  phone_screenshot_pending?: () => Promise<any>
+  phone_screenshot_history?:(device:string)=>Promise<import("../domain/types").ScreenshotHistoryItem[]>
+  phone_screenshot_edit?:(id:string,annotations:unknown[],selection:unknown)=>Promise<{ok:boolean;message?:string}>
+  phone_screenshot_select?:(device:string,ids:string[])=>Promise<{ok:boolean;message?:string}>
+  phone_screenshot_stage?:(id:string,data:string,name:string)=>Promise<any>
+  import_screenshot?:(data:string,device?:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; message?:string}>
+  take_ios_mirror_screenshot?:(serial:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; error?:string}>
 }
-export type ReleaseTokenSettings = {ok:boolean;configured?:boolean;source?:'saved'|'environment'|'none';message?:string}
-export type ReleaseNativeApi = {
-  get_release_token_settings:()=>Promise<ReleaseTokenSettings>
-  save_release_token:(token:string)=>Promise<ReleaseTokenSettings>
-  get_release_latest:(project:ReleaseProject,channel:ReleaseChannel)=>Promise<{ok:true;artifact:ReleaseArtifact}|ReleaseFailure>
-  get_release_history:(project:ReleaseProject,channel:ReleaseChannel,limit:number)=>Promise<{ok:true;items:ReleaseArtifact[]}|ReleaseFailure>
-  get_release_detail:(id:string)=>Promise<{ok:true;artifact:ReleaseArtifact}|ReleaseFailure>
-  get_release_download_state:()=>Promise<ReleaseDownloadState>
-  download_release:(id:string)=>Promise<ReleaseDownloadState|ReleaseFailure>
-  install_release:(id:string,serial:string)=>Promise<ReleaseDownloadState|ReleaseFailure>
-  open_release_download_dir:()=>Promise<{ok:boolean;message?:string}>
-}
-export type WindowTransitionOptions = {background:string;reducedMotion:boolean}
-export type WindowFullscreenResult = {ok:boolean;fullscreen:boolean;scale?:number;transition_id?:string;width?:number;height?:number;message?:string}
-export type WindowTransitionNativeApi = {
-  toggle_fullscreen:(options?:WindowTransitionOptions)=>Promise<WindowFullscreenResult>
-  complete_window_transition:(transitionId:string)=>Promise<{ok:boolean;message?:string}>
-}
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi>
-// 设备提单 RPC 末尾可选布尔参数：传入 false 表示明确忽略默认视频抽帧，原生宿主不得自动补帧兜底。
-export type DeviceSubmissionFrameChoice = boolean
-export type RecordsDialogMode = 'submission-records' | 'device-logs'
-export type WorkflowEvent =
-  | {kind:'submission-task-changed';task:SubmissionTask}
-  | {kind:'submission-refresh-requested';submission_id:string}
-  | {kind:'submission-refresh-state';submission_ids:string[]}
-  | {kind:'device-log-records-changed';device_serial:string}
-export type HostVisibilityState = {visible:boolean;revision?:number}
-export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 
 declare global {
   interface Window {
@@ -50,25 +22,21 @@ declare global {
       removeEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
     } }
     openScreenshot?:(url?:string,path?:string)=>void
-    applyScreenshotStartupSelection?:(captureId:string,selection:{x:number;y:number;w:number;h:number})=>void
     openClipboard?:()=>void
     openAiSubmission?:()=>void
     openSubmissionFeedback?:(submissionId:string,analysisEndpoint?:string)=>void
-    focusSearch?:(reconnectDevice?:boolean,targetView?:MainTab)=>void
+    focusSearch?:(reconnectDevice?:boolean)=>void
     restoreMain?:()=>void
     exitSeparateScreenMode?:()=>void
   }
 }
 
-/** 开发模式下启用浏览器 Mock 接口，便于脱离原生宿主独立调试界面。 */
 const browserMockApi = import.meta.env.DEV ? createBrowserMockApi() : undefined
 
-/** 获取当前可用的原生或 Mock API 实例。 */
 export const api = ():NativeApi|undefined => window.deskflowNative?.api ?? browserMockApi
 export const hasApiMethod = (candidate:NativeApi|null|undefined,name:string):candidate is NativeApi =>
   !!candidate && typeof candidate[name] === 'function'
 
-/** 等待原生宿主注入 deskflowNative 桥（监听 deskflowready 事件并轮询兜底）。 */
 export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promise(resolve => {
   if (!window.deskflowNative && !browserMockApi) {
     resolve(null)
@@ -99,11 +67,3 @@ export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promis
   window.addEventListener('deskflowready',finish,{once:false})
   finish()
 })
-
-/** 调用测试包管理相关原生 RPC，若宿主版本过旧则抛出中文提示。 */
-export async function callReleaseApi<K extends keyof ReleaseNativeApi>(method:K,...args:Parameters<ReleaseNativeApi[K]>):Promise<Awaited<ReturnType<ReleaseNativeApi[K]>>> {
-  const nativeApi = await waitForApi(3000)
-  if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持测试包功能，请重启更新后的 DeskFlow')
-  const invoke = nativeApi[method] as (...values:Parameters<ReleaseNativeApi[K]>)=>ReturnType<ReleaseNativeApi[K]>
-  return await invoke(...args) as Awaited<ReturnType<ReleaseNativeApi[K]>>
-}

@@ -19,7 +19,12 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
     private let desktop = DesktopServices()
     private let hotkeys = GlobalHotkeys()
     private let iosMirror = NativeIosMirror()
+    private let wda = WDAController()
+    private var iosMode = "native"
+    private var mirrorOperation: Task<Void, Never>?
+    private var iosMirrorGeneration = 0
     private let iosMonitorRecorder = IosMonitorRecorder()
+    private var terminationPending = false
     private var configurationSaving = false
     private var currentConfig: [String: Any] = [:]
     private var screenshotProcess: Process?
@@ -42,6 +47,9 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
             guard let self else { completion?(); return }
             self.deliver(eventJSON: json, completion: completion)
         }
+        wda.onEvent = iosMirror.onEvent
+        wda.onLog = { HostLog.write($0) }
+        wda.onFrame = { [weak self] jpeg in self?.iosMonitorRecorder.appendJPEG(jpeg) }
         iosMirror.onLog = { HostLog.write($0) }
         iosMonitorRecorder.onLog = { HostLog.write($0) }
         installMenus()
@@ -143,12 +151,31 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         return true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminationPending else { return .terminateLater }
+        guard !iosMonitorRecorder.path.isEmpty else { return .terminateNow }
+        terminationPending = true
+        // AVAssetWriter must write the MP4 index before the process exits.
+        // Keep the run loop alive until native and WDA recordings finish alike.
+        Task { @MainActor in
+            do {
+                let recording = try await iosMonitorRecorder.stop()
+                HostLog.write("Quit saved iOS recording path=\(recording.path)")
+            } catch {
+                HostLog.write("Quit failed to finalize iOS recording: \(error.localizedDescription)")
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         HostLog.write("applicationWillTerminate: stopping worker")
         deviceMeshDisposeWorkItem?.cancel()
         deviceMeshWebView?.stopLoading()
         screenshotProcess?.terminate()
         if let url = screenshotURL { try? FileManager.default.removeItem(at: url) }
+        wda.stop()
         worker?.stop()
     }
 
@@ -190,8 +217,12 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                 } else {
                     hideDeviceMesh()
                 }
+            } else if payload["kind"] as? String == "wda-preview-performance" {
+                wda.recordPreviewTiming(payload)
             } else if payload["kind"] as? String == "device-screen-control" {
-                if payload["backend"] as? String == "ios-native-window" {
+                if payload["backend"] as? String == "ios-wda" {
+                    if iosMode == "wda" { wda.sendControl(payload) }
+                } else if payload["backend"] as? String == "ios-native-window" {
                     if let error = iosMirror.sendControl(payload), iosMirror.shouldReportControlError(error) {
                         HostLog.write("iOS mirror control: \(error)")
                         let event: [String: Any] = ["kind": "device-screen-control-error", "error": error]
@@ -227,6 +258,17 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         }
     }
 
+    private func startIosRecording(serial: String) async throws -> String {
+        if iosMode == "wda" {
+            guard wda.serial == serial, let jpeg = wda.latestFrame,
+                  wda.state(for: serial)["ready"] as? Bool == true else {
+                throw IosMonitorHostError("独立视频尚未连接，无法开始录屏")
+            }
+            return try iosMonitorRecorder.startJPEG(serial: serial, initialFrame: jpeg)
+        }
+        return try await iosMonitorRecorder.start(serial: serial)
+    }
+
     private func handleHostRPC(id: String, method: String, args: [Any]) -> Bool {
         switch method {
         case "start_ios_monitor":
@@ -234,14 +276,14 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
             Task { @MainActor in
                 do {
                     if let active = await activeIosMonitor(serial: serial) {
-                        let path = try await iosMonitorRecorder.start(serial: serial)
+                        let path = try await startIosRecording(serial: serial)
                         var response = active
                         response["video_path"] = path
                         response["message"] = "iOS 日志监听和镜像录屏正在运行"
                         deliverHostResult(id: id, result: response)
                         return
                     }
-                    let path = try await iosMonitorRecorder.start(serial: serial)
+                    let path = try await startIosRecording(serial: serial)
                     let result: [String: Any]
                     do { result = try await requestWorkerResult(method: method, args: args) }
                     catch {
@@ -302,25 +344,61 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         case "start_ios_screen_mirror", "reconnect_ios_screen_mirror":
             let serial = args.first as? String ?? ""
-            Task { @MainActor in
-                do {
-                    let result = try await (method == "reconnect_ios_screen_mirror"
-                        ? iosMirror.reconnect(serial: serial) : iosMirror.start(serial: serial))
-                    deliverHostResult(id: id, result: result)
+            let mode = args.count > 1 && args[1] as? String == "wda" ? "wda" : "native"
+            let requestedGeneration = args.count > 2 ? (args[2] as? Int ?? 0) : 0
+            if requestedGeneration > 0 && requestedGeneration < iosMirrorGeneration {
+                deliverHostResult(id: id, result: ["ok": false, "active": false, "serial": serial, "error": "镜像切换请求已过期"])
+                return true
+            }
+            if requestedGeneration > 0 { iosMirrorGeneration = requestedGeneration }
+            else { iosMirrorGeneration += 1 }
+            let generation = iosMirrorGeneration
+            let previous = mirrorOperation
+            mirrorOperation = Task { @MainActor in
+                await previous?.value
+                guard generation == iosMirrorGeneration else {
+                    deliverHostResult(id: id, result: ["ok": false, "active": false, "serial": serial, "error": "镜像切换请求已过期"])
+                    return
                 }
-                catch {
-                    let message = error.localizedDescription
+                if !iosMonitorRecorder.path.isEmpty && (mode != iosMode || serial != iosMonitorRecorder.serial) {
+                    deliverHostError(id: id, message: "请先停止当前 iPhone 监听录屏，再切换投屏模式或设备")
+                    return
+                }
+                iosMode = mode
+                do {
+                    let result: [String: Any]
+                    if mode == "wda" {
+                        await iosMirror.stop()
+                        result = wda.start(serial: serial, reconnect: method == "reconnect_ios_screen_mirror")
+                    } else {
+                        wda.stop()
+                        result = try await (method == "reconnect_ios_screen_mirror"
+                            ? iosMirror.reconnect(serial: serial) : iosMirror.start(serial: serial))
+                    }
+                    deliverHostResult(id: id, result: result)
+                } catch {
                     deliverHostResult(id: id, result: ["ok": false, "active": false,
-                        "ready": false, "serial": serial, "backend": "ios-native-window", "error": message])
+                        "ready": false, "serial": serial, "backend": mode == "wda" ? "ios-wda" : "ios-native-window",
+                        "error": error.localizedDescription])
                 }
             }
         case "get_ios_screen_mirror_state":
-            deliverHostResult(id: id, result: iosMirror.state(for: args.first as? String ?? ""))
+            let serial = args.first as? String ?? ""
+            deliverHostResult(id: id, result: iosMode == "wda" ? wda.state(for: serial) : iosMirror.state(for: serial))
         case "stop_ios_screen_mirror":
-            Task { @MainActor in
-                await iosMirror.stop()
-                deliverHostResult(id: id, result: ["ok": true, "active": false,
-                    "ready": false, "serial": args.first as? String ?? "", "backend": "ios-native-window"])
+            let requestedGeneration = args.count > 2 ? (args[2] as? Int ?? 0) : 0
+            let previous = mirrorOperation
+            mirrorOperation = Task { @MainActor in
+                await previous?.value
+                let requestedMode = args.count > 1 ? args[1] as? String : nil
+                let serial = args.first as? String ?? ""
+                // A delayed teardown from the old view must not stop a replacement session or its recording.
+                let generationMatches = requestedGeneration == 0 || requestedGeneration == iosMirrorGeneration
+                if generationMatches && (requestedMode == nil || requestedMode == iosMode) && iosMonitorRecorder.path.isEmpty {
+                    if iosMode == "wda" { if wda.serial == serial { wda.stop(preservingRunner: true) } }
+                    else if iosMirror.state(for: serial)["active"] as? Bool == true { await iosMirror.stop() }
+                }
+                deliverHostResult(id: id, result: ["ok": true])
             }
         case "get_clipboard_history":
             deliverHostResult(id: id, result: desktop.history(query: args.first as? String ?? ""))
@@ -334,6 +412,14 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
             do {
                 try desktop.copyPNG(DesktopServices.imageData(args.first))
                 worker?.request(id: id, method: "mark_screenshot_copied", args: args) { [weak self] response in
+                    DispatchQueue.main.async { self?.deliver(responseJSON: response) }
+                }
+            } catch { deliverHostError(id: id, message: error.localizedDescription) }
+        case "take_ios_mirror_screenshot":
+            do {
+                guard iosMode == "wda" else { throw WDAError("请先切换到独立控制模式") }
+                let data = try wda.screenshotPNG(serial: args.first as? String ?? "")
+                worker?.request(id: id, method: "import_screenshot", args: ["data:image/png;base64," + data.base64EncodedString(), "ios:" + (args.first as? String ?? "")]) { [weak self] response in
                     DispatchQueue.main.async { self?.deliver(responseJSON: response) }
                 }
             } catch { deliverHostError(id: id, message: error.localizedDescription) }
@@ -828,9 +914,11 @@ private enum NativeBridge {
         });
       }
       var api={};
-      ["get_zentao_config", "save_zentao_config", "validate_zentao_config", "check_zentao_session", "reconnect_zentao_session", "discard_android_monitor", "confirm_android_monitor_bug", "keep_android_monitor", "prepare_android_log_record_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis", "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data", "choose_submission_images", "choose_screenshot_output_dir", "clear_clipboard_history", "close_screenshot", "close_window", "copy_clipboard_item", "copy_screenshot", "delete_android_log_records", "delete_ios_log_records", "delete_screenshot_history", "get_android_devices", "get_android_log_apps", "get_android_log_records", "get_android_screen_mirror_state", "get_ios_screen_mirror_state", "get_clipboard_history", "get_config", "get_connected_devices", "get_device_tool_state", "get_environment_status", "get_external_scrcpy_state", "get_ios_devices", "get_ios_log_records", "get_screenshot_history", "get_screenshot_history_item", "get_update_state", "minimize_window", "open_device_output_dir", "open_url", "save_config", "save_screenshot", "send_android_screen_control", "start_android_recording", "start_android_log", "start_android_monitor", "start_android_screen_mirror", "start_external_scrcpy", "start_ios_log", "start_ios_monitor", "start_ios_screen_mirror", "stop_android_recording", "stop_android_log", "stop_android_monitor", "stop_android_screen_mirror", "stop_external_scrcpy", "stop_ios_log", "stop_ios_monitor", "stop_ios_screen_mirror", "take_screenshot", "toggle_android_screen_power", "toggle_fullscreen"].forEach(function(method){
+      ["phone_screenshot_pending", "phone_screenshot_history", "phone_screenshot_edit", "phone_screenshot_select", "phone_screenshot_stage", "get_zentao_config", "save_zentao_config", "validate_zentao_config", "check_zentao_session", "reconnect_zentao_session", "discard_android_monitor", "confirm_android_monitor_bug", "keep_android_monitor", "prepare_android_log_record_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis", "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data", "choose_submission_images", "choose_screenshot_output_dir", "clear_clipboard_history", "close_screenshot", "close_window", "copy_clipboard_item", "copy_screenshot", "delete_android_log_records", "delete_ios_log_records", "delete_screenshot_history", "get_android_devices", "get_android_log_apps", "get_android_log_records", "get_android_screen_mirror_state", "get_ios_screen_mirror_state", "get_clipboard_history", "get_config", "get_connected_devices", "get_device_tool_state", "get_environment_status", "get_external_scrcpy_state", "get_ios_devices", "get_ios_log_records", "get_screenshot_history", "get_screenshot_history_item", "get_update_state", "minimize_window", "open_device_output_dir", "open_url", "save_config", "save_screenshot", "send_android_screen_control", "start_android_recording", "start_android_log", "start_android_monitor", "start_android_screen_mirror", "start_external_scrcpy", "start_ios_log", "start_ios_monitor", "start_ios_screen_mirror", "stop_android_recording", "stop_android_log", "stop_android_monitor", "stop_android_screen_mirror", "stop_external_scrcpy", "stop_ios_log", "stop_ios_monitor", "stop_ios_screen_mirror", "take_screenshot", "toggle_android_screen_power", "toggle_fullscreen"].forEach(function(method){
         api[method]=function(){return invoke(method,Array.prototype.slice.call(arguments));};
       });
+      api.import_screenshot=function(){return invoke("import_screenshot",Array.prototype.slice.call(arguments));};
+      api.take_ios_mirror_screenshot=function(){return invoke("take_ios_mirror_screenshot",Array.prototype.slice.call(arguments));};
       api.reconnect_ios_screen_mirror=function(){return invoke("reconnect_ios_screen_mirror",Array.prototype.slice.call(arguments));};
       window.deskflowNative={api:api,platform:"macos"};
       window.chrome=window.chrome||{};

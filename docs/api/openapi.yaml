@@ -1,0 +1,408 @@
+openapi: 3.1.0
+info:
+  title: DeskFlow Observed HTTP API
+  version: 0.1.0-audit
+  description: |
+    本文档只描述从 DeskFlow 客户端源码观察到的 HTTP 调用，不代表仓库内存在这些服务端实现。
+    服务端源码、完整响应 schema、权限模型、错误码和正式域名均未在当前仓库发现，相关内容使用 x-audit-status 标记为待验证。
+servers:
+  - url: http://localhost
+    description: 占位地址；当前客户端实际使用的地址见各 operation 描述
+x-audit-scope:
+  auditDate: '2026-11-13'
+  sourceFiles:
+    - native-host/src/Devices/PhoneMonitorService.cs:41-42,2080-2315
+    - native-host/src/Services/ZentaoConfigService.cs:90-260
+    - native-host/src/Services/UpdateService.cs:42-128,301-311
+  limitation: 服务端实现不在仓库，只能确认客户端观察到的请求形状
+paths:
+  /submissions:
+    post:
+      operationId: createSubmissionObserved
+      summary: 创建 AI/缺陷分析提交
+      description: |
+        客户端使用 multipart/form-data 上传提交元数据和附件。当前端点来自固定的本机或局域网地址：
+        http://127.0.0.1:8011/submissions 或 http://192.168.2.82:8000/submissions。
+        未观察到 Authorization Header；token 字段的认证语义待验证。
+      x-source-code: native-host/src/Devices/PhoneMonitorService.cs:2080-2137
+      x-audit-status: observed-client-side
+      x-ios: needs-backend-adaptation
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SubmissionMultipart'
+      responses:
+        '200':
+          description: 客户端按 JSON 读取；HTTP 状态和完整响应待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+        default:
+          description: 错误响应；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+  /submissions/{submissionId}:
+    parameters:
+      - $ref: '#/components/parameters/SubmissionId'
+    get:
+      operationId: getSubmissionObserved
+      summary: 查询提交状态
+      description: submissionId 在客户端发送前校验为 [A-Za-z0-9._:-]{1,128}。未观察到认证 Header 或 Query Token。
+      x-source-code: native-host/src/Devices/PhoneMonitorService.cs:2139-2185
+      x-audit-status: observed-client-side
+      x-ios: directly-callable-after-auth-contract
+      responses:
+        '200':
+          description: 提交状态或分析结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+        default:
+          description: 错误响应；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+  /submissions/{submissionId}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/SubmissionId'
+    post:
+      operationId: confirmSubmissionObserved
+      summary: 确认创建 Bug 或重新分析
+      description: action=create_bug 时客户端传 token；action=reanalyze 时传 remark。权限、幂等和 revision 冲突语义待验证。
+      x-source-code: native-host/src/Devices/PhoneMonitorService.cs:2187-2262
+      x-audit-status: observed-client-side
+      x-ios: directly-callable-after-backend-proxy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmissionConfirmation'
+      responses:
+        '200':
+          description: 更新后的提交状态或操作结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+        default:
+          description: 错误响应；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+  /api.php/v2/users/login:
+    post:
+      operationId: zentaoV2LoginObserved
+      summary: 禅道 API v2 登录
+      description: 外部禅道接口。客户端在 v2 不可用时 fallback 到 v1。建议由 DeskFlow Backend 代理。
+      x-source-code: native-host/src/Services/ZentaoConfigService.cs:109,136
+      x-audit-status: observed-client-side
+      x-ios: backend-proxy-recommended
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZentaoLoginRequest'
+      responses:
+        '200':
+          description: 客户端寻找 token 和 status 字段；完整 schema 待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ZentaoLoginResponse'
+        default:
+          description: 禅道错误响应；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+  /api.php/v1/tokens:
+    post:
+      operationId: zentaoV1TokenObserved
+      summary: 禅道 API v1 Token 登录 fallback
+      description: 仅在 v2 不支持或返回不兼容结果时尝试。外部禅道接口。
+      x-source-code: native-host/src/Services/ZentaoConfigService.cs:112,138
+      x-audit-status: observed-client-side
+      x-ios: backend-proxy-recommended
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZentaoLoginRequest'
+      responses:
+        '200':
+          description: 客户端寻找 token 和 status 字段；完整 schema 待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ZentaoLoginResponse'
+        default:
+          description: 禅道错误响应；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+  /api.php/v2/users:
+    get:
+      operationId: zentaoUsersObserved
+      summary: 禅道用户校验和显示名查询
+      description: 客户端使用 Token Header，并固定请求 orderBy、recPerPage、pageID 参数。
+      x-source-code: native-host/src/Services/ZentaoConfigService.cs:215-226
+      x-audit-status: observed-client-side
+      x-ios: backend-proxy-recommended
+      parameters:
+        - in: query
+          name: orderBy
+          required: true
+          schema:
+            type: string
+            example: account_asc
+        - in: query
+          name: recPerPage
+          required: true
+          schema:
+            type: integer
+            example: 1000
+        - in: query
+          name: pageID
+          required: true
+          schema:
+            type: integer
+            example: 1
+        - in: header
+          name: Token
+          required: true
+          schema:
+            type: string
+          description: 禅道 Token；长期存储和权限语义待验证
+      responses:
+        '200':
+          description: 用户集合；客户端寻找 realname/name/account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+        default:
+          description: 禅道错误响应；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+  /deskflow/Version:
+    get:
+      operationId: checkDesktopUpdateObserved
+      summary: 检查 PC 更新
+      description: 仅用于桌面应用更新。客户端传 currentVersion，并读取 downloadUrl、sha256、size 等字段。
+      x-source-code: native-host/src/Services/UpdateService.cs:42-48,61-128
+      x-audit-status: observed-client-side
+      x-ios: not-applicable
+      parameters:
+        - in: query
+          name: currentVersion
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 更新元数据；完整字段待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateResponse'
+        default:
+          description: 更新服务错误；结构待验证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnknownJson'
+components:
+  parameters:
+    SubmissionId:
+      name: submissionId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._:-]{1,128}$'
+  schemas:
+    SubmissionMultipart:
+      type: object
+      additionalProperties: true
+      properties:
+        submissionId:
+          type: string
+        submissionSource:
+          type: string
+        echo:
+          type: string
+          enum: ['true', 'false']
+        previousSubmissionId:
+          type: string
+        token:
+          type: string
+          writeOnly: true
+          description: 认证语义待验证；当前代码传入禅道访问 Token
+        prompt:
+          type: string
+        files:
+          type: array
+          items:
+            type: string
+            format: binary
+        categories:
+          type: array
+          items:
+            type: string
+            enum: [log, screen_recording, screenshot, other]
+        attachmentRoles:
+          type: array
+          items:
+            type: string
+            enum: [source_log, defect_recording, defect_screenshot, expected_screenshot, reference_image, other]
+    SubmissionConfirmation:
+      type: object
+      additionalProperties: true
+      required: [action, requestId, analysisRevision]
+      properties:
+        action:
+          type: string
+          enum: [create_bug, reanalyze]
+        requestId:
+          type: string
+        analysisRevision:
+          type: integer
+        token:
+          type: string
+          writeOnly: true
+        remark:
+          type: string
+    SubmissionResponse:
+      type: object
+      additionalProperties: true
+      properties:
+        submissionId:
+          type: string
+        submission_id:
+          type: string
+        submissionSource:
+          type: string
+        status:
+          type: string
+          enum: [queued, analyzing, reanalyzing, creating_bug, awaiting_confirmation, analyzed, expired, failed]
+        analysis_status:
+          type: string
+        decisionStatus:
+          type: string
+        analysisRevision:
+          type: integer
+        analysisExpiresAt:
+          type: string
+          format: date-time
+        duplicate:
+          type: boolean
+        sha256:
+          type: string
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        analysis:
+          $ref: '#/components/schemas/Analysis'
+        outcome:
+          type: object
+          additionalProperties: true
+        failure:
+          type: object
+          additionalProperties: true
+    Attachment:
+      type: object
+      additionalProperties: true
+      properties:
+        category:
+          type: string
+        fileName:
+          type: string
+        mediaType:
+          type: string
+        size:
+          type: integer
+        sha256:
+          type: string
+    Analysis:
+      type: object
+      additionalProperties: true
+      properties:
+        analysisType:
+          type: string
+          enum: [deterministic, ai]
+        title:
+          type: string
+        summary:
+          type: string
+        steps:
+          type: array
+          items:
+            type: string
+        confidence:
+          type: number
+        actualResult:
+          type: string
+        expectedResult:
+          type: string
+        suspectedCause:
+          type: string
+        assignedTo:
+          type: string
+    ZentaoLoginRequest:
+      type: object
+      required: [account, password]
+      properties:
+        account:
+          type: string
+        password:
+          type: string
+          format: password
+          writeOnly: true
+    ZentaoLoginResponse:
+      type: object
+      additionalProperties: true
+      properties:
+        status:
+          type: string
+        token:
+          type: string
+          writeOnly: true
+    UpdateResponse:
+      type: object
+      additionalProperties: true
+      properties:
+        updateAvailable:
+          type: boolean
+        latestVersion:
+          type: string
+        downloadUrl:
+          type: string
+          format: uri
+        sha256:
+          type: string
+        size:
+          type: integer
+        mandatory:
+          type: boolean
+        releaseNotes:
+          type: array
+          items:
+            type: string
+    UnknownJson:
+      type: object
+      additionalProperties: true

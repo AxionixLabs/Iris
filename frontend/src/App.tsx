@@ -1,3 +1,9 @@
+import {resolveScreenshotSubmissionIds, SCREENSHOT_SUBMISSION_LIMIT} from './domain/screenshotSubmission'
+import {renderScreenshot} from './shared/renderScreenshot'
+import {selectConnectedDeviceSerial, androidAuthorizationHint} from './domain/deviceConnectionPolicy'
+import { AndroidScreenActions } from './components/AndroidScreenActions'
+import { IosMirrorModeControl } from './components/IosMirrorModeControl'
+import { pendingMonitorBlocksStart } from './domain/phoneMonitorPolicy'
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { ArrowUpRight, Bug, Camera, Check, ChevronDown, ChevronRight, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, Video, X } from 'lucide-react'
@@ -15,7 +21,7 @@ import {
   submissionDraftKey, submissionStatusLabel, submissionFeedbackKey, reconcileSubmissionResponse, verifiedBugOutcome,
   requiresSubmissionConfirmation,
 } from './domain/submissions'
-import { api, hasApiMethod, waitForApi, type NativeApi } from './platform/nativeApi'
+import { iosMirrorBackend, type IosMirrorMode, api, hasApiMethod, waitForApi, type NativeApi } from './platform/nativeApi'
 import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
 import {encodeFrameSnapshot} from './features/monitor/frameSnapshot'
 import {MonitorSnapshotCanvas} from './features/monitor/MonitorSnapshotCanvas'
@@ -141,6 +147,9 @@ export default function App() {
   const [dialogDeviceName, setDialogDeviceName] = useState('')
   const [deviceTaskBusy, setDeviceTaskBusy] = useState<'log'|'recording'|null>(null)
   const [screenPowerBusy, setScreenPowerBusy] = useState(false)
+  const [iosMirrorMode, setIosMirrorMode] = useState<IosMirrorMode>(() => { try { return localStorage.getItem('deskflow.iosMirrorMode')==='wda'?'wda':'native' } catch { return 'native' } })
+  const [iosModeBusy, setIosModeBusy] = useState(false)
+  const [iosInputError, setIosInputError] = useState('')
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
@@ -173,6 +182,9 @@ export default function App() {
   const [toastKind, setToastKind] = useState<'default'|'error'>('default')
   const [shot, setShot] = useState('')
   const [screenshotActive, setScreenshotActive] = useState(false)
+  const [deviceScreenshot, setDeviceScreenshot] = useState(false)
+  const [phoneCaptureBusy, setPhoneCaptureBusy] = useState(false)
+  const phoneCaptureBusyRef = useRef(false)
   const [screenshotCaptureId, setScreenshotCaptureId] = useState('')
   const [screenshotPaintedCaptureId, setScreenshotPaintedCaptureId] = useState('')
   const [imageSize, setImageSize] = useState({width:0,height:0})
@@ -183,6 +195,12 @@ export default function App() {
   const [hoverSelection, setHoverSelection] = useState<Selection|null>(null)
   const [screenshotHistory, setScreenshotHistory] = useState<ScreenshotHistoryItem[]>([])
   const [screenshotHistoryId, setScreenshotHistoryId] = useState('')
+  const [screenshotSubmissionIds, setScreenshotSubmissionIds] = useState<string[]>([])
+  const screenshotDeviceRef = useRef('')
+  const screenshotSelectionWriteRef = useRef(Promise.resolve())
+  const screenshotHistoryEditsRef = useRef(new Map<string, {data:string; annotations:Annotation[]; selection:Selection|null}>())
+  const screenshotSubmissionBusyRef = useRef(false)
+  const screenshotHistoryOpenRef = useRef(0)
   const [screenshotHistoryLoading, setScreenshotHistoryLoading] = useState(false)
   const [screenshotHistoryCollapsed, setScreenshotHistoryCollapsed] = useState(false)
   const [mode, setMode] = useState<'select'|'pen'|'arrow'|'rect'|'text'>('select')
@@ -218,6 +236,8 @@ export default function App() {
   const textEditorRef = useRef<HTMLTextAreaElement>(null)
   const screenCanvasRef = useRef<HTMLCanvasElement>(null)
   const screenKeyboardRef = useRef<HTMLTextAreaElement>(null)
+  const screenCompositionRef = useRef(false)
+  const screenTextTimerRef = useRef(0)
   const screenDecoderRef = useRef<any>(null)
   const screenDecoderCodecRef = useRef('')
   const screenConfigRef = useRef<Uint8Array|null>(null)
@@ -232,6 +252,7 @@ export default function App() {
   const screenRevealFrameRef = useRef(0)
   const screenRevealTimerRef = useRef(0)
   const screenMirrorStopTimersRef = useRef(new Map<string,number>())
+  const screenMirrorGenerationRef = useRef(0)
   const externalScrcpyErrorRef = useRef('')
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorTimelineInteractingRef = useRef(false)
@@ -247,6 +268,9 @@ export default function App() {
   const deviceSnapshotRevisionRef = useRef(-1)
   const deviceRefreshPendingRef = useRef<'silent'|'manual'|null>(null)
   const monitorAutoStartAttemptRef = useRef('')
+  const iosMonitorStopRef = useRef<Promise<any> | null>(null)
+  const iosMonitorRetryRef = useRef({serial:'', attempts:0, nextAt:0})
+  const [iosMonitorRetryTick, setIosMonitorRetryTick] = useState(0)
   const monitorOperationRef = useRef<{id:string;path:string}|null>(null)
   const zentaoSessionRequestRef = useRef(0)
   const submissionPollsRef = useRef(new Map<string,object>())
@@ -531,6 +555,7 @@ export default function App() {
       pendingDecision===undefined?previous?.pendingDecision:pendingDecision||undefined)
     if (reconciled.stale) return reconciled.response
     const response = reconciled.response
+    if (response.outcome?.action === 'create_bug') void refreshScreenshotHistory()
     const operationId = `submission:${response.submissionId}`
     const updatedAt = submissionActivityTime(previous,response,feature,sessionPath)
     const task:SubmissionTask = {
@@ -572,6 +597,20 @@ export default function App() {
   useEffect(() => {
     try { persistSubmissionDrafts(submissionDrafts) } catch {}
   },[submissionDrafts])
+  useEffect(() => {
+    if (dialogMode) return
+    let disposed = false
+    void waitForApi(5000).then(async api => {
+      if (!hasApiMethod(api,'phone_screenshot_pending')) return
+      const pending = await api.phone_screenshot_pending!()
+      if (disposed || !Array.isArray(pending)) return
+      for (const job of pending) {
+        if (!submissionTasksRef.current[job.submission_id]) updateSubmissionTask(job,'手机截图','')
+        void pollPhoneMonitorAnalysis(job.submission_id,'','手机截图',job.analysis_endpoint)
+      }
+    }).catch(() => {})
+    return () => { disposed = true }
+  },[dialogMode])
   const resetClipboardScroll = () => {
     const grid = clipGridRef.current
     if (!grid) return
@@ -711,6 +750,8 @@ export default function App() {
         setScreenshotPaintedCaptureId('')
         if (capture?.width && capture?.height)
           setImageSize({width:capture.width,height:capture.height})
+        screenshotDeviceRef.current = ''
+        setDeviceScreenshot(false)
         setShot(data)
         replaceAnnotations([])
         setDraft(null)
@@ -1018,6 +1059,7 @@ export default function App() {
   const selectedDeviceName = selectedDevice?.model?.trim() || selectedDevice?.product?.trim() ||
     selectedDevice?.serial || dialogDeviceName || '当前设备'
   const deviceReady = selectedDevice?.state === 'device'
+  const authorizationHint = androidAuthorizationHint(androidDevices, selectedDeviceSerial)
   const androidLogApps = useMemo<AndroidLogApp[]>(() => {
     const seen = new Set<string>()
     return (Array.isArray(config.android_log_apps) ? config.android_log_apps : []).flatMap(item => {
@@ -1717,10 +1759,40 @@ export default function App() {
     webview.addEventListener('message',handleMessage)
     return () => webview.removeEventListener('message',handleMessage)
   }, [tab,clipboardPopup])
+  useEffect(() => {
+    if (!screenshotActive) {
+      screenshotHistoryOpenRef.current += 1
+    }
+  }, [screenshotActive])
+  const toggleScreenshotSubmission = (id:string) => {
+    if (screenshotSubmissionBusyRef.current) return
+    if (!screenshotSubmissionIds.includes(id) && screenshotSubmissionIds.length >= SCREENSHOT_SUBMISSION_LIMIT) {
+      showToast(`一次最多选择 ${SCREENSHOT_SUBMISSION_LIMIT} 张截图`)
+      return
+    }
+    const ids = screenshotSubmissionIds.includes(id) ? screenshotSubmissionIds.filter(value => value !== id) : [...screenshotSubmissionIds, id]
+    setScreenshotSubmissionIds(ids)
+    const device = screenshotDeviceRef.current
+    if (device) screenshotSelectionWriteRef.current = screenshotSelectionWriteRef.current.then(async () => {
+      const result = await call('phone_screenshot_select',device,ids)
+      if (!result?.ok) showToast(result?.message || '截图勾选保存失败','error')
+    }).catch(() => showToast('截图勾选保存失败','error'))
+  }
   const refreshScreenshotHistory = async () => {
     setScreenshotHistoryLoading(true)
-    const r = await call('get_screenshot_history')
-    if (Array.isArray(r)) setScreenshotHistory(r)
+    const device = screenshotDeviceRef.current
+    await screenshotSelectionWriteRef.current
+    const r = await call(device ? 'phone_screenshot_history' : 'get_screenshot_history',device)
+    if (device !== screenshotDeviceRef.current) return
+    if (Array.isArray(r)) {
+      setScreenshotHistory(r)
+      if (device) setScreenshotHistoryId(current => current.startsWith('phone-') && !r.some(item => item.id === current) ? '' : current)
+      if (device) setScreenshotSubmissionIds(r.filter(item => item.selected).map(item => item.id))
+      else setScreenshotSubmissionIds(ids => ids.filter(id => r.some(item => item.id === id)))
+      for (const id of screenshotHistoryEditsRef.current.keys()) {
+        if (id.startsWith('phone-') && !r.some(item => item.id === id)) screenshotHistoryEditsRef.current.delete(id)
+      }
+    }
     setScreenshotHistoryLoading(false)
   }
   const refreshDeviceToolState = async () => {
@@ -1792,8 +1864,8 @@ export default function App() {
         if (!result?.ok) {
           if (deviceConnectionRef.current?.connected) {
             deviceConnectionRef.current = {connected:false,serial:deviceConnectionRef.current.serial}
-            setDeviceReconnectHint('设备状态暂时不可用，可以重新插入 USB 线；插入后点击右侧刷新设备。')
-            showToast('设备状态暂时不可用，可以重新插入 USB 线；插入后点击刷新设备')
+            setDeviceReconnectHint('设备状态暂时不可用，可以重新插入 USB 线；Android 插入并授权后将自动连接，iPhone 可点击刷新设备。')
+            showToast('设备状态暂时不可用，可以重新插入 USB 线；Android 插入并授权后将自动连接，iPhone 可点击刷新设备')
             closeScreenDecoder()
             setScreenMirror(current => ({...current,ok:false,active:false,ready:false,error:'设备状态暂时不可用，请重新插入 USB 线后刷新设备'}))
           }
@@ -1811,23 +1883,21 @@ export default function App() {
           showToast(`${connectedDevice?.model || connectedDevice?.serial || '设备'} 已重新连接，可以继续操作`)
           setScreenMirrorReconnectKey(value => value + 1)
         } else if (previousConnection?.connected && !nextConnected) {
-          setDeviceReconnectHint('设备已断开，可以重新插入 USB 线；插入后点击右侧刷新设备。')
-          showToast('设备已断开，可以重新插入 USB 线；插入后点击刷新设备')
+          setDeviceReconnectHint('设备已断开，可以重新插入 USB 线；Android 插入并授权后将自动连接，iPhone 可点击刷新设备。')
+          showToast('设备已断开，可以重新插入 USB 线；Android 插入并授权后将自动连接，iPhone 可点击刷新设备')
           closeScreenDecoder()
           setScreenMirror(current => ({...current,ok:false,active:false,ready:false,error:'设备已断开，请重新插入 USB 线后刷新设备'}))
           void call('stop_android_screen_mirror', previousConnection.serial).catch(() => {})
           void call(selectedDeviceIsIos ? 'stop_ios_monitor' : 'stop_android_monitor').catch(() => {})
         } else if (nextConnected && !previousConnection) {
-          showToast('设备已连接，需要更换设备时可以拔出 USB 线；重新插入后点击刷新设备')
+          showToast('设备已连接，需要更换设备时可以拔出 USB 线；Android 重新插入并授权后将自动连接，iPhone 可点击刷新设备')
         }
         deviceConnectionRef.current = {connected:nextConnected,serial:connectedDevice?.serial || ''}
         setAndroidDevices(nextDevices)
         const firstError = Array.isArray(result.errors) && result.errors.length && !nextDevices.length ? String(result.errors[0].message || '') : ''
         setDeviceError(firstError)
         setDeviceToolState(current => ({...current,adb_available:result.android_available ?? true,ios_available:result.ios_available ?? current.ios_available,output_dir:result.output_dir || current.output_dir}))
-        const nextSerial = nextDevices.some(device => device.serial === requestedSerial && device.state === 'device')
-          ? requestedSerial
-          : nextDevices.find(device => device.state === 'device')?.serial || nextDevices[0]?.serial || ''
+        const nextSerial = selectConnectedDeviceSerial(nextDevices, requestedSerial)
         selectedDeviceSerialRef.current = nextSerial
         setSelectedDeviceSerial(nextSerial)
       } else if (!result || !Array.isArray(result.devices)) {
@@ -1850,8 +1920,12 @@ export default function App() {
       }
     }
   }
+  const refreshDevicesFromEventRef = useRef(refreshAndroidDevices)
+  refreshDevicesFromEventRef.current = refreshAndroidDevices
   const refreshSelectedDevice = async () => {
+    const mirrorGeneration = screenMirrorGenerationRef.current
     await refreshAndroidDevices()
+    if (screenMirrorGenerationRef.current !== mirrorGeneration) return
     if (!selectedDeviceIsIos || !selectedDeviceSerial || !deviceReady ||
         selectedDeviceSerialRef.current !== selectedDeviceSerial) return
     const nativeApi = api()
@@ -1860,16 +1934,18 @@ export default function App() {
     screenImageSessionRef.current = ''
     closeScreenDecoder()
     setScreenMirror({ok:true,active:true,ready:false,serial:selectedDeviceSerial,
-      backend:'ios-native-window',error:''})
+      backend:iosMirrorBackend(iosMirrorMode),error:''})
     try {
-      const result = await nativeApi.reconnect_ios_screen_mirror(selectedDeviceSerial)
-      setScreenMirror(current => current.serial === selectedDeviceSerial
+      const result = await nativeApi.reconnect_ios_screen_mirror(selectedDeviceSerial,iosMirrorMode,mirrorGeneration)
+      if (screenMirrorGenerationRef.current !== mirrorGeneration || selectedDeviceSerialRef.current !== selectedDeviceSerial) return
+      setScreenMirror(current => current.serial === selectedDeviceSerial && current.backend === iosMirrorBackend(iosMirrorMode)
         ? {...current,...result,ok:current.ready || result.ok !== false,
           active:current.ready || !!result.active,ready:current.ready || !!result.ready,
           error:current.ready ? '' : String(result.error || '')}
         : current)
     } catch (error) {
-      setScreenMirror(current => current.serial === selectedDeviceSerial && !current.ready
+      if (screenMirrorGenerationRef.current !== mirrorGeneration || selectedDeviceSerialRef.current !== selectedDeviceSerial) return
+      setScreenMirror(current => current.serial === selectedDeviceSerial && current.backend === iosMirrorBackend(iosMirrorMode) && !current.ready
         ? {...current,ok:false,active:false,error:String(error)} : current)
     }
   }
@@ -1885,11 +1961,12 @@ export default function App() {
         // reads the manager snapshot and does not launch adb devices.
         void refreshAndroidDevices(true)
       }
+      if (message.kind === 'macos-android-connections-changed') void refreshDevicesFromEventRef.current(true)
       if (message.kind === 'device-tools-changed') void refreshDeviceToolState()
     }
     webview.addEventListener('message',onDevicesChanged)
     return () => webview.removeEventListener('message',onDevicesChanged)
-  }, [dialogMode])
+  }, [dialogMode,config.platform])
   const refreshAndroidLogApps = async (serial:string) => {
     if (selectedDeviceIsIos) {
       logAppsRequestRef.current += 1
@@ -1917,7 +1994,7 @@ export default function App() {
       void refreshAndroidDevices(true)
       void refreshDeviceToolState()
       pollTimer = window.setInterval(() => void refreshDeviceToolState(), 1200)
-      // UI resynchronization only; native discovery has its own 60-second fallback.
+      // Events handle Android transport changes on both hosts; this is a UI/iOS fallback.
       devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 60000)
     }, 140)
     return () => {
@@ -2090,30 +2167,90 @@ export default function App() {
     screenImageSessionRef.current = ''
     closeScreenDecoder()
     if (!nativeWebView || !selectedDeviceSerial) return
+    let disposed = false
+    // One WDA decode in flight and one newest waiting frame; stale previews never queue.
+    let decodingWda = false
+    let pendingWda: Record<string, any> | null = null
+    let metricsAt = performance.now(), renderedFrames = 0
+    let decodeTotal = 0, drawTotal = 0, receiveTotal = 0
+    const decodeImage = async (message:Record<string, any>) => {
+      const session = String(message.session_id || '')
+      const isWda = message.backend === 'ios-wda'
+      const isCurrent = () => !disposed && (!['ios-native-window','ios-wda'].includes(message.backend) || session === screenImageSessionRef.current)
+      try {
+        const sequence = Number(message.sequence || 0)
+        if (!isCurrent() || (sequence && sequence <= screenImageSequenceRef.current)) return
+        const started = performance.now()
+        const bytes = decodeBase64(String(message.data || ''))
+        if (!bytes.length) return
+        const image = await createImageBitmap(new Blob([bytes], {type:String(message.mime_type || 'image/png')}))
+        if (!isCurrent() || (sequence && sequence <= screenImageSequenceRef.current)) { image.close(); return }
+        if (sequence) screenImageSequenceRef.current = sequence
+        // drawScreenFrame closes the bitmap; retain dimensions first.
+        const width = image.width, height = image.height, decodedAt = performance.now()
+        drawScreenFrame(image,screenSerialRef.current)
+        const drawnAt = performance.now()
+        setScreenMirror(current => {
+          if (current.serial !== screenSerialRef.current) return current
+          const backend = String(message.backend || 'ios-screenshot')
+          if (current.ok && current.active && current.ready && current.backend === backend && !current.error && current.width === width && current.height === height) return current
+          return {...current,ok:true,active:true,ready:true,backend,error:'',width,height}
+        })
+        if (isWda) {
+          renderedFrames++; decodeTotal += decodedAt - started; drawTotal += drawnAt - decodedAt
+          receiveTotal += Math.max(0, Date.now() - Number(message.received_at_ms || Date.now()))
+          if (drawnAt - metricsAt >= 10000) {
+            nativeWebView.postMessage({kind:'wda-preview-performance',serial:selectedDeviceSerial,session_id:session,
+              decode_ms:decodeTotal/renderedFrames,draw_ms:drawTotal/renderedFrames,
+              receive_to_draw_ms:receiveTotal/renderedFrames,render_fps:renderedFrames*1000/(drawnAt-metricsAt)})
+            metricsAt=drawnAt; renderedFrames=0; decodeTotal=0; drawTotal=0; receiveTotal=0
+          }
+        }
+      } catch (error) {
+        if (isCurrent()) setScreenMirror(current => current.serial === screenSerialRef.current
+          ? {...current,ok:false,ready:false,error:`iOS 屏幕截图解码失败：${String(error)}`} : current)
+      }
+    }
+    const drainWda = async () => {
+      decodingWda = true
+      try {
+        while (!disposed && pendingWda) {
+          const frame = pendingWda; pendingWda = null
+          await decodeImage(frame)
+        }
+      } finally { decodingWda = false }
+    }
+    const expectedBackend = config.platform === 'macos' && selectedDeviceIsIos ? iosMirrorBackend(iosMirrorMode) : null
     const onMessage = (event:MessageEvent) => {
       const message = event.data || {}
+      if (message.serial && message.serial !== selectedDeviceSerial) return
+      if (expectedBackend && message.backend && message.backend !== expectedBackend) return
       if (message.kind === 'device-screen-control-error') {
-        showToast(String(message.error || 'iPhone 镜像操作失败'))
+        setIosInputError(String(message.error || 'iPhone 输入操作失败'))
+        showToast(String(message.error || 'iPhone 输入操作失败'))
         return
       }
       if (message.kind !== 'device-screen-state' && message.kind !== 'device-screen-packet' && message.kind !== 'device-screen-image') return
       if (message.serial && message.serial !== screenSerialRef.current) return
       if (message.kind === 'device-screen-state') {
-        if (message.backend === 'ios-native-window') {
+        if ((message.backend === 'ios-native-window' || message.backend === 'ios-wda')) {
           const session = String(message.session_id || '')
           if (session !== screenImageSessionRef.current) {
             screenImageSessionRef.current = session
             screenImageSequenceRef.current = 0
           }
         }
+        if (message.backend === 'ios-wda' && message.ready && message.error) setIosInputError(String(message.error))
         if (!message.active || !message.ready) screenImageSequenceRef.current = 0
+        if (message.input_ready) setIosInputError('')
         setScreenMirror({
           ok:message.ok !== false,
           active:!!message.active,
           ready:!!message.ready,
           serial:String(message.serial || selectedDeviceSerial),
           backend:String(message.backend || 'scrcpy-stream'),
-          error:String(message.error || ''),
+          error:message.backend === 'ios-wda' && message.ready ? '' : String(message.error || ''),
+          input_ready:message.input_ready, phase:message.phase,
           width:Number(message.width || 0),
           height:Number(message.height || 0),
           codec:String(message.codec || ''),
@@ -2121,31 +2258,12 @@ export default function App() {
         return
       }
       if (message.kind === 'device-screen-image') {
-        if (message.backend === 'ios-native-window' &&
+        if ((message.backend === 'ios-native-window' || message.backend === 'ios-wda') &&
             String(message.session_id || '') !== screenImageSessionRef.current) return
-        void (async () => {
-          try {
-            const session = String(message.session_id || '')
-            const sequence = Number(message.sequence || 0)
-            if (sequence && sequence <= screenImageSequenceRef.current) return
-            const bytes = decodeBase64(String(message.data || ''))
-            if (!bytes.length) return
-            const image = await createImageBitmap(new Blob([bytes], {type:String(message.mime_type || 'image/png')}))
-            if (message.backend === 'ios-native-window' && session !== screenImageSessionRef.current) {
-              image.close(); return
-            }
-            if (sequence && sequence <= screenImageSequenceRef.current) { image.close(); return }
-            if (sequence) screenImageSequenceRef.current = sequence
-            drawScreenFrame(image,screenSerialRef.current)
-            setScreenMirror(current => current.serial === screenSerialRef.current
-              ? {...current,ok:true,active:true,ready:true,backend:String(message.backend || 'ios-screenshot'),error:'',width:image.width,height:image.height}
-              : current)
-          } catch (error) {
-            setScreenMirror(current => current.serial === screenSerialRef.current
-              ? {...current,ok:false,ready:false,error:`iOS 屏幕截图解码失败：${String(error)}`}
-              : current)
-          }
-        })()
+        if (message.backend === 'ios-wda') {
+          pendingWda = message
+          if (!decodingWda) void drainWda()
+        } else { void decodeImage(message) }
         return
       }
       try {
@@ -2191,16 +2309,31 @@ export default function App() {
     }
     nativeWebView.addEventListener('message',onMessage)
     return () => {
+      disposed = true
+      pendingWda = null
       nativeWebView.removeEventListener('message',onMessage)
       closeScreenDecoder()
     }
-  },[dialogMode,selectedDeviceSerial])
+  },[dialogMode,selectedDeviceSerial,selectedDeviceIsIos,iosMirrorMode,config.platform])
+  // Preview switching and monitor switching may both need to finalize the same
+  // iOS recording. Share the in-flight operation instead of stopping it twice.
+  const stopIosMonitorForSwitch = () => {
+    if (iosMonitorStopRef.current) return iosMonitorStopRef.current
+    const stopping = call('stop_ios_monitor').finally(() => {
+      if (iosMonitorStopRef.current === stopping) iosMonitorStopRef.current = null
+    })
+    iosMonitorStopRef.current = stopping
+    return stopping
+  }
   useEffect(() => {
     if (dialogMode) return
     const enabled = tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     if (!enabled) return
+    const macIos = config.platform === 'macos' && selectedDeviceIsIos
+    const backend = selectedDeviceIsIos ? (macIos ? iosMirrorBackend(iosMirrorMode) : 'ios-screenshot') : 'scrcpy-stream'
     const stopMethod = selectedDeviceIsIos ? 'stop_ios_screen_mirror' : 'stop_android_screen_mirror'
+    const mirrorGeneration = ++screenMirrorGenerationRef.current
 
     const pendingStopTimer = screenMirrorStopTimersRef.current.get(selectedDeviceSerial)
     if (pendingStopTimer) {
@@ -2212,7 +2345,7 @@ export default function App() {
     const updateState = (value:any) => {
       if (cancelled || !value) return
       setScreenMirror(current => {
-        const firstFrameArrived = selectedDeviceIsIos && current.serial === selectedDeviceSerial && current.ready
+        const firstFrameArrived = selectedDeviceIsIos && current.serial === selectedDeviceSerial && current.backend === backend && current.ready
         return {
         ok: firstFrameArrived || value.ok !== false,
         active: firstFrameArrived || !!value.active,
@@ -2222,20 +2355,29 @@ export default function App() {
         error: firstFrameArrived ? '' : value.error || value.message || '',
         width:Number(value.width || 0),
         height:Number(value.height || 0),
-        codec:String(value.codec || ''),
+        codec:String(value.codec || ''), input_ready:value.input_ready, phase:value.phase,
         }
       })
     }
     const start = async () => {
       const nativeApi = await waitForApi(1600)
       const startMethod = selectedDeviceIsIos ? 'start_ios_screen_mirror' : 'start_android_screen_mirror'
-      if (cancelled || !hasApiMethod(nativeApi, startMethod)) return
+      if (cancelled || selectedDeviceSerialRef.current !== selectedDeviceSerial || !hasApiMethod(nativeApi, startMethod)) return
       try {
+        if (config.platform === 'macos' && monitorState.active && monitorState.platform === 'ios' && monitorState.device !== selectedDeviceSerial) {
+          const stopped = await stopIosMonitorForSwitch()
+          if (!stopped?.ok) throw new Error(stopped?.message || '上一台 iPhone 的录屏尚未保存')
+          await refreshDeviceToolState()
+          await refreshDeviceLogRecords()
+          if (cancelled) return
+        }
+        if (cancelled || selectedDeviceSerialRef.current !== selectedDeviceSerial) return
         if (!reusedSession) closeScreenDecoder()
-        setScreenMirror(current => reusedSession && current.serial === selectedDeviceSerial
+        setScreenMirror(current => reusedSession && current.serial === selectedDeviceSerial && (!selectedDeviceIsIos || current.backend === backend)
           ? {...current,ok:true,active:true,error:''}
-          : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:selectedDeviceIsIos?'ios-screenshot':'scrcpy-stream',error:''})
-        updateState(await nativeApi[startMethod](selectedDeviceSerial))
+          : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:backend,error:''})
+        const startArgs = macIos ? [selectedDeviceSerial, iosMirrorMode, mirrorGeneration] : [selectedDeviceSerial]
+        updateState(await nativeApi[startMethod](...startArgs))
       } catch (error) {
         updateState({ok:false,active:false,ready:false,error:String(error)})
       }
@@ -2251,15 +2393,18 @@ export default function App() {
         screenMirrorStopTimersRef.current.delete(serial)
         const nativeApi = api()
         if (hasApiMethod(nativeApi, stopMethod)) {
-          try { await nativeApi[stopMethod](serial) } catch {}
+          try {
+            const stopArgs = macIos ? [serial, iosMirrorMode, mirrorGeneration] : [serial]
+            await nativeApi[stopMethod](...stopArgs)
+          } catch {}
         }
-        setScreenMirror(current => current.serial === serial
-          ? {ok:true,active:false,ready:false,serial,backend:selectedDeviceIsIos?'ios-screenshot':'scrcpy-stream',error:''}
+        setScreenMirror(current => screenMirrorGenerationRef.current === mirrorGeneration && current.serial === serial && current.backend === backend
+          ? {ok:true,active:false,ready:false,serial,backend:backend,error:''}
           : current)
       }, 900)
       screenMirrorStopTimersRef.current.set(serial,timer)
     }
-  }, [dialogMode,tab, selectedDeviceSerial, selectedDeviceIsIos, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
+  }, [dialogMode,tab, selectedDeviceSerial, selectedDeviceIsIos, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode, iosMirrorMode, config.platform])
   useEffect(() => {
     if (dialogMode) return
     let cancelled = false
@@ -2325,10 +2470,16 @@ export default function App() {
     const frame=window.requestAnimationFrame(()=>renderCachedScreenFrame())
     return()=>window.cancelAnimationFrame(frame)
   },[windowLayoutTransition,tab,config.separate_screen_mode])
-  const postScreenControl = (message:Record<string,unknown>) => {
-    if (selectedDeviceIsIos && screenMirror.backend !== 'ios-native-window') return
-    window.chrome?.webview?.postMessage({kind:'device-screen-control',
-      ...(selectedDeviceIsIos?{backend:'ios-native-window'}:{}),...message})
+  const postScreenControl = (message:Record<string,unknown>, eventTime?:number) => {
+    if (selectedDeviceIsIos && (screenMirror.backend !== iosMirrorBackend(iosMirrorMode) || !screenMirror.ready)) return false
+    if (selectedDeviceIsIos && iosMirrorMode === 'wda' && !screenMirror.input_ready) {
+      showToast('WDA 输入连接正在恢复，画面可继续查看'); return false
+    }
+    if (!window.chrome?.webview) return false
+    window.chrome.webview.postMessage({kind:'device-screen-control',
+      ...(selectedDeviceIsIos && iosMirrorMode === 'wda' ? {sent_at_ms:Date.now(),event_dispatch_ms:eventTime === undefined ? undefined : Math.max(0,performance.now()-eventTime)} : {}),
+      ...(selectedDeviceIsIos?{backend:iosMirrorBackend(iosMirrorMode),serial:selectedDeviceSerial}:{}),...message})
+    return true
   }
   const toggleDeviceScreenPower = async () => {
     if (selectedDeviceIsIos) {
@@ -2367,12 +2518,11 @@ export default function App() {
   const sendScreenTouch = (event:React.PointerEvent<HTMLCanvasElement>, touchAction:0|1|2|3, clampToFrame=false) => {
     const point = screenPointFromEvent(event,clampToFrame)
     if (!point) return false
-    postScreenControl({
+    return postScreenControl({
       action:'touch',touch_action:touchAction,pointer_id:Math.max(1,event.pointerId),
       x:point.x,y:point.y,screen_width:point.width,screen_height:point.height,
       pressure:touchAction===1||touchAction===3?0:(event.pressure>0?event.pressure:1),buttons:1,
-    })
-    return true
+    },event.timeStamp)
   }
   const handleScreenPointerDown = (event:React.PointerEvent<HTMLCanvasElement>) => {
     event.preventDefault()
@@ -2392,12 +2542,12 @@ export default function App() {
     sendScreenTouch(event,2,true)
   }
   const handleScreenWheel = (event:React.WheelEvent<HTMLCanvasElement>) => {
-    if (!selectedDeviceIsIos || screenMirror.backend !== 'ios-native-window') return
+    if (!selectedDeviceIsIos || screenMirror.backend !== iosMirrorBackend(iosMirrorMode)) return
     const point = screenPointFromEvent(event,false)
     if (!point) return
     event.preventDefault()
     postScreenControl({action:'scroll',...point,screen_width:point.width,screen_height:point.height,
-      delta_x:event.deltaX,delta_y:event.deltaY})
+      delta_x:event.deltaX,delta_y:event.deltaY},event.timeStamp)
   }
   const finishScreenPointer = (event:React.PointerEvent<HTMLCanvasElement>, cancelled=false) => {
     if (!screenPointerIdsRef.current.has(event.pointerId)) return
@@ -2406,26 +2556,39 @@ export default function App() {
     screenPointerIdsRef.current.delete(event.pointerId)
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
   }
-  const sendScreenText = (text:string) => {
+  const sendScreenText = (text:string,eventTime?:number) => {
     const encoder = new TextEncoder()
     let chunk = ''
     for (const character of text) {
       if (encoder.encode(chunk+character).length > 280) {
-        if (chunk) postScreenControl({action:'text',text:chunk})
+        if (chunk && !postScreenControl({action:'text',text:chunk},eventTime)) return false
         chunk = character
       } else chunk += character
     }
-    if (chunk) postScreenControl({action:'text',text:chunk})
+    if (chunk && !postScreenControl({action:'text',text:chunk},eventTime)) return false
+  }
+  useEffect(() => () => {
+    window.clearTimeout(screenTextTimerRef.current)
+    screenCompositionRef.current = false
+    if (screenKeyboardRef.current) screenKeyboardRef.current.value = ''
+  },[selectedDeviceSerial,iosMirrorMode])
+  const commitScreenText = (input:HTMLTextAreaElement,eventTime?:number) => {
+    // WebKit may deliver the final input before or after compositionend.
+    // Coalesce both events, then read and clear the committed value once.
+    window.clearTimeout(screenTextTimerRef.current)
+    screenTextTimerRef.current = window.setTimeout(() => {
+      if (screenCompositionRef.current) return
+      const value = input.value
+      if (value && sendScreenText(value,eventTime) !== false) input.value = ''
+    },0)
   }
   const handleScreenTextInput = (event:React.FormEvent<HTMLTextAreaElement>) => {
-    const inputEvent = event.nativeEvent as InputEvent
-    if (inputEvent.isComposing) return
-    const value = event.currentTarget.value
-    if (value) sendScreenText(value)
-    event.currentTarget.value = ''
+    if ((event.nativeEvent as InputEvent).isComposing || screenCompositionRef.current) return
+    commitScreenText(event.currentTarget,event.timeStamp)
   }
   const handleScreenKeyDown = (event:React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (selectedDeviceIsIos && iosMirrorMode === 'wda' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='v') return
     if (event.key === 'Escape') {
       event.preventDefault()
       postScreenControl({action:'back'})
@@ -2441,7 +2604,7 @@ export default function App() {
     if (!keyCode) return
     event.preventDefault()
     const metaState = (event.shiftKey?1:0)|(event.altKey?2:0)|(event.ctrlKey?4096:0)|(event.metaKey?65536:0)
-    postScreenControl({action:'key',key_name:event.key,key_action:0,key_code:keyCode,repeat:event.repeat?1:0,meta_state:metaState})
+    postScreenControl({action:'key',key_name:event.key,key_action:0,key_code:keyCode,repeat:event.repeat?1:0,meta_state:metaState},event.timeStamp)
     postScreenControl({action:'key',key_name:event.key,key_action:1,key_code:keyCode,repeat:0,meta_state:metaState})
   }
   const startDeviceRecording = async () => {
@@ -2486,10 +2649,37 @@ export default function App() {
       time:now.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:now.getTime()})
     monitorOperationRef.current = {id,path}
   },[dialogMode,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.session_id,monitorState.session_path])
+  const switchIosMirrorMode = async (mode:IosMirrorMode) => {
+    if (mode === iosMirrorMode || iosModeBusy || monitorBusy) return
+    setIosModeBusy(true)
+    try {
+      if (monitorState.active && monitorState.platform === 'ios') {
+        const stopped = await call('stop_ios_monitor')
+        if (!stopped?.ok) throw new Error(stopped?.message || '当前录屏尚未完成保存')
+        await refreshDeviceToolState()
+        await refreshDeviceLogRecords()
+        if (stopped.video_error) throw new Error(stopped.video_error)
+      }
+      monitorAutoStartAttemptRef.current = ''
+      setIosInputError('')
+      setScreenMirror({ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:iosMirrorBackend(mode),error:''})
+      try { localStorage.setItem('deskflow.iosMirrorMode',mode) } catch {}
+      setIosMirrorMode(mode)
+    } catch (error) { showToast(String(error)) }
+    finally { setIosModeBusy(false) }
+  }
   const startPhoneMonitor = async (message='', manageBusy=true) => {
-    if (!selectedDevice) return null
-    // Native startup is idempotent. Keep the auto-attempt key intact so a
-    // missing dependency waits for native recovery instead of retrying per render.
+    if (!selectedDevice || selectedDeviceSerialRef.current !== selectedDevice.serial) return null
+    const serial = selectedDevice.serial
+    const recordRetry = (ok:boolean, message:string) => {
+      if (config.platform !== 'macos' || !selectedDeviceIsIos || selectedDeviceSerialRef.current !== serial) return
+      const previous = iosMonitorRetryRef.current
+      const attempts = previous.serial === serial ? previous.attempts : 0
+      const transient = /not found|disconnected|connection|timed? out|超时|断开|尚未连接|等待视频/i.test(message)
+      iosMonitorRetryRef.current = ok
+        ? {serial, attempts:0, nextAt:0}
+        : {serial, attempts:attempts + 1, nextAt:transient && attempts < 5 ? Date.now() + Math.min(30000, 5000 * 2 ** attempts) : 0}
+    }
     if (manageBusy) setMonitorBusy(true)
     try {
       const deviceName = [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial
@@ -2497,6 +2687,7 @@ export default function App() {
         ? await call('start_ios_monitor',selectedDevice.serial,deviceName)
         : await call('start_android_monitor',selectedDevice.serial,deviceName,androidLogApps.map(item => item.package))
       const startMessage = String(result?.message || '')
+      recordRetry(Boolean(result?.ok), startMessage)
       const deferredByPendingSession = !result?.ok && startMessage.includes('待处理的监听会话')
       if (!result?.ok && !deferredByPendingSession) showToast(result?.message || '常驻采集启动失败')
       addDeviceOperation('手机监听', result?.ok
@@ -2505,37 +2696,48 @@ export default function App() {
       await refreshDeviceToolState()
       await refreshDeviceLogRecords()
       return result
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      recordRetry(false, detail)
+      addDeviceOperation('手机监听', `${selectedDeviceName}：${detail}`, 'error')
+      showToast(detail)
+      return null
     } finally { if (manageBusy) setMonitorBusy(false) }
   }
   useEffect(() => {
     if (dialogMode) return
     if (!selectedDevice || !deviceReady) {
       monitorAutoStartAttemptRef.current = ''
+      iosMonitorRetryRef.current = {serial:'', attempts:0, nextAt:0}
       return
     }
-    if (monitorState.stopping) return
+    if (iosModeBusy || monitorState.stopping || monitorDialog) return
+    const pendingBlocksStart = pendingMonitorBlocksStart(config.platform, selectedDeviceIsIos, monitorState.platform, Boolean(monitorState.pending))
+    if (config.platform === 'macos' && selectedDeviceIsIos &&
+        (!screenMirror.ready || screenMirror.serial !== selectedDevice.serial || screenMirror.backend !== iosMirrorBackend(iosMirrorMode))) return
     if (monitorState.active && monitorState.device===selectedDevice.serial && monitorState.capture_healthy!==false) {
       monitorAutoStartAttemptRef.current = ''
       return
     }
     if (config.platform === 'macos' && monitorState.active) {
-      if (monitorBusy || monitorState.pending || monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
+      if (monitorBusy || pendingBlocksStart || monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
       const switchTimer = window.setTimeout(()=>void (async()=>{
         if (monitorAutoStartAttemptRef.current===`switch:${selectedDevice.serial}`) return
         monitorAutoStartAttemptRef.current = `switch:${selectedDevice.serial}`
         setMonitorBusy(true)
         try {
           const activeMonitorIsIos = monitorState.platform === 'ios'
-          const stopped = await call(activeMonitorIsIos ? 'stop_ios_monitor' : 'stop_android_monitor')
+          const stopped = await (activeMonitorIsIos ? stopIosMonitorForSwitch() : call('stop_android_monitor'))
           if (!stopped?.ok) {
             showToast(stopped?.message||'无法切换常驻采集设备')
             return
           }
-          const discarded = selectedDeviceIsIos ? {ok:true} : await call('discard_android_monitor',String(stopped.session_id||''))
+          const discarded = activeMonitorIsIos ? {ok:true} : await call('keep_android_monitor',String(stopped.session_id||''))
           if (!discarded?.ok && !String(discarded?.message || '').includes('未找到待处理')) {
             showToast(discarded?.message||'无法清理上一段监听数据')
             return
           }
+          if (selectedDeviceSerialRef.current !== selectedDevice.serial) return
           await startPhoneMonitor(monitorState.device===selectedDevice.serial
             ? `${selectedDeviceName} 已恢复连接，重新开始常驻采集`
             : `已切换到 ${selectedDeviceName}，继续常驻采集`,false)
@@ -2545,8 +2747,18 @@ export default function App() {
     }
     // The native device service owns automatic capture and recovery. This only
     // synchronizes the user's selected phone, independently of the open page.
-    if (monitorState.pending || monitorBusy || deviceTaskBusy!==null ||
+    if (pendingBlocksStart || monitorBusy || deviceTaskBusy!==null ||
       deviceToolState.log.active || deviceToolState.recording.active) return
+    const retry = iosMonitorRetryRef.current
+    if (selectedDeviceIsIos && retry.serial === selectedDevice.serial && retry.nextAt > 0) {
+      const retryTimer = window.setTimeout(() => {
+        if (iosMonitorRetryRef.current !== retry) return
+        monitorAutoStartAttemptRef.current = ''
+        iosMonitorRetryRef.current.nextAt = 0
+        setIosMonitorRetryTick(value => value + 1)
+      }, Math.max(0, retry.nextAt - Date.now()))
+      return () => window.clearTimeout(retryTimer)
+    }
     if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
     const timer = window.setTimeout(()=>{
       if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
@@ -2554,7 +2766,7 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[dialogMode,tab,config.platform,selectedDeviceSerial,selectedDeviceIsIos,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  },[iosMonitorRetryTick,dialogMode,monitorDialog,tab,config.platform,monitorState.platform,selectedDeviceSerial,selectedDeviceIsIos,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceTaskBusy,deviceToolState.log.active,deviceToolState.recording.active,iosModeBusy,iosMirrorMode,screenMirror.ready,screenMirror.serial,screenMirror.backend])
   const requestPhoneMonitorSubmission = async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
@@ -2580,28 +2792,49 @@ export default function App() {
     if (!result?.ok) showToast(result?.message || '无法打开监听提单窗口', 'error')
   }
   const requestScreenshotAiSubmission = async () => {
-    if (monitorBusy||screenshotActionBusy) return
-    const currentAnnotations = editorAnnotations()
-    const data = renderOutput(currentAnnotations)
-    if (!data) {
-      showToast('请先框选截图区域')
-      return
-    }
+    if (monitorBusy || screenshotActionBusy || screenshotHistoryLoading || screenshotSubmissionBusyRef.current) return
+    screenshotSubmissionBusyRef.current = true
     setMonitorBusy(true)
     setScreenshotActionBusy('submit')
+    // Freeze the current edit before any async read; navigation must not alter the batch.
+    const current = {data:shot, annotations:editorAnnotations(), selection, draft}
+    const currentId = screenshotHistoryId
     try {
-      const staged = await call('stage_submission_image', data, `截图提单-${Date.now()}.png`)
-      const image = staged?.ok ? normalizeSupplementalImage(staged.item, 'defect_screenshot') : null
-      if (!image) {
-        showToast(staged?.message || '无法准备框选截图', 'error')
-        return
+      if (!await persistScreenshotEdit()) return
+      const ids = resolveScreenshotSubmissionIds(screenshotHistory, screenshotSubmissionIds)
+      if (screenshotDeviceRef.current && !ids.length) throw new Error('没有可提交的手机截图，请重新截图')
+      const images:SupplementalImage[] = []
+      const batchId = Date.now()
+      for (const [index, id] of (ids.length ? ids : ['']).entries()) {
+        let data = ''
+        if (!id || id === currentId) {
+          const image = new Image()
+          image.src = current.data
+          await image.decode()
+          const area = current.selection || (deviceScreenshot ? {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight} : null)
+          if (!area) throw new Error('请先框选截图区域')
+          data = renderScreenshot(image, area, current.annotations, current.draft)
+        } else {
+          const saved = screenshotHistoryEditsRef.current.get(id) || await call('get_screenshot_history_item', id)
+          if (!saved?.data) throw new Error(saved?.message || '所选截图已不可用，请重新选择')
+          const image = new Image()
+          image.src = saved.data
+          await image.decode()
+          data = renderScreenshot(image, saved.selection || {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight}, saved.annotations || [])
+        }
+        if (!data) throw new Error('无法生成截图附件')
+        const name = `截图提单-${batchId}-${index + 1}.png`
+        const staged = id.startsWith('phone-') ? await call('phone_screenshot_stage',id,data,name) : await call('stage_submission_image',data,name)
+        const image = staged?.ok ? normalizeSupplementalImage(staged.item, 'defect_screenshot') : null
+        if (!image) throw new Error(staged?.message || `第 ${index + 1} 张截图准备失败，请重试`)
+        images.push(image)
       }
       await finishScreenshot(true)
       const snapshot: MonitorTask = {
         active: false,
         pending: false,
         screenshot_only: true,
-        screenshot_path: image.path,
+        screenshot_path: images[0].path,
         device: '',
         device_name: '截图提单',
         path: '',
@@ -2623,7 +2856,7 @@ export default function App() {
         template_id: monitorAiTemplate?.id || aiPromptTemplates[0]?.id || defaultAiPromptTemplate.id,
         system_prompt: monitorAiTemplate?.prompt || aiPromptTemplates[0]?.prompt || defaultAiPromptTemplate.prompt,
         additional_context: '',
-        supplemental_images: [image],
+        supplemental_images: images,
       })
       if (opened?.ok) {
         return
@@ -2634,12 +2867,15 @@ export default function App() {
       setMonitorTimelinePosition(0)
       setMonitorDeleteUnusedLogs(false)
       setMonitorAiSupplement('')
-      setMonitorSupplementalImages([image])
+      setMonitorSupplementalImages(images)
       setMonitorAiTemplateId(current => aiPromptTemplates.some(item => item.id === current) ? current : aiPromptTemplates[0].id)
       monitorRestoredSystemPromptRef.current = monitorAiTemplate?.prompt || aiPromptTemplates[0]?.prompt || defaultAiPromptTemplate.prompt
       setMonitorDialog('ai-report')
       if (config.platform !== 'macos') showToast(opened?.message || '无法打开一键提单窗口', 'error')
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '截图附件准备失败，请重试', 'error')
     } finally {
+      screenshotSubmissionBusyRef.current = false
       setMonitorBusy(false)
       setScreenshotActionBusy(null)
     }
@@ -3030,6 +3266,9 @@ export default function App() {
   const handlePhoneMonitorSubmission = async (result:any, analysisFeature:string, pendingOperationId:string) => {
     const screenshotOnly = !!monitorSession?.screenshot_only
     if (!result?.ok) {
+      // A failed transport is not proof the server rejected creation. Persist the ID
+      // so the existing task can be queried after closing the dialog or restarting.
+      if (result?.submission_id || result?.submissionId) updateSubmissionTask(result,analysisFeature,'')
       const message = result?.message || '日志提交失败'
       setSubmissionNotice(message)
       upsertDeviceOperation({
@@ -3175,28 +3414,40 @@ export default function App() {
     addDeviceOperation('保存目录', result?.ok ? '已打开保存目录' : (result?.message || '打开失败'), result?.ok ? 'success' : 'error', result?.ok ? String(result.path || deviceToolState.output_dir || '') : '')
   }
   const openScreenshotHistory = async (item:ScreenshotHistoryItem) => {
-    const r = await call('get_screenshot_history_item', item.id)
-    if (!r?.ok || !r.data) {
+    if (screenshotSubmissionBusyRef.current || screenshotActionBusy) return
+    const request = ++screenshotHistoryOpenRef.current
+    if (!await persistScreenshotEdit() || request !== screenshotHistoryOpenRef.current) return
+    const cached = screenshotHistoryEditsRef.current.get(item.id)
+    const r = cached || await call('get_screenshot_history_item', item.id)
+    if (request !== screenshotHistoryOpenRef.current || screenshotSubmissionBusyRef.current) return
+    if (!r?.data) {
       showToast(r?.message || '无法打开截图历史')
       return
     }
     imageSourceRef.current = ''
     imageRef.current = null
     setShot(r.data)
-    setImageSize({width:r.width || item.width || 0,height:r.height || item.height || 0})
+    setImageSize({width:item.width || 0,height:item.height || 0})
     setScreenshotHistoryId(item.id)
     replaceAnnotations(Array.isArray(r.annotations) ? r.annotations : [])
     setDraft(null)
-    setSelection(r.selection || null)
+    setTextEditorPoint(null)
+    textInputRef.current = ''
+    setTextInput('')
+    setSelection(r.selection || (deviceScreenshot ? {x:0,y:0,w:item.width,h:item.height} : null))
     setSelectionDraft(null)
     setMode('select')
   }
   const deleteScreenshotHistory = async (item:ScreenshotHistoryItem) => {
+    if (screenshotSubmissionBusyRef.current || screenshotActionBusy) return
     const result = await call('delete_screenshot_history', item.id)
     if (!result?.ok) {
       showToast(result?.message || '删除截图历史失败')
       return
     }
+    screenshotHistoryOpenRef.current += 1
+    screenshotHistoryEditsRef.current.delete(item.id)
+    setScreenshotSubmissionIds(ids => ids.filter(id => id !== item.id))
     setScreenshotHistory(items => items.filter(entry => entry.id !== item.id))
     setScreenshotHistoryId(current => current === item.id ? '' : current)
     showToast('截图历史已删除')
@@ -3222,7 +3473,7 @@ export default function App() {
     hoverLookupTimerRef.current = window.setTimeout(async () => {
       hoverLookupTimerRef.current = null
       const query = hoverPointRef.current
-      if (!query || !screenshotActiveRef.current || selectionRef.current || interactionRef.current || modeRef.current !== 'select') return
+      if (deviceScreenshot || !query || !screenshotActiveRef.current || selectionRef.current || interactionRef.current || modeRef.current !== 'select') return
       const nativeApi = api()
       if (!hasApiMethod(nativeApi, 'get_screenshot_target_window')) return
       hoverLookupBusyRef.current = true
@@ -3367,29 +3618,28 @@ export default function App() {
     setDraft(null); interactionRef.current=null
   }
   const renderOutput = (outputAnnotations = editorAnnotations()) => {
-    const image=imageRef.current
-    if(!image||!selection) return ''
-    const output=document.createElement('canvas'); output.width=Math.max(1,Math.round(selection.w)); output.height=Math.max(1,Math.round(selection.h))
-    const ctx=output.getContext('2d'); if(!ctx)return ''
-    ctx.drawImage(image,selection.x,selection.y,selection.w,selection.h,0,0,output.width,output.height)
-    const drawRoundedRect=(x:number,y:number,w:number,h:number,radius:number)=>{const left=Math.min(x,x+w),top=Math.min(y,y+h),right=Math.max(x,x+w),bottom=Math.max(y,y+h),r=Math.min(radius,(right-left)/2,(bottom-top)/2);ctx.beginPath();ctx.moveTo(left+r,top);ctx.lineTo(right-r,top);ctx.quadraticCurveTo(right,top,right,top+r);ctx.lineTo(right,bottom-r);ctx.quadraticCurveTo(right,bottom,right-r,bottom);ctx.lineTo(left+r,bottom);ctx.quadraticCurveTo(left,bottom,left,bottom-r);ctx.lineTo(left,top+r);ctx.quadraticCurveTo(left,top,left+r,top);ctx.closePath();ctx.stroke()}
-    const drawArrow=(x:number,y:number,w:number,h:number)=>{const endX=x+w,endY=y+h,angle=Math.atan2(h,w),head=Math.max(10,(ctx.lineWidth||3)*4);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(endX,endY);ctx.moveTo(endX,endY);ctx.lineTo(endX-head*Math.cos(angle-Math.PI/6),endY-head*Math.sin(angle-Math.PI/6));ctx.moveTo(endX,endY);ctx.lineTo(endX-head*Math.cos(angle+Math.PI/6),endY-head*Math.sin(angle+Math.PI/6));ctx.stroke()}
-    const drawWrappedText=(text:string,x:number,y:number,fontSize:number,maxWidth:number) => {const lines:string[]=[];const safeWidth=Math.max(1,maxWidth);text.split('\n').forEach(paragraph=>{if(!paragraph){lines.push('');return}let line='';Array.from(paragraph).forEach(character=>{const candidate=line+character;if(line&&ctx.measureText(candidate).width>safeWidth){lines.push(line);line=character}else line=candidate});lines.push(line)});const lineHeight=Math.round(fontSize*1.25);lines.forEach((line,index)=>ctx.fillText(line,x,y+index*lineHeight))}
-    const draw=(annotation:Annotation) => {
-      ctx.strokeStyle=annotation.color;ctx.fillStyle=annotation.color;ctx.lineWidth=annotation.width||Math.max(3,Math.round(image.naturalWidth/480));ctx.lineCap='round';ctx.lineJoin='round'
-      if(annotation.type==='rect')drawRoundedRect(annotation.x-selection.x,annotation.y-selection.y,annotation.w,annotation.h,8)
-      if(annotation.type==='arrow')drawArrow(annotation.x-selection.x,annotation.y-selection.y,annotation.w,annotation.h)
-      if(annotation.type==='pen'){const points=annotation.points||[];if(points.length>1){ctx.beginPath();ctx.moveTo(points[0].x-selection.x,points[0].y-selection.y);points.slice(1).forEach(point=>ctx.lineTo(point.x-selection.x,point.y-selection.y));ctx.stroke()}}
-      if(annotation.type==='text'){const fontSize=Math.max(12,annotation.fontSize||Math.max(22,Math.round(image.naturalWidth/68)));ctx.font=`${fontSize}px sans-serif`;ctx.textBaseline='top';drawWrappedText(annotation.text||'',annotation.x-selection.x,annotation.y-selection.y,fontSize,output.width-(annotation.x-selection.x));ctx.textBaseline='alphabetic'}
+    const image = imageRef.current
+    return image && selection ? renderScreenshot(image, selection, outputAnnotations, draft) : ''
+  }
+  const persistScreenshotEdit = async () => {
+    if (!screenshotActive || !screenshotHistoryId) return true
+    const annotations = editorAnnotations()
+    screenshotHistoryEditsRef.current.set(screenshotHistoryId,{data:shot,annotations,selection})
+    if (screenshotHistoryId.startsWith('phone-')) {
+      try {
+        const result = await call('phone_screenshot_edit',screenshotHistoryId,annotations,selection)
+        if (!result?.ok) throw new Error(result?.message || '截图编辑状态保存失败')
+      } catch (error) { showToast(error instanceof Error ? error.message : '截图编辑状态保存失败','error'); return false }
     }
-    outputAnnotations.forEach(draw); if(draft)draw(draft)
-    return output.toDataURL('image/png')
+    return true
   }
   const finishScreenshot = async (force=false) => {
     if (screenshotClosingRef.current) return
     screenshotClosingRef.current = true
+    if (!await persistScreenshotEdit()) { screenshotClosingRef.current = false; return }
     document.body.classList.add('screenshot-closing')
-    try { await call('close_screenshot', force) } finally {
+    try { if (!deviceScreenshot) await call('close_screenshot', force) } finally {
+      setDeviceScreenshot(false)
       // Keep the captured canvas mounted until the native fullscreen window is
       // hidden. Unmounting it first exposes the hidden app shell for one frame.
       setScreenshotActive(false)
@@ -3404,7 +3654,53 @@ export default function App() {
       document.body.classList.remove('screenshot-closing')
     }
   }
-  const takeShot = async () => { if(screenshotActionBusy)return; const r=await call('take_screenshot'); if(r?.ok&&r.dialog_id)return; if(r?.ok){setShot(r.data||'');setImageSize({width:r.width||0,height:r.height||0});setScreenshotHistoryId(r.history_id||'');replaceAnnotations([]);setSelection(null);setSelectionDraft(null);setMode('select');setScreenshotActive(true);setTab('screenshot');void refreshScreenshotHistory()} else if(r?.message) showToast(r.message) }
+  const takePhoneMirrorShot = async () => {
+    if (screenshotActionBusy || phoneCaptureBusyRef.current) return
+    const serial = selectedDeviceSerial
+    const generation = screenMirrorGenerationRef.current
+    if (!deviceReady || !screenMirror.ready || screenMirror.serial !== serial) {
+      showToast('请等待手机实时画面连接后再截图'); return
+    }
+    phoneCaptureBusyRef.current = true
+    setPhoneCaptureBusy(true)
+    try {
+      let result
+      if (selectedDeviceIsIos) {
+        result = await call('take_ios_mirror_screenshot', serial)
+      } else {
+        // Capture the unscaled decoded phone frame, without preview borders or desktop UI.
+        const source = screenSourceCanvasRef.current
+        if (!source?.width || !source.height || screenFirstFrameSerialRef.current !== serial) {
+          showToast('手机画面尚未就绪，请稍后再试'); return
+        }
+        result = await call('import_screenshot', source.toDataURL('image/png'),`android:${serial}`)
+      }
+      // A capture finishing after a device switch must not cover the new device.
+      if (selectedDeviceSerialRef.current !== serial || screenMirrorGenerationRef.current !== generation) return
+      if (!result?.ok || !result.data || !result.width || !result.height) {
+        showToast(result?.error||result?.message||'手机截图失败','error'); return
+      }
+      screenshotDeviceRef.current = `${selectedDeviceIsIos ? 'ios' : 'android'}:${serial}`
+      setDeviceScreenshot(true)
+      imageSourceRef.current = ''; imageRef.current = null
+      setShot(result.data); setImageSize({width:result.width,height:result.height})
+      setScreenshotHistoryId(result.history_id||''); replaceAnnotations([])
+      setSelection({x:0,y:0,w:result.width,h:result.height}); setSelectionDraft(null); setMode('select'); setScreenshotActive(true)
+      void refreshScreenshotHistory()
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '手机截图失败','error')
+    } finally {
+      phoneCaptureBusyRef.current = false
+      setPhoneCaptureBusy(false)
+    }
+  }
+  const sendAndroidHome = () => {
+    if (!deviceReady || !screenMirror.ready || screenMirror.serial !== selectedDeviceSerial) return
+    // Use the same scrcpy key channel as the keyboard: KEYCODE_HOME down, then up.
+    postScreenControl({action:'key',key_action:0,key_code:3,repeat:0,meta_state:0})
+    postScreenControl({action:'key',key_action:1,key_code:3,repeat:0,meta_state:0})
+  }
+  const takeShot = async () => { if(screenshotActionBusy)return; screenshotDeviceRef.current = '';  const r=await call('take_screenshot'); if(r?.ok&&r.dialog_id)return; if(r?.ok){setShot(r.data||'');setImageSize({width:r.width||0,height:r.height||0});setScreenshotHistoryId(r.history_id||'');replaceAnnotations([]);setSelection(null);setSelectionDraft(null);setMode('select');setScreenshotActive(true);setTab('screenshot');void refreshScreenshotHistory()} else if(r?.message) showToast(r.message) }
   const saveShot = async () => {
     if (screenshotActionBusy) return
     const currentAnnotations=editorAnnotations()
@@ -3817,8 +4113,9 @@ export default function App() {
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
   return <DisplayModeProvider mode={configReady ? config.visual_mode : 'normal'}>
     {screenshotActive&&<ScreenshotEditor model={{
-      activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
+      activeTheme, activeThemeAccent, styleVariables, screenshotActive, deviceScreenshot, imageSize, viewport, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
+      screenshotSubmissionIds, toggleScreenshotSubmission,
       openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop,
       mode, toolbarAction, resetSelection, annotationColors, ink, setInk, textFontSize, setTextFontSize, rangeProgressStyle, strokeWidth, setStrokeWidth, screenshotActionBusy,
       updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations, redoAnnotations, saveShot, copyShot, handleCancelScreenshot,
@@ -3853,6 +4150,8 @@ export default function App() {
                     onContextMenu={event=>event.preventDefault()}/>
                   <textarea ref={screenKeyboardRef} className="device-screen-keyboard" aria-label="手机键盘输入"
                     autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                    onCompositionStart={()=>{screenCompositionRef.current=true}}
+                    onCompositionEnd={event=>{screenCompositionRef.current=false;commitScreenText(event.currentTarget)}}
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
                   {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
@@ -3863,6 +4162,15 @@ export default function App() {
               </div>
             </section>}
             <div className="device-details-column">
+              {config.platform==='macos'&&selectedDeviceIsIos&&<IosMirrorModeControl
+                mode={iosMirrorMode} busy={iosModeBusy||monitorBusy||deviceTaskBusy!==null||phoneCaptureBusy}
+                connected={screenMirror.ready&&screenMirror.backend===iosMirrorBackend(iosMirrorMode)}
+                inputReady={!!screenMirror.input_ready} inputError={iosInputError}
+                onChange={mode=>void switchIosMirrorMode(mode)} onHome={()=>postScreenControl({action:'home'})} onScreenshot={()=>void takePhoneMirrorShot()}/>}
+              {selectedDevice&&!selectedDeviceIsIos&&!config.separate_screen_mode&&<AndroidScreenActions
+                connected={deviceReady&&screenMirror.ready&&screenMirror.serial===selectedDeviceSerial&&screenRevealState!=='waiting'}
+                captureBusy={phoneCaptureBusy||!!screenshotActionBusy}
+                onHome={sendAndroidHome} onScreenshot={()=>void takePhoneMirrorShot()}/>}
               <div className="device-selector-bar">
                 <div className="device-selector-identity">
                   <span className="device-selector-icon"><Smartphone size={18}/><i className={`device-state-dot ${deviceReady?'online':'offline'}`}/></span>
@@ -3873,13 +4181,14 @@ export default function App() {
                 </div>
                 <div ref={deviceSelectRef} className={`device-select${deviceMenuOpen?' open':''}`}>
                   <button type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${androidDeviceStateLabel[selectedDevice.state] || '设备异常'}` : '暂无设备'}</span><ChevronDown size={15}/></button>
-                  {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={`${device.platform||'android'}-${device.serial}`} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.platform==='ios'?'iOS':'Android'} · {device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
+                  {deviceMenuOpen&&<div className="device-select-menu" role="listbox" aria-label="设备列表">{androidDevices.map(device=><button type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={`${device.platform||'android'}-${device.serial}`} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.platform==='ios'?'iOS':'Android'} · {device.serial} · {androidDeviceStateLabel[device.state] || '设备异常'}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
                 </div>
                 <button className="icon-btn device-refresh" type="button" title={selectedDeviceIsIos?'刷新设备并重连画面':'刷新设备'} aria-label={selectedDeviceIsIos?'刷新设备并重连画面':'刷新设备'} disabled={deviceLoading} onClick={()=>void refreshSelectedDevice()}><RefreshCw size={16} className={deviceLoading?'spinning':''}/></button>
               </div>
+              {authorizationHint&&<div className="device-alert" role="status"><Smartphone size={17}/><span>{authorizationHint}</span></div>}
               {deviceError&&<div className="device-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
               {deviceReconnectHint&&<div className="device-reconnect-hint" role="status"><RefreshCw size={17}/><span>{deviceReconnectHint}</span></div>}
-              {!deviceError&&!selectedDevice&&<div className="device-empty"><Smartphone size={30}/><b>未发现设备</b><span>连接 Android 或 iPhone 后刷新</span></div>}
+              {!deviceError&&!selectedDevice&&<div className="device-empty"><Smartphone size={30}/><b>未发现设备</b><span>连接 Android 后自动检测；iPhone 可点击刷新</span></div>}
             {selectedDevice&&<>
             <div className="device-action-grid">
               <section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`}>
