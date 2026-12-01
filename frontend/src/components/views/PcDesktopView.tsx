@@ -1,6 +1,6 @@
 import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, FolderOpen, Info, LoaderCircle, Monitor, RefreshCw, Sparkles } from '../../themes/icons'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, LoaderCircle, RefreshCw, Sparkles } from '../../themes/icons'
 import { pcSoftwareCatalog } from '../../app/config'
 import type { AiPromptTemplate, PcAppDetails, PcAppStatus, PcLogFile, PcLogPreview, PcSubmissionOptions } from '../../domain/types'
 import { api, hasApiMethod, waitForApi } from '../../platform/nativeApi'
@@ -111,39 +111,36 @@ export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSub
 
   return <><section className="view pc-desktop-page" aria-label="桌面工具">
     <header className="pc-page-heading" data-scene-region="toolbar" data-scene-key="pc-heading">
-      <div className="pc-page-title"><h1>桌面工具</h1><p className="pc-description">桌面应用日志</p></div>
-      <Button variant="icon" type="button" className="pc-icon-button" title="刷新应用与日志" aria-label="刷新应用与日志" disabled={loading} onClick={() => void refresh()}><RefreshCw size={17}/></Button>
-    </header>
-
-    <label className="pc-software-select" data-scene-region="toolbar" data-scene-key="pc-software"><span>本地软件</span><select data-control="dropdown" value={softwareId} onChange={event => {
+      <label className="pc-software-select" data-scene-region="toolbar" data-scene-key="pc-software"><span>本地软件</span><select data-control="dropdown" title={software.name} value={softwareId} onChange={event => {
       refreshRequestRef.current += 1
       locateRequestRef.current += 1
       setLocating(false); setSoftwareId(event.target.value); setStatus(null); setFiles([]); setSelectedId(''); setOccurredAt(''); setKeyword('')
       setDescription(''); setSeconds(30); setError(''); setPreview(null); setAppDetails(null); setAppDetailsExpanded(false); setDialogOpen(false)
-    }}>{pcSoftwareCatalog.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      }}>{pcSoftwareCatalog.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <Button variant="icon" type="button" className="pc-icon-button" title="刷新应用与日志" aria-label="刷新应用与日志" disabled={loading} onClick={() => void refresh()}><RefreshCw size={17}/></Button>
+    </header>
 
-    <section data-control="card" className="pc-app-status" data-scene-region="panel" data-scene-key="pc-status" data-scene-decoration="edge" aria-label="应用状态">
-      <Monitor size={19} aria-hidden="true"/>
-      <div><b>{loading ? '正在检查应用' : status?.ok ? '已发现应用' : '暂不可用'}</b>
-        <span>{loading ? '正在读取本地状态' : status?.message || '无法获取应用状态'}</span></div>
+    <div className="pc-app-status" data-scene-region="toolbar" data-scene-key="pc-status" role="status" aria-label="应用状态">
       <span className={'pc-state-dot' + (status?.ok ? ' is-ready' : '')} data-scene-decoration="none" aria-hidden="true"/>
-    </section>
-    {status?.ok && <div className="pc-path-row" data-scene-region="toolbar" data-scene-key="pc-path"><FolderOpen size={15} aria-hidden="true"/><span>日志目录</span><code title={status.log_dir}>{status.log_dir}</code></div>}
-    {status?.ok && appDetails && <section className="pc-info-section" data-scene-region="panel" data-scene-key="pc-info" data-scene-decoration="edge" aria-labelledby="pc-app-info-title">
-      <div className="pc-info-heading"><div className="pc-section-heading"><h2 id="pc-app-info-title">应用信息</h2><Info size={16} aria-hidden="true"/></div><Button variant="normal" type="button" className="pc-info-toggle" aria-expanded={appDetailsExpanded} onClick={() => setAppDetailsExpanded(value => !value)}>{appDetailsExpanded ? '收起详情' : '查看详情'}<ChevronDown size={14}/></Button></div>
-      <div className="pc-info-summary" data-scene-decoration="none">
+      <span>{loading ? '正在读取本地状态' : status?.message || (status?.ok ? '日志目录可用' : '无法获取应用状态')}</span>
+      {status?.ok && <span className="pc-path-row">日志目录 <code title={status.log_dir}>{status.log_dir}</code></span>}
+    </div>
+    {status?.ok && appDetails && <section className="pc-info-section" data-scene-region="toolbar" data-scene-key="pc-info" aria-label="应用信息">
+      <div className="pc-info-heading">
+        <div className="pc-info-brief"><span>版本 {appDetails.display_version || '未知'}</span><span>· {appDetails.process_state === 'running' ? '运行中' : appDetails.process_state === 'not_running' ? '未运行' : '状态未知'}</span><span title={appDetails.windows_version || '未知'}>· {appDetails.windows_version || '系统未知'}</span></div>
+        <Button variant="normal" type="button" className="pc-info-toggle" aria-expanded={appDetailsExpanded} onClick={() => setAppDetailsExpanded(value => !value)}>{appDetailsExpanded ? '收起详情' : '查看详情'}<ChevronDown size={14}/></Button></div>
+      {appDetailsExpanded && <div id="pc-info-details"><div className="pc-info-summary" data-scene-decoration="none">
         <div><span>版本</span><b>{appDetails.display_version || '未知'}</b></div>
         <div><span>运行状态</span><b>{appDetails.process_state === 'running' ? `运行中 · PID ${appDetails.process_id}` : appDetails.process_state === 'not_running' ? '未运行' : '未知'}</b></div>
         <div><span>系统</span><b>{appDetails.windows_version || '未知'}{appDetails.windows_build ? ` · Build ${appDetails.windows_build}` : ''}</b></div>
         <div><span>架构</span><b>{appDetails.architecture || '未知'}</b></div>
       </div>
-      {appDetailsExpanded && <div className="pc-info-grid" data-scene-decoration="none">
+      <div className="pc-info-grid" data-scene-decoration="none">
         {appDetails.file_version && appDetails.file_version !== appDetails.display_version && <div><span>文件版本</span><b>{appDetails.file_version}</b></div>}
         {appDetails.product_version && appDetails.product_version !== appDetails.display_version && appDetails.product_version !== appDetails.file_version && <div><span>产品版本</span><b>{appDetails.product_version}</b></div>}
         <div className="pc-info-wide"><span>安装目录</span><code title={appDetails.install_dir || '未知'}>{appDetails.install_dir || '未知'}</code></div>
         <div className="pc-info-wide"><span>可执行文件</span><code title={appDetails.executable_path || '未知'}>{appDetails.executable_path || '未知'}</code></div>
-      </div>
-      }
+      </div></div>}
     </section>}
 
     <div className="pc-workspace">

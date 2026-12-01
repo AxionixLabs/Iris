@@ -27,10 +27,10 @@ html .app-shell:not(.dialog-shell) .topbar { background: var(--df-region-chrome)
 html .app-shell:not(.dialog-shell) .sidebar { background: var(--df-region-sidebar) !important; }
 html .app-shell:not(.dialog-shell)>footer { background: var(--df-region-footer) !important; }
 html:not(.native-host) .app-shell .main { background: var(--df-region-main) !important; }
-/* Region materials reuse the existing cascade. The settings/device scopes only
+/* Region materials reuse the existing cascade. The settings/tool scopes only
    select their package surface, without adding another scroll or layout root. */
 html .app-shell .settings-page { --df-normal-panel: var(--df-region-settings-panel); }
-html .app-shell .main-device-page { --df-normal-panel: var(--df-region-device-panel); }
+html .app-shell :is(.main-device-page,.pc-desktop-page) { --df-normal-panel: var(--df-region-device-panel); }
 html :is(.themed-dialog-root,.dialog-window) { --df-normal-panel: var(--df-region-dialog); }
 html .app-shell .brand-copy>b,html .app-shell .about-card>div>b { color: var(--df-text-app-title); }
 html .app-shell .brand-copy>span { color: var(--df-text-description); }

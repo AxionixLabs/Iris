@@ -7,7 +7,7 @@ type ThemePackageTone=ThemeTone
 
 const kebab = (value:string) => value.replace(/[A-Z]/g,letter=>'-'+letter.toLowerCase())
 export const themeFontFamilyName=(id:string,family:string)=>`DeskFlow-${id}-${family.replace(/[^A-Za-z0-9-]/g,'-')}`
-const defaultFontFamily='"DM Sans","Noto Sans SC",Segoe UI,sans-serif'
+const defaultFontFamily='"DM Sans Variable","Noto Sans SC Variable","DM Sans","Noto Sans SC",Segoe UI,sans-serif'
 
 export function resolveThemeVariables(theme:ThemePackage,tone:ThemePackageTone):CSSProperties {
   const variables:Record<string,string> = {'--df-theme-package':theme.id}

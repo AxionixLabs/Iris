@@ -133,7 +133,7 @@ test('theme font settings validate packaged files and produce one theme-scoped f
   assert.deepEqual(validateThemePackage(directory,'font-fixture'),[])
   const manifest=readThemeSource(directory),variables=resolveThemeVariables(manifest,'dark')
   assert.equal(manifest.fonts.family,'DeskFlow Display')
-  assert.equal(variables['--df-font-family-root'],`"${themeFontFamilyName('font-fixture','DeskFlow Display')}","DM Sans","Noto Sans SC",Segoe UI,sans-serif`)
+  assert.equal(variables['--df-font-family-root'],`"${themeFontFamilyName('font-fixture','DeskFlow Display')}","DM Sans Variable","Noto Sans SC Variable","DM Sans","Noto Sans SC",Segoe UI,sans-serif`)
   const roundtrip=themeFilesFromManifest(manifest);assert.deepEqual(roundtrip['fonts.json'],files['fonts.json'])
   files['fonts.json'].family='system';files['fonts.json'].source=''
   files['fonts.json'].weight='400';files['fonts.json'].style='normal'

@@ -2170,6 +2170,39 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             }
         }
 
+        internal Dictionary<string, object> DiscardStagedSubmissionImage(string requestedPath)
+        {
+            try
+            {
+                string directory = Path.GetFullPath(Path.Combine(config.UserDirectory, "submission_images"));
+                string path = Path.GetFullPath((requestedPath ?? "").Trim());
+                if (!String.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path),
+                        @"^pasted_\d{8}_\d{6}_\d{3}_[0-9a-f]{8}\.png$",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                        System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                    throw new InvalidOperationException("暂存图片路径无效");
+                if (Directory.Exists(directory) &&
+                    (new DirectoryInfo(directory).Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("暂存图片目录不可用");
+                if (File.Exists(path))
+                {
+                    FileInfo file = new FileInfo(path);
+                    if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException("暂存图片路径不可用");
+                    file.Delete();
+                }
+                return new Dictionary<string, object> { { "ok", true } };
+            }
+            catch (Exception exception)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", false }, { "message", "无法清理暂存图片：" + exception.Message }
+                };
+            }
+        }
+
         internal Dictionary<string, object> GetSubmissionImageData(string requestedPath)
         {
             try

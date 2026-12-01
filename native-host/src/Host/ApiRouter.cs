@@ -141,6 +141,7 @@ namespace DeskFlow.Native
                 case "choose_submission_images": return form.ChooseSubmissionImages(requestOwner);
                 case "stage_submission_image": return form.StageSubmissionImage(
                     StringArg(args, 0), StringArg(args, 1));
+                case "discard_staged_submission_image": return form.DiscardStagedSubmissionImage(StringArg(args, 0));
                 case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
                 case "open_webview_dialog": return form.OpenWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));

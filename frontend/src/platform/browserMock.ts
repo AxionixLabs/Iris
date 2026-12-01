@@ -164,9 +164,13 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
         : appId==='neewer-teleprompter' ? {ok:true,files:[...teleprompterLogFiles]}
         : {ok:false,files:[],message:'未找到应用'}
     },
-    async stage_submission_image(_dataUrl:string,name:string) {
+    async stage_submission_image(dataUrl:string,name:string) {
       await delay()
-      return {ok:true,item:{path:'D:\\DeskFlow Demo\\submission_images\\'+name}}
+      return {ok:true,item:{path:'D:\\DeskFlow Demo\\submission_images\\'+crypto.randomUUID()+'.png',
+        name,size:1024,width:220,height:160,preview_data:dataUrl}}
+    },
+    async discard_staged_submission_image(_path:string) {
+      return {ok:true}
     },
     async preview_pc_log_excerpt(options:{app_id:string;file_id:string;occurred_at:string;keyword:string}) {
       await delay(280)
