@@ -19,6 +19,8 @@ export function buildInkField(width:number,height:number,panels:InkRect[],guards
   for(let row=0;row<rows;row++)for(let column=0;column<columns;column++){
     const x=column/(columns-1)*width,y=row/(rows-1)*height
     let cloud=160,guard=160
+    // Keep a small shared overlap so adjacent clouds fuse without a seam;
+    // the shader controls the visible wash radius separately.
     for(const rect of sorted)cloud=smoothUnion(cloud,inkRectDistance(x,y,rect)-7)
     for(const rect of guards)guard=Math.min(guard,inkRectDistance(x,y,rect))
     const i=(row*columns+column)*2
@@ -28,41 +30,37 @@ export function buildInkField(width:number,height:number,panels:InkRect[],guards
   return {columns,rows,pixels}
 }
 
-// Maximal empty rectangles form adaptive compositions in the actual gaps.
-// The seed is stable for a scene; resizing/reordering never introduces Math.random.
-export function planInkMountains(width:number,height:number,panels:InkRect[],guards:InkRect[],seed:number):InkMountain[]{
+export type InkField=ReturnType<typeof buildInkField>
+// If layout changes during a transition, start at the field actually on screen.
+// Resample at new sizes so interruption never jumps to a previous target field.
+export function blendInkFields(from:InkField,to:InkField,amount:number):InkField{
+  const pixels=new Uint8Array(to.pixels.length),t=clamp(amount,0,1)
+  const read=(x:number,y:number,channel:number)=>{
+    const sx=x/(to.columns-1)*(from.columns-1),sy=y/(to.rows-1)*(from.rows-1)
+    const left=Math.floor(sx),top=Math.floor(sy),right=Math.min(left+1,from.columns-1),bottom=Math.min(top+1,from.rows-1)
+    const a=from.pixels[(top*from.columns+left)*2+channel]*(1-(sx-left))+from.pixels[(top*from.columns+right)*2+channel]*(sx-left)
+    const b=from.pixels[(bottom*from.columns+left)*2+channel]*(1-(sx-left))+from.pixels[(bottom*from.columns+right)*2+channel]*(sx-left)
+    return a*(1-(sy-top))+b*(sy-top)
+  }
+  for(let y=0;y<to.rows;y++)for(let x=0;x<to.columns;x++)for(let channel=0;channel<2;channel++){
+    const i=(y*to.columns+x)*2+channel
+    pixels[i]=Math.round(read(x,y,channel)*(1-t)+to.pixels[i]*t)
+  }
+  return {columns:to.columns,rows:to.rows,pixels}
+}
+
+// One scroll-painting spans the entire shell. UI geometry affects the mist
+// field only; navigation cannot split or randomly regenerate the mountains.
+export function planInkMountains(width:number,height:number,seed:number):InkMountain[]{
   if(width<100||height<80)return []
   let state=(Math.floor(seed*2147483646)+1)>>>0
   const random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296}
-  const step=20,columns=Math.ceil(width/step),rows=Math.ceil(height/step),cells=new Uint8Array(columns*rows)
-  const blockers=[...panels,...guards]
-  for(let y=0;y<rows;y++)for(let x=0;x<columns;x++){
-    const px=(x+.5)*step,py=(y+.5)*step
-    cells[y*columns+x]=px<width-10&&py<height-10&&blockers.every(r=>inkRectDistance(px,py,r)>24)?1:0
-  }
+  const bounds={x:-width*.2,y:-height*.1,width:width*1.4,height:height*1.3}
   const mountains:InkMountain[]=[]
-  for(let group=0;group<3;group++){
-    let best={x:0,y:0,w:0,h:0,area:0}
-    const heights=new Array<number>(columns).fill(0)
-    for(let y=0;y<rows;y++){
-      for(let x=0;x<columns;x++)heights[x]=cells[y*columns+x]?heights[x]+1:0
-      const stack:number[]=[]
-      for(let x=0;x<=columns;x++){
-        while(stack.length&&heights[stack[stack.length-1]]>(x===columns?0:heights[x])){
-          const top=stack.pop()!,h=heights[top],left=stack.length?stack[stack.length-1]+1:0,w=x-left,area=w*h
-          if(w>=5&&h>=4&&area>best.area)best={x:left,y:y-h+1,w,h,area}
-        }
-        stack.push(x)
-      }
-    }
-    if(best.area<28)break
-    const bounds={x:best.x*step+5,y:best.y*step+5,width:Math.min(width-10,(best.x+best.w)*step)-best.x*step-10,height:Math.min(height-10,(best.y+best.h)*step)-best.y*step-10}
-    for(let depth=0;depth<3;depth++)mountains.push({
-      x:bounds.x+bounds.width*(.24+random()*.5),y:bounds.y+bounds.height*(.55+depth*.13),
-      width:bounds.width*(.64+random()*.28),height:Math.min(bounds.height*(.35+random()*.14),bounds.width*.45),
-      depth:depth/2,phase:random()*100,bounds,
-    })
-    for(let y=best.y;y<best.y+best.h;y++)for(let x=best.x;x<best.x+best.w;x++)cells[y*columns+x]=0
-  }
+  for(let depth=0;depth<3;depth++)for(let group=0;group<2;group++)mountains.push({
+    x:width*(group*.51+.19+random()*.16),y:height*(.53+depth*.17+random()*.035),
+    width:width*(.91+random()*.26),height:Math.min(height*(.22+random()*.075),width*.36),
+    depth:depth/2,phase:random()*100,bounds,
+  })
   return mountains
 }

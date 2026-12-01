@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
-import {mkdir,writeFile} from 'node:fs/promises'
+import {mkdir,writeFile,cp,copyFile,rm,readFile} from 'node:fs/promises'
+import {join,dirname} from 'node:path'
+import {fileURLToPath} from 'node:url'
 const {chromium}=createRequire(import.meta.url)(process.env.DESKFLOW_PLAYWRIGHT_MODULE||'playwright')
 const base=process.env.DESKFLOW_UI_TEST_URL||'http://127.0.0.1:5186',output='artifacts/theme-authoring'
+const repo=fileURLToPath(new URL('../../',import.meta.url)),fontFixture=join(repo,'.tmp/theme-authoring/font-fixture')
 await mkdir(output,{recursive:true})
 const browser=await chromium.launch({channel:'chrome',headless:true}),page=await browser.newPage({viewport:{width:1900,height:1100}}),errors=[]
 page.on('pageerror',e=>errors.push(e.message))
@@ -65,6 +68,20 @@ try{
  const download=page.waitForEvent('download');await page.getByRole('button',{name:'导出完整主题 ZIP'}).click();await(await download).saveAs(output+'/starter.zip')
  await page.locator('.tk-preview select').selectOption('narrow');assert.equal(await page.locator('iframe').evaluate(e=>e.getBoundingClientRect().width),520)
  await page.screenshot({path:output+'/waiting-message-narrow.png',fullPage:true})
+ await rm(fontFixture,{recursive:true,force:true});await cp(join(repo,'theme-kit/starter'),fontFixture,{recursive:true})
+ const fontConfig=JSON.parse(await readFile(join(fontFixture,'fonts.json'),'utf8'));fontConfig.family='Preview Sans';fontConfig.source='./assets/preview-font.ttf';fontConfig.weight='400';fontConfig.style='normal'
+ await writeFile(join(fontFixture,'fonts.json'),JSON.stringify(fontConfig,null,2));await copyFile('C:/Windows/Fonts/arial.ttf',join(fontFixture,'assets/preview-font.ttf'))
+ await page.locator('input[type=file]').setInputFiles(fontFixture)
+ await page.waitForFunction(()=>document.querySelector('.tk-notice')?.textContent.includes('已导入'))
+ const fontFrame=page.frameLocator('iframe')
+ await page.waitForFunction(()=>{const frame=document.querySelector('iframe'),root=frame?.contentDocument?.documentElement;return root?.dataset.themePackage==='classic'&&getComputedStyle(root).getPropertyValue('--df-font-family-root').includes('DeskFlow-classic-Preview-Sans')})
+ await page.frameLocator('iframe').locator('.submission-records-dialog').waitFor()
+ const loadedFaces=await page.locator('iframe').evaluate(frame=>frame.contentDocument.fonts.check('14px "DeskFlow-classic-Preview-Sans"'))
+ assert.equal(loadedFaces,true)
+ assert.match(await fontFrame.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),/DeskFlow-classic-Preview-Sans/)
+ assert.match(await fontFrame.locator('body').evaluate(e=>getComputedStyle(e).fontFamily),/DeskFlow-classic-Preview-Sans/)
+ const fontDownload=page.waitForEvent('download');await page.getByRole('button',{name:'导出完整主题 ZIP'}).click();await(await fontDownload).saveAs(output+'/font-theme.zip')
+ const zip=await readFile(output+'/font-theme.zip');assert(zip.length>10000,'exported font package contains embedded font bytes')
  assert.deepEqual(errors,[])
  await writeFile(output+'/results.json',JSON.stringify(state,null,2))
  console.log('PASS theme authoring: '+state.length+' previews; field location, real margin change, invalid edit rollback, narrow view and full ZIP export')

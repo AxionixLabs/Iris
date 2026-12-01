@@ -3,6 +3,7 @@ import {createTheme} from '../scripts/create-theme.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {mkdir,readFile,writeFile,rm,access} from 'node:fs/promises'
+import {copyFileSync} from 'node:fs'
 import {spawn,spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {join,resolve,dirname} from 'node:path'
@@ -24,6 +25,7 @@ manifest.name='极光扩展验证'
 manifest.description='包内独立场景、样式、SVG 图标和品牌资源'
 manifest.window={...manifest.window,material:'opaque',background:{dark:'#10203a',light:'#f0f5ff'}}
 manifest.assets.logo='./assets/logo.svg'
+manifest.fonts={family:'Extension Sans',source:'./assets/extension.ttf',weight:'400',style:'normal'}
 manifest.icons.phone='aurora-phone'
 manifest.controls.dark.button.variants.delete.states.hover.icon='#12abc3'
 manifest.styles.capture.annotationSwatchSelected.base.shadow='0 0 0 7px rgb(12 210 180)'
@@ -35,6 +37,7 @@ try {
   createTheme({id,name:manifest.name,out:directory,guide})
   writeThemeSource(directory,manifest)
   await writeFile(join(directory,'assets/logo.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#d8f7ff" d="m12 1 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/></svg>')
+  copyFileSync('C:/Windows/Fonts/arial.ttf',join(directory,'assets/extension.ttf'))
   await writeFile(join(directory,'scene.tsx'),[
     "import type {ThemeSceneProps} from '../types'",
     "export function AuroraScene({visible}:ThemeSceneProps){return <div className='aurora-extension-scene' data-extension-scene data-active={String(visible)} aria-hidden='true'/>}",
@@ -45,10 +48,10 @@ try {
     "import type {LucideProps} from 'lucide-react'",
     "import manifest from './theme.json?theme-config'",
     "import './theme.json?theme-styles.css'",
-    "import logo from './assets/logo.svg'",
+    "const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',query:'?url'})",
     "import './styles.css'",
     "const AuroraPhone=forwardRef<SVGSVGElement,LucideProps>((props,ref)=>createElement('svg',{...props,ref,viewBox:'0 0 24 24','data-extension-icon':'phone'},createElement('path',{d:'M12 2 21 12 12 22 3 12Z',fill:'none',stroke:'currentColor'})))",
-    "export default {manifest:{...manifest,assets:{logo}} as ThemeManifest,loadScene:()=>import('./scene').then(m=>m.AuroraScene),icons:{'aurora-phone':AuroraPhone}} satisfies ThemePackageDefinition",
+    "export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]},fonts:{...manifest.fonts,url:manifest.fonts.source?assets[manifest.fonts.source]:undefined}} as ThemeManifest,loadScene:()=>import('./scene').then(m=>m.AuroraScene),icons:{'aurora-phone':AuroraPhone}} satisfies ThemePackageDefinition",
   ].join('\n'))
   await writeFile(join(directory,'styles.css'),[
     'html[data-theme-package="'+id+'"] .app-shell .sidebar .nav {border-radius:20px}',
@@ -77,6 +80,11 @@ try {
     try {
       await page.goto('http://127.0.0.1:'+port)
       await page.waitForFunction(id=>document.documentElement.dataset.themePackage===id,id)
+      if(tone==='dark'){
+        const family='DeskFlow-'+id+'-Extension-Sans'
+        await page.waitForFunction(family=>document.fonts.check('14px "'+family+'"'),family)
+        assert.match(await page.locator('html').evaluate(e=>getComputedStyle(e).fontFamily),/DeskFlow-aurora-extension-probe-Extension-Sans/)
+      }
       await page.locator('[data-extension-scene]').waitFor()
       assert(await page.locator('.sidebar [data-extension-icon="phone"]').count()>0,'custom icon is provided entirely by the package')
       const logo=page.locator('.topbar .brand-mark img')

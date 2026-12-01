@@ -60,6 +60,7 @@ $metadata.name = '我的主题'
 | regions.json | 主窗口、标题栏、侧栏、卡片、弹窗、截图和原生区域的背景材质 |
 | interaction.json | 强调色与默认、悬停、按下、焦点、禁用、截图暗化 |
 | typography.json | 应用标题、功能标题、功能正文、描述文本的颜色；字号/字重继续由用户的四类文字设置控制 |
+| fonts.json | 自定义字体名称、包内字体路径、字体字重与样式 |
 | icons.json | 功能角色 → 图标名称；图标用于交互，不改变功能 |
 | window.json | Windows 原生窗口背景、Acrylic 着色、DWM 亮暗标记 |
 | controls/button.json | 普通按钮基础、几何与状态 |
@@ -71,6 +72,23 @@ $metadata.name = '我的主题'
 | assets/ | logo、字体、图片等本包资源 |
 
 建议先修改 colors、regions、interaction 和通用控件，就能整体改变外观，再处理页面细节。页面文件中的 `base` 是普通条件，`light` 是亮色条件，`native` 是 Windows 原生窗口；较窄宽度、高对比度等条件在参数表中标出。亮色与原生条件可以组合，不能只修改普通条件后推断所有窗口都已生效。
+
+### 使用自带字体
+
+主题可以在 `fonts.json` 中指定一个字体，作用于整个 Web 界面。将有权随主题包分发的 `.woff`、`.woff2`、`.ttf` 或 `.otf` 文件放进 `assets/`，再设置：
+
+```json
+{
+  "family": "Studio Sans",
+  "source": "./assets/studio-sans.woff2",
+  "weight": "100 900",
+  "style": "normal"
+}
+```
+
+静态字体的 `weight` 填对应字重（例如 `400`）；可变字体可填支持范围（例如 `100 900`）。`style` 可选 `normal` 或 `italic`。系统字体配置为 `family: system`、空 `source`、`400`、`normal`。工作台可导入带字体文件的完整主题目录，ZIP 导出会保留字体资源；单份 Markdown 提取时先将字体文件放到模板 `assets/` 中。
+
+自定义字体统一应用到四类文字；设置页的字号与字重仍有效。不配置自定义字体时使用原有系统回退栈。主题只会加载当前选中包的字体；加载失败会拒绝切换并保留原主题。代码片段继续使用等宽字体，Windows 原生标题栏使用系统字体。
 
 例：提单记录卡片中的等待提示，位于 `pages/records/history.json` 的 `waitingMessage.base.margin`。说明表给出中文位置，工作台可搜索“等待提示”并定位。作者不需要知道内部的 submissionRecordCopyChildSubmissionWaitMessage。
 
@@ -106,7 +124,7 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 
 ## 文件与参数完整索引
 
-公开视觉字段 3056 项。按页面和文件组织；配置值为独立模板的默认值。
+公开视觉字段 3060 项。按页面和文件组织；配置值为独立模板的默认值。
 
 内置图标名称：`arrow-up-right`、`bug`、`camera`、`check`、`chevron-down`、`chevron-left`、`chevron-right`、`chevron-up`、`time`、`file-search`、`info`、`circle-alert`、`clipboard`、`clipboard-copy`、`clock`、`command`、`copy`、`download`、`eraser`、`eye`、`eye-off`、`file-text`、`folder-open`、`globe`、`hard-drive`、`history`、`image`、`loader-circle`、`maximize`、`restore`、`minus`、`monitor`、`moon`、`network`、`package-open`、`package-search`、`palette`、`pencil-line`、`plus`、`power`、`radio`、`redo`、`refresh-cw`、`rocket`、`rotate-ccw`、`save`、`scan`、`search`、`settings`、`shield-check`、`sliders-horizontal`、`smartphone`、`sparkles`、`square`、`sun`、`terminal`、`delete`、`type`、`undo`、`video`、`waves`、`wrench`、`x`。在 icons.json 中按功能角色选用；自定义图标需本包入口注册。
 
@@ -2358,6 +2376,17 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 | featureBody | 全局基础 → 四类文字颜色 → 功能正文 | "var(--df-color-text)" | CSS 功能正文值；允许语义变量，不允许额外声明或脚本。 / color |
 | description | 全局基础 → 四类文字颜色 → 描述文本 | "var(--df-color-muted)" | CSS 描述文本值；允许语义变量，不允许额外声明或脚本。 / color |
 
+#### fonts.json
+
+全局基础 → 自定义字体
+
+| 参数路径 | 界面位置 | 默认值 | 值说明 / 样例类型 |
+| --- | --- | --- | --- |
+| family | 全局基础 → 自定义字体 → 字体名称 | "system" | 字体名称。system 使用应用默认字体；其他名称须与字体文件对应，且只能包含安全的字体名称字符。 / font |
+| source | 全局基础 → 自定义字体 → 字体文件 | "" | 字体文件的包内路径，支持 woff、woff2、ttf、otf。与 family=system 一起时必须为空。 / font |
+| weight | 全局基础 → 自定义字体 → 字重范围 | "400" | 字体文件声明的字重，例如 400；可变字体可声明范围，例如 100 900。 / font |
+| style | 全局基础 → 自定义字体 → 字体样式 | "normal" | 字体样式 normal 或 italic。 / font |
+
 #### icons.json
 
 全局基础 → 功能图标
@@ -4540,6 +4569,16 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 }
 ```
 
+<!-- theme-file: fonts.json -->
+```json
+{
+  "family": "system",
+  "source": "",
+  "weight": "400",
+  "style": "normal"
+}
+```
+
 <!-- theme-file: icons.json -->
 ```json
 {
@@ -4616,7 +4655,7 @@ import manifest from './theme.json?theme-config'
 import './theme.json?theme-styles.css'
 const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',query:'?url'})
 
-export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}} as ThemeManifest} satisfies ThemePackageDefinition
+export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]},fonts:{...manifest.fonts,url:manifest.fonts.source?assets[manifest.fonts.source]:undefined}} as ThemeManifest} satisfies ThemePackageDefinition
 ```
 
 <!-- theme-file: interaction.json -->

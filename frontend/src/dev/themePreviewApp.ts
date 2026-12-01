@@ -19,7 +19,9 @@ document.documentElement.classList.add('native-host')
 const load=themePackageLoader.load.bind(themePackageLoader)
 themePackageLoader.load=async(id,includeScene)=>{
  const loaded=await load(id,includeScene)
- return{...loaded,manifest:{...payload.manifest,assets:payload.manifest.assets.logo.startsWith('data:')?payload.manifest.assets:loaded.manifest.assets}}
+ const manifest={...payload.manifest,assets:payload.manifest.assets.logo.startsWith('data:')?payload.manifest.assets:loaded.manifest.assets}
+ try{await themePackageLoader.ensureFonts(manifest)}catch(error){window.parent.postMessage({kind:'theme-preview-error',message:String(error instanceof Error?error.message:error)},location.origin);throw error}
+ return{...loaded,manifest}
 }
 await import('../main')
 const style=document.createElement('style');style.textContent=payload.css

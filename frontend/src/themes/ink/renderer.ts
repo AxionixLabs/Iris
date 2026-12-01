@@ -1,5 +1,5 @@
 import type {InkPalette} from './palette'
-import {buildInkField,inkGeometryKey,planInkMountains,type InkRect} from './decorations'
+import {blendInkFields,buildInkField,inkGeometryKey,planInkMountains,type InkField,type InkRect} from './decorations'
 export type {InkRect} from './decorations'
 
 const vertexSource=`#version 300 es
@@ -25,9 +25,15 @@ void main(){
   // noise breaks the edge into mist and dry ink instead of outlining a card.
   vec2 flow=vec2(p.x*.013-time*.009,p.y*.037+seed);
   float vapor=fbm(flow+vec2(fbm(flow*.48)*1.8,0));
-  float edge=d+(vapor-.5)*28.;
-  float cloud=1.-smoothstep(-5.,38.,edge);
-  float freeSpace=smoothstep(15.,48.,d)*smoothstep(3.,24.,guard);
+  // Keep cloud banks close to their semantic panel edge. The panel remains
+  // readable through a light wash instead of becoming a full white cloud.
+  float edge=d+(vapor-.5)*12.;
+  float cloudCore=1.-smoothstep(-3.,16.,edge);
+  float cloudRim=exp(-pow(edge/10.,2.))*smoothstep(.34,.82,vapor);
+  float cloud=clamp(cloudCore*.34+cloudRim*.24,0.,.56);
+  // A quiet underpainting continues beneath panels. Local cloud washes keep
+  // text readable without cutting the scene at the sidebar/main boundary.
+  float freeSpace=mix(.22,1.,smoothstep(8.,30.,d))*smoothstep(0.,12.,guard);
   float fibres=fbm(vec2(p.x*.041+p.y*.018,p.y*.019)+vec2(seed,time*.006));
   float wash=fbm(p*.014+vec2(seed,time*.012));
   float mist=fbm(vec2(p.x*.008-time*.016,p.y*.027+seed));
@@ -59,9 +65,9 @@ void main(){
   float filaments=smoothstep(.56,.84,vapor)*exp(-abs(d-17.)/34.);
   result=mix(result,paperColor,filaments*.38);
   result=mix(result,cloudColor,cloud);
-  // Discontinuous, broad ink deposits only at the outside of the cloud.
-  float deposit=exp(-pow((edge-18.)/24.,2.))*(1.-cloud)*smoothstep(.35,.78,vapor);
-  result=mix(result,nearColor,deposit*.11);
+  // A restrained deposit keeps the edge ink-like without a cartoon outline.
+  float deposit=exp(-pow((edge-7.)/13.,2.))*(1.-cloud)*smoothstep(.35,.78,vapor);
+  result=mix(result,nearColor,deposit*.075);
   result=mix(paperColor,result,smoothstep(-2.,8.,guard));
   float grain=(hash(floor(p*1.25))-.5)*.006;
   color=vec4(result+grain,1.);
@@ -74,7 +80,8 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
   if(!gl)throw Error('WebGL2 unavailable')
   const shaders:WebGLShader[]=[],textures:WebGLTexture[]=[]
   let program:WebGLProgram|null=null,buffer:WebGLBuffer|null=null,vao:WebGLVertexArrayObject|null=null
-  let width=1,height=1,geometry='',fieldReady=false,current=0,morphStarted=0,revision=0
+  let width=1,height=1,geometry='',landscapeGeometry='',fieldReady=false,morphStarted=0,revision=0,mountainRevision=0
+  let fromField:InkField|null=null,toField:InkField|null=null
   let frame=0,active=false,disposed=false,invalidated=false,last=0,elapsed=0,fps=24
   const release=()=>{
     cancelAnimationFrame(frame)
@@ -110,12 +117,15 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
   }catch(error){release();throw error}
   const uniform=(name:string)=>gl.getUniformLocation(program!,name)
   const locations={resolution:uniform('resolution'),size:uniform('size'),time:uniform('time'),seed:uniform('seed'),blend:uniform('fieldBlend'),count:uniform('mountainCount'),shape:uniform('mountainShape[0]'),detail:uniform('mountainDetail[0]'),bounds:uniform('mountainBounds[0]')}
+  const transitionProgress=()=>{
+    const t=active?Math.max(0,Math.min(1,(performance.now()-morphStarted)/650)):1
+    return t*t*(3-2*t)
+  }
   const draw=()=>{
     if(disposed||!fieldReady||gl.isContextLost())return
     gl.useProgram(program);gl.bindVertexArray(vao);gl.viewport(0,0,canvas.width,canvas.height)
     gl.uniform2f(locations.resolution,canvas.width,canvas.height);gl.uniform2f(locations.size,width,height);gl.uniform1f(locations.time,elapsed)
-    const t=active?Math.max(0,Math.min(1,(performance.now()-morphStarted)/650)):1
-    gl.uniform1f(locations.blend,t*t*(3-2*t));gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.uniform1f(locations.blend,transitionProgress());gl.drawArrays(gl.TRIANGLES,0,3)
   }
   const tick=(now:number)=>{
     if(!active||disposed)return
@@ -131,21 +141,29 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
       const key=inkGeometryKey(width,height,panels,guards,seed)+ratio
       if(key===geometry)return
       geometry=key
-      const mountains=planInkMountains(width,height,panels,guards,seed)
-      const shape=new Float32Array(36),detail=new Float32Array(36),bounds=new Float32Array(36)
-      mountains.forEach((m,i)=>{shape.set([m.x,m.y,m.width,m.height],i*4);detail.set([m.depth,m.phase,0,0],i*4);bounds.set([m.bounds.x,m.bounds.y,m.bounds.width,m.bounds.height],i*4)})
-      gl.useProgram(program);gl.uniform1i(locations.count,mountains.length);gl.uniform1f(locations.seed,seed*97)
-      gl.uniform4fv(locations.shape,shape);gl.uniform4fv(locations.detail,detail);gl.uniform4fv(locations.bounds,bounds)
+      const nextLandscapeGeometry=JSON.stringify([width,height,seed])
+      gl.useProgram(program)
+      if(nextLandscapeGeometry!==landscapeGeometry){
+        landscapeGeometry=nextLandscapeGeometry
+        const mountains=planInkMountains(width,height,seed)
+        const shape=new Float32Array(36),detail=new Float32Array(36),bounds=new Float32Array(36)
+        mountains.forEach((m,i)=>{shape.set([m.x,m.y,m.width,m.height],i*4);detail.set([m.depth,m.phase,0,0],i*4);bounds.set([m.bounds.x,m.bounds.y,m.bounds.width,m.bounds.height],i*4)})
+        gl.uniform1i(locations.count,mountains.length);gl.uniform1f(locations.seed,seed*97)
+        gl.uniform4fv(locations.shape,shape);gl.uniform4fv(locations.detail,detail);gl.uniform4fv(locations.bounds,bounds)
+        canvas.dataset.mountainRevision=String(++mountainRevision);canvas.dataset.mountainPlan=JSON.stringify(mountains)
+      }
       const pixelWidth=Math.max(1,Math.round(width*ratio)),pixelHeight=Math.max(1,Math.round(height*ratio))
       if(canvas.width!==pixelWidth)canvas.width=pixelWidth
       if(canvas.height!==pixelHeight)canvas.height=pixelHeight
       const field=buildInkField(width,height,panels,guards)
-      current=1-current;gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[current]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
+      const visibleField=fromField&&toField?blendInkFields(fromField,toField,transitionProgress()):field
+      fromField=blendInkFields(visibleField,field,0);toField=field
+      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[0]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,field.columns,field.rows,0,gl.RG,gl.UNSIGNED_BYTE,field.pixels)
-      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,textures[1-current])
-      if(!fieldReady)gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,field.columns,field.rows,0,gl.RG,gl.UNSIGNED_BYTE,field.pixels)
+      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,textures[1])
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,fromField.columns,fromField.rows,0,gl.RG,gl.UNSIGNED_BYTE,fromField.pixels)
       morphStarted=fieldReady?performance.now():-1000;fieldReady=true
-      canvas.dataset.fieldRevision=String(++revision);canvas.dataset.mountainPlan=JSON.stringify(mountains)
+      canvas.dataset.fieldRevision=String(++revision)
       canvas.dataset.sceneRegions=JSON.stringify(panels);canvas.dataset.sceneSeed=String(seed);draw()
     },
     setMotion(enabled:boolean,rate:number){if(invalidated)return;fps=rate;if(active===enabled)return;active=enabled;last=0;cancelAnimationFrame(frame);if(active)frame=requestAnimationFrame(tick);else draw()},

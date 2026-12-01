@@ -1,28 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildInkField,inkGeometryKey,inkRectDistance,planInkMountains} from '../src/themes/ink/decorations.ts'
+import {blendInkFields,buildInkField,inkGeometryKey,planInkMountains} from '../src/themes/ink/decorations.ts'
 
 const panels=[{x:210,y:85,width:720,height:70},{x:210,y:170,width:330,height:360},{x:560,y:170,width:370,height:170}]
 const guards=[{x:0,y:0,width:960,height:66},{x:0,y:730,width:960,height:30},{x:0,y:80,width:185,height:210}]
 
-test('ink mountains are seeded, order independent, and generated from the actual free space',()=>{
-  const plan=planInkMountains(960,760,panels,guards,.2)
-  assert.ok(plan.length>=3&&plan.length<=9)
-  assert.deepEqual(plan,planInkMountains(960,760,panels,guards,.2))
-  assert.deepEqual(plan,planInkMountains(960,760,[...panels].reverse(),[...guards].reverse(),.2))
-  assert.notDeepEqual(plan,planInkMountains(960,760,panels,guards,.8))
-  for(const {bounds,height}of plan){
-    assert.ok(height<=bounds.width*.45,'narrow gaps must not generate needle-shaped mountains')
-    for(let y=bounds.y+10;y<bounds.y+bounds.height;y+=20)for(let x=bounds.x+10;x<bounds.x+bounds.width;x+=20)
-      for(const blocker of [...panels,...guards])assert.ok(inkRectDistance(x,y,blocker)>20,'mountain footprint enters protected geometry')
-  }
+test('one seeded composition spans the whole shell without sidebar or main partitions',()=>{
+  const plan=planInkMountains(960,760,.2)
+  assert.equal(plan.length,6)
+  assert.deepEqual(plan,planInkMountains(960,760,.2))
+  assert.notDeepEqual(plan,planInkMountains(960,760,.8))
+  assert.equal(new Set(plan.map(m=>JSON.stringify(m.bounds))).size,1)
+  assert.ok(plan.every(({bounds})=>bounds.x<0&&bounds.x+bounds.width>960&&bounds.y<0&&bounds.y+bounds.height>760))
+  assert.ok(plan.some(m=>m.x-m.width/2<185&&m.x+m.width/2>700),'mountains must cross the sidebar/main boundary')
 })
 
-test('occupied layouts omit mountains and changed layout recomposes the landscape',()=>{
-  assert.deepEqual(planInkMountains(800,500,[{x:0,y:0,width:800,height:500}],[],.2),[])
-  assert.deepEqual(planInkMountains(70,50,[],[],.2),[])
-  const plan=planInkMountains(960,760,panels,guards,.2)
-  assert.notDeepEqual(plan,planInkMountains(960,760,[...panels,{x:550,y:350,width:400,height:370}],guards,.2))
+test('resizing scales the same composition instead of selecting different gaps',()=>{
+  assert.deepEqual(planInkMountains(70,50,.2),[])
+  const a=planInkMountains(960,760,.2),b=planInkMountains(1920,1520,.2)
+  a.forEach((m,i)=>{
+    for(const key of ['x','y','width','height'])assert.equal(b[i][key],m[key]*2)
+    assert.equal(m.phase,b[i].phase)
+  })
 })
 
 test('cloud distances fuse across neighbouring panels and keep media protection separate',()=>{
@@ -45,4 +44,16 @@ test('content updates and region keys do not rebuild an unchanged geometry field
   const renamed=panels.map((r,i)=>({...r,key:'new-region-'+i}))
   assert.equal(inkGeometryKey(960,760,panels,guards,.2),inkGeometryKey(960,760,renamed.reverse(),guards,.2))
   assert.notEqual(inkGeometryKey(960,760,panels,guards,.2),inkGeometryKey(960,760,panels,guards,.8))
+})
+
+test('interrupted field transitions resume from the visible state without jumping to the previous target',()=>{
+  const a={columns:2,rows:2,pixels:new Uint8Array(8).fill(20)},b={...a,pixels:new Uint8Array(8).fill(220)}
+  const visible=blendInkFields(a,b,.25)
+  assert.ok(visible.pixels.every(v=>v===70))
+  const c={...a,pixels:new Uint8Array(8).fill(120)}
+  assert.deepEqual(blendInkFields(visible,c,0),visible)
+  assert.ok(blendInkFields(visible,c,.5).pixels.every(v=>v===95))
+  const resized={columns:3,rows:3,pixels:new Uint8Array(18).fill(120)}
+  assert.ok(blendInkFields(visible,resized,0).pixels.every(v=>v===70))
+  assert.deepEqual(blendInkFields(visible,c,1),c)
 })

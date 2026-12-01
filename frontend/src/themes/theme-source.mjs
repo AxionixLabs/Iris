@@ -45,6 +45,7 @@ export function composeThemeFiles(files){
   if(errors.length)throw new Error(errors.join('\n'))
   const manifest=structuredClone(metadata)
   for(const field of authoring.fields)if(field.target[0]!=='controls')setPath(manifest,field.target,readPath(files[field.file],field.path))
+  manifest.fonts={...files['fonts.json']}
   manifest.controls={dark:{},light:{}}
   for(const source of controlSources){
     exact(files[source.file],{dark:null,light:null},source.file,errors)
@@ -77,6 +78,7 @@ export function themeFilesFromManifest(manifest){
   const files={'theme.json':Object.fromEntries(authoring.metadata.map(key=>[key,manifest[key]]))}
   for(const file of authoring.files)files[file.file]={}
   for(const field of authoring.fields)if(field.target[0]!=='controls')setPath(files[field.file],field.path,readPath(manifest,field.target))
+  files['fonts.json']=structuredClone(manifest.fonts)
   for(const source of controlSources)for(const tone of ['dark','light']){
     const recipe=manifest.controls[tone][source.category]
     const value=source.variant?recipe.variants[source.variant]:source.category==='button'?Object.fromEntries(Object.entries(recipe).filter(([key])=>key!=='variants')):recipe

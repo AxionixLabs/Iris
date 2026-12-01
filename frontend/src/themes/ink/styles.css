@@ -21,14 +21,13 @@ html[data-theme-package="ink"] .app-shell:not(.dialog-shell)>:is(.topbar,.body,.
   z-index:1;
 }
 html[data-theme-package="ink"] .app-shell:not(.dialog-shell) :is(.topbar,.sidebar)::after {content:none}
-html.native-host[data-theme-package="ink"] .app-shell:not(.dialog-shell) .topbar {
-  background:var(--df-region-chrome) !important;
-}
-html[data-theme-package="ink"] .app-shell:not(.dialog-shell) .sidebar {
-  background:color-mix(in srgb,var(--df-region-sidebar) 78%,transparent) !important;
-}
-html.native-host[data-theme-package="ink"] .app-shell:not(.dialog-shell)>.app-footer {
-  background:var(--df-region-footer) !important;
+/* The scene canvas covers the whole shell. Chrome must remain transparent so
+   the mountain wash does not break into topbar/sidebar/footer bands. */
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) :is(.topbar,.body,.sidebar,.main,.app-footer),
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup)>footer {
+  background:transparent !important;
+  border-color:transparent !important;
+  box-shadow:none !important;
 }
 html[data-theme-package="ink"] :is(.dialog-window,.records-window-backdrop,.workflow-dialog-root,.clipboard-popup) {
   --df-normal-background:var(--df-region-dialog);
@@ -70,6 +69,11 @@ html[data-theme-package="ink"] .screenshot-overlay :is(
 }
 @media (forced-colors:active),(prefers-contrast:more) {
   html[data-theme-package="ink"] .app-shell>.ink-landscape {display:none}
+  html[data-theme-package="ink"] .app-shell:not(.dialog-shell) :is(.topbar,.body,.sidebar,.main,.app-footer),
+  html[data-theme-package="ink"] .app-shell:not(.dialog-shell)>footer {
+    background:var(--df-region-page) !important;
+    border-color:var(--df-color-border) !important;
+  }
   html[data-theme-package="ink"] .app-shell[data-ink-scene-ready="true"] main [data-scene-region="panel"] {
     background:var(--df-region-panel) !important;
     border-color:var(--df-color-border);

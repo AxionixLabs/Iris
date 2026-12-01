@@ -1,5 +1,6 @@
 import type {LoadedThemePackage,ThemePackageDefinition} from './types'
 import {validateControlCss} from './controlTokens.ts'
+import {themeFontFamilyName} from './themeVariables.ts'
 
 type PackageEntry=()=>Promise<{default:ThemePackageDefinition}>
 
@@ -9,6 +10,7 @@ export class ThemePackageLoader {
   private definitions=new Map<string,Promise<ThemePackageDefinition>>()
   private scenes=new Map<string,Promise<LoadedThemePackage>>()
   private failedStyles=new Map<string,HTMLLinkElement[]>()
+  private fonts=new Map<string,Promise<void>>()
   constructor(entries:Record<string,PackageEntry>){this.entries=entries}
 
   private async importWithStyles<T>(id:string,load:()=>Promise<T>):Promise<T>{
@@ -42,16 +44,31 @@ export class ThemePackageLoader {
     if(!entry)return Promise.reject(new Error('主题包不存在：'+id))
     const pending=Promise.resolve().then(()=>this.importWithStyles(id,entry)).then(module=>{
       const value=module.default
-      if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==5||value.manifest.format!=='deskflow-theme'||!value.manifest.controls||!value.manifest.styles)
+      if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==5||value.manifest.format!=='deskflow-theme'||!value.manifest.controls||!value.manifest.styles||!value.manifest.fonts)
         throw new Error('主题包入口配置无效：'+id)
       if(Object.keys(value).some(key=>!['manifest','icons','Brand','loadScene'].includes(key)))throw new Error('主题包入口存在未定义字段：'+id)
       if(value.loadScene!==undefined&&typeof value.loadScene!=='function')throw new Error('主题包 loadScene 必须是函数：'+id)
       if(typeof value.manifest.assets?.logo!=='string'||!value.manifest.assets.logo||value.manifest.assets.logo.startsWith('./assets/'))
         throw new Error('主题包入口未解析品牌资源：'+id)
       validateControlCss(value.manifest.controls)
-      return value
+      return this.ensureFonts(value.manifest).then(()=>value)
     }).catch(error=>{this.definitions.delete(id);throw error})
     this.definitions.set(id,pending)
+    return pending
+  }
+
+  ensureFonts(manifest:ThemePackageDefinition['manifest']):Promise<void>{
+    const fonts=manifest.fonts
+    if(!fonts||fonts.family==='system')return Promise.resolve()
+    if(typeof fonts.url!=='string'||!fonts.url||fonts.url.startsWith('./assets/'))return Promise.reject(new Error('主题包字体资源未解析：'+manifest.id))
+    if(typeof document==='undefined')return Promise.resolve()
+    if(typeof FontFace==='undefined')return Promise.reject(new Error('当前运行环境不支持自定义字体'))
+    const family=themeFontFamilyName(manifest.id,fonts.family),key=[family,fonts.url,fonts.weight,fonts.style].join('|')
+    const cached=this.fonts.get(key)
+    if(cached)return cached
+    const pending=new FontFace(family,`url(${JSON.stringify(fonts.url)})`,{weight:fonts.weight,style:fonts.style,display:'swap'})
+      .load().then(face=>{document.fonts.add(face)}).catch(error=>{this.fonts.delete(key);throw new Error('自定义字体加载失败：'+String(error instanceof Error?error.message:error))})
+    this.fonts.set(key,pending)
     return pending
   }
 

@@ -4,12 +4,12 @@ import {inkPalettes} from './palette'
 import {createInkRenderer,type InkRect} from './renderer'
 
 const panels='[data-scene-region="panel"]'
-const protectedRegions='[data-scene-region="chrome"],[data-scene-region="toolbar"],[data-scene-region="media"],[data-scene-region="overlay"]'
+const protectedRegions='[data-scene-region="media"],[data-scene-region="overlay"]'
 const geometry='[data-scene-region],[data-control]'
 export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProps){
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
-  const seedRef=useRef<{key:string;value:number}|null>(null)
+  const seedRef=useRef<number|null>(null)
   const latest=useRef({visible,videoActive,layoutKey})
   const [generation,setGeneration]=useState(0)
   latest.current={visible,videoActive,layoutKey}
@@ -25,7 +25,7 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       if(!available||!latest.current.visible||!canvas.isConnected)return
       const bounds=canvas.getBoundingClientRect(),viewport=root.querySelector('main')?.getBoundingClientRect()
       if(!bounds.width||!bounds.height||!viewport)return
-      if(seedRef.current?.key!==latest.current.layoutKey)seedRef.current={key:latest.current.layoutKey,value:Math.random()}
+      if(seedRef.current===null)seedRef.current=Math.random()
       const sx=canvas.clientWidth/bounds.width,sy=canvas.clientHeight/bounds.height
       const toRect=(element:HTMLElement,b:DOMRect):InkRect=>({x:(b.left-bounds.left)*sx,y:(b.top-bounds.top)*sy,width:b.width*sx,height:b.height*sy,key:element.dataset.sceneKey})
       const visible=(element:HTMLElement,b:DOMRect)=>b.width>0&&b.height>0&&b.right>bounds.left&&b.left<bounds.right&&b.bottom>bounds.top&&b.top<bounds.bottom&&
@@ -36,12 +36,21 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
         return [toRect(element,b)]
       })
       // Geometry only: no device state, text, business class or page whitelist.
-      const guards=Array.from(document.querySelectorAll<HTMLElement>(`${protectedRegions},main [data-control]`)).flatMap(element=>{
+      const guards=Array.from(document.querySelectorAll<HTMLElement>(`${protectedRegions},[data-control],[data-scene-region="chrome"] :is(svg,img)`)).flatMap(element=>{
         if(!root.contains(element)&&!element.closest('[data-scene-region="overlay"]'))return []
         if(element.hasAttribute('data-control')&&element.closest(panels))return []
         const b=element.getBoundingClientRect();return visible(element,b)?[toRect(element,b)]:[]
       })
-      renderer.resize(canvas.clientWidth,canvas.clientHeight,clouds,guards,seedRef.current.value)
+      // Protect glyphs and controls rather than whole chrome rectangles, so
+      // one uninterrupted landscape can pass behind every part of the shell.
+      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),range=document.createRange()
+      for(let node=walker.nextNode();node;node=walker.nextNode()){
+        const element=node.parentElement
+        if(!element||element.closest(`${panels},svg,script,style,textarea,select,[data-control],${protectedRegions}`))continue
+        range.selectNodeContents(node)
+        for(const b of range.getClientRects())if(visible(element,b))guards.push(toRect(element,b))
+      }
+      renderer.resize(canvas.clientWidth,canvas.clientHeight,clouds,guards,seedRef.current)
       root.dataset.inkSceneReady='true';canvas.dataset.cloudCount=String(clouds.length)
     }
     const schedule=()=>{clearTimeout(pending);pending=window.setTimeout(measure,65)}
@@ -50,7 +59,7 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
     const mutations=new MutationObserver(changes=>{
       if(changes.some(c=>c.type==='childList'||c.attributeName?.startsWith('data-scene-')))observe();else schedule()
     })
-    mutations.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','class','style','data-scene-region','data-scene-key']})
+    mutations.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class','style','data-scene-region','data-scene-key']})
     root.addEventListener('scroll',schedule,true)
     const reduced=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(prefers-contrast: more)'),forced=matchMedia('(forced-colors: active)')
     const motion=()=>{

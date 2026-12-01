@@ -5,7 +5,7 @@ const controls=readManifest(new URL('../src/themes/classic/theme.json',import.me
 import assert from 'node:assert/strict'
 import {ThemePackageLoader} from '../src/themes/themePackageLoader.ts'
 
-const definition=id=>({manifest:{id,schemaVersion:5,controls,styles:{},format:'deskflow-theme',assets:{logo:'/assets/'+id+'.ico'}}})
+const definition=id=>({manifest:{id,schemaVersion:5,controls,styles:{},fonts:{family:'system',source:'',weight:'400',style:'normal'},format:'deskflow-theme',assets:{logo:'/assets/'+id+'.ico'}}})
 
 test('only selected package is imported, concurrent reads share the entry and scenes are opt-in',async()=>{
  let classic=0,coast=0,scenes=0
@@ -39,4 +39,22 @@ test('entry identity, unresolved assets, unexpected fields and absent packages f
  await assert.rejects(loader.load('unresolved'),/未解析品牌资源/)
  await assert.rejects(loader.load('unknown'),/未定义字段/)
  await assert.rejects(loader.load('missing'),/不存在/)
+})
+
+test('custom package fonts load once, and a failed font load can retry',async()=>{
+ const oldDocument=Object.getOwnPropertyDescriptor(globalThis,'document'),oldFontFace=Object.getOwnPropertyDescriptor(globalThis,'FontFace')
+ let loads=0,added=0,fail=true
+ class FixtureFontFace{constructor(family,source,descriptors){this.family=family;this.source=source;this.descriptors=descriptors}async load(){loads++;if(fail){fail=false;throw Error('font data unavailable')}return this}}
+ Object.defineProperty(globalThis,'FontFace',{configurable:true,value:FixtureFontFace})
+ Object.defineProperty(globalThis,'document',{configurable:true,value:{fonts:{add(){added++}}}})
+ try{
+  const loader=new ThemePackageLoader({})
+  const manifest={...definition('fixture').manifest,fonts:{family:'Fixture Sans',source:'./assets/font.woff2',weight:'100 900',style:'normal',url:'/fixture/font.woff2'}}
+  await assert.rejects(loader.ensureFonts(manifest),/自定义字体加载失败/)
+  await Promise.all([loader.ensureFonts(manifest),loader.ensureFonts(manifest)])
+  assert.equal(loads,2);assert.equal(added,1)
+ }finally{
+  if(oldDocument)Object.defineProperty(globalThis,'document',oldDocument);else delete globalThis.document
+  if(oldFontFace)Object.defineProperty(globalThis,'FontFace',oldFontFace);else delete globalThis.FontFace
+ }
 })

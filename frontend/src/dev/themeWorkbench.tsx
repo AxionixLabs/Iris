@@ -23,6 +23,7 @@ function Workbench(){
  useEffect(()=>{const handle=(event:MessageEvent)=>{
   if(event.source!==iframe.current?.contentWindow||event.origin!==location.origin)return
   if(event.data?.kind==='theme-preview-ready'&&selected?.selectors.length)iframe.current?.contentWindow?.postMessage({kind:'theme-locate',selectors:selected.selectors,id:selected.file+'#'+selected.path.join('.')},location.origin)
+  if(event.data?.kind==='theme-preview-error')setError(event.data.message)
   if(event.data?.kind==='theme-located'&&selected?.selectors.length&&event.data.id===selected.file+'#'+selected.path.join('.'))setLocated(event.data.count?`当前页面找到 ${event.data.count} 个匹配区域，青色框标出了第一个。`:'当前页面没有可见匹配区域，请切换对应页面或状态；下方为属性样例。')
  };addEventListener('message',handle);return()=>removeEventListener('message',handle)},[selected])
  const preview=async(candidate=files,resources=extras,render=true)=>{
@@ -36,6 +37,13 @@ function Workbench(){
    if(!render){setError('');return true}
    const extension=asset.split('.').pop(),mime=({svg:'image/svg+xml',ico:'image/x-icon',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',avif:'image/avif',gif:'image/gif'} as Record<string,string>)[extension]||'application/octet-stream'
    v.manifest.assets={logo:`data:${mime};base64,${data}`}
+   const font=candidate['fonts.json'],fontPath=font.source?.replace('./','')
+   if(font.family!=='system'){
+    const fontData=resources[fontPath]
+    if(!fontData)throw Error('缺少主题字体文件：'+font.source)
+    const fontMime=({woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',otf:'font/otf'} as Record<string,string>)[fontPath.split('.').pop()||'']
+    v.manifest.fonts.url=`data:${fontMime};base64,${fontData}`
+   }
    const payload={...v,tone,page};window.__themePreview=payload;setCompiled(payload);setRevision(r=>r+1);setError('');setNotice('全部配置验证通过，预览使用演示数据。');return true
   }catch(e){if(own===ticket.current)setError(String(e instanceof Error?e.message:e));return false}
  }
@@ -79,7 +87,7 @@ function Workbench(){
  const sampleStyle:CSSProperties={...(compiled?.variables||{})} as CSSProperties
  const activeValue=selected&&read(files[selected.file]||{},selected.path)
  const sampleProperty=selected?.preview==='shadow'?'boxShadow':selected?.preview==='radius'?'borderRadius':selected?.property==='text'?'color':selected?.property
- const sample=typeof activeValue==='string'&&sampleProperty?{[sampleProperty]:activeValue}:{}
+ const sample=selected?.preview==='font'?{fontFamily:'var(--df-font-family-root)'}:typeof activeValue==='string'&&sampleProperty?{[sampleProperty]:activeValue}:{}
  const Icon=selected?.file==='icons.json'?themeIconRegistry[activeValue as keyof typeof themeIconRegistry]:undefined
  return <main className={'tk '+tone}>
   <header className="tk-header"><h1>DeskFlow 主题工作台</h1><p>按页面查找参数，验证后查看真实组件。Windows 毛玻璃与动画需在原生宿主复核。</p></header>

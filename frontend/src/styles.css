@@ -42,7 +42,7 @@
   --df-color-scroll-thumb:var(--df-style-application-theme-light-base-color-scroll-thumb);
   --df-color-scroll-thumb-hover:var(--df-style-application-theme-light-base-color-scroll-thumb-hover);
 }
-:root{font-family:"DM Sans","Noto Sans SC",Segoe UI,sans-serif;color:var(--df-color-root-text);background:var(--df-color-page);font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}html,body,#root{width:100%;height:100%;overflow:hidden}
+:root{font-family:var(--df-font-family-root,"DM Sans","Noto Sans SC",Segoe UI,sans-serif);color:var(--df-color-root-text);background:var(--df-color-page);font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}html,body,#root{width:100%;height:100%;overflow:hidden}
 /* Shared button sizes: compact actions, icons, page actions, dialogs, navigation and capture tools. */
 :root{
   --df-button-size-compact:var(--df-style-application-root-base-button-size-compact);

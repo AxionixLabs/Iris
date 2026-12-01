@@ -60,6 +60,7 @@ $metadata.name = '我的主题'
 | regions.json | 主窗口、标题栏、侧栏、卡片、弹窗、截图和原生区域的背景材质 |
 | interaction.json | 强调色与默认、悬停、按下、焦点、禁用、截图暗化 |
 | typography.json | 应用标题、功能标题、功能正文、描述文本的颜色；字号/字重继续由用户的四类文字设置控制 |
+| fonts.json | 自定义字体名称、包内字体路径、字体字重与样式 |
 | icons.json | 功能角色 → 图标名称；图标用于交互，不改变功能 |
 | window.json | Windows 原生窗口背景、Acrylic 着色、DWM 亮暗标记 |
 | controls/button.json | 普通按钮基础、几何与状态 |
@@ -71,6 +72,23 @@ $metadata.name = '我的主题'
 | assets/ | logo、字体、图片等本包资源 |
 
 建议先修改 colors、regions、interaction 和通用控件，就能整体改变外观，再处理页面细节。页面文件中的 `base` 是普通条件，`light` 是亮色条件，`native` 是 Windows 原生窗口；较窄宽度、高对比度等条件在参数表中标出。亮色与原生条件可以组合，不能只修改普通条件后推断所有窗口都已生效。
+
+### 使用自带字体
+
+主题可以在 `fonts.json` 中指定一个字体，作用于整个 Web 界面。将有权随主题包分发的 `.woff`、`.woff2`、`.ttf` 或 `.otf` 文件放进 `assets/`，再设置：
+
+```json
+{
+  "family": "Studio Sans",
+  "source": "./assets/studio-sans.woff2",
+  "weight": "100 900",
+  "style": "normal"
+}
+```
+
+静态字体的 `weight` 填对应字重（例如 `400`）；可变字体可填支持范围（例如 `100 900`）。`style` 可选 `normal` 或 `italic`。系统字体配置为 `family: system`、空 `source`、`400`、`normal`。工作台可导入带字体文件的完整主题目录，ZIP 导出会保留字体资源；单份 Markdown 提取时先将字体文件放到模板 `assets/` 中。
+
+自定义字体统一应用到四类文字；设置页的字号与字重仍有效。不配置自定义字体时使用原有系统回退栈。主题只会加载当前选中包的字体；加载失败会拒绝切换并保留原主题。代码片段继续使用等宽字体，Windows 原生标题栏使用系统字体。
 
 例：提单记录卡片中的等待提示，位于 `pages/records/history.json` 的 `waitingMessage.base.margin`。说明表给出中文位置，工作台可搜索“等待提示”并定位。作者不需要知道内部的 submissionRecordCopyChildSubmissionWaitMessage。
 

@@ -1,14 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync,readdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {readFileSync,readdirSync,mkdtempSync,rmSync,writeFileSync,mkdirSync,cpSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {authoring,controlSources,readThemeSource,readThemeFiles,composeThemeFiles,themeFilesFromManifest,sourceFiles} from '../src/themes/theme-source.mjs'
 import {parseThemeJson} from '../src/themes/themeJson.ts'
 import {validateParameterKeys} from '../src/themes/style-token-validator.mjs'
 import {validateThemePackage,validateCompiledTheme,contract} from '../src/themes/theme-package-validator.mjs'
 import {resolveControlVariables} from '../src/themes/controlTokens.ts'
+import {resolveThemeVariables,themeFontFamilyName} from '../src/themes/themeVariables.ts'
 import {createTheme,extractGuide} from '../scripts/create-theme.mjs'
 import {themeZip} from '../src/dev/themeZip.ts'
 const repo=fileURLToPath(new URL('../../',import.meta.url)),starter=join(repo,'theme-kit/starter')
@@ -26,7 +27,7 @@ test('split source roundtrips completely, keeps metadata small and all author fi
  }
 })
 test('every public field has a page, readable location, value instructions and a supported sample',()=>{
- const supported=new Set(['color','border','shadow','radius','spacing','motion','icon']),targets=new Set(),sources=new Set()
+ const supported=new Set(['color','border','shadow','radius','spacing','motion','icon','font']),targets=new Set(),sources=new Set()
  for(const f of authoring.fields){
   assert(authoring.pages[f.page]);assert(f.label.startsWith(authoring.pages[f.page]+' → '));assert(/[\u4e00-\u9fff]/.test(f.description));assert(supported.has(f.preview))
   assert(f.path.every(key=>key.length<=45&&!/\d|Child|Adjacent|Pseudo|Shared/.test(key)),f.path.join('.'))
@@ -115,5 +116,35 @@ test('regional CSS property values reject wrong types, including aliases, and pr
  for(const value of ['13px','0 auto','-2px 10%','calc(1rem + 2px) 10%','var(--df-style-application-root-base-button-padding-inline)']){
   const files=readThemeFiles(starter);files[field.file].waitingMessage.base.margin=value
   assert.deepEqual(validateCompiledTheme(composeThemeFiles(files)),[],value)
+ }
+})
+
+test('theme font settings validate packaged files and produce one theme-scoped family',()=>{
+ const files=readThemeFiles(starter),root=mkdtempSync(join(tmpdir(),'deskflow-theme-font-')),directory=join(root,'font-fixture')
+ files['theme.json'].id='font-fixture'
+ files['fonts.json']={family:'DeskFlow Display',source:'./assets/display.ttf',weight:'400',style:'normal'}
+ try{
+  cpSync(starter,directory,{recursive:true})
+  mkdirSync(join(directory,'assets'),{recursive:true})
+  writeFileSync(join(directory,'assets','display.ttf'),Buffer.from('font fixture'))
+  for(const [file,value]of Object.entries(files)){
+   const target=join(directory,file);mkdirSync(dirname(target),{recursive:true});writeFileSync(target,JSON.stringify(value,null,2))
+  }
+  assert.deepEqual(validateThemePackage(directory,'font-fixture'),[])
+  const manifest=readThemeSource(directory),variables=resolveThemeVariables(manifest,'dark')
+  assert.equal(manifest.fonts.family,'DeskFlow Display')
+  assert.equal(variables['--df-font-family-root'],`"${themeFontFamilyName('font-fixture','DeskFlow Display')}","DM Sans","Noto Sans SC",Segoe UI,sans-serif`)
+  const roundtrip=themeFilesFromManifest(manifest);assert.deepEqual(roundtrip['fonts.json'],files['fonts.json'])
+  files['fonts.json'].family='system';files['fonts.json'].source=''
+  files['fonts.json'].weight='400';files['fonts.json'].style='normal'
+  assert.equal(composeThemeFiles(files).fonts.family,'system')
+ }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('invalid font field types return author-facing validation errors without throwing',()=>{
+ for(const [field,value]of [['family',null],['source',42],['weight',400],['weight','900 100'],['style',false]]){
+  const manifest=readThemeSource(starter)
+  manifest.fonts[field]=value
+  assert.match(validateCompiledTheme(manifest).join('\n'),new RegExp('fonts.json.'+field))
  }
 })

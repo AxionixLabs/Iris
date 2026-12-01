@@ -33,7 +33,7 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 页面根节点、截图覆盖层和弹窗根节点都要沿用这条链路。新增弹窗或独立窗口时，必须接收当前主题和 `styleVariables`，不要另起一套颜色状态。
 
-经典和海岛主题的区域、亮暗配色、四类文字颜色、图标及品牌资源分别位于 `frontend/src/themes/classic/` 和 `frontend/src/themes/coast/` 的对应配置文件。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色由包内 interaction 决定；四类文字字号、字重继续使用现有全局用户设置。
+经典和海岛主题的区域、亮暗配色、四类文字颜色、字体、图标及品牌资源分别位于 `frontend/src/themes/classic/` 和 `frontend/src/themes/coast/` 的对应配置文件。区域材质通过 `themePackages.ts` 输出到同一份 `styleVariables`；主题字体由包入口解析资源、ThemePackageLoader 按需加载，并通过 `--df-font-family-root` 应用。图标通过 `ThemePackageProvider` 和 `themes/icons.tsx` 读取当前主题。业务组件不得绕过该入口直接导入 Lucide 图标。新增业务图标角色时同步公共语义约定；主题自定义图形在包内声明，相关约定见 `docs/theme-packages.md`。强调色由包内 interaction 决定；四类文字字号、字重继续使用现有全局用户设置。
 
 主题包按 `frontend/src/themes/<id>/` 自动发现。新增或修改主题应只改包内的 `theme.json`、`index.ts`、样式、组件和资源；不要为新主题修改 `App.tsx`、设置页、公共 CSS、公共图标表或原生宿主中的主题分支。包内入口通过 `loadScene` 提供场景，并可提供 `icons` 和 `Brand`，自定义图标直接在包内实现。原生窗口材质与底色来自包内 `window` 配置，构建时自动输出。海岛的绘制及鸟船树纹理生成也必须保留在 `themes/coast/` 内，不能重新散落到公共组件目录。
 
@@ -60,9 +60,9 @@ DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 - **功能正文**：按钮文字、表单标签、字段值、列表主信息和主要交互内容，使用 `--df-feature-body-size`、`--df-feature-body-weight`。
 - **描述文本**：辅助说明、状态、提示、时间、元数据和页脚信息，使用 `--df-description-size`、`--df-description-weight`。
 
-四类文字的字号、字重、字体、行高、字间距和其他排版属性由全局文字系统统一决定。组件只能选择所属类别，不能通过局部 `font-size`、`font-weight`、`font-family`、`line-height`、`letter-spacing`、`calc()` 或内联样式创建变体；语义相同的文字必须使用同一类别。文字的唯一可定制属性是颜色，颜色应使用主题语义变量或已定义的状态颜色，并同时检查暗色和亮色对比度。
+四类文字的字号和字重由全局文字系统统一决定；字体家族由当前主题的 `fonts.json` 统一设置并应用到整个 Web 界面，不能按文字类别指定不同字体。行高、字间距等属性不应通过局部规则创建变体。组件只能选择所属类别，不能通过局部 `font-size`、`font-weight`、`font-family`、`line-height`、`letter-spacing`、`calc()` 或内联样式创建变体；语义相同的文字必须使用同一类别。文字的唯一可定制排版属性是主题包级字体家族，颜色使用主题语义变量或已定义状态色，并同时检查暗色和亮色对比度。
 
-修改文字相关代码时，必须确认每个文字节点属于上述四类之一，移除无法归类的独立字号和字重，并检查设置页的四类文字配置仍然只映射到对应的全局变量。
+修改文字相关代码时，必须确认每个文字节点属于上述四类之一，移除无法归类的独立字号和字重，并检查设置页的四类文字配置仍然只映射到对应的全局变量。主题字体只通过根级字体变量应用；不要添加页面/组件级字体覆盖。
 
 组件 CSS 不得为某一个主题色硬编码橙色、紫色等强调色。需要的新语义颜色应先在主题变量区域补齐，再让组件消费变量。成功、警告、错误、离线等状态可以使用固定的语义色，但要同时提供暗色和亮色可读性。
 

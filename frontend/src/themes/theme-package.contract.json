@@ -49,6 +49,7 @@
       "icons",
       "assets",
       "window",
+      "fonts",
       "interaction",
       "controls",
       "styles"
@@ -25773,7 +25774,20 @@
         "--operation-status",
         "--theme-accent-swatch"
       ]
-    }
+    },
+    "fonts": [
+      "family",
+      "source",
+      "weight",
+      "style"
+    ],
+    "fontFamilyPattern": "^(?:system|[A-Za-z\\u0080-\\uFFFF][A-Za-z0-9 \\u0080-\\uFFFF-]{0,63})$",
+    "fontSourcePattern": "^\\./assets/[a-z0-9][a-z0-9._-]{0,127}\\.(woff|woff2|ttf|otf)$",
+    "fontWeightPattern": "^(?:[1-9]00|[1-9]00 [1-9]00)$",
+    "fontStyles": [
+      "normal",
+      "italic"
+    ]
   },
   "parameterKeyPattern": "^[A-Za-z][A-Za-z-]*$"
 }

@@ -84,6 +84,22 @@ function validateManifest(directory,id,errors,provided){
   validateControls(manifest.controls,schema.controls,`${id}/theme.json.controls`,errors)
   validateControlReferences(manifest,`${id}/theme.json`,errors)
   validateStyleTokens(manifest.styles,schema.styles,`${id}/theme.json.styles`,errors)
+  if(checkExact(manifest.fonts,schema.fonts,`${id}/fonts.json`,errors)){
+    checkString(manifest.fonts.family,`${id}/fonts.json.family`,errors,{pattern:schema.fontFamilyPattern,maxLength:64})
+    checkString(manifest.fonts.source,`${id}/fonts.json.source`,errors,{pattern:'^(?:'+schema.fontSourcePattern+')?$',maxLength:180,minLength:0})
+    checkString(manifest.fonts.weight,`${id}/fonts.json.weight`,errors,{pattern:schema.fontWeightPattern,maxLength:16})
+    if(!schema.fontStyles.includes(manifest.fonts.style))errors.push(`${id}/fonts.json.style 只能是 ${schema.fontStyles.join(' / ')}`)
+    if(manifest.fonts.family==='system'&&manifest.fonts.source!=='')errors.push(`${id}/fonts.json.source 使用 system 字体时必须为空`)
+    if(manifest.fonts.family!=='system'&&!manifest.fonts.source)errors.push(`${id}/fonts.json.source 自定义字体时必须指向 assets/ 字体文件`)
+    if(typeof manifest.fonts.source==='string'&&new RegExp(schema.fontSourcePattern).test(manifest.fonts.source)){
+      const asset=manifest.fonts.source.slice('./assets/'.length)
+      if(directory)try{if(!statSync(join(directory,'assets',asset)).isFile())errors.push(`${id}/fonts.json.source 必须指向字体文件：assets/${asset}`)}catch{errors.push(`${id}/fonts.json.source 指向的字体文件不存在：assets/${asset}`)}
+    }
+    if(typeof manifest.fonts.weight==='string'&&new RegExp(schema.fontWeightPattern).test(manifest.fonts.weight)){
+      const weights=manifest.fonts.weight.split(' ').map(Number)
+      if(weights.some(weight=>weight<100||weight>900)||(weights.length===2&&weights[0]>weights[1]))errors.push(`${id}/fonts.json.weight 必须在 100 到 900 范围内且顺序正确`)
+    }
+  }
   for(const field of ['interaction','regions','tones'])checkExact(manifest[field],['dark','light'],`${id}/theme.json.${field}`,errors)
   if(manifest.schemaVersion!==contract.schemaVersion)errors.push(`${id}/theme.json.schemaVersion 必须是 ${contract.schemaVersion}`)
   checkString(manifest.id,`${id}/theme.json.id`,errors,{pattern:contract.idPattern,maxLength:64})
@@ -137,6 +153,7 @@ function authorErrors(errors){
   const mappings=authoring.fields.map(f=>['theme.json.'+f.target.join('.'),f.file+'.'+f.path.join('.')]).sort((a,b)=>b[0].length-a[0].length)
   return errors.map(error=>{
     for(const [target,source]of mappings)if(error.includes(target))return error.replace(target,source)
+    for(const field of ['family','source','weight','style'])if(error.includes('theme.json.fonts.'+field))return error.replace('theme.json.fonts.'+field,'fonts.json.'+field)
     return error
   })
 }

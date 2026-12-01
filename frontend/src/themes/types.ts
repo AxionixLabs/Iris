@@ -20,6 +20,7 @@ export type ThemeManifest = {
   regions:Record<ThemeTone,typeof regions.dark>
   tones:Record<ThemeTone,typeof tones.dark>
   typography:typeof typography
+  fonts:{family:string;source:string;weight:string;style:'normal'|'italic';url?:string}
   icons:Record<ThemeIconRole,string>
   assets:{logo:string}
   scenePalettes?:Record<ThemeTone,Record<string,string>>
