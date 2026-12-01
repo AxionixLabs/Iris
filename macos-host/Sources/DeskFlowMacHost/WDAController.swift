@@ -3,6 +3,24 @@ import Foundation
 import ImageIO
 import Darwin
 
+/// Uses monotonic time so clock changes cannot keep a disconnected mirror ready.
+struct WDAVideoHealth {
+    static let staleInterval: TimeInterval = 5
+    private(set) var startedAt: TimeInterval?
+    private(set) var receivedAt: TimeInterval?
+
+    mutating func begin(at now: TimeInterval) { startedAt = now; receivedAt = nil }
+    mutating func receive(at now: TimeInterval) { receivedAt = now }
+    func isFresh(at now: TimeInterval) -> Bool {
+        guard let receivedAt else { return false }
+        return now - receivedAt < Self.staleInterval
+    }
+    func isStale(at now: TimeInterval) -> Bool {
+        guard let reference = receivedAt ?? startedAt else { return false }
+        return now - reference >= Self.staleInterval
+    }
+}
+
 /// One device session at a time per phone view; every forwarder is explicitly bound to its USB UDID.
 @MainActor
 final class WDAController {
@@ -20,6 +38,10 @@ final class WDAController {
     private var forwarderLog: FileHandle?
     private var stream: WDAMjpegStream?
     private var serviceTask: Task<Void, Never>?
+    private var healthTask: Task<Void, Never>?
+    private var videoHealth = WDAVideoHealth()
+    private var freshVideo: Bool { videoHealth.isFresh(at: ProcessInfo.processInfo.systemUptime) }
+    private static let usbRecoveryMessage = "iPhone 连接中断或 WDA 无响应，请检查 USB 连接并解锁手机；正在自动重连，也可点击重试"
     private var token = UUID(), videoToken = UUID()
     private var sessionID = "", frameSession = ""
     private var error = "", phase = "stopped"
@@ -44,6 +66,7 @@ final class WDAController {
     private var serviceFailureSince: Date?
     private var statusFailureCount = 0
     private let http: URLSession
+    private let healthHTTP: URLSession
     private static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DeskFlow/WDA")
     }
@@ -53,14 +76,18 @@ final class WDAController {
         config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 35
         http = URLSession(configuration: config)
+        let healthConfig = URLSessionConfiguration.ephemeral
+        healthConfig.connectionProxyDictionary = [:]
+        healthConfig.timeoutIntervalForRequest = 2; healthConfig.timeoutIntervalForResource = 2
+        healthHTTP = URLSession(configuration: healthConfig)
         input.request = { [weak self] route, body in
-            guard let self, self.inputReady, !self.sessionID.isEmpty else { throw WDAError("WDA 输入尚未就绪，请等待连接恢复") }
+            guard let self, self.inputReady, self.ready, self.freshVideo, !self.sessionID.isEmpty else { throw WDAError("WDA 输入尚未就绪，请等待连接恢复") }
             let generation = self.token
             _ = try await self.call("/session/\(self.sessionID)/wda/\(route)", body: body)
             guard generation == self.token else { throw CancellationError() }
         }
         input.screenSize = { [weak self] in
-            guard let self, self.inputReady else { throw WDAError("WDA 会话未就绪") }
+            guard let self, self.inputReady, self.ready, self.freshVideo else { throw WDAError("WDA 会话未就绪") }
             let value = try await self.call("/session/\(self.sessionID)/window/size")["value"] as? [String: Any] ?? [:]
             return CGSize(width: (value["width"] as? NSNumber)?.doubleValue ?? 0,
                           height: (value["height"] as? NSNumber)?.doubleValue ?? 0)
@@ -76,9 +103,9 @@ final class WDAController {
 
     func state(for requested: String) -> [String: Any] {
         let active = serviceTask != nil && requested == serial
-        return ["ok": error.isEmpty, "active": active, "ready": active && ready,
+        return ["ok": error.isEmpty, "active": active, "ready": active && ready && freshVideo,
                 "serial": requested, "backend": "ios-wda", "error": error,
-                "input_ready": active && inputReady, "session_id": frameSession, "phase": phase, "width": width, "height": height,
+                "input_ready": active && inputReady && ready && freshVideo, "session_id": frameSession, "phase": phase, "width": width, "height": height,
                 "control_port": controlPort, "video_port": videoPort]
     }
     private func emitState() {
@@ -93,6 +120,18 @@ final class WDAController {
         self.serial = serial; error = ""; phase = "connecting"; frameSession = UUID().uuidString
         statusFailureCount = 0; serviceFailureSince = nil
         let generation = token
+        videoHealth.begin(at: ProcessInfo.processInfo.systemUptime)
+        // Runs independently of serialized XCTest commands, including a stalled input request.
+        healthTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(500)) }
+                catch { return }
+                guard let self, self.token == generation else { return }
+                if self.videoHealth.isStale(at: ProcessInfo.processInfo.systemUptime) {
+                    self.invalidateVideo(message: Self.usbRecoveryMessage)
+                }
+            }
+        }
         serviceTask = Task { [weak self] in
             guard let self else { return }
             var failures = 0
@@ -114,14 +153,13 @@ final class WDAController {
                         self.statusFailureCount += 1
                         if self.serviceFailureSince == nil { self.serviceFailureSince = Date() }
                         let failureAge = Date().timeIntervalSince(self.serviceFailureSince!)
-                        let frameFresh = Date().timeIntervalSince(self.lastFrame) < 5
-                        // A live MJPEG stream proves the device session is still alive. Keep
-                        // the session and input queue intact while the WDA control endpoint
-                        // recovers; a single timeout must not turn a working mirror offline.
+                        let frameFresh = self.freshVideo
+                        // Keep live video and its Runner while the control endpoint recovers.
+                        // Inputs remain disabled until a successful lock/session probe.
                         if failureAge >= 12 { try self.ensureRunner() }
                         if frameFresh || self.statusFailureCount < 3 {
-                            self.phase = self.ready ? "streaming" : "control-recovering"
-                            self.error = self.ready ? "" : "正在等待设备端 WDA 响应，将自动恢复连接"
+                            self.phase = "control-recovering"
+                            self.error = frameFresh ? "WDA 控制连接暂时无响应，画面仍在接收；正在自动恢复控制" : Self.usbRecoveryMessage
                             self.emitState()
                             try await Task.sleep(for: .milliseconds(frameFresh ? 250 : 500))
                             continue
@@ -147,7 +185,7 @@ final class WDAController {
                     }
                     try Task.checkCancellation()
                     guard self.token == generation else { return }
-                    if self.stream == nil || Date().timeIntervalSince(self.lastFrame) > 10 {
+                    if self.stream == nil {
                         self.startVideo(generation: generation)
                     }
                     let locked = try await self.call("/session/\(self.sessionID)/wda/locked")["value"] as? Bool ?? true
@@ -162,7 +200,8 @@ final class WDAController {
                 } catch is CancellationError { break }
                 catch {
                     guard self.token == generation else { return }
-                    failures += 1; self.inputReady = false; self.error = error.localizedDescription
+                    failures += 1; self.inputReady = false; self.error = "\(Self.usbRecoveryMessage)（\(error.localizedDescription)）"
+                    if !self.freshVideo { self.ready = false; self.latestFrame = nil }
                     self.phase = "recovering"; self.input.reset(); self.sessionID = ""
                     self.emitState(); self.onLog?("WDA recovery attempt=\(failures): \(self.error)")
                     // Video is independent: leave any running stream alive while HTTP recovers.
@@ -179,6 +218,7 @@ final class WDAController {
     // App exit, a different iPhone, and native mirroring still release ownership.
     func stop(preservingRunner: Bool = false) {
         token = UUID(); videoToken = UUID(); serviceTask?.cancel(); serviceTask = nil
+        healthTask?.cancel(); healthTask = nil; videoHealth = WDAVideoHealth()
         input.reset(); stream?.stop(); stream = nil
         if forwarder?.isRunning == true { forwarder?.terminate() }; forwarder = nil
         if !preservingRunner {
@@ -201,7 +241,7 @@ final class WDAController {
     }
 
     func screenshotPNG(serial: String) throws -> Data {
-        guard self.serial == serial, ready, Date().timeIntervalSince(lastFrame) < 3,
+        guard self.serial == serial, ready, freshVideo, Date().timeIntervalSince(lastFrame) < 3,
               let jpeg = latestFrame, let image = NSBitmapImageRep(data: jpeg),
               let png = image.representation(using: .png, properties: [:]) else {
             throw WDAError("当前没有新鲜的 iPhone 视频帧，请等待视频连接恢复")
@@ -211,7 +251,7 @@ final class WDAController {
 
     func sendControl(_ payload: [String: Any]) {
         guard payload["serial"] as? String == serial else { return }
-        guard inputReady && ready else { input.onError?("独立控制尚未连接，请保持 iPhone 解锁并检查 USB"); return }
+        guard inputReady && ready && freshVideo else { input.onError?("独立控制尚未连接，请保持 iPhone 解锁并检查 USB"); return }
         if let sent = payload["sent_at_ms"] as? Double {
             recordTiming("input_bridge", Date().timeIntervalSince1970 * 1000 - sent)
         }
@@ -220,15 +260,36 @@ final class WDAController {
         input.send(payload)
     }
 
+    static func requestTimeout(for path: String) -> TimeInterval {
+        // Health probes must not inherit the longer budget required for XCTest gestures/setup.
+        path == "/status" || path.hasSuffix("/wda/locked") || path.hasSuffix("/window/size") ? 2 : 30
+    }
+
     private func call(_ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
         let generation = token
+        do { return try await performCall(path, body: body) }
+        catch {
+            // A cancelled request from the previous view must not change the replacement view.
+            guard generation == token, !Task.isCancelled else { throw CancellationError() }
+            inputReady = false
+            if !freshVideo { ready = false; latestFrame = nil }
+            self.error = "\(Self.usbRecoveryMessage)（\(error.localizedDescription)）"
+            phase = "control-recovering"
+            emitState()
+            throw error
+        }
+    }
+
+    private func performCall(_ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+        let generation = token
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(controlPort)\(path)")!)
-        request.timeoutInterval = path == "/status" ? 5 : 30
+        request.timeoutInterval = Self.requestTimeout(for: path)
         if let body {
             request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await http.data(for: request)
+        let transport = Self.requestTimeout(for: path) == 2 ? healthHTTP : http
+        let (data, response) = try await transport.data(for: request)
         try Task.checkCancellation()
         guard generation == token else { throw CancellationError() }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw WDAError("WDA 返回无效 JSON") }
@@ -241,7 +302,7 @@ final class WDAController {
 
     private func ensureForwarder() throws {
         if forwarder?.isRunning == true { return }
-        stream?.stop(); stream = nil; ready = false
+        if stream != nil { invalidateVideo(message: Self.usbRecoveryMessage) }
         let paths = ["/opt/homebrew/bin/iproxy", "/usr/local/bin/iproxy"]
         guard let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw WDAError("缺少 USB 转发工具 iproxy，请安装 libimobiledevice / libusbmuxd")
@@ -264,6 +325,7 @@ final class WDAController {
                 self.onLog?("WDA USB forwarder ended pid=\(pid) status=\(status)")
                 guard self.forwarder?.processIdentifier == pid else { return }
                 self.forwarder = nil
+                self.invalidateVideo(message: Self.usbRecoveryMessage)
             }
         }
         try process.run(); forwarder = process
@@ -340,13 +402,23 @@ final class WDAController {
         }
     }
 
+    private func invalidateVideo(message: String) {
+        // Invalidate queued delegate callbacks before cancelling the old stream.
+        videoToken = UUID()
+        stream?.stop(); stream = nil; videoHealth = WDAVideoHealth()
+        ready = false; inputReady = false; latestFrame = nil
+        delivering = false; previewPending = nil; input.reset()
+        error = message; phase = "video-reconnecting"; emitState()
+    }
+
     private func startVideo(generation: UUID) {
-        stream?.stop(); ready = false; delivering = false; previewPending = nil
         videoToken = UUID(); let video = videoToken
+        stream?.stop(); ready = false; delivering = false; previewPending = nil; latestFrame = nil
+        videoHealth.begin(at: ProcessInfo.processInfo.systemUptime)
         var usage = rusage(); getrusage(RUSAGE_SELF, &usage)
         cpuSeconds = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
         cpuAt = ProcessInfo.processInfo.systemUptime
-        frameSession = UUID().uuidString; sequence = 0; frames = 0; statsAt = Date(); lastFrame = Date()
+        frameSession = UUID().uuidString; sequence = 0; frames = 0; statsAt = Date()
         phase = "video-connecting"; error = ""; emitState()
         let stream = WDAMjpegStream()
         let mailbox = WDALatestFrame()
@@ -360,8 +432,7 @@ final class WDAController {
         stream.onFailure = { [weak self] message in
             Task { @MainActor in
                 guard let self, self.token == generation, self.videoToken == video else { return }
-                self.ready = false; self.error = "视频流中断：\(message)"; self.phase = "video-reconnecting"
-                self.stream?.stop(); self.stream = nil; self.emitState()
+                self.invalidateVideo(message: "\(Self.usbRecoveryMessage)（视频流中断：\(message)）")
             }
         }
         self.stream = stream; stream.start(port: videoPort)
@@ -370,6 +441,7 @@ final class WDAController {
     private func receive(_ frame: WDAVideoFrame) {
         let jpeg = frame.jpeg, w = frame.width, h = frame.height
         input.observeFrame(width: w, height: h)
+        videoHealth.receive(at: ProcessInfo.processInfo.systemUptime)
         latestFrame = jpeg; lastFrame = Date(); frames += 1; width = w; height = h
         recordTiming("jpeg_prepare", frame.preparedMs)
         recordTiming("frame_dispatch", Date().timeIntervalSince1970 * 1000 - frame.receivedAt * 1000)

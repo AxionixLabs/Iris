@@ -2277,7 +2277,9 @@ namespace DeskFlow.Native
             {
                 using (HttpClientHandler handler = new HttpClientHandler
                 {
-                    AllowAutoRedirect = true,
+                    // Keep the authenticated token on this exact submission endpoint.
+                    // A redirect can change POST semantics or lose the submitter identity.
+                    AllowAutoRedirect = false,
                     UseProxy = false
                 })
                 using (HttpClient client = new HttpClient(handler))
@@ -2436,7 +2438,9 @@ namespace DeskFlow.Native
             {
                 using (HttpClientHandler handler = new HttpClientHandler
                 {
-                    AllowAutoRedirect = true,
+                    // Keep the authenticated token on this exact submission endpoint.
+                    // A redirect can change POST semantics or lose the submitter identity.
+                    AllowAutoRedirect = false,
                     UseProxy = false
                 })
                 using (HttpClient client = new HttpClient(handler))

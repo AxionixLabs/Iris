@@ -70,6 +70,47 @@ namespace DeskFlow.Native
             return LoadStoredSession().Token;
         }
 
+        // A directory listing proves token validity, not which account owns it. Acquire the
+        // submission token by authenticating the saved account; never fall back to a cached
+        // token after login failure. The wire identity remains the existing token field.
+        internal Dictionary<string, object> GetSubmissionAccessToken(out string token)
+        {
+            token = "";
+            StoredSession stored = LoadStoredSession();
+            if (!stored.Configured || String.IsNullOrWhiteSpace(stored.Password))
+                return SessionResult("expired", stored.Configured, stored.Username, stored.Username,
+                    "无法关联提交人，请先保存完整的禅道账号和密码");
+
+            LoginAttempt attempt = RequestLogin(stored.Address + "/api.php/v2/users/login",
+                stored.Username, stored.Password, "v2");
+            if (attempt.Unsupported)
+                attempt = RequestLogin(stored.Address + "/api.php/v1/tokens",
+                    stored.Username, stored.Password, "v1");
+            if (!attempt.Success)
+                return SessionResult("expired", true, stored.Username, stored.Username,
+                    "无法验证提交人：" + attempt.Message);
+
+            lock (gate)
+            {
+                StoredSession current = LoadStoredSession();
+                if (!SameCredentials(current, stored))
+                    return SessionResult("expired", current.Configured, current.Username, current.Username,
+                        "禅道账号配置已变化，请重新提交");
+                Dictionary<string, object> value = Read();
+                value["token_protected"] = EncryptToken(attempt.Token);
+                Write(value);
+                token = attempt.Token;
+            }
+            return SessionResult("online", true, stored.Username, stored.Username, "提交人身份已验证");
+        }
+
+        private static bool SameCredentials(StoredSession left, StoredSession right)
+        {
+            return String.Equals(left.Address, right.Address, StringComparison.Ordinal) &&
+                String.Equals(left.Username, right.Username, StringComparison.Ordinal) &&
+                String.Equals(left.Password, right.Password, StringComparison.Ordinal);
+        }
+
         internal Dictionary<string, object> GetProducts()
         {
             StoredSession stored = LoadStoredSession();
@@ -239,8 +280,10 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 Dictionary<string, object> previous = Read();
-                if (String.Equals(Value(previous, "address"), normalized, StringComparison.OrdinalIgnoreCase) &&
-                    String.Equals(Value(previous, "username"), username.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                StoredSession priorSession = LoadStoredSession();
+                if (String.Equals(priorSession.Address, normalized, StringComparison.Ordinal) &&
+                    String.Equals(priorSession.Username, username.Trim(), StringComparison.Ordinal) &&
+                    String.Equals(priorSession.Password, password, StringComparison.Ordinal) &&
                     !String.IsNullOrWhiteSpace(Value(previous, "token_protected")))
                     value["token_protected"] = Value(previous, "token_protected");
                 Write(value);
@@ -277,12 +320,10 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 Dictionary<string, object> current = Read();
-                if (String.Equals(Value(current, "address"), stored.Address, StringComparison.OrdinalIgnoreCase) &&
-                    String.Equals(Value(current, "username"), stored.Username, StringComparison.OrdinalIgnoreCase))
-                {
-                    current["token_protected"] = EncryptToken(attempt.Token);
-                    Write(current);
-                }
+                if (!SameCredentials(LoadStoredSession(), stored))
+                    return SessionResult("expired", true, "", "", "禅道账号配置已变化，请重新连接");
+                current["token_protected"] = EncryptToken(attempt.Token);
+                Write(current);
             }
             return RequestUser(stored.Address, attempt.Token, stored.Username);
         }
@@ -311,7 +352,7 @@ namespace DeskFlow.Native
                 request.UserAgent = "DeskFlow/1.0";
                 request.Timeout = RequestTimeoutMilliseconds;
                 request.ReadWriteTimeout = RequestTimeoutMilliseconds;
-                request.AllowAutoRedirect = true;
+                request.AllowAutoRedirect = false;
                 JavaScriptSerializer requestSerializer = JsonUtil.CreateSerializer();
                 byte[] payload = Encoding.UTF8.GetBytes(requestSerializer.Serialize(new Dictionary<string, object>
                 {
@@ -349,7 +390,10 @@ namespace DeskFlow.Native
             Dictionary<string, object> parsed = Parse(body);
             string token = Value(parsed, "token");
             string status = Value(parsed, "status");
-            if (!String.IsNullOrWhiteSpace(token) && !String.Equals(status, "fail", StringComparison.OrdinalIgnoreCase))
+            if ((int)statusCode >= 200 && (int)statusCode < 300 &&
+                !String.IsNullOrWhiteSpace(token) && token.Length <= 8192 &&
+                token.IndexOfAny(new[] { '\r', '\n', '\0' }) < 0 &&
+                !String.Equals(status, "fail", StringComparison.OrdinalIgnoreCase))
                 return new LoginAttempt(true, false, "连接验证成功（API " + apiVersion + "）", apiVersion, token);
 
             bool unsupported = statusCode == HttpStatusCode.NotFound || statusCode == HttpStatusCode.MethodNotAllowed ||
@@ -382,7 +426,7 @@ namespace DeskFlow.Native
                 request.Headers["Token"] = token;
                 request.Timeout = RequestTimeoutMilliseconds;
                 request.ReadWriteTimeout = RequestTimeoutMilliseconds;
-                request.AllowAutoRedirect = true;
+                request.AllowAutoRedirect = false;
                 using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                 {
                     string body = ReadBody(response);
