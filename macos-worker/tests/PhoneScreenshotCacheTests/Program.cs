@@ -113,7 +113,7 @@ try {
         attachmentType.GetField(pair.Key,BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(attachment,pair.Value);
     var attachments=Array.CreateInstance(attachmentType,1); attachments.SetValue(attachment,0);
     var post=monitorType.GetMethod("PostSubmission",BindingFlags.Instance|BindingFlags.NonPublic)!;
-    Dictionary<string,object> Post(string id) => Row(post.Invoke(service,new object[]{attachments,id,"manual","","test-token","cache-test",true}));
+    Dictionary<string,object> Post(string id) => Row(post.Invoke(service,new object[]{attachments,id,"manual","","test-token","cache-test",true,""}));
     var queued=Post("http-job");
     Check((bool)queued["ok"] && File.Exists(httpFile),"real multipart POST registers and retains queued evidence");
     var partial=Post("http-retry");

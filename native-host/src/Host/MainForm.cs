@@ -157,6 +157,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 "pc-desktop", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             MigrateMainWindowSize();
             clipboard = new ClipboardService(config);
+            SubmissionTaskStore.Current = new SubmissionTaskStore(config.UserDirectory);
             PhoneScreenshotCache.Current = new PhoneScreenshotCache(config.UserDirectory);
             screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
             launcher = new LauncherService(platform);

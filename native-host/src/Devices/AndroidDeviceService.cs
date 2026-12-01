@@ -1502,9 +1502,12 @@ namespace DeskFlow.Native
                 {
                     try
                     {
-                        if (Directory.Exists(entry)) Directory.Delete(entry, true);
-                        else if (File.Exists(entry)) File.Delete(entry);
-                        deleted++;
+                        if (SubmissionTaskStore.Current.IsProtected(entry)) continue;
+                        if (Directory.Exists(entry))
+                            deleted += CaptureFileCleanup.DeleteReleased(entry,
+                                SubmissionTaskStore.Current.IsProtected, SubmissionTaskStore.Current.CanDelete);
+                        else if (File.Exists(entry) && SubmissionTaskStore.Current.CanDelete(entry))
+                        { File.Delete(entry); deleted++; }
                     }
                     catch (Exception exception)
                     {
@@ -1514,8 +1517,8 @@ namespace DeskFlow.Native
 
                 lock (gate)
                 {
-                    lastLogPath = "";
-                    lastRecordingPath = "";
+                    if (!File.Exists(lastLogPath)) lastLogPath = "";
+                    if (!File.Exists(lastRecordingPath)) lastRecordingPath = "";
                 }
                 if (failures.Count > 0)
                 {
@@ -1526,7 +1529,7 @@ namespace DeskFlow.Native
                     return result;
                 }
                 Dictionary<string, object> success = Result(true,
-                    deleted > 0 ? "设备日志和录屏缓存已清空" : "设备缓存已经为空");
+                    deleted > 0 ? "已清理允许删除的设备缓存，其余附件已保留" : "没有可安全清理的设备缓存");
                 success["deleted"] = deleted;
                 success["path"] = outputDirectory;
                 return success;

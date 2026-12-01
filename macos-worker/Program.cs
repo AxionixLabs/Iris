@@ -263,6 +263,7 @@ internal sealed partial class DeskFlowService : IDisposable
     };
 
     private readonly object _gate = new();
+    private readonly HashSet<string> _stoppingLogPaths = new(StringComparer.Ordinal);
     private readonly string _dataDirectory;
     private readonly string _deviceToolsDirectory;
     private readonly string _configPath;
@@ -323,6 +324,7 @@ internal sealed partial class DeskFlowService : IDisposable
         Directory.CreateDirectory(_deviceToolsDirectory);
         Directory.CreateDirectory(_clipboardImageDirectory);
         Directory.CreateDirectory(_screenshotDirectory);
+        SubmissionTaskStore.Current = new SubmissionTaskStore(_dataDirectory);
         PhoneScreenshotCache.Current = new PhoneScreenshotCache(_dataDirectory);
         _config = LoadConfig();
         _zentao = new ZentaoConfigService(_dataDirectory);
@@ -343,7 +345,9 @@ internal sealed partial class DeskFlowService : IDisposable
             "copy_clipboard_item" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
             "clear_clipboard_history" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
             "import_screenshot" => Task.FromResult<object?>(string.IsNullOrEmpty(GetStringArg(args, 1)) ? ImportScreenshot(GetStringArg(args, 0)) : PhoneScreenshotCache.Current.Import(GetStringArg(args, 0), GetStringArg(args, 1))),
-            "phone_screenshot_pending" => Task.FromResult(PhoneScreenshotCache.Current.Pending()),
+            "phone_screenshot_pending" => Task.FromResult(SubmissionTaskStore.Current.Pending(PhoneScreenshotCache.Current.Pending())),
+            "get_storage_overview" => Task.FromResult<object?>(SubmissionTaskStore.Current.Overview()),
+            "cleanup_storage" => Task.FromResult<object?>(SubmissionTaskStore.Current.Overview(true)),
             "phone_screenshot_history" => Task.FromResult(PhoneScreenshotCache.Current.History(GetStringArg(args, 0))),
             "phone_screenshot_edit" => Task.FromResult(PhoneScreenshotCache.Current.Edit(GetStringArg(args, 0), JavaScriptSerializer.Convert(args[1]), JavaScriptSerializer.Convert(args[2]))),
             "phone_screenshot_select" => Task.FromResult(PhoneScreenshotCache.Current.Select(GetStringArg(args, 0), GetStringArrayArg(args, 1))),
@@ -372,7 +376,7 @@ internal sealed partial class DeskFlowService : IDisposable
             "start_ios_log" => Task.FromResult<object?>(StartIosLog(GetStringArg(args, 0))),
             "stop_ios_log" => Task.FromResult<object?>(StopIosLog()),
             "start_ios_monitor" => Task.FromResult<object?>(StartIosMonitor(GetStringArg(args, 0), GetStringArg(args, 1))),
-            "stop_ios_monitor" => Task.FromResult<object?>(StopIosMonitor()),
+            "stop_ios_monitor" => Task.FromResult<object?>(StopIosMonitor(args.GetArrayLength() > 0 && args[0].ValueKind == JsonValueKind.True)),
             "register_ios_monitor_video" => Task.FromResult<object?>(RegisterIosMonitorVideo(GetStringArg(args, 0))),
             "get_ios_log_records" => Task.FromResult<object?>(GetIosLogRecords(GetStringArg(args, 0))),
             "delete_ios_log_records" => Task.FromResult<object?>(DeleteIosLogRecords(GetStringArg(args, 0), GetStringArrayArg(args, 1))),
@@ -952,7 +956,7 @@ internal sealed partial class DeskFlowService : IDisposable
         File.WriteAllText(temporary, JsonSerializer.Serialize(items, JsonDefaults.Options), new UTF8Encoding(false));
         File.Move(temporary, path, overwrite: true);
     }
-    private static void TryDelete(string? path) { try { if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) File.Delete(path); } catch { } }
+    private static void TryDelete(string? path) { try { if (!string.IsNullOrWhiteSpace(path) && File.Exists(path) && !(SubmissionTaskStore.Current?.IsProtected(path) ?? true)) File.Delete(path); } catch { } }
     private static Dictionary<string, object?> OpenExternal(string executable, string path, string message)
     {
         if (string.IsNullOrWhiteSpace(path)) return new() { ["ok"] = false, ["message"] = message };
@@ -1236,13 +1240,15 @@ internal sealed partial class DeskFlowService : IDisposable
                 throw new WorkerException("LOG_ALREADY_ACTIVE", "当前已有日志采集任务");
 
             var safeSerial = SanitizeFilePart(serial);
-            var fileName = $"android_log_{safeSerial}_{DateTime.Now:yyyyMMdd_HHmmss}.txt";
+            var fileName = $"android_log_{safeSerial}_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.txt";
             var path = Path.Combine(_deviceToolsDirectory, fileName);
             var process = CreateProcess(adb, arguments, redirectOutput: true);
             try
             {
                 if (!process.Start()) throw new InvalidOperationException("adb logcat 进程启动失败");
-                _logFile = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                _logFile = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+                DeviceLogFiles.RegisterOwner(path, serial);
+                SubmissionTaskStore.Current.RegisterEvidence(new[] { path, path + ".device" });
                 _logCopyTask = CopyOutputAsync(process, _logFile);
                 _logProcess = process;
                 _logSerial = serial;
@@ -1283,6 +1289,8 @@ internal sealed partial class DeskFlowService : IDisposable
             started = _logStartedAt;
             copyTask = _logCopyTask;
             if (process is null) throw new WorkerException("LOG_NOT_ACTIVE", "当前没有日志采集任务");
+            SubmissionTaskStore.Current.RegisterEvidence(new[] { path, path + ".device" });
+            _stoppingLogPaths.Add(path);
             _logProcess = null;
             _logFile = null;
             _logCopyTask = null;
@@ -1297,6 +1305,7 @@ internal sealed partial class DeskFlowService : IDisposable
         try { file?.Flush(true); } catch { }
         file?.Dispose();
         process.Dispose();
+        lock (_gate) _stoppingLogPaths.Remove(path);
 
         var size = File.Exists(path) ? new FileInfo(path).Length : 0;
         var duration = Math.Max(0, (int)(DateTimeOffset.UtcNow - started).TotalSeconds);
@@ -1329,7 +1338,7 @@ internal sealed partial class DeskFlowService : IDisposable
         try
         {
             if (process.StandardOutput.BaseStream is { } output)
-                await output.CopyToAsync(file);
+                await RollingDeviceLog.CopyAsync(output, file);
         }
         catch (ObjectDisposedException) { }
         catch (IOException) { }
@@ -1355,11 +1364,16 @@ internal sealed partial class DeskFlowService : IDisposable
         foreach (var recordId in recordIds)
         {
             if (string.IsNullOrWhiteSpace(recordId)) continue;
-            var path = ResolveRecordPath(recordId);
-            if (path is null || !File.Exists(path)) continue;
-            if (string.Equals(path, _logPath, StringComparison.Ordinal)) continue;
-            File.Delete(path);
-            deleted++;
+            lock (_gate)
+            {
+                var path = DeviceLogFiles.Resolve(_deviceToolsDirectory, recordId, "android", serial);
+                if (path is null || !DeviceLogFiles.CanDelete(path, new[] { _logPath, _iosLogPath }.Concat(_stoppingLogPaths), _ => true)) continue;
+                SubmissionTaskStore.Current.ReleaseEvidence(new[] { path, path + ".device" });
+                if (!DeviceLogFiles.CanDelete(path, new[] { _logPath, _iosLogPath }.Concat(_stoppingLogPaths), SubmissionTaskStore.Current.CanDelete)) continue;
+                File.Delete(path);
+                File.Delete(path + ".device");
+                deleted++;
+            }
         }
         return new Dictionary<string, object?>
         {
@@ -1380,13 +1394,15 @@ internal sealed partial class DeskFlowService : IDisposable
                 throw new WorkerException("IOS_LOG_ALREADY_ACTIVE", "当前已有 iOS 日志采集任务");
 
             var safeUdid = SanitizeFilePart(udid);
-            var path = Path.Combine(_deviceToolsDirectory, $"ios_log_{safeUdid}_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
+            var path = Path.Combine(_deviceToolsDirectory, $"ios_log_{safeUdid}_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.txt");
             var process = CreateProcess(syslog, new[] { "-u", udid, "--no-colors", "-x" }, redirectOutput: true);
             try
             {
                 if (!process.Start()) throw new InvalidOperationException("idevicesyslog 进程启动失败");
-                _iosLogFile = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-                _iosLogCopyTask = CopyOutputAsync(process, _iosLogFile);
+                _iosLogFile = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+                DeviceLogFiles.RegisterOwner(path, udid);
+                SubmissionTaskStore.Current.RegisterEvidence(new[] { path, path + ".device" });
+                _iosLogCopyTask = CopyRollingIosLogAsync(process.StandardOutput.BaseStream, _iosLogFile);
                 _iosLogProcess = process;
                 _iosLogUdid = udid;
                 _iosLogPath = path;
@@ -1408,6 +1424,13 @@ internal sealed partial class DeskFlowService : IDisposable
         }
     }
 
+    internal static async Task CopyRollingIosLogAsync(Stream input, FileStream file, long maximumBytes = 32L * 1024 * 1024)
+    {
+        try { await RollingDeviceLog.CopyAsync(input, file, maximumBytes); }
+        catch (ObjectDisposedException) { }
+        catch (IOException exception) { NativeLog.Write("iOS log capture stopped: " + exception.Message); }
+    }
+
     private Dictionary<string, object?> StopIosLog()
     {
         Process? process;
@@ -1425,6 +1448,8 @@ internal sealed partial class DeskFlowService : IDisposable
             started = _iosLogStartedAt;
             copyTask = _iosLogCopyTask;
             if (process is null) throw new WorkerException("IOS_LOG_NOT_ACTIVE", "当前没有 iOS 日志采集任务");
+            SubmissionTaskStore.Current.RegisterEvidence(new[] { path, path + ".device" });
+            _stoppingLogPaths.Add(path);
             _iosLogProcess = null;
             _iosLogFile = null;
             _iosLogCopyTask = null;
@@ -1438,6 +1463,7 @@ internal sealed partial class DeskFlowService : IDisposable
         try { file?.Flush(true); } catch { }
         file?.Dispose();
         process.Dispose();
+        lock (_gate) _stoppingLogPaths.Remove(path);
 
         var size = File.Exists(path) ? new FileInfo(path).Length : 0;
         var duration = Math.Max(0, (int)(DateTimeOffset.UtcNow - started).TotalSeconds);
@@ -1476,7 +1502,7 @@ internal sealed partial class DeskFlowService : IDisposable
         }
     }
 
-    private Dictionary<string, object?> StopIosMonitor()
+    private Dictionary<string, object?> StopIosMonitor(bool discard)
     {
         lock (_gate)
         {
@@ -1485,12 +1511,23 @@ internal sealed partial class DeskFlowService : IDisposable
             var sessionId = _iosMonitorSessionId;
             var deviceName = _iosMonitorDeviceName;
             var result = StopIosLog();
+            var discarded = false;
+            if (discard && result["path"] is string path)
+            {
+                SubmissionTaskStore.Current.ReleaseEvidence(new[] { path, path + ".device" });
+                if (DeviceLogFiles.CanDelete(path, new[] { _logPath, _iosLogPath }.Concat(_stoppingLogPaths), SubmissionTaskStore.Current.CanDelete))
+                {
+                    File.Delete(path);
+                    File.Delete(path + ".device");
+                    discarded = true;
+                }
+            }
             result["active"] = false;
             result["capture_healthy"] = false;
             result["device_name"] = deviceName;
             result["session_id"] = sessionId;
             result["session_path"] = result["path"];
-            result["message"] = "iOS 日志监听已停止";
+            result["message"] = discarded ? "本次 iOS 监听日志已丢弃" : discard ? "iOS 监听已停止，附件仍受任务保护，未删除" : "iOS 日志监听已停止";
             return result;
         }
     }
@@ -1526,11 +1563,16 @@ internal sealed partial class DeskFlowService : IDisposable
         foreach (var recordId in recordIds)
         {
             if (string.IsNullOrWhiteSpace(recordId)) continue;
-            var path = ResolveRecordPath(recordId);
-            if (path is null || !Path.GetFileName(path).StartsWith("ios_log_", StringComparison.Ordinal)) continue;
-            if (!File.Exists(path) || string.Equals(path, _iosLogPath, StringComparison.Ordinal)) continue;
-            File.Delete(path);
-            deleted++;
+            lock (_gate)
+            {
+                var path = DeviceLogFiles.Resolve(_deviceToolsDirectory, recordId, "ios", udid);
+                if (path is null || !DeviceLogFiles.CanDelete(path, new[] { _logPath, _iosLogPath }.Concat(_stoppingLogPaths), _ => true)) continue;
+                SubmissionTaskStore.Current.ReleaseEvidence(new[] { path, path + ".device" });
+                if (!DeviceLogFiles.CanDelete(path, new[] { _logPath, _iosLogPath }.Concat(_stoppingLogPaths), SubmissionTaskStore.Current.CanDelete)) continue;
+                File.Delete(path);
+                File.Delete(path + ".device");
+                deleted++;
+            }
         }
         return new Dictionary<string, object?>
         {
@@ -1671,6 +1713,8 @@ internal sealed partial class DeskFlowService : IDisposable
     {
         try
         {
+            if (DeviceLogFiles.Resolve(_deviceToolsDirectory, Path.GetFileName(path), platform, serial) is null)
+                return null;
             var info = new FileInfo(path);
             var active = platform == "ios"
                 ? string.Equals(path, _iosLogPath, StringComparison.Ordinal)
@@ -1978,6 +2022,7 @@ internal sealed partial class DeskFlowService : IDisposable
         try { _logProcess?.Dispose(); } catch { }
         try { _iosLogProcess?.Dispose(); } catch { }
         try { PhoneScreenshotCache.Current.Collect(); } catch (Exception ex) { Log("Screenshot cache cleanup: " + ex.Message); }
+        SubmissionTaskStore.Current?.Dispose();
     }
 }
 

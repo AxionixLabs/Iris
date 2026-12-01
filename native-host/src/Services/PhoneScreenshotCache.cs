@@ -157,7 +157,10 @@ namespace DeskFlow.Native
         }
         private bool Pinned(string source)
         {
-            return jobs.Any(job => Rows(Value(job,"files")).Any(file => Text(file,"source") == source));
+            return jobs.Any(job => Rows(Value(job,"files")).Any(file => Text(file,"source") == source)) ||
+                (SubmissionTaskStore.Current != null && items.Where(item => Text(item,"id") == source).Select(item => Text(item,"path"))
+                    .Concat(stages.Where(stage => Text(stage,"source") == source).Select(stage => Text(stage,"path")))
+                    .Any(path => SubmissionTaskStore.Current.IsProtected(path)));
         }
         internal object Delete(string id)
         {
@@ -167,7 +170,7 @@ namespace DeskFlow.Native
                 RemoveSource(id); Save(); return new Dictionary<string, object> {{"ok",true}};
             }
         }
-        private void DeleteFile(string path) { if (Owns(path) && File.Exists(path)) File.Delete(path); }
+        private void DeleteFile(string path) { if (Owns(path) && File.Exists(path) && (SubmissionTaskStore.Current == null || !SubmissionTaskStore.Current.IsProtected(path))) File.Delete(path); }
         private void RemoveSource(string id)
         {
             foreach (var row in items.Where(item => Text(item,"id") == id)) DeleteFile(Text(row,"path"));

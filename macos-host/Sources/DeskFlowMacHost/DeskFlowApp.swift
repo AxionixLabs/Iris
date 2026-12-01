@@ -23,7 +23,9 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
     private var iosMode = "native"
     private var mirrorOperation: Task<Void, Never>?
     private var iosMirrorGeneration = 0
-    private let iosMonitorRecorder = IosMonitorRecorder()
+    private let iosRecordingProtection = IosRecordingProtectionStore()
+    private lazy var iosMonitorRecorder = IosMonitorRecorder(protection: iosRecordingProtection)
+    private var iosMonitorOperationInProgress = false
     private var terminationPending = false
     private var configurationSaving = false
     private var currentConfig: [String: Any] = [:]
@@ -251,11 +253,38 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         HostLog.write("bridge rpc request id=\(id) method=\(method)")
         let args = message["args"] as? [Any] ?? []
         if handleHostRPC(id: id, method: method, args: args) { return }
-        worker?.request(id: id, method: method, args: args) { [weak self] responseJSON in
-            Task { @MainActor [weak self] in
-                self?.deliverWorkerResponse(responseJSON, method: method)
+        // A submission may reach the server even when the reply is lost. Commit
+        // its video pin before IPC; failure to persist must prevent forwarding.
+        if method == "submit_ios_log_ai_analysis" {
+            do {
+                try iosRecordingProtection.beginSubmission(requestID: id,
+                    serial: args.first as? String ?? "",
+                    sessionPath: args.count > 1 ? args[1] as? String ?? "" : "",
+                    videoPath: args.count > 9 ? args[9] as? String ?? "" : "")
+            } catch {
+                deliverHostError(id: id, message: "无法保存 iOS 录屏保护登记，提单未发送：\(error.localizedDescription)")
+                return
             }
         }
+        let expectedSubmissionID = method == "submit_ios_log_ai_analysis" ? nil : args.first as? String
+        worker?.request(id: id, method: method, args: args) { [weak self] responseJSON in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if method == "submit_ios_log_ai_analysis" || method == "get_android_monitor_analysis" || method == "confirm_android_monitor_analysis" {
+                    do {
+                        try self.iosRecordingProtection.observe(responseJSON: responseJSON,
+                            requestID: method == "submit_ios_log_ai_analysis" ? id : nil,
+                            expectedSubmissionID: expectedSubmissionID)
+                    } catch { HostLog.write("iOS video protection retained: \(error.localizedDescription)") }
+                }
+                self.deliverWorkerResponse(responseJSON, method: method)
+            }
+        }
+    }
+
+    private func bindIosRecording(path: String, serial: String, result: [String: Any]) throws {
+        try iosRecordingProtection.bindSession(path: path, serial: serial,
+            sessionPath: result["session_path"] as? String ?? result["path"] as? String ?? "")
     }
 
     private func startIosRecording(serial: String) async throws -> String {
@@ -271,12 +300,31 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func handleHostRPC(id: String, method: String, args: [Any]) -> Bool {
         switch method {
+        case "mark_ios_monitor_anchor":
+            guard !iosMonitorOperationInProgress, args.first as? String == iosMonitorRecorder.serial else {
+                deliverHostError(id: id, message: "设备不匹配或监听正在切换")
+                return true
+            }
+            do {
+                let second = args.count > 1 ? (args[1] as? NSNumber)?.doubleValue : nil
+                let anchor = try iosMonitorRecorder.markAnchor(second: second)
+                deliverHostResult(id: id, result: ["ok": true, "defect_second": anchor,
+                    "capture_id": iosMonitorRecorder.captureID])
+            } catch { deliverHostError(id: id, message: error.localizedDescription) }
+            return true
         case "start_ios_monitor":
+            guard !iosMonitorOperationInProgress else {
+                deliverHostError(id: id, message: "iOS 监听正在启动或停止，请稍后重试")
+                return true
+            }
+            iosMonitorOperationInProgress = true
             let serial = args.first as? String ?? ""
             Task { @MainActor in
+                defer { iosMonitorOperationInProgress = false }
                 do {
                     if let active = await activeIosMonitor(serial: serial) {
                         let path = try await startIosRecording(serial: serial)
+                        try bindIosRecording(path: path, serial: serial, result: active)
                         var response = active
                         response["video_path"] = path
                         response["message"] = "iOS 日志监听和镜像录屏正在运行"
@@ -288,6 +336,7 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                     do { result = try await requestWorkerResult(method: method, args: args) }
                     catch {
                         if let active = await activeIosMonitor(serial: serial) {
+                            try bindIosRecording(path: path, serial: serial, result: active)
                             var response = active
                             response["video_path"] = path
                             response["message"] = "iOS 日志监听和镜像录屏正在运行"
@@ -302,6 +351,7 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                         deliverHostResult(id: id, result: result)
                         return
                     }
+                    try bindIosRecording(path: path, serial: serial, result: result)
                     var response = result
                     response["video_path"] = path
                     response["message"] = "已开始 iOS 日志监听和镜像录屏"
@@ -312,11 +362,18 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                 }
             }
         case "stop_ios_monitor":
+            guard !iosMonitorOperationInProgress else {
+                deliverHostError(id: id, message: "iOS 监听正在启动或停止，请稍后重试")
+                return true
+            }
+            iosMonitorOperationInProgress = true
+            let discard = args.first as? Bool == true
             Task { @MainActor in
-                let recording: (path: String, frames: Int, duration: Double)?
+                defer { iosMonitorOperationInProgress = false }
+                let recording: IosRecordingResult?
                 let recordingError: String?
                 do {
-                    recording = try await iosMonitorRecorder.stop()
+                    recording = try await iosMonitorRecorder.stop(discard: discard)
                     recordingError = nil
                 } catch {
                     recording = nil
@@ -324,17 +381,31 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                     HostLog.write("iOS monitor recording failed: \(error.localizedDescription)")
                 }
                 do {
-                    var result = try await requestWorkerResult(method: method, args: [])
-                    if let recording, result["ok"] as? Bool == true {
+                    var result = try await requestWorkerResult(method: method, args: [discard])
+                    if discard, result["ok"] as? Bool == true {
+                        var deleted = recording != nil
+                        for path in recording?.paths ?? [] {
+                            if try !iosRecordingProtection.discard(path: path) { deleted = false }
+                        }
+                        result["message"] = deleted ? "本次 iOS 监听数据已丢弃" : "日志已丢弃；录屏仍受保护，已保留"
+                        if !deleted, let recording { result["video_path"] = recording.path }
+                        if let recordingError { result["video_error"] = recordingError }
+                    } else if let recording, result["ok"] as? Bool == true {
                         do {
-                            let media = try await requestWorkerResult(method: "register_ios_monitor_video", args: [recording.path])
-                            guard media["ok"] as? Bool == true, let url = media["url"] as? String else {
-                                throw IosMonitorHostError(media["message"] as? String ?? "录屏预览注册失败")
-                            }
-                            result["preview_segments"] = [["url": url, "start_second": 0,
-                                                            "duration_seconds": max(0.1, recording.duration)]]
-                            result["segment_count"] = 1
                             result["video_path"] = recording.path
+                            var previews: [[String: Any]] = []
+                            for segment in recording.segments {
+                                let media = try await requestWorkerResult(method: "register_ios_monitor_video", args: [segment.path])
+                                guard media["ok"] as? Bool == true, let url = media["url"] as? String else {
+                                    throw IosMonitorHostError(media["message"] as? String ?? "录屏预览注册失败")
+                                }
+                                previews.append(["url": url, "start_second": segment.startSecond,
+                                                 "duration_seconds": segment.duration])
+                            }
+                            result["preview_segments"] = previews
+                            result["segment_count"] = recording.segments.count
+                            result["segment_seconds"] = iosMonitorRecorder.segmentSeconds
+                            result["duration_seconds"] = recording.duration
                             result["recorded_frames"] = recording.frames
                             result["message"] = "iOS 监听及录屏已保存"
                         } catch { result["video_error"] = error.localizedDescription }
@@ -587,6 +658,23 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     private func deliverWorkerResponse(_ json: String, method: String) {
+        if method == "get_device_tool_state", !iosMonitorRecorder.path.isEmpty,
+           let data = json.data(using: .utf8),
+           var envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           var result = envelope["result"] as? [String: Any],
+           var monitor = result["monitor"] as? [String: Any], monitor["platform"] as? String == "ios" {
+            monitor["segment_seconds"] = iosMonitorRecorder.segmentSeconds
+            monitor["segment_count"] = iosMonitorRecorder.segments.count + 1
+            monitor["retention_seconds"] = iosMonitorRecorder.retentionSeconds
+            if let error = iosMonitorRecorder.rollingError {
+                monitor["capture_healthy"] = false
+                monitor["video_error"] = error
+            }
+            result["monitor"] = monitor; envelope["result"] = result
+            if let updated = try? JSONSerialization.data(withJSONObject: envelope), let text = String(data: updated, encoding: .utf8) {
+                deliver(responseJSON: text); return
+            }
+        }
         guard ["get_config", "save_config"].contains(method), let data = json.data(using: .utf8),
               var envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               var config = envelope["result"] as? [String: Any], envelope["ok"] as? Bool == true else {
@@ -914,7 +1002,7 @@ private enum NativeBridge {
         });
       }
       var api={};
-      ["phone_screenshot_pending", "phone_screenshot_history", "phone_screenshot_edit", "phone_screenshot_select", "phone_screenshot_stage", "get_zentao_config", "save_zentao_config", "validate_zentao_config", "check_zentao_session", "reconnect_zentao_session", "discard_android_monitor", "confirm_android_monitor_bug", "keep_android_monitor", "prepare_android_log_record_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis", "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data", "choose_submission_images", "choose_screenshot_output_dir", "clear_clipboard_history", "close_screenshot", "close_window", "copy_clipboard_item", "copy_screenshot", "delete_android_log_records", "delete_ios_log_records", "delete_screenshot_history", "get_android_devices", "get_android_log_apps", "get_android_log_records", "get_android_screen_mirror_state", "get_ios_screen_mirror_state", "get_clipboard_history", "get_config", "get_connected_devices", "get_device_tool_state", "get_environment_status", "get_external_scrcpy_state", "get_ios_devices", "get_ios_log_records", "get_screenshot_history", "get_screenshot_history_item", "get_update_state", "minimize_window", "open_device_output_dir", "open_url", "save_config", "save_screenshot", "send_android_screen_control", "start_android_recording", "start_android_log", "start_android_monitor", "start_android_screen_mirror", "start_external_scrcpy", "start_ios_log", "start_ios_monitor", "start_ios_screen_mirror", "stop_android_recording", "stop_android_log", "stop_android_monitor", "stop_android_screen_mirror", "stop_external_scrcpy", "stop_ios_log", "stop_ios_monitor", "stop_ios_screen_mirror", "take_screenshot", "toggle_android_screen_power", "toggle_fullscreen"].forEach(function(method){
+      ["get_storage_overview", "cleanup_storage", "mark_ios_monitor_anchor", "phone_screenshot_pending", "phone_screenshot_history", "phone_screenshot_edit", "phone_screenshot_select", "phone_screenshot_stage", "get_zentao_config", "save_zentao_config", "validate_zentao_config", "check_zentao_session", "reconnect_zentao_session", "discard_android_monitor", "confirm_android_monitor_bug", "keep_android_monitor", "prepare_android_log_record_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis", "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data", "choose_submission_images", "choose_screenshot_output_dir", "clear_clipboard_history", "close_screenshot", "close_window", "copy_clipboard_item", "copy_screenshot", "delete_android_log_records", "delete_ios_log_records", "delete_screenshot_history", "get_android_devices", "get_android_log_apps", "get_android_log_records", "get_android_screen_mirror_state", "get_ios_screen_mirror_state", "get_clipboard_history", "get_config", "get_connected_devices", "get_device_tool_state", "get_environment_status", "get_external_scrcpy_state", "get_ios_devices", "get_ios_log_records", "get_screenshot_history", "get_screenshot_history_item", "get_update_state", "minimize_window", "open_device_output_dir", "open_url", "save_config", "save_screenshot", "send_android_screen_control", "start_android_recording", "start_android_log", "start_android_monitor", "start_android_screen_mirror", "start_external_scrcpy", "start_ios_log", "start_ios_monitor", "start_ios_screen_mirror", "stop_android_recording", "stop_android_log", "stop_android_monitor", "stop_android_screen_mirror", "stop_external_scrcpy", "stop_ios_log", "stop_ios_monitor", "stop_ios_screen_mirror", "take_screenshot", "toggle_android_screen_power", "toggle_fullscreen"].forEach(function(method){
         api[method]=function(){return invoke(method,Array.prototype.slice.call(arguments));};
       });
       api.import_screenshot=function(){return invoke("import_screenshot",Array.prototype.slice.call(arguments));};

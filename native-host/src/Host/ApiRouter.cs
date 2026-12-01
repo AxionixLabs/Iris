@@ -244,7 +244,9 @@ namespace DeskFlow.Native
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
                 case "clear_clipboard_history": return clipboard.Clear();
                 case "import_screenshot": return StringArg(args, 1).Length == 0 ? (object)screenshot.ImportScreenshot(StringArg(args, 0)) : PhoneScreenshotCache.Current.Import(StringArg(args, 0), StringArg(args, 1));
-                case "phone_screenshot_pending": return PhoneScreenshotCache.Current.Pending();
+                case "phone_screenshot_pending": return SubmissionTaskStore.Current.Pending(PhoneScreenshotCache.Current.Pending());
+                case "get_storage_overview": return SubmissionTaskStore.Current.Overview();
+                case "cleanup_storage": return SubmissionTaskStore.Current.Overview(true);
                 case "phone_screenshot_history": return PhoneScreenshotCache.Current.History(StringArg(args, 0));
                 case "phone_screenshot_edit": return PhoneScreenshotCache.Current.Edit(StringArg(args, 0), Arg(args, 1), Arg(args, 2));
                 case "phone_screenshot_select": return PhoneScreenshotCache.Current.Select(StringArg(args, 0), StringListArg(args, 1));

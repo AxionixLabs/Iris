@@ -441,6 +441,20 @@ namespace DeskFlow.Native
         {
             try
             {
+                if (SubmissionTaskStore.Current != null)
+                {
+                    var files = new List<KeyValuePair<string,string>> { new KeyValuePair<string,string>(snapshotPath, "ncc-log-" + submissionId + ".txt") };
+                    for (int index = 0; index < images.Count; index++)
+                    {
+                        string path = JsonUtil.StringValue(images[index]["path"], "");
+                        string role = JsonUtil.StringValue(images[index]["role"], "");
+                        string extension = Path.GetExtension(path).ToLowerInvariant();
+                        files.Add(new KeyValuePair<string,string>(path, (role == "expected_screenshot" ? "expected_" : "actual_") +
+                            (index + 1).ToString("00", CultureInfo.InvariantCulture) + (extension == ".jpg" || extension == ".jpeg" ? ".jpg" : ".png")));
+                    }
+                    string existing = SubmissionTaskStore.Current.Begin(submissionId, endpoint, "pc:" + snapshotPath, files);
+                    if (existing.Length > 0) return GetAnalysisStatus(existing, SubmissionTaskStore.Current.Endpoint(existing));
+                }
                 using (HttpClientHandler handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
                 using (HttpClient client = new HttpClient(handler))
                 using (MultipartFormDataContent form = CreateAnalysisForm(snapshotPath, submissionId, token, prompt, images))
@@ -458,9 +472,22 @@ namespace DeskFlow.Native
                     }
                 }
             }
-            catch (TaskCanceledException) { return Result(false, "日志分析接口请求超时"); }
-            catch (HttpRequestException exception) { return Result(false, "无法连接日志分析接口：" + exception.Message); }
-            catch (Exception exception) { return Result(false, "提交脱敏日志失败：" + exception.Message); }
+            catch (TaskCanceledException) { return SubmissionFailure(submissionId, endpoint, "日志分析接口请求超时"); }
+            catch (HttpRequestException exception) { return SubmissionFailure(submissionId, endpoint, "无法连接日志分析接口：" + exception.Message); }
+            catch (Exception exception) { return SubmissionFailure(submissionId, endpoint, "提交脱敏日志失败：" + exception.Message); }
+        }
+
+        private static Dictionary<string, object> SubmissionFailure(string id, string endpoint, string message)
+        {
+            var result = Result(false, message);
+            if (SubmissionTaskStore.Current != null && SubmissionTaskStore.Current.Endpoint(id).Length > 0)
+            {
+                result["submission_id"] = id;
+                result["analysis_endpoint"] = endpoint;
+                result["analysis_status"] = "queued";
+                result["message"] = message + "；任务已保留，请查询原任务状态，不要重复提交";
+            }
+            return result;
         }
 
         internal static MultipartFormDataContent CreateAnalysisForm(string snapshotPath, string submissionId,
@@ -484,9 +511,11 @@ namespace DeskFlow.Native
                     string path = Path.GetFullPath(JsonUtil.StringValue(images[index]["path"], ""));
                     string role = JsonUtil.StringValue(images[index]["role"], "");
                     StreamContent attachment = new StreamContent(File.OpenRead(path));
-                    attachment.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+                    string extension = Path.GetExtension(path).ToLowerInvariant();
+                    bool jpeg = extension == ".jpg" || extension == ".jpeg";
+                    attachment.Headers.ContentType = new MediaTypeHeaderValue(jpeg ? "image/jpeg" : "image/png");
                     form.Add(attachment, "files[]", (role == "expected_screenshot" ? "expected_" : "actual_") +
-                        (index + 1).ToString("00", CultureInfo.InvariantCulture) + ".png");
+                        (index + 1).ToString("00", CultureInfo.InvariantCulture) + (jpeg ? ".jpg" : ".png"));
                     form.Add(new StringContent("screenshot", Encoding.UTF8), "categories[]");
                     form.Add(new StringContent(role, Encoding.UTF8), "attachmentRoles[]");
                 }
@@ -522,10 +551,13 @@ namespace DeskFlow.Native
                 { "submission_id", submissionId }, { "submissionId", submissionId }, { "analysis_status", status },
                 { "status", status }, { "echo", true }, { "analysis_endpoint", "" }, { "http_status", code } };
             foreach (KeyValuePair<string, object> item in parsed) result[item.Key] = item.Value;
+            object returnedId;
+            if ((parsed.TryGetValue("submissionId", out returnedId) || parsed.TryGetValue("submission_id", out returnedId)) && Convert.ToString(returnedId) != submissionId) result["ok"] = false;
             result["submission_id"] = submissionId; result["submissionId"] = submissionId; result["echo"] = true;
             result["analysis_status"] = status; result["status"] = status;
             result["submission_source"] = "pc_log"; result["submissionSource"] = "pc_log";
             if (status == "awaiting_confirmation") result["decisionStatus"] = "awaiting_confirmation";
+            try { if (SubmissionTaskStore.Current != null) SubmissionTaskStore.Current.Observe(submissionId, result); } catch (Exception exception) { NativeLog.Write("PC task journal: " + exception.Message); }
             return result;
         }
 
@@ -569,7 +601,8 @@ namespace DeskFlow.Native
                 FileInfo old = new FileInfo(oldPath);
                 if (!Regex.IsMatch(Path.GetFileNameWithoutExtension(oldPath), @"^[0-9a-f]{32}$")) continue;
                 if ((old.Attributes & FileAttributes.ReparsePoint) == 0 &&
-                    old.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24))
+                    old.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24) &&
+                    SubmissionTaskStore.Current != null && SubmissionTaskStore.Current.CanDelete(oldPath))
                 {
                     try { old.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
@@ -587,6 +620,7 @@ namespace DeskFlow.Native
                 try { File.Delete(path); } catch { }
                 throw;
             }
+            if (SubmissionTaskStore.Current != null) SubmissionTaskStore.Current.RegisterEvidence(new[] { path });
             return id;
         }
 

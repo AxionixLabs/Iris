@@ -135,57 +135,173 @@ private final class IosRecordingStreamObserver: NSObject, SCStreamDelegate {
     func stream(_ stream: SCStream, didStopWithError error: Error) { onStop?(error) }
 }
 
+// A stable stream output lets the capture session survive encoder rotation.
+private final class IosRecordingOutput: NSObject, SCStreamOutput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sink: IosRecordingSink?
+    private var latest: CVPixelBuffer?
+
+    func replace(with next: IosRecordingSink?) {
+        lock.withLock {
+            if let next, let latest { next.append(latest) }
+            sink = next
+            if next == nil { latest = nil }
+        }
+    }
+    func append(_ pixels: CVPixelBuffer) {
+        lock.withLock { latest = pixels; sink?.append(pixels) }
+    }
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let pixels = CMSampleBufferGetImageBuffer(sample) else { return }
+        append(pixels)
+    }
+}
+
+struct IosRecordingSegment {
+    let path: String
+    let startSecond: Double
+    let duration: Double
+    let frames: Int
+}
+
+struct IosRecordingResult {
+    let path: String
+    let frames: Int
+    let duration: Double
+    let segments: [IosRecordingSegment]
+    var paths: [String] { Array(Set(segments.map(\.path) + [path])) }
+}
+
 @MainActor
 final class IosMonitorRecorder {
+    private let protection: IosRecordingProtectionStore
+    let segmentSeconds: Double
+    let retentionSeconds: Double
+    private let clock: () -> Double
+    init(protection: IosRecordingProtectionStore, segmentSeconds: Double = 30,
+         retentionSeconds: Double = 300, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+        self.protection = protection
+        self.segmentSeconds = max(0.1, segmentSeconds)
+        self.retentionSeconds = max(segmentSeconds, retentionSeconds)
+        self.clock = clock
+    }
     private var stream: SCStream?
     private var sink: IosRecordingSink?
+    private var output = IosRecordingOutput()
     private var observer: IosRecordingStreamObserver?
     private(set) var path = ""
     private(set) var serial = ""
     private(set) var startedAt = Date()
+    private(set) var captureID = ""
+    private(set) var segments: [IosRecordingSegment] = []
+    private var startedUptime = 0.0
+    private var segmentStart = 0.0
+    private var size = CGSize.zero
+    private var rollingTask: Task<Void, Never>?
+    private var stopping = false
+    private var rotating = false
+    private(set) var rollingError: String?
     private var streamError: String?
     private var jpegSize: CGSize?
     private let jpegQueue = DispatchQueue(label: "deskflow.wda.recording")
     private let jpegSlots = DispatchSemaphore(value: 2)
     var onLog: ((String) -> Void)?
+    var elapsed: Double { max(0, clock() - startedUptime) }
+
+    private func begin(serial: String, size: CGSize) throws {
+        self.serial = serial; self.size = size
+        startedAt = Date(); startedUptime = clock(); segmentStart = 0
+        captureID = UUID().uuidString; segments = []; rollingError = nil; streamError = nil
+        output = IosRecordingOutput()
+        let next = try makeSegment(start: 0)
+        sink = next.sink; path = next.path
+        output.replace(with: next.sink)
+    }
+
+    private func makeSegment(start: Double) throws -> (path: String, sink: IosRecordingSink) {
+        let file = protection.directory.appendingPathComponent("ios_monitor_\(UUID().uuidString).mp4")
+        try protection.beginCapture(path: file.path, serial: serial, captureID: captureID, startSecond: start)
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height)])
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else { throw IosRecordingError("无法配置 iPhone 录屏编码器") }
+        writer.add(input)
+        let next = IosRecordingSink(writer: writer, input: input)
+        next.onFailure = { [weak self] message in
+            Task { @MainActor in self?.onLog?("iOS recording encoder failed: \(message)") }
+        }
+        return (file.path, next)
+    }
+
+    private func scheduleRotation() {
+        rollingTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(self.segmentSeconds)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                do { try await self.rotateSegment() }
+                catch {
+                    self.rollingError = error.localizedDescription
+                    self.onLog?("iOS segment rotation failed; protected files retained: \(error.localizedDescription)")
+                    return
+                }
+            }
+        }
+    }
+
+    func markAnchor(second: Double? = nil) throws -> Double {
+        guard sink != nil, !stopping else { throw IosRecordingError("当前没有 iPhone 录屏任务") }
+        let point = second ?? elapsed
+        guard point.isFinite, point >= 0, point <= elapsed else { throw IosRecordingError("缺陷时间超出录屏范围") }
+        try protection.markAnchor(captureID: captureID, second: point, before: 60, after: 30)
+        return point
+    }
+
+    // Internal entry point also permits deterministic rotation tests without waiting 30 seconds.
+    func rotateSegment() async throws {
+        guard let previous = sink, !stopping, !rotating else { return }
+        rotating = true
+        defer { rotating = false }
+        let previousPath = path, start = segmentStart, end = elapsed
+        let next = try makeSegment(start: end)
+        output.replace(with: next.sink)
+        sink = next.sink; path = next.path; segmentStart = end
+        let frames = try await previous.finish()
+        try protection.finishCapture(path: previousPath, endSecond: end)
+        segments.append(IosRecordingSegment(path: previousPath, startSecond: start,
+                                            duration: max(0.001, end - start), frames: frames))
+        for segment in segments {
+            _ = try protection.expireSegment(path: segment.path, beforeSecond: elapsed - retentionSeconds)
+        }
+        segments.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
+    }
 
     func startJPEG(serial: String, initialFrame: Data) throws -> String {
-        if sink != nil, self.serial == serial, jpegSize != nil { return path }
-        guard sink == nil else { throw IosRecordingError("请先结束当前录屏") }
+        if sink != nil, self.serial == serial, jpegSize != nil, !stopping { return path }
+        guard sink == nil, !stopping else { throw IosRecordingError("请先结束当前录屏") }
         guard let source = CGImageSourceCreateWithData(initialFrame as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw IosRecordingError("WDA 尚未提供有效视频帧")
         }
-        let directory = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/DeskFlow/DeviceTools", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let output = directory.appendingPathComponent("ios_monitor_\(UUID().uuidString).mp4")
-        let width = max(2, image.width / 2 * 2), height = max(2, image.height / 2 * 2)
-        let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
-        input.expectsMediaDataInRealTime = true
-        guard writer.canAdd(input) else { throw IosRecordingError("无法配置独立视频录屏编码器") }
-        writer.add(input)
-        let sink = IosRecordingSink(writer: writer, input: input)
-        sink.onFailure = { [weak self] message in
-            Task { @MainActor in self?.onLog?("iOS recording encoder failed: \(message)") }
-        }
-        let size = CGSize(width: width, height: height)
-        guard let pixels = Self.jpegPixels(initialFrame, size: size) else { throw IosRecordingError("无法解码首帧") }
-        sink.append(pixels)
-        if let error = sink.status().error { throw IosRecordingError(error) }
-        self.sink = sink; jpegSize = size; self.serial = serial; path = output.path; startedAt = Date()
-        onLog?("WDA monitor recording started path=\(path)")
+        let dimensions = CGSize(width: max(2, image.width / 2 * 2), height: max(2, image.height / 2 * 2))
+        guard let pixels = Self.jpegPixels(initialFrame, size: dimensions) else { throw IosRecordingError("无法解码首帧") }
+        try begin(serial: serial, size: dimensions)
+        jpegSize = dimensions
+        output.append(pixels)
+        if let error = sink?.status().error { throw IosRecordingError(error) }
+        scheduleRotation()
+        onLog?("WDA rolling recording started path=\(path)")
         return path
     }
 
     func appendJPEG(_ jpeg: Data) {
-        guard let sink, let size = jpegSize, jpegSlots.wait(timeout: .now()) == .success else { return }
-        let slots = jpegSlots
+        guard sink != nil, let size = jpegSize, !stopping, jpegSlots.wait(timeout: .now()) == .success else { return }
+        let slots = jpegSlots, output = self.output
         jpegQueue.async {
             defer { slots.signal() }
-            if let pixels = Self.jpegPixels(jpeg, size: size) { sink.append(pixels) }
+            if let pixels = Self.jpegPixels(jpeg, size: size) { output.append(pixels) }
         }
     }
 
@@ -209,8 +325,8 @@ final class IosMonitorRecorder {
     }
 
     func start(serial: String) async throws -> String {
-        if sink != nil, self.serial == serial { return path }
-        guard sink == nil else { throw IosRecordingError("另一台 iPhone 的录屏仍在进行") }
+        if sink != nil, self.serial == serial, !stopping { return path }
+        guard sink == nil, !stopping else { throw IosRecordingError("另一台 iPhone 的录屏仍在进行") }
         guard CGPreflightScreenCaptureAccess() else { throw IosRecordingError("DeskFlow 没有生效的屏幕录制权限") }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let candidates = content.windows.filter {
@@ -220,32 +336,14 @@ final class IosMonitorRecorder {
         guard let window = candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
             throw IosRecordingError("没有可录制的 iPhone 镜像窗口，请保持原生镜像会话可见")
         }
-        let directory = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/DeskFlow/DeviceTools", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let output = directory.appendingPathComponent("ios_monitor_\(UUID().uuidString).mp4")
         let width = max(2, Int(window.frame.width * 2) / 2 * 2)
         let height = max(2, Int(window.frame.height * 2) / 2 * 2)
-        let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-        ])
-        input.expectsMediaDataInRealTime = true
-        guard writer.canAdd(input) else { throw IosRecordingError("无法配置 iPhone 录屏编码器") }
-        writer.add(input)
+        try begin(serial: serial, size: CGSize(width: width, height: height))
         let config = SCStreamConfiguration()
-        config.width = width
-        config.height = height
+        config.width = width; config.height = height
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
-        config.queueDepth = 5
-        config.showsCursor = false
-        let sink = IosRecordingSink(writer: writer, input: input)
-        sink.onFailure = { [weak self] message in
-            Task { @MainActor in self?.onLog?("iOS recording encoder failed: \(message)") }
-        }
+        config.queueDepth = 5; config.showsCursor = false
         let observer = IosRecordingStreamObserver()
         observer.onStop = { [weak self] error in
             Task { @MainActor [weak self] in
@@ -254,49 +352,86 @@ final class IosMonitorRecorder {
             }
         }
         let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window), configuration: config, delegate: observer)
-        try stream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: DispatchQueue(label: "deskflow.ios-monitor.recording"))
+        try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: "deskflow.ios-monitor.recording"))
+        self.stream = stream; self.observer = observer
         do { try await stream.startCapture() }
-        catch { writer.cancelWriting(); throw IosRecordingError("iPhone 录屏采集启动失败：\(error.localizedDescription)") }
-        self.stream = stream
-        self.sink = sink
-        self.observer = observer
-        self.path = output.path
-        self.serial = serial
-        self.startedAt = Date()
-        streamError = nil
-        onLog?("iOS monitor recording started window=\(window.windowID) path=\(output.path)")
+        catch {
+            _ = try? await stop(discard: true)
+            throw IosRecordingError("iPhone 录屏采集启动失败：\(error.localizedDescription)")
+        }
         for _ in 0..<30 {
-            let status = sink.status()
-            if status.frames > 0 { return output.path }
-            if let error = status.error ?? streamError {
-                _ = try? await stop()
+            let status = sink?.status()
+            if (status?.frames ?? 0) > 0 { scheduleRotation(); return path }
+            if let error = status?.error ?? streamError {
+                _ = try? await stop(discard: true)
                 throw IosRecordingError("iPhone 录屏没有收到有效画面：\(error)")
             }
             try await Task.sleep(for: .milliseconds(100))
         }
-        _ = try? await stop()
+        _ = try? await stop(discard: true)
         throw IosRecordingError("iPhone 录屏启动后 3 秒内没有收到有效画面")
     }
 
-    func stop() async throws -> (path: String, frames: Int, duration: Double) {
+    func stop(discard: Bool = false) async throws -> IosRecordingResult {
+        guard sink != nil, !stopping else { throw IosRecordingError("当前没有 iPhone 录屏任务") }
+        if !discard { _ = try markAnchor() }
+        stopping = true
+        defer { stopping = false; sink = nil; stream = nil; observer = nil; jpegSize = nil; serial = ""; path = "" }
+        rollingTask?.cancel()
+        await rollingTask?.value
+        rollingTask = nil
         guard let sink else { throw IosRecordingError("当前没有 iPhone 录屏任务") }
-        let output = path
-        let duration = Date().timeIntervalSince(startedAt)
-        let stream = self.stream
-        self.stream = nil
-        jpegSize = nil
-        self.sink = nil
-        observer = nil
-        serial = ""
-        path = ""
-        try? await stream?.stopCapture()
+        let end = elapsed, outputPath = path
+        output.replace(with: nil)
+        var stopError: Error?
+        do { try await stream?.stopCapture() } catch { stopError = error }
         let frames = try await sink.finish()
-        guard FileManager.default.fileExists(atPath: output),
-              (try? FileManager.default.attributesOfItem(atPath: output)[.size] as? Int) ?? 0 > 1024 else {
+        if let stopError { throw stopError }
+        guard (try FileManager.default.attributesOfItem(atPath: outputPath)[.size] as? Int ?? 0) > 1024 else {
             throw IosRecordingError("iPhone 录屏文件为空")
         }
-        onLog?("iOS monitor recording saved frames=\(frames) duration=\(String(format: "%.1f", duration)) path=\(output)")
-        return (output, frames, duration)
+        try protection.finishCapture(path: outputPath, endSecond: end)
+        segments.append(IosRecordingSegment(path: outputPath, startSecond: segmentStart,
+                                            duration: max(0.001, end - segmentStart), frames: frames))
+        // Preserve session-relative offsets for previews and creation timestamps for
+        // the existing worker's log/video time alignment.
+        let videoPath = !discard && segments.count > 1 ? try await exportRetainedSegments() : outputPath
+        return IosRecordingResult(path: videoPath, frames: segments.reduce(0) { $0 + $1.frames },
+                                  duration: end, segments: segments)
+    }
+
+    private func exportRetainedSegments() async throws -> String {
+        guard let first = segments.first else { throw IosRecordingError("没有可导出的录屏分段") }
+        let composition = AVMutableComposition()
+        guard let track = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw IosRecordingError("无法创建录屏预览")
+        }
+        for segment in segments {
+            let asset = AVURLAsset(url: URL(fileURLWithPath: segment.path))
+            guard let source = try await asset.loadTracks(withMediaType: .video).first else {
+                throw IosRecordingError("录屏分段缺少视频轨道")
+            }
+            let available = try await asset.load(.duration)
+            let duration = min(available.seconds, segment.duration)
+            let offset = CMTime(seconds: segment.startSecond - first.startSecond, preferredTimescale: 600)
+            if CMTimeCompare(offset, composition.duration) > 0 {
+                composition.insertEmptyTimeRange(CMTimeRange(start: composition.duration,
+                                                            duration: CMTimeSubtract(offset, composition.duration)))
+            }
+            try track.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600)),
+                                      of: source, at: offset)
+        }
+        let file = protection.directory.appendingPathComponent("ios_monitor_\(UUID().uuidString).mp4")
+        try protection.beginCapture(path: file.path, serial: serial, captureID: captureID)
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            throw IosRecordingError("无法导出滚动录屏")
+        }
+        exporter.outputURL = file; exporter.outputFileType = .mp4
+        await exporter.export()
+        guard exporter.status == .completed else { throw IosRecordingError(exporter.error?.localizedDescription ?? "滚动录屏导出失败") }
+        try FileManager.default.setAttributes([.creationDate: startedAt.addingTimeInterval(first.startSecond)], ofItemAtPath: file.path)
+        try protection.finishCapture(path: file.path)
+        return file.path
     }
 }
 

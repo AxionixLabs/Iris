@@ -16,6 +16,9 @@
     <Compile Include="../native-host/src/Devices/LogcatTimeFilter.cs" Link="LogcatTimeFilter.cs" />
     <Compile Include="../native-host/src/Services/ZentaoConfigService.cs" Link="ZentaoConfigService.cs" />
     <Compile Include="../native-host/src/Services/PhoneScreenshotCache.cs" Link="PhoneScreenshotCache.cs" />
+    <Compile Include="../native-host/src/Devices/CaptureFileCleanup.cs" Link="CaptureFileCleanup.cs" />
+    <Compile Include="../native-host/src/Services/SubmissionTaskStore.cs" Link="SubmissionTaskStore.cs" />
     <Compile Remove="tests/**/*.cs" />
+    <InternalsVisibleTo Include="SubmissionTaskStoreTests" />
   </ItemGroup>
 </Project>

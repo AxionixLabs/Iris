@@ -1,0 +1,21 @@
+.storage-management-setting{min-width:0}
+.storage-management-setting>p{margin:12px 0}
+.storage-management-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin:12px 0}
+.storage-management-stats>div{min-width:0;padding:12px;border:1px solid var(--df-ui-border-subtle);border-radius:var(--df-button-radius);background:var(--df-ui-surface)}
+.storage-management-stats dd{margin:6px 0 0;overflow-wrap:anywhere}
+.storage-management-actions{display:flex;flex-wrap:wrap;gap:8px}
+.storage-management-actions button{height:auto;min-height:var(--df-text-control-height);white-space:normal}
+.storage-management-actions button:disabled{opacity:.5;cursor:default}
+.storage-management-setting :is(button,summary):focus-visible{outline:2px solid var(--df-ui-accent-border);outline-offset:3px}
+.storage-management-setting svg{flex-shrink:0;color:var(--df-ui-accent-icon)}
+.storage-management-message{overflow-wrap:anywhere}
+.storage-management-message.is-error{color:var(--df-ui-danger-icon)}
+.storage-management-preview{margin:12px 0}
+.storage-management-preview summary{cursor:pointer;padding:8px 0;border-radius:var(--df-button-radius)}
+.storage-management-preview summary:hover{background:var(--df-ui-accent-hover-bg)}
+.storage-management-files{list-style:none;margin:0;padding:0}
+.storage-management-files li{padding:12px 0;border-top:1px solid var(--df-ui-border-subtle);overflow-wrap:anywhere}
+.storage-management-file-heading{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.storage-management-file-heading>span{min-width:0}
+.storage-management-files p{margin:6px 0 0}
+.storage-management-file-status{display:flex;align-items:flex-start;gap:6px}
