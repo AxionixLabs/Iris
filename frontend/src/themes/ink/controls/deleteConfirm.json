@@ -8,12 +8,18 @@
         "icon": "#222222"
       },
       "hover": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 85%,var(--df-color-strong))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "pressed": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 78%,var(--df-color-page))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "focus": {
         "border": "var(--df-color-danger)",
@@ -36,8 +42,11 @@
         "shadow": "none"
       },
       "selected": {
-        "background": "var(--df-color-danger)",
-        "border": "transparent"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       }
     }
   },
@@ -50,12 +59,18 @@
         "icon": "#f8f8f8"
       },
       "hover": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 85%,var(--df-color-strong))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "pressed": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 78%,var(--df-color-page))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "focus": {
         "border": "var(--df-color-danger)",
@@ -78,8 +93,11 @@
         "shadow": "none"
       },
       "selected": {
-        "background": "var(--df-color-danger)",
-        "border": "transparent"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       }
     }
   }

@@ -72,7 +72,7 @@ try{
     assert.equal(await style(page.locator('.scene-theme-setting-group'),'borderRadius'),'17px')
     assert.equal(await style(page.locator('.sidebar .nav.active'),'backgroundColor'),'rgb(42, 59, 76)')
     assert.equal(await style(page.locator('.sidebar .nav.active svg'),'color'),'rgb(193, 194, 195)')
-    assert.equal(await style(page.locator('.scene-theme-setting-group [data-control-part="icon"] svg'),'color'),'rgb(171, 193, 35)')
+    assert.equal(await style(page.locator('.scene-theme-setting-group .settings-category>svg'),'color'),'rgb(171, 193, 35)')
    }
    await page.getByRole('button',{name:'提单配置',exact:true}).click()
    const remove=page.locator('button[title="删除提示词模板"]'),confirm=page.locator('button[title="保存提示词模板修改"]')

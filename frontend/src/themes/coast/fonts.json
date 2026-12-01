@@ -1,6 +1,6 @@
 {
-  "family": "system",
-  "source": "",
-  "weight": "400",
+  "family": "Coast",
+  "source": "./assets/coast-web.woff2",
+  "weight": "800",
   "style": "normal"
 }

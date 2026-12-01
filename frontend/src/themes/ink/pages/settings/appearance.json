@@ -12,7 +12,7 @@
   "sceneThemeSwatch": {
     "base": {
       "borderRadius": "4px",
-      "border": "1px solid var(--df-ui-border)"
+      "border": "none"
     }
   },
   "sceneThemeSetting": {

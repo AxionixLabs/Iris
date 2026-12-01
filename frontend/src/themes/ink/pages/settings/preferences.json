@@ -112,7 +112,7 @@
       "gap": "6px",
       "margin": "18px 0 14px",
       "padding": "5px",
-      "border": "1px solid var(--df-ui-border-subtle)",
+      "border": "none",
       "borderRadius": "8px"
     }
   },

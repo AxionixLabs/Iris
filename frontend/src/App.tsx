@@ -3740,14 +3740,10 @@ export default function App() {
     const value = editing ? hotkeyDraft : String(config[key] || '')
     return <label className="setting-row hotkey-setting-row" key={key}><div><b>{label}</b><span>{description}</span></div><div className={`hotkey-capture${editing?' is-editing':''}`}><input data-control="field" className="text-field hotkey-capture-input" readOnly value={value ? formatHotkey(value) : ''} placeholder="点击后按下快捷键" onClick={()=>beginHotkeyEdit(key)} onFocus={()=>{if(!editing)beginHotkeyEdit(key)}} onKeyDown={captureHotkey} aria-label={`${label}快捷键`}/>{editing&&<div className="hotkey-capture-actions"><Button variant="icon" type="button" className="hotkey-capture-confirm" title="保存快捷键" aria-label="保存快捷键" onMouseDown={e=>e.preventDefault()} onClick={()=>void commitHotkey(key)}><Check size={15}/></Button><Button variant="icon" type="button" className="hotkey-capture-cancel" title="取消修改" aria-label="取消修改" onMouseDown={e=>e.preventDefault()} onClick={cancelHotkeyEdit}><X size={15}/></Button></div>}</div></label>
   }
-  const updateFontSetting = (key:string, value:number|boolean) => {
+  const updateFontSetting = (key:string, value:number) => {
     void themeManager.change({[key]:value}).catch(error=>showToast(error instanceof Error?error.message:'字体设置保存失败','error'))
   }
-  const updatePanelPercent = (key:'clipboard_history_width'|'screenshot_history_height', value:number) => {
-    const nextValue = clampPanelPercent(value)
-    setConfig(current => ({...current, [key]:nextValue}))
-    void call('save_config', {[key]:nextValue})
-  }
+
   const themeManager=useThemeManager(config,setConfig,patch=>call('save_config',patch))
   useEffect(()=>{if(themeManager.error)showToast(themeManager.error,'error')},[themeManager.error])
   const activeTheme=themeManager.tone
@@ -3933,7 +3929,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, rangeProgressStyle, clampPanelPercent, updatePanelPercent, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>

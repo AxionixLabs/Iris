@@ -1,15 +1,21 @@
-.scene-theme-setting .scene-theme-options {display:flex;flex-direction:row;gap:var(--df-style-settings-scene-theme-setting-scene-theme-options-base-gap);flex-wrap:wrap}
+.scene-theme-setting {flex-direction:column;align-items:stretch}
+.scene-theme-setting .scene-theme-options {display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--df-style-settings-scene-theme-setting-scene-theme-options-base-gap)}
 .scene-theme-option {
   display:flex;
   align-items:center;
   gap:var(--df-button-gap);
   min-height:var(--df-button-size-default);
   padding:var(--df-style-settings-scene-theme-option-base-padding);
+  min-width:0;
+  max-width:100%;
+  flex:0 1 auto;
+  white-space:normal;
+  overflow-wrap:anywhere;
 }
 .scene-theme-option:disabled {cursor:default}
 .scene-theme-swatch {width:28px;height:20px;border-radius:var(--df-style-settings-scene-theme-swatch-base-border-radius);border:var(--df-style-settings-scene-theme-swatch-base-border);flex:none}
 .scene-theme-swatch {background:var(--df-region-page)}
 
 @media (max-width:850px) {
-  .scene-theme-setting {align-items:flex-start;gap:var(--df-style-settings-scene-theme-setting-narrow-window-gap)}
+  .scene-theme-setting {gap:var(--df-style-settings-scene-theme-setting-narrow-window-gap)}
 }

@@ -5,7 +5,7 @@ import {ThemeManager,resolveFontVariables,resolveThemeSelection} from '../src/th
 test('ThemeManager serializes changes, rolls back failed saves, and keeps unrelated config out',async()=>{
  const requests=[],patches=[]
  const manager=new ThemeManager({theme:'dark',scene_theme:'none'},async patch=>{requests.push(patch);if(patch.theme==='light')throw Error('offline');return patch},patch=>patches.push(patch))
- const first=manager.change({theme:'light',theme_accent:'#fff',token:'secret'})
+ const first=manager.change({theme:'light',theme_accent:'#fff',font_feature_body_bold:true,token:'secret'})
  const second=manager.change({scene_theme:'coast'})
  await assert.rejects(first,/offline/);await second
  assert.deepEqual(requests,[{theme:'light'},{scene_theme:'coast'}])
@@ -26,7 +26,9 @@ test('selection ignores obsolete accent, uses own package, and fonts expose exac
  assert.equal(resolveThemeSelection({scene_theme:'coast',theme:'light'},packages).tone,'light')
  const fonts=resolveFontVariables({font_app_title_size:99,font_description_size:0,font_feature_body_bold:true})
  assert.equal(Object.keys(fonts).length,8)
- assert.equal(fonts['--df-app-title-size'],'48px');assert.equal(fonts['--df-description-size'],'10px');assert.equal(fonts['--df-feature-body-weight'],'700')
+ assert.equal(fonts['--df-app-title-size'],'48px');assert.equal(fonts['--df-description-size'],'10px');assert.equal(fonts['--df-feature-body-weight'],'400')
+ assert.equal(fonts['--df-app-title-weight'],'700');assert.equal(fonts['--df-feature-title-weight'],'700')
+ assert.equal(fonts['--df-description-weight'],'400')
 })
 
 test('package preparation finishes before config/save, and a failed save restores the previous runtime',async()=>{

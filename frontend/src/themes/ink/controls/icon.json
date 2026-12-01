@@ -7,8 +7,11 @@
         "icon": "var(--df-color-text)"
       },
       "hover": {
-        "background": "var(--df-accent-soft)",
-        "icon": "var(--df-ui-accent-icon)"
+        "background": "transparent",
+        "icon": "var(--df-text-feature-body)",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)"
       }
     }
   },
@@ -20,8 +23,11 @@
         "icon": "var(--df-color-text)"
       },
       "hover": {
-        "background": "var(--df-accent-soft)",
-        "icon": "var(--df-ui-accent-icon)"
+        "background": "transparent",
+        "icon": "var(--df-text-feature-body)",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)"
       }
     }
   }

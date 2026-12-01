@@ -8,12 +8,18 @@
         "icon": "var(--df-accent-foreground)"
       },
       "hover": {
-        "background": "var(--df-accent-hover)",
-        "border": "var(--df-accent)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "pressed": {
-        "background": "var(--df-accent-pressed)",
-        "border": "var(--df-accent)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "focus": {
         "border": "var(--df-focus)",
@@ -36,10 +42,11 @@
         "shadow": "none"
       },
       "selected": {
-        "background": "var(--df-accent-pressed)",
-        "border": "var(--df-accent)",
-        "text": "var(--df-accent-foreground)",
-        "icon": "var(--df-accent-foreground)"
+        "background": "transparent",
+        "border": "transparent",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)",
+        "shadow": "none"
       }
     }
   },
@@ -52,12 +59,18 @@
         "icon": "var(--df-accent-foreground)"
       },
       "hover": {
-        "background": "var(--df-accent-hover)",
-        "border": "var(--df-accent)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "pressed": {
-        "background": "var(--df-accent-pressed)",
-        "border": "var(--df-accent)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "focus": {
         "border": "var(--df-focus)",
@@ -80,10 +93,11 @@
         "shadow": "none"
       },
       "selected": {
-        "background": "var(--df-accent-pressed)",
-        "border": "var(--df-accent)",
-        "text": "var(--df-accent-foreground)",
-        "icon": "var(--df-accent-foreground)"
+        "background": "transparent",
+        "border": "transparent",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)",
+        "shadow": "none"
       }
     }
   }

@@ -1,7 +1,7 @@
 import type {ThemeTone} from './types'
 
 export type ThemeConfig=Record<string,unknown>
-export const themePreferenceKeys=['theme','scene_theme','window_opacity','font_app_title_size','font_app_title_bold','font_feature_title_size','font_feature_title_bold','font_feature_body_size','font_feature_body_bold','font_description_size','font_description_bold'] as const
+export const themePreferenceKeys=['theme','scene_theme','window_opacity','font_app_title_size','font_feature_title_size','font_feature_body_size','font_description_size'] as const
 export const themePreferences=(value:ThemeConfig):ThemeConfig=>Object.fromEntries(themePreferenceKeys.filter(key=>key in value).map(key=>[key,value[key]]))
 
 export function resolveThemeSelection<T extends {id:string}>(config:ThemeConfig,packages:Record<string,T>){
@@ -13,11 +13,11 @@ export function resolveThemeSelection<T extends {id:string}>(config:ThemeConfig,
 
 export function resolveFontVariables(config:ThemeConfig):Record<string,string>{
   const result:Record<string,string>={}
-  for(const [role,fallback] of [['app_title',14],['feature_title',25],['feature_body',12],['description',10]] as const){
+  for(const [role,fallback,weight] of [['app_title',14,'700'],['feature_title',25,'700'],['feature_body',12,'400'],['description',10,'400']] as const){
     const size=Number(config['font_'+role+'_size'])
     const variable=role.replace(/_/g,'-')
     result['--df-'+variable+'-size']=Math.max(8,Math.min(48,Number.isFinite(size)&&size>0?size:fallback))+'px'
-    result['--df-'+variable+'-weight']=config['font_'+role+'_bold']?'700':'400'
+    result['--df-'+variable+'-weight']=weight
   }
   return result
 }

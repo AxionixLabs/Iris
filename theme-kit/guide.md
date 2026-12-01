@@ -59,7 +59,7 @@ $metadata.name = '我的主题'
 | colors.json | 全局亮暗表面、中性文字、成功/警告/错误和滚动条配色 |
 | regions.json | 主窗口、标题栏、侧栏、卡片、弹窗、截图和原生区域的背景材质 |
 | interaction.json | 强调色与默认、悬停、按下、焦点、禁用、截图暗化 |
-| typography.json | 应用标题、功能标题、功能正文、描述文本的颜色；字号/字重继续由用户的四类文字设置控制 |
+| typography.json | 应用标题、功能标题、功能正文、描述文本的颜色；字号由用户的四类文字设置控制；标题字重固定 700，正文和描述固定 400 |
 | fonts.json | 自定义字体名称、包内字体路径、字体字重与样式 |
 | icons.json | 功能角色 → 图标名称；图标用于交互，不改变功能 |
 | window.json | Windows 原生窗口背景、Acrylic 着色、DWM 亮暗标记 |
@@ -88,7 +88,7 @@ $metadata.name = '我的主题'
 
 静态字体的 `weight` 填对应字重（例如 `400`）；可变字体可填支持范围（例如 `100 900`）。`style` 可选 `normal` 或 `italic`。系统字体配置为 `family: system`、空 `source`、`400`、`normal`。工作台可导入带字体文件的完整主题目录，ZIP 导出会保留字体资源；单份 Markdown 提取时先将字体文件放到模板 `assets/` 中。
 
-自定义字体统一应用到四类文字；设置页的字号与字重仍有效。不配置自定义字体时使用原有系统回退栈。主题只会加载当前选中包的字体；加载失败会拒绝切换并保留原主题。代码片段继续使用等宽字体，Windows 原生标题栏使用系统字体。
+自定义字体统一应用到四类文字；设置页的四类字号仍有效，字重统一使用全局默认层级。不配置自定义字体时使用原有系统回退栈。主题只会加载当前选中包的字体；加载失败会拒绝切换并保留原主题。代码片段继续使用等宽字体，Windows 原生标题栏使用系统字体。
 
 例：提单记录卡片中的等待提示，位于 `pages/records/history.json` 的 `waitingMessage.base.margin`。说明表给出中文位置，工作台可搜索“等待提示”并定位。作者不需要知道内部的 submissionRecordCopyChildSubmissionWaitMessage。
 
@@ -2033,7 +2033,7 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 | folder.base.padding | 安装测试包 → 测试包 → 文件夹 → 默认 → 内间距 | "4px 0" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
 | historyToggle.base.gap | 安装测试包 → 测试包 → 历史·开关 → 默认 → 内容间距 | "6px" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
 | historyToggle.base.marginTop | 安装测试包 → 测试包 → 历史·开关 → 默认 → 上外间距 | "10px" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
-| historyToggle.base.padding | 安装测试包 → 测试包 → 历史·开关 → 默认 → 内间距 | "8px 0 0" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
+| historyToggle.base.padding | 安装测试包 → 测试包 → 历史·开关 → 默认 → 内间距 | "8px 0" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
 | history.base.gap | 安装测试包 → 测试包 → 历史列表 → 默认 → 内容间距 | "5px" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
 | history.base.margin | 安装测试包 → 测试包 → 历史列表 → 默认 → 外间距 | "8px 0 0" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
 | historyButton.base.gap | 安装测试包 → 测试包 → 历史·按钮 → 默认 → 内容间距 | "8px" | CSS 长度或间距，支持 px、rem、calc() 与现有变量。 / spacing |
@@ -7063,7 +7063,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
     "base": {
       "gap": "6px",
       "marginTop": "10px",
-      "padding": "8px 0 0"
+      "padding": "8px 0"
     }
   },
   "history": {

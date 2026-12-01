@@ -3,6 +3,13 @@
     "states": {
       "default": {
         "background": "transparent"
+      },
+      "hover": {
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       }
     }
   },
@@ -10,6 +17,13 @@
     "states": {
       "default": {
         "background": "transparent"
+      },
+      "hover": {
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       }
     }
   }

@@ -1,8 +1,24 @@
 {
   "dark": {
-    "states": {}
+    "states": {
+      "hover": {
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
+      }
+    }
   },
   "light": {
-    "states": {}
+    "states": {
+      "hover": {
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
+      }
+    }
   }
 }

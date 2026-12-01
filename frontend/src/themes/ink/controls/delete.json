@@ -8,11 +8,18 @@
         "icon": "var(--df-color-danger)"
       },
       "hover": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 22%,var(--df-color-control))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "pressed": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 30%,var(--df-color-control))"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "focus": {
         "border": "var(--df-color-danger)",
@@ -35,8 +42,11 @@
         "shadow": "none"
       },
       "selected": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 20%,var(--df-color-control))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       }
     }
   },
@@ -49,11 +59,18 @@
         "icon": "var(--df-color-danger)"
       },
       "hover": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 22%,var(--df-color-control))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "pressed": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 30%,var(--df-color-control))"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       },
       "focus": {
         "border": "var(--df-color-danger)",
@@ -76,8 +93,11 @@
         "shadow": "none"
       },
       "selected": {
-        "background": "color-mix(in srgb,var(--df-color-danger) 20%,var(--df-color-control))",
-        "border": "var(--df-color-danger)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger)"
       }
     }
   }

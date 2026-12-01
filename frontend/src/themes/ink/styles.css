@@ -44,7 +44,7 @@ html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-ov
   border-radius:6px 9px 5px 8px / 8px 5px 9px 6px;
 }
 html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
-  [data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="list-item"]
+  [data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"]
 ) {border-radius:4px 7px 3px 6px / 6px 3px 7px 4px}
 /* Existing appearance.css panels use important materials. Clear just those
    semantic panels once their opaque cloud backing has been painted. */
@@ -58,7 +58,97 @@ html[data-theme-package="ink"] .app-shell[data-ink-scene-ready="true"] main [dat
 html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
   input[type="checkbox"],input[type="range"]
 ) {accent-color:var(--df-accent)}
-/* The header actions are bare ink marks; hover only changes their scale. */
+/* Legacy native fields have no semantic marker yet. Match their text-input
+   types only; marked controls take their surfaces from this package's recipes. */
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+  input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"],[type="file"],[type="hidden"],[type="button"],[type="submit"],[type="reset"],[type="image"]),
+  textarea,select
+):not([data-control]) {
+  background:transparent;
+  border:0;
+  box-shadow:none;
+}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+  input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"],[type="file"],[type="hidden"],[type="button"],[type="submit"],[type="reset"],[type="image"]),
+  textarea,select
+):not([data-control]):focus-visible {
+  outline:2px solid var(--df-focus);
+  outline-offset:2px;
+}
+/* Native material rules use !important on the category bar. Limit the
+   transparency override to this settings group; its geometry stays intact. */
+html[data-theme-package="ink"] .app-shell .settings-page .settings-category-tabs {
+  background:transparent !important;
+  box-shadow:none;
+}
+html[data-theme-package="ink"] .app-shell .settings-page .theme-switch {
+  background:transparent;
+  box-shadow:none;
+}
+/* The reference ink drop is a transparent pigment mask. Keep it beneath the
+   neutral text and within each selected control's existing hit area. */
+html[data-theme-package="ink"] {
+  --ink-selection-opacity:.38;
+  --ink-hover-shadow:0 1px 2px color-mix(in srgb,var(--df-text-feature-body) 36%,transparent),0 0 7px color-mix(in srgb,var(--df-text-feature-body) 20%,transparent);
+}
+html[data-theme-package="ink"] :is(.theme-dark,.themed-dialog-root.theme-dark) {--ink-selection-opacity:.32}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+  [data-control="button"],[data-control="listItem"],[data-control="dropdownOption"],[data-control="card"]:where(:is(button,[role="button"],.clickable),[aria-selected])
+):where(:is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"])) {
+  position:relative;
+  isolation:isolate;
+  background:transparent;
+  border-color:transparent;
+  box-shadow:none;
+}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+  [data-control="button"],[data-control="listItem"],[data-control="dropdownOption"],[data-control="card"]:where(:is(button,[role="button"],.clickable),[aria-selected])
+):where(:is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]))::before {
+  content:"";
+  position:absolute;
+  inset:auto;
+  top:50%;
+  left:50%;
+  width:72px;
+  height:72px;
+  max-width:100%;
+  max-height:180%;
+  transform:translate(-50%,-50%);
+  border:0;
+  border-radius:0;
+  background:var(--df-text-feature-body);
+  -webkit-mask:var(--ink-selection-art) center/contain no-repeat;
+  mask:var(--ink-selection-art) center/contain no-repeat;
+  opacity:var(--ink-selection-opacity);
+  box-shadow:none;
+  pointer-events:none;
+  z-index:-1;
+}
+/* Extra attribute specificity prevents legacy page hover recipes from
+   restoring rectangular surfaces. Keyboard focus retains its own ring. */
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+  [data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="dropdownOption"],[data-control="listItem"]
+):where(:hover:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([readonly])),
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="card"]:where(:is(button,[role="button"],.clickable):hover:not([aria-disabled="true"])) {
+  background:transparent;
+  border-color:transparent;
+  text-shadow:var(--ink-hover-shadow);
+}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+  [data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="dropdownOption"],[data-control="listItem"],[data-control="card"]
+):where(:hover:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"]):not([readonly]):not(:focus-visible)) {box-shadow:none}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+  [data-control="button"],[data-control="dropdown"],[data-control="dropdownOption"],[data-control="listItem"]
+):where(:hover:not(:disabled):not([aria-disabled="true"]):not([aria-busy="true"])) svg {
+  filter:drop-shadow(0 1px 2px color-mix(in srgb,currentColor 36%,transparent));
+}
+html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+  [data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="dropdownOption"],[data-control="listItem"],[data-control="card"]
+):focus-visible:where(:not(:disabled):not([aria-disabled="true"])) {
+  outline:2px solid var(--df-focus);
+  outline-offset:2px;
+}
+/* The header actions remain bare ink marks with the same glyph feedback. */
 html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .topbar :is(.topbar-submission-records,.window-actions>.icon-btn:not(.window-close)) {
   background:transparent;
   border-color:transparent;
@@ -67,7 +157,6 @@ html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popu
   --df-control-icon:var(--df-ui-text);
   transition:transform var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
 }
-html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .topbar :is(.topbar-submission-records,.window-actions>.icon-btn:not(.window-close)):hover:not(:disabled) {transform:scale(1.055)}
 html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .topbar :is(.topbar-submission-records,.window-actions>.icon-btn:not(.window-close)):focus-visible {
   outline:2px solid var(--df-focus);
   outline-offset:2px;
@@ -106,6 +195,13 @@ html[data-theme-package="ink"] .app-shell .window-actions>.window-close svg {
   width:14px;
   height:14px;
 }
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .window-actions>.window-close svg {
+  opacity:0;
+  transition:opacity var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
+}
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .window-actions>.window-close:hover:not(:disabled) svg {
+  opacity:1;
+}
 html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {
   content:"";
   position:absolute;
@@ -123,7 +219,6 @@ html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {
 @media (prefers-reduced-motion:reduce) {
   html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {animation:none;transform:none}
 }
-html[data-theme-package="ink"] .app-shell .window-actions>.window-close:hover:not(:disabled)::before {transform:scale(1.07)}
 html[data-theme-package="ink"] .app-shell .window-actions>.window-close:active:not(:disabled)::before {transform:scale(.94)}
 html[data-theme-package="ink"] .app-shell .window-actions>.window-close:focus-visible {
   box-shadow:0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus);
@@ -138,10 +233,28 @@ html[data-theme-package="ink"] .screenshot-overlay :is(
   -webkit-backdrop-filter:none;
 }
 @media (forced-colors:active),(prefers-contrast:more) {
+  html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
+    [data-control="field"],[data-control="dropdown"],[data-control="dropdownPopup"],
+    input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"],[type="file"],[type="hidden"],[type="button"],[type="submit"],[type="reset"],[type="image"]),
+    textarea,select
+  ) {border-width:1px;border-style:solid}
+  html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+    [data-control="button"],[data-control="listItem"],[data-control="dropdownOption"],[data-control="card"]:where(:is(button,[role="button"],.clickable),[aria-selected])
+  ):where(:is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"])) {
+    outline:2px solid var(--df-focus);
+    outline-offset:-2px;
+  }
+  html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control]:is(
+    [data-control="button"],[data-control="listItem"],[data-control="dropdownOption"],[data-control="card"]:where(:is(button,[role="button"],.clickable),[aria-selected])
+  ):where(:is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]))::before {display:none}
+  html[data-theme-package="ink"] [data-control]:hover {text-shadow:none}
+  html[data-theme-package="ink"] [data-control]:hover svg {filter:none}
   html[data-theme-package="ink"] .app-shell .window-actions>.window-close::before,
   html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {display:none}
   html[data-theme-package="ink"] .app-shell .window-actions>.window-close {--df-control-icon:var(--df-ui-text)}
   html[data-theme-package="ink"] .app-shell .window-actions>.window-close svg {width:17px;height:17px;transform:none}
+  /* System contrast hides the artwork, so the native close glyph stays visible. */
+  html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .window-actions>.window-close svg {opacity:1;transition:none}
   html[data-theme-package="ink"] .app-shell>.ink-landscape {display:none}
   html[data-theme-package="ink"] .app-shell:not(.dialog-shell) :is(.topbar,.body,.sidebar,.main,.app-footer),
   html[data-theme-package="ink"] .app-shell:not(.dialog-shell)>footer {

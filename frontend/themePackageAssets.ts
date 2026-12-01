@@ -1,4 +1,4 @@
-import {readdirSync} from 'node:fs'
+import {readFileSync,readdirSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {resolve,dirname,sep} from 'node:path'
 import type {Plugin} from 'vite'
@@ -23,7 +23,14 @@ export function themePackageAssets():Plugin {
     const variables=resolveThemeVariables(manifest,tone) as Record<string,string>
     let value=manifest.regions[tone].page
     for(let i=0;i<20&&value.includes('var(');i++)value=value.replace(/var\((--[\w-]+)\)/g,(match,key)=>variables[key]??match)
-    return value.includes('var(')?manifest.window.background[tone]:value
+    const background=value.includes('var(')?manifest.window.background[tone]:value
+    // A flat paper colour cannot identify a pictorial theme. Embed its SVG
+    // brand in the generated preview without loading the package runtime.
+    if(manifest.assets.logo.endsWith('.svg')&&!/(?:gradient|url)\(/i.test(background)){
+      const logo=readFileSync(resolve(root,manifest.id,manifest.assets.logo)).toString('base64')
+      return `url("data:image/svg+xml;base64,${logo}") center / contain no-repeat ${background}`
+    }
+    return background
   }
   return {name:'deskflow-theme-packages',enforce:'pre',
   resolveId(id,importer){
@@ -47,14 +54,16 @@ export function themePackageAssets():Plugin {
     if(id!==resolvedId)return
     const errors=validateThemeRoot(root)
     if(errors.length)this.error('主题包校验失败：\n'+errors.join('\n'))
-    const catalog=Object.fromEntries(manifests().map(manifest=>[manifest.id,{
+    const packages=manifests()
+    for(const manifest of packages)this.addWatchFile(resolve(root,manifest.id,manifest.assets.logo))
+    const catalog=Object.fromEntries(packages.map(manifest=>[manifest.id,{
       id:manifest.id,name:manifest.name,description:manifest.description,version:manifest.version,
       preview:{dark:preview(manifest,'dark'),light:preview(manifest,'light')},
     }]))
     return 'export default '+JSON.stringify(catalog)
   },
   handleHotUpdate({file,server}){
-    if(!file.replaceAll('\\','/').startsWith(root.replaceAll('\\','/'))||!file.endsWith('.json'))return
+    if(!file.replaceAll('\\','/').startsWith(root.replaceAll('\\','/'))||!['.json','.svg'].some(extension=>file.endsWith(extension)))return
     const packageRoot=resolve(root,file.slice(root.length).split(/[\\/]/)[0])
     const module=server.moduleGraph.getModuleById(resolvedId)
     if(module)server.moduleGraph.invalidateModule(module)

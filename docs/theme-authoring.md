@@ -40,3 +40,20 @@ fonts.json 选择 system 或单个包内自定义字体，字体资源为 assets
 区域样式原先只检查字符串、变量白名单与注入内容，未按 CSS 属性检查值。现用构建端 CSS 语法检查器按实际声明校验颜色、长度、边框、阴影、背景等类型；自定义声明按其具体语义类型校验。样式变量递归展开用于检查，页面局部别名仅作类型探测，生成的 CSS 仍在实际作用域解析。数学表达式另检查维度兼容，避免 calc(1px + 1s) 作为 margin 通过。该检查由命令行、Vite 构建和工作台共用，不增加客户端运行时依赖。
 
 回归包括所有类别/用途、亮暗和六类状态属性的组装/导出/继承，拼写错误与必填项拒绝；margin 的 red、错误数学表达式和颜色变量拒绝，长度、百分比、auto、calc 和长度变量通过。78 项单测、18 次工作台真实预览与原 13 个控件浏览器场景通过。独立主题目录验证新增 hover.icon 进入浏览器和生产产物；将等待提示 margin 改为 red 时命令行与构建均失败，恢复合法值后构建成功。导出 ZIP 保留新增状态属性。
+
+## 海岛字体浏览器兼容（2026-12-01）
+
+海岛原始 `assets/coast.ttf` 请求返回 200，但 Chromium 的字体解析器报告 `vhea: Unsupported table version: 0x10001`，FontFace 对外只返回 `A network error occurred`。这类错误也可能来自字体内容解析，不能仅根据 NetworkError 判断为网络故障。
+
+保留原始 TTF，使用 FontTools 4.69.1 与 Brotli 1.2.1 将 vhea 版本修正为 0x00010000，生成 `assets/coast-web.woff2`；fonts.json 改为引用修复版，字体家族、配置字重和样式保持原选择。转换步骤如下（需要安装 fonttools 和 brotli）：
+
+```python
+from fontTools.ttLib import TTFont
+
+font = TTFont('frontend/src/themes/coast/assets/coast.ttf', recalcTimestamp=False)
+font['vhea'].tableVersion = 0x00010000
+font.flavor = 'woff2'
+font.save('frontend/src/themes/coast/assets/coast-web.woff2')
+```
+
+已逐个比较 10,921 个字形轮廓、字符映射与横竖排度量，转换前后一致。原文件为 5,165,500 字节，修复版为 2,906,024 字节；修复版 SHA-256 为 `e6a63fc8ecd40d8d4a33fdb3fbf129eec542aaa9792a97f4147e5901e662cef1`。实际 Chromium FontFace 加载成功，Document.fonts 检查通过，字体解析警告消失。

@@ -9,11 +9,16 @@
       "hover": {
         "background": "transparent",
         "border": "transparent",
-        "icon": "var(--df-ui-accent-icon)"
+        "icon": "var(--df-text-feature-body)",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)"
       },
       "pressed": {
         "background": "transparent",
-        "border": "transparent"
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       }
     }
   },
@@ -27,11 +32,16 @@
       "hover": {
         "background": "transparent",
         "border": "transparent",
-        "icon": "var(--df-ui-accent-icon)"
+        "icon": "var(--df-text-feature-body)",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)"
       },
       "pressed": {
         "background": "transparent",
-        "border": "transparent"
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       }
     }
   }

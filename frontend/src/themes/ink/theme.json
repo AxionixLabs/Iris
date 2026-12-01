@@ -1,9 +1,9 @@
 {
   "schemaVersion": 5,
   "id": "ink",
-  "name": "墨隐山水",
-  "description": "疏山远岫，一江留白。取画中松石笔意，随布局动态铺陈山岸、江面与轻舟。",
-  "version": "1.10.0",
+  "name": "墨隐",
+  "description": "疏山远岫，一江留白。",
+  "version": "1.13.0",
   "format": "deskflow-theme",
   "assets": {
     "logo": "./assets/logo.svg"

@@ -36,18 +36,18 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
       {selectionView&&selection&&<div ref={screenshotToolbarRef} className="screenshot-toolbar-stack" data-scene-region="toolbar" data-scene-key="screenshot-tools" style={{left:toolbarLeft,top:toolbarTop}} onPointerDown={e=>e.stopPropagation()}>
         <div className="screenshot-toolbar-main-row">
           <div className="screenshot-toolbar-float">
-            <Button variant="normal" className={mode==='select'?'active':''} title="调整选区" onClick={()=>toolbarAction('select')}><Scan size={17}/><span>调整</span></Button>
-            <Button variant="normal" title="重新框选" onClick={resetSelection}><RotateCcw size={17}/><span>重选</span></Button>
-            <Button variant="normal" className={mode==='pen'?'active':''} title="画笔标注" disabled={!selection} onClick={()=>toolbarAction('pen')}><PencilLine size={17}/><span>画笔</span></Button>
-            <Button variant="normal" className={mode==='arrow'?'active':''} title="箭头标注" disabled={!selection} onClick={()=>toolbarAction('arrow')}><ArrowUpRight size={17}/><span>箭头</span></Button>
-            <Button variant="normal" className={mode==='rect'?'active':''} title="矩形标注" disabled={!selection} onClick={()=>toolbarAction('rect')}><Square size={17}/><span>矩形</span></Button>
-            <Button variant="normal" className={mode==='text'?'active':''} title="文字标注" disabled={!selection} onClick={()=>toolbarAction('text')}><Type size={17}/><span>文字</span></Button>
-            <Button variant="normal" title="清除标注" disabled={!selection||!annotations.length||!!screenshotActionBusy} onClick={()=>updateAnnotations([])}><Eraser size={17}/><span>清除</span></Button>
-            <Button variant="normal" title="撤销标注" disabled={!annotationUndoRef.current.length||!!screenshotActionBusy} onClick={undoAnnotations}><Undo2 size={17}/><span>撤销</span></Button>
-            <Button variant="normal" title="重做标注" disabled={!annotationRedoRef.current.length||!!screenshotActionBusy} onClick={redoAnnotations}><Redo2 size={17}/><span>重做</span></Button>
-            <Button busy={!!(screenshotActionBusy==='save')} variant="normal" className="save" title="保存到本地" disabled={!selection||!!screenshotActionBusy} onClick={saveShot}>{screenshotActionBusy==='save'?<LoaderCircle className="spinning" size={17}/>:<Save size={17}/>}<span>保存</span></Button>
-            <Button busy={!!(screenshotActionBusy==='copy')} variant="normal" title="直接复制" disabled={!selection||!!screenshotActionBusy} onClick={copyShot}>{screenshotActionBusy==='copy'?<LoaderCircle className="spinning" size={17}/>:<ClipboardCopy size={17}/>}<span>复制</span></Button>
-            <Button variant="cancel" className="cancel" type="button" title="取消截图" disabled={!!screenshotActionBusy} onPointerDown={handleCancelScreenshot}><X size={18}/><span>取消</span></Button>
+            <Button iconOnly variant="normal" className={mode==='select'?'active':''} title="调整选区" aria-label="调整选区" onClick={()=>toolbarAction('select')}><Scan size={17}/></Button>
+            <Button iconOnly variant="normal" title="重新框选" aria-label="重新框选" onClick={resetSelection}><RotateCcw size={17}/></Button>
+            <Button iconOnly variant="normal" className={mode==='pen'?'active':''} title="画笔标注" aria-label="画笔标注" disabled={!selection} onClick={()=>toolbarAction('pen')}><PencilLine size={17}/></Button>
+            <Button iconOnly variant="normal" className={mode==='arrow'?'active':''} title="箭头标注" aria-label="箭头标注" disabled={!selection} onClick={()=>toolbarAction('arrow')}><ArrowUpRight size={17}/></Button>
+            <Button iconOnly variant="normal" className={mode==='rect'?'active':''} title="矩形标注" aria-label="矩形标注" disabled={!selection} onClick={()=>toolbarAction('rect')}><Square size={17}/></Button>
+            <Button iconOnly variant="normal" className={mode==='text'?'active':''} title="文字标注" aria-label="文字标注" disabled={!selection} onClick={()=>toolbarAction('text')}><Type size={17}/></Button>
+            <Button iconOnly variant="normal" title="清除标注" aria-label="清除标注" disabled={!selection||!annotations.length||!!screenshotActionBusy} onClick={()=>updateAnnotations([])}><Eraser size={17}/></Button>
+            <Button iconOnly variant="normal" title="撤销标注" aria-label="撤销标注" disabled={!annotationUndoRef.current.length||!!screenshotActionBusy} onClick={undoAnnotations}><Undo2 size={17}/></Button>
+            <Button iconOnly variant="normal" title="重做标注" aria-label="重做标注" disabled={!annotationRedoRef.current.length||!!screenshotActionBusy} onClick={redoAnnotations}><Redo2 size={17}/></Button>
+            <Button iconOnly busy={!!(screenshotActionBusy==='save')} variant="normal" className="save" title="保存到本地" aria-label="保存到本地" disabled={!selection||!!screenshotActionBusy} onClick={saveShot}>{screenshotActionBusy==='save'?<LoaderCircle className="spinning" size={17}/>:<Save size={17}/>}</Button>
+            <Button iconOnly busy={!!(screenshotActionBusy==='copy')} variant="normal" title="直接复制" aria-label="直接复制" disabled={!selection||!!screenshotActionBusy} onClick={copyShot}>{screenshotActionBusy==='copy'?<LoaderCircle className="spinning" size={17}/>:<ClipboardCopy size={17}/>}</Button>
+            <Button iconOnly variant="cancel" className="cancel" type="button" title="取消截图" aria-label="取消截图" disabled={!!screenshotActionBusy} onPointerDown={handleCancelScreenshot}><X size={18}/></Button>
           </div>
           <Button busy={!!(screenshotActionBusy==='submit')} variant="confirm" className="screenshot-quick-submit" type="button" title="带入当前框选截图并打开 AI 一键提单" aria-label="一键提单" disabled={monitorBusy||!!screenshotActionBusy} onClick={()=>void requestScreenshotAiSubmission()}>{screenshotActionBusy==='submit'?<LoaderCircle className="spinning" size={16}/>:<Sparkles size={16}/>}<span>一键提单</span></Button>
         </div>

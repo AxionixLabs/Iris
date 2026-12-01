@@ -1,48 +1,52 @@
 {
   "dark": {
     "radius": "5px",
-    "borderWidth": "1px",
+    "borderWidth": "0px",
     "base": {
-      "background": "var(--df-color-inset)",
+      "background": "transparent",
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-ui-accent-icon)",
-      "border": "var(--df-color-border)",
-      "shadow": "inset 0 -1px 0 color-mix(in srgb,var(--df-color-border) 18%,transparent),0 1px 1px color-mix(in srgb,var(--df-color-page) 45%,transparent)",
+      "border": "transparent",
+      "shadow": "none",
       "opacity": "1"
     },
     "states": {
       "hover": {
-        "background": "var(--df-ui-accent-hover-bg)",
-        "border": "var(--df-accent-border)",
-        "shadow": "inset 0 -1px 0 var(--df-accent-border)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "focus": {
-        "border": "var(--df-focus)",
-        "shadow": "0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus)"
+        "border": "transparent",
+        "shadow": "none"
       },
       "expanded": {
-        "border": "var(--df-focus)",
-        "shadow": "inset 0 0 0 1px var(--df-focus)"
+        "border": "transparent",
+        "shadow": "none"
       },
       "disabled": {
-        "background": "var(--df-disabled-background)",
+        "background": "transparent",
         "text": "var(--df-disabled-text)",
         "icon": "var(--df-disabled-text)",
-        "border": "var(--df-color-border-subtle)",
+        "border": "transparent",
         "opacity": "0.65",
         "shadow": "none"
       },
       "error": {
-        "border": "var(--df-color-danger)",
-        "shadow": "inset 0 0 0 1px var(--df-color-danger)"
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger-icon)"
       }
     },
     "popup": {
-      "background": "var(--df-color-surface)",
+      "background": "transparent",
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-ui-accent-icon)",
-      "border": "var(--df-color-border)",
-      "shadow": "0 8px 24px color-mix(in srgb,var(--df-color-root-text) 14%,transparent)",
+      "border": "transparent",
+      "shadow": "none",
       "opacity": "1"
     },
     "option": {
@@ -56,23 +60,28 @@
       },
       "states": {
         "hover": {
-          "background": "var(--df-ui-accent-hover-bg)",
-          "border": "var(--df-accent-border)"
+          "background": "transparent",
+          "border": "transparent",
+          "shadow": "none",
+          "text": "var(--df-text-feature-body)",
+          "icon": "var(--df-text-feature-body)"
         },
         "selected": {
-          "background": "var(--df-accent-soft)",
-          "border": "var(--df-accent-border)",
-          "text": "var(--df-text-feature-body)"
+          "background": "transparent",
+          "border": "transparent",
+          "text": "var(--df-text-feature-body)",
+          "shadow": "none",
+          "icon": "var(--df-text-feature-body)"
         },
         "focus": {
-          "border": "var(--df-focus)",
-          "shadow": "inset 0 0 0 1px var(--df-focus)"
+          "border": "transparent",
+          "shadow": "none"
         },
         "disabled": {
-          "background": "var(--df-disabled-background)",
+          "background": "transparent",
           "text": "var(--df-disabled-text)",
           "icon": "var(--df-disabled-text)",
-          "border": "var(--df-color-border-subtle)",
+          "border": "transparent",
           "opacity": "0.65",
           "shadow": "none"
         }
@@ -81,48 +90,52 @@
   },
   "light": {
     "radius": "5px",
-    "borderWidth": "1px",
+    "borderWidth": "0px",
     "base": {
-      "background": "var(--df-color-inset)",
+      "background": "transparent",
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-ui-accent-icon)",
-      "border": "var(--df-color-border)",
-      "shadow": "inset 0 -1px 0 color-mix(in srgb,var(--df-color-border) 18%,transparent),0 1px 1px color-mix(in srgb,var(--df-color-page) 45%,transparent)",
+      "border": "transparent",
+      "shadow": "none",
       "opacity": "1"
     },
     "states": {
       "hover": {
-        "background": "var(--df-ui-accent-hover-bg)",
-        "border": "var(--df-accent-border)",
-        "shadow": "inset 0 -1px 0 var(--df-accent-border)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "focus": {
-        "border": "var(--df-focus)",
-        "shadow": "0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus)"
+        "border": "transparent",
+        "shadow": "none"
       },
       "expanded": {
-        "border": "var(--df-focus)",
-        "shadow": "inset 0 0 0 1px var(--df-focus)"
+        "border": "transparent",
+        "shadow": "none"
       },
       "disabled": {
-        "background": "var(--df-disabled-background)",
+        "background": "transparent",
         "text": "var(--df-disabled-text)",
         "icon": "var(--df-disabled-text)",
-        "border": "var(--df-color-border-subtle)",
+        "border": "transparent",
         "opacity": "0.65",
         "shadow": "none"
       },
       "error": {
-        "border": "var(--df-color-danger)",
-        "shadow": "inset 0 0 0 1px var(--df-color-danger)"
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-color-danger)",
+        "icon": "var(--df-color-danger-icon)"
       }
     },
     "popup": {
-      "background": "var(--df-color-surface)",
+      "background": "transparent",
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-ui-accent-icon)",
-      "border": "var(--df-color-border)",
-      "shadow": "0 8px 24px color-mix(in srgb,var(--df-color-root-text) 14%,transparent)",
+      "border": "transparent",
+      "shadow": "none",
       "opacity": "1"
     },
     "option": {
@@ -136,23 +149,28 @@
       },
       "states": {
         "hover": {
-          "background": "var(--df-ui-accent-hover-bg)",
-          "border": "var(--df-accent-border)"
+          "background": "transparent",
+          "border": "transparent",
+          "shadow": "none",
+          "text": "var(--df-text-feature-body)",
+          "icon": "var(--df-text-feature-body)"
         },
         "selected": {
-          "background": "var(--df-accent-soft)",
-          "border": "var(--df-accent-border)",
-          "text": "var(--df-text-feature-body)"
+          "background": "transparent",
+          "border": "transparent",
+          "text": "var(--df-text-feature-body)",
+          "shadow": "none",
+          "icon": "var(--df-text-feature-body)"
         },
         "focus": {
-          "border": "var(--df-focus)",
-          "shadow": "inset 0 0 0 1px var(--df-focus)"
+          "border": "transparent",
+          "shadow": "none"
         },
         "disabled": {
-          "background": "var(--df-disabled-background)",
+          "background": "transparent",
           "text": "var(--df-disabled-text)",
           "icon": "var(--df-disabled-text)",
-          "border": "var(--df-color-border-subtle)",
+          "border": "transparent",
           "opacity": "0.65",
           "shadow": "none"
         }

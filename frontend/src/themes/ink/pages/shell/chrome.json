@@ -142,7 +142,7 @@
     "base": {
       "gap": "3px",
       "padding": "3px",
-      "border": "1px solid var(--df-ui-border)",
+      "border": "none",
       "borderRadius": "8px"
     }
   },

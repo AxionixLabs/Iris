@@ -41,7 +41,7 @@ controls/ 使用 recipe 绑定到既有控件契约；模板是默认示例，�
 
 区域样式使用 [CSSTree 的属性值语法校验](https://github.com/csstree/csstree#syntax-matching)，实际 CSS 属性与自定义变量的语义类型共同检查；margin: red 在命令行、构建及工作台均拒绝。样式变量递归检查，页面局部别名只作类型探测，不改变生成 CSS 的局部解析方式；最终计算与布局仍由浏览器预览验收。校验器依赖仅在开发/构建端使用。
 
-字号、字重沿用用户的四类文字设置。fonts.json 可选择 system 字体或包内一个自定义字体，统一作用于整个 Web 界面；四类文字不能分别选字体。字体只在当前选中主题加载；加载失败会拒绝切换并保留已生效主题。Windows 原生标题栏和代码等宽内容继续使用系统字体。typography.json 仍决定四类文字颜色。区域背景使用 regions；交互强调使用 interaction；新控件优先消费 controls 和 data-control/data-variant。业务文字使用中性颜色，状态色保留成功、警告和错误语义。减少动态效果、高对比度和业务布局边界由应用统一维护。
+字号沿用用户的四类文字设置；字重由全局文字系统固定为标题 700、正文和描述 400。fonts.json 可选择 system 字体或包内一个自定义字体，统一作用于整个 Web 界面；四类文字不能分别选字体。字体只在当前选中主题加载；加载失败会拒绝切换并保留已生效主题。Windows 原生标题栏和代码等宽内容继续使用系统字体。typography.json 仍决定四类文字颜色。区域背景使用 regions；交互强调使用 interaction；新控件优先消费 controls 和 data-control/data-variant。业务文字使用中性颜色，状态色保留成功、警告和错误语义。减少动态效果、高对比度和业务布局边界由应用统一维护。
 
 fonts.json 字段为 family、source、weight、style。自定义字体资源须位于 assets/，支持 woff、woff2、ttf、otf；静态字重填 100 到 900 的整百值，可变字体填合法区间，例如 `100 900`。字体名称只允许字母、数字、空格和连字符。入口以 import.meta.glob 解析 logo 与字体 URL，主题管理器使用 FontFace 加载，并给 CSS 注册包 ID 隔离的家族名，避免不同包的同名字体冲突。未使用自定义字体时 family 为 system 且 source 必须为空。
 

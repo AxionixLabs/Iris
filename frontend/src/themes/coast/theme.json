@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "id": "coast",
   "name": "海岛",
-  "description": "海浪、岸线与鸟、船、树的动态场景",
+  "description": "海浪、岸线、鸟、船、树的动态场景",
   "version": "4.0.0",
   "format": "deskflow-theme",
   "assets": {

@@ -134,7 +134,7 @@ try {
     const fixture=structuredClone(packages[id])
     Object.assign(fixture.regions[tone],{chrome:'#123456',sidebar:'#234567',footer:'#345678',settingsPanel:'#456789',devicePanel:'#56789a',dialog:'#6789ab',nativeDialog:'#6789ab',screenshotPanel:'#789abc',control:'#89abcd'})
     Object.assign(fixture.typography,{appTitle:'#d1d2d3',featureTitle:'#c1c2c3',featureBody:'#b1b2b3',description:'#a1a2a3'})
-    Object.assign(fixture.icons,{phone:'bug',refresh:'clock',close:'check',scene:'wrench'})
+    Object.assign(fixture.icons,{phone:'bug',refresh:'clock',close:'check'})
     fixture.controls[tone].button.radius='18px';fixture.controls[tone].listItem.radius='18px';fixture.controls[tone].field.base.background='#89abcd'
     const {page,context,errors}=await open(id,tone,{fixture})
     try {
@@ -153,7 +153,6 @@ try {
       assert.equal(await style(page,'.font-setting-control input[type="number"]'),'rgb(137, 171, 205)')
       assert.equal(await style(page,'.scene-theme-option','color'),'rgb(177, 178, 179)')
       assert(await page.locator('.brand-mark [data-theme-icon="brand"]').count()>0)
-      assert(await page.locator('[data-theme-icon="scene"]').getAttribute('class').then(value=>value.includes('lucide-wrench')))
       await screenshot(page)
       assert.equal(await style(page,'.screenshot-history-panel'),'rgb(120, 154, 188)')
       assert(await page.locator('.screenshot-overlay [data-theme-icon="close"]').first().getAttribute('class').then(value=>value.includes('lucide-check')))

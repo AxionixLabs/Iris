@@ -16,22 +16,29 @@
     },
     "states": {
       "hover": {
-        "background": "var(--df-ui-accent-hover-bg)",
-        "border": "var(--df-accent-border)",
-        "shadow": "inset 0 -1px 0 var(--df-accent-border)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "pressed": {
-        "background": "var(--df-accent-bg)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "focus": {
         "border": "var(--df-focus)",
         "shadow": "0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus)"
       },
       "selected": {
-        "background": "var(--df-accent-soft)",
-        "border": "var(--df-accent-border)",
+        "background": "transparent",
+        "border": "transparent",
         "text": "var(--df-text-feature-body)",
-        "shadow": "inset 3px 0 0 var(--df-accent)"
+        "shadow": "none",
+        "icon": "var(--df-text-feature-body)"
       },
       "disabled": {
         "background": "var(--df-disabled-background)",
@@ -68,22 +75,29 @@
     },
     "states": {
       "hover": {
-        "background": "var(--df-ui-accent-hover-bg)",
-        "border": "var(--df-accent-border)",
-        "shadow": "inset 0 -1px 0 var(--df-accent-border)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "pressed": {
-        "background": "var(--df-accent-bg)"
+        "background": "transparent",
+        "border": "transparent",
+        "shadow": "none",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-text-feature-body)"
       },
       "focus": {
         "border": "var(--df-focus)",
         "shadow": "0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus)"
       },
       "selected": {
-        "background": "var(--df-accent-soft)",
-        "border": "var(--df-accent-border)",
+        "background": "transparent",
+        "border": "transparent",
         "text": "var(--df-text-feature-body)",
-        "shadow": "inset 3px 0 0 var(--df-accent)"
+        "shadow": "none",
+        "icon": "var(--df-text-feature-body)"
       },
       "disabled": {
         "background": "var(--df-disabled-background)",
