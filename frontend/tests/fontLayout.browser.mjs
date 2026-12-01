@@ -23,7 +23,6 @@ try{
     const context=await browser.newContext({viewport:{width,height:width===720?520:979}})
     const page=await context.newPage()
     try{
-      await page.route('https://fonts.googleapis.com/**',route=>route.abort())
       await page.route('**/src/platform/browserMock.ts*',async route=>{
         const response=await route.fetch()
         let body=await response.text()

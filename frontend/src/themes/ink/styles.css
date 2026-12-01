@@ -58,6 +58,76 @@ html[data-theme-package="ink"] .app-shell[data-ink-scene-ready="true"] main [dat
 html[data-theme-package="ink"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is(
   input[type="checkbox"],input[type="range"]
 ) {accent-color:var(--df-accent)}
+/* The header actions are bare ink marks; hover only changes their scale. */
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .topbar :is(.topbar-submission-records,.window-actions>.icon-btn:not(.window-close)) {
+  background:transparent;
+  border-color:transparent;
+  box-shadow:none;
+  color:var(--df-text-description);
+  --df-control-icon:var(--df-ui-text);
+  transition:transform var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
+}
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .topbar :is(.topbar-submission-records,.window-actions>.icon-btn:not(.window-close)):hover:not(:disabled) {transform:scale(1.055)}
+html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) .topbar :is(.topbar-submission-records,.window-actions>.icon-btn:not(.window-close)):focus-visible {
+  outline:2px solid var(--df-focus);
+  outline-offset:2px;
+}
+/* Only the window's close action carries the daytime sun / full moon. The
+   existing button, accessible name and hit area remain the native action. */
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close {
+  position:relative;
+  isolation:isolate;
+  /* Shared window actions fix dimensions with !important; scope this size
+     exception to the close action while flex keeps all three centers level. */
+  width:calc(var(--df-button-size-icon) + 8px) !important;
+  height:calc(var(--df-button-size-icon) + 8px) !important;
+  background:transparent;
+  border-color:transparent;
+  box-shadow:none;
+  --df-control-icon:var(--df-color-page);
+  --ink-close-art:var(--ink-close-moon-art);
+  --ink-close-cloud:var(--ink-close-cloud-moon-art);
+}
+html[data-theme-package="ink"] .app-shell.theme-light .window-actions>.window-close {
+  --df-control-icon:var(--df-color-surface);
+  --ink-close-art:var(--ink-close-sun-art);
+  --ink-close-cloud:var(--ink-close-cloud-art);
+}
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close::before {
+  content:"";
+  position:absolute;
+  inset:-9px;
+  background:var(--ink-close-art) center/contain no-repeat;
+  z-index:-1;
+  pointer-events:none;
+  transition:transform var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
+}
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close svg {
+  width:14px;
+  height:14px;
+}
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {
+  content:"";
+  position:absolute;
+  inset:-9px;
+  z-index:-1;
+  pointer-events:none;
+  background:var(--ink-close-cloud) center/contain no-repeat;
+  animation:ink-close-cloud-drift 12s ease-in-out -3s infinite alternate;
+}
+@keyframes ink-close-cloud-drift {
+  from {transform:translate(-3px,.4px);opacity:.7}
+  48% {transform:translate(.5px,-.5px);opacity:.92}
+  to {transform:translate(3px,.2px);opacity:.78}
+}
+@media (prefers-reduced-motion:reduce) {
+  html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {animation:none;transform:none}
+}
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close:hover:not(:disabled)::before {transform:scale(1.07)}
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close:active:not(:disabled)::before {transform:scale(.94)}
+html[data-theme-package="ink"] .app-shell .window-actions>.window-close:focus-visible {
+  box-shadow:0 0 0 2px var(--df-color-page),0 0 0 4px var(--df-focus);
+}
 /* Detached windows and media tools keep a static cloud material. */
 html[data-theme-package="ink"] .screenshot-overlay :is(
   .screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar,.screenshot-hint,.screenshot-toast
@@ -68,6 +138,10 @@ html[data-theme-package="ink"] .screenshot-overlay :is(
   -webkit-backdrop-filter:none;
 }
 @media (forced-colors:active),(prefers-contrast:more) {
+  html[data-theme-package="ink"] .app-shell .window-actions>.window-close::before,
+  html[data-theme-package="ink"] .app-shell .window-actions>.window-close::after {display:none}
+  html[data-theme-package="ink"] .app-shell .window-actions>.window-close {--df-control-icon:var(--df-ui-text)}
+  html[data-theme-package="ink"] .app-shell .window-actions>.window-close svg {width:17px;height:17px;transform:none}
   html[data-theme-package="ink"] .app-shell>.ink-landscape {display:none}
   html[data-theme-package="ink"] .app-shell:not(.dialog-shell) :is(.topbar,.body,.sidebar,.main,.app-footer),
   html[data-theme-package="ink"] .app-shell:not(.dialog-shell)>footer {

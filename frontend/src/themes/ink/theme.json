@@ -2,8 +2,8 @@
   "schemaVersion": 5,
   "id": "ink",
   "name": "墨隐山水",
-  "description": "黑白山水，留白生云。整窗共绘一幅山水，切页保持山势，云气随内容平滑流转，逐帧绘制皴纹、积墨与洇染。",
-  "version": "1.2.0",
+  "description": "疏山远岫，一江留白。取画中松石笔意，随布局动态铺陈山岸、江面与轻舟。",
+  "version": "1.10.0",
   "format": "deskflow-theme",
   "assets": {
     "logo": "./assets/logo.svg"

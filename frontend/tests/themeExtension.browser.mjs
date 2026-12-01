@@ -70,7 +70,6 @@ try {
     const errors=[]
     const page=await context.newPage()
     page.on('pageerror',error=>errors.push(error.message))
-    await page.route('https://fonts.googleapis.com/**',route=>route.abort())
     await page.route('**/src/platform/browserMock.ts*',async route=>{
       const response=await route.fetch()
       const body=(await response.text()).replace("scene_theme: \"none\"",'scene_theme:'+JSON.stringify(id)).replace("theme: \"dark\"",'theme:'+JSON.stringify(tone))

@@ -1,5 +1,6 @@
 import type {InkPalette} from './palette'
-import {blendInkFields,buildInkField,inkGeometryKey,planInkMountains,type InkField,type InkRect} from './decorations'
+import {loadInkBrushes,sampleInkPineSilhouettes} from './decoration-atlas'
+import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatPosition,inkGeometryKey,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape,type InkCompanionPaint,type InkField,type InkLandscapePlan,type InkPineSilhouettes,type InkRect} from './decorations'
 export type {InkRect} from './decorations'
 
 const vertexSource=`#version 300 es
@@ -8,17 +9,126 @@ void main(){gl_Position=vec4(position,0.,1.);}`
 const fragmentSource=`#version 300 es
 precision highp float;
 uniform sampler2D field,previousField;
+uniform sampler2D mountainBrush,rockBrush,pineBrush,uprightPineBrush;
+uniform sampler2D terrainMemory;
+uniform sampler2D sailBrush,fishingBrush;
 uniform vec2 resolution,size;
-uniform float time,seed,fieldBlend;
-uniform int mountainCount;
-uniform vec4 mountainShape[9],mountainDetail[9],mountainBounds[9];
-uniform vec3 paperColor,farColor,middleColor,nearColor,cloudColor;
+uniform float time,seed,fieldBlend,paintProgress,layoutMist,pineOcclusionFog;
+uniform vec3 companionPaint;
+uniform int mountainCount,captureTerrain,pineMask,boatCount;
+uniform ivec2 pineKinds;
+uniform vec3 pineSlots[2];
+uniform vec4 mountainShape[3],mountainDetail[3],river,boatShape[2],boatDetail[2];
+uniform vec3 paperColor,farColor,middleColor,nearColor,cloudColor,waterColor,sunlightColor;
 out vec4 color;
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
 float fbm(vec2 p){float a=.5,v=0.;for(int i=0;i<3;i++){v+=a*noise(p);p=mat2(.8,.6,-.6,.8)*p*2.03+17.1;a*=.5;}return v/.875;}
+vec4 inkOver(vec4 under,vec3 pigment,float alpha){
+  float a=alpha+under.a*(1.-alpha);
+  return vec4((pigment*alpha+under.rgb*under.a*(1.-alpha))/max(a,.00001),a);
+}
+// Stroke memory stores paper/middle/near material weights, not display RGB.
+// Existing and partially painted strokes can then change tone in place.
+vec3 inkColor(vec3 material){return material.x*paperColor+material.y*middleColor+material.z*nearColor;}
+float insideBrush(vec2 uv){return step(0.,uv.x)*step(uv.x,1.)*step(0.,uv.y)*step(uv.y,1.);}
+float boatInk(vec2 local,vec2 dimensions,float kind){
+  vec2 uv=local/dimensions+vec2(.5,.945);
+  vec4 brush=kind<.5?texture(sailBrush,clamp(uv,0.,1.)):texture(fishingBrush,clamp(uv,0.,1.));
+  return brush.a*(1.-brush.r)*insideBrush(uv);
+}
+float ridge(float x,float phase){
+  // Uneven summits and small rock teeth avoid a flat, cropped upper edge.
+  float peaks=.28*exp(-pow(abs((x-.24)/.12),1.2))+.39*exp(-pow(abs((x-.57)/.16),1.4))+.18*exp(-pow(abs((x-.82)/.095),1.15));
+  float profile=.61-peaks+(noise(vec2(x*19.,phase))-.5)*.065+(noise(vec2(x*57.,phase))-.5)*.018;
+  return mix(1.03,profile,smoothstep(0.,.12,x)*(1.-smoothstep(.86,1.,x)));
+}
+float cliffRim(float x,float phase){
+  return .1+sin(x*14.+phase)*.025+sin(x*39.+phase*1.7)*.012-.025*exp(-pow((x-.38)/.08,2.));
+}
+float brushReveal(vec2 uv,float kind,float phase){
+  if(paintProgress>=.999)return 1.;
+  if(paintProgress<=.18)return 0.;
+  float t=clamp((paintProgress-.18)/.82,0.,1.);
+  // Ridges run across the paper, rock strokes travel down, and the pine
+  // grows from its root toward the tips. The brush front has a dry edge.
+  float path=kind<.5?uv.x*.73+uv.y*.27:kind<1.5?uv.y*.83+uv.x*.17:(1.-uv.x)*.8+uv.y*.2;
+  path+=(noise(uv*vec2(41.,73.)+phase)-.5)*.055;
+  float front=t*1.24-.12;
+  return 1.-smoothstep(front-.035,front+.035,path);
+}
+vec4 paintTerrain(vec2 p){
+  vec2 unit=p/size;
+  // This is a snapshot of the visible ink alone, including an interrupted
+  // stroke. It stays fixed on the paper while a soft, irregular wipe erases it.
+  vec4 remembered=texture(terrainMemory,vec2(unit.x,1.-unit.y))*insideBrush(unit);
+  vec4 ink=remembered;
+  float erase=1.;
+  if(paintProgress>=.999)erase=0.;
+  else if(paintProgress>0.){
+    float path=unit.x*.55+unit.y*.45+(fbm(p*.012+seed)-.5)*.15;
+    float front=clamp(paintProgress/.72,0.,1.)*1.35-.17;
+    erase=smoothstep(front-.08,front+.08,path);
+  }
+  ink.a*=erase;
+  for(int i=0;i<3;i++){
+    if(i>=mountainCount)break;
+    vec4 m=mountainShape[i],style=mountainDetail[i];
+    float phase=style.y+seed,alpha=0.;vec3 pigment=vec3(0.,0.,1.);
+    if(style.x>.8){
+      vec2 local=vec2((p.x-m.x)*style.z/(m.z*.78)+.56,(p.y-m.y+m.w*.9)/(m.w*1.18));
+      float rim=cliffRim(local.x,phase);
+      vec2 brushUv=vec2(local.x,(local.y-rim)/(1.-rim));
+      brushUv.x+=(noise(vec2(p.y*.009,phase))-.5)*.035;
+      vec4 brush=texture(rockBrush,clamp(brushUv,0.,1.));
+      alpha=brush.a*insideBrush(brushUv)*(1.-smoothstep(.68,1.,brushUv.y))*.9;
+      alpha*=smoothstep(-.004,.005,local.y-rim)*brushReveal(local,1.,phase);
+      pigment=vec3(brush.r*.78,0.,1.-brush.r*.78);
+    }else{
+      vec2 local=vec2((p.x-m.x)/m.z+.5,(p.y-m.y+m.w)/max(m.w*1.18,1.));
+      float top=ridge(local.x,phase),v=(local.y-top)/max(1.-top,.1);
+      vec2 brushUv=vec2(style.x>.1?1.-local.x:local.x,clamp(v,0.,1.));
+      float brush=texture(mountainBrush,brushUv).a;
+      float body=max(brush,(.17+noise(vec2(local.x*9.,v*4.)+phase)*.12)*pow(max(1.-v,0.),1.5));
+      float crest=exp(-pow((local.y-top)/.012,2.))*.065;
+      alpha=(body+crest)*insideBrush(local)*smoothstep(-.003,.008,local.y-top)*(1.-smoothstep(.65,1.,v));
+      alpha*=.64+style.x*.42;alpha*=brushReveal(vec2(local.x,clamp(v,0.,1.)),0.,phase);
+      pigment=vec3(0.,1.-style.x*.5,style.x*.5);
+    }
+    ink=inkOver(ink,pigment,clamp(alpha,0.,1.));
+  }
+  if(mountainCount==3)for(int i=0;i<2;i++){
+    if(i==0&&(pineMask&1)==0)continue;
+    vec4 m=mountainShape[2];float side=mountainDetail[2].z,phase=mountainDetail[2].y+seed;
+    float offset=pineSlots[i].y,scale=pineSlots[i].x;
+    float ledge=cliffRim(.56+offset/.78,phase);
+    vec2 root=vec2(m.x+side*m.z*offset,m.y-m.w*.9+ledge*m.w*1.18+3.+pineSlots[i].z*m.w);
+    bool upright=pineKinds[i]==1;
+    float treeWidth=clamp(m.z*.61,125.,260.)*scale*(upright?.48*180./148.:1.);
+    float treeHeight=treeWidth*(upright?230./180.:.625);
+    vec2 treeUv=vec2((p.x-root.x)*side/treeWidth+(upright?.765:.98),(p.y-root.y)/treeHeight+(upright?.98:.52));
+    float pine=(upright?texture(uprightPineBrush,clamp(treeUv,0.,1.)):texture(pineBrush,clamp(treeUv,0.,1.))).a*insideBrush(treeUv);
+    float alpha=1.;
+    if(i==1){
+      float path=upright?(1.-treeUv.y)*.8+abs(treeUv.x-.765)*.2:(1.-treeUv.x)*.8+abs(treeUv.y-.52)*.2;
+      path+=(noise(treeUv*vec2(43.,71.)+phase)-.5)*.045;
+      float reveal=companionPaint.y>=.999?1.:1.-smoothstep(companionPaint.y*1.2-.11,companionPaint.y*1.2-.045,path);
+      alpha=companionPaint.x*reveal;
+    }
+    ink=inkOver(ink,vec3(0.,0.,1.),pine*.93*alpha*brushReveal(treeUv,2.,phase));
+    if(i==1){
+      float distance=length((treeUv-vec2(.53,.5))/vec2(.68,.7));
+      float mist=max(companionPaint.z,pineOcclusionFog*.24*companionPaint.x);
+      float fog=exp(-distance*distance*2.)*mist*(.7+fbm(p*.02+vec2(time*.015,seed))*.3);
+      ink=inkOver(ink,vec3(1.,0.,0.),fog*.54);
+    }
+  }
+  return ink;
+}
 void main(){
   vec2 uv=vec2(gl_FragCoord.x/resolution.x,1.-gl_FragCoord.y/resolution.y),p=uv*size;
+  vec4 terrain=paintTerrain(p);
+  if(captureTerrain==1){color=terrain;return;}
   vec2 distances=(mix(texture(previousField,uv).rg,texture(field,uv).rg,fieldBlend)-.5)*320.;
   float d=distances.r,guard=distances.g;
   // The same continuous field shapes every cloud bank. Elongated domain
@@ -30,41 +140,63 @@ void main(){
   float edge=d+(vapor-.5)*12.;
   float cloudCore=1.-smoothstep(-3.,16.,edge);
   float cloudRim=exp(-pow(edge/10.,2.))*smoothstep(.34,.82,vapor);
-  float cloud=clamp(cloudCore*.34+cloudRim*.24,0.,.56);
+  float cloud=clamp(cloudCore*.12+cloudRim*.18,0.,.3);
   // A quiet underpainting continues beneath panels. Local cloud washes keep
   // text readable without cutting the scene at the sidebar/main boundary.
-  float freeSpace=mix(.22,1.,smoothstep(8.,30.,d))*smoothstep(0.,12.,guard);
-  float fibres=fbm(vec2(p.x*.041+p.y*.018,p.y*.019)+vec2(seed,time*.006));
-  float wash=fbm(p*.014+vec2(seed,time*.012));
-  float mist=fbm(vec2(p.x*.008-time*.016,p.y*.027+seed));
-  float edgeNoise=(noise(p*.095+seed)-.5)*3.;
-  vec3 result=paperColor;
-  if(freeSpace>.001)for(int i=0;i<9;i++){
-    if(i>=mountainCount)break;
-    vec4 m=mountainShape[i],style=mountainDetail[i],b=mountainBounds[i];
-    float vignette=smoothstep(b.x,b.x+20.,p.x)*(1.-smoothstep(b.x+b.z-20.,b.x+b.z,p.x));
-    vignette*=smoothstep(b.y,b.y+18.,p.y)*(1.-smoothstep(b.y+b.w-24.,b.y+b.w,p.y));
-    if(vignette<.001)continue;
-    float localSeed=style.y+seed;
-    float u=(p.x-m.x)/max(m.z*.5,1.);
-    float profile=max(exp(-pow(abs(u),1.45)*2.1),.67*exp(-pow(abs(u+.9),1.35)*3.3));
-    float ridgeNoise=noise(vec2(p.x*.021+localSeed,time*.014+localSeed));
-    float ridge=m.y-m.w*profile*(.91+ridgeNoise*.2);
-    float body=smoothstep(-2.2,3.,p.y-ridge+edgeNoise);
-    float toe=1.-smoothstep(m.y-m.w*.03,m.y+m.w*.34,p.y);
-    // Mountain material is synthesized every frame: broken brush fibres,
-    // pooled pigment and slow wet diffusion all share the generated ridge.
-    float pooled=exp(-abs(p.y-ridge-4.)/max(10.,m.w*.25));
-    float density=(.36+style.x*.35)*( .54+fibres*.38+pooled*.22);
-    density*=1.-smoothstep(.38,.8,mist)*.65;
-    float alpha=body*toe*vignette*freeSpace*density*(.78+wash*.22);
-    vec3 ink=mix(farColor,middleColor,style.x);
-    ink=mix(ink,nearColor,style.x*pooled*.78);
-    result=mix(result,ink,alpha);
+  float freeSpace=smoothstep(0.,10.,guard);
+  float depth=clamp((uv.y-river.z)/(1.-river.z),0.,1.);
+  float riverCenter=river.x+river.y*sin(depth*2.4);
+  float riverWidth=mix(.13,river.w,pow(depth,.65));
+  float water=smoothstep(river.z-.025,river.z+.065,uv.y)*(1.-smoothstep(riverWidth-.04,riverWidth+.03,abs(uv.x-riverCenter)));
+  vec2 reflectedPoint=vec2(p.x+sin(p.y*.12-time*.4)*2.,river.z*size.y*2.-p.y);
+  vec3 result=mix(paperColor,inkColor(terrain.rgb),terrain.a*freeSpace*(1.-water*.94));
+  vec4 reflected=paintTerrain(reflectedPoint);
+  vec3 reflection=mix(waterColor,inkColor(reflected.rgb),reflected.a*exp(-depth*3.)*.18);
+  // Broad, quiet water is the principal negative space. Sparse horizontal
+  // silk strokes and fragmented reflections give it a visible surface.
+  result=mix(result,reflection,water*.87);
+  float waveY=(p.y-river.z*size.y)/(10.+depth*15.);
+  float waveRow=floor(waveY);
+  float ripples=exp(-pow((fract(waveY)-.5)*27.,2.));
+  float broken=smoothstep(.51,.76,noise(vec2(p.x*.012-time*.025,waveRow+seed)));
+  float bank=exp(-pow((abs(uv.x-riverCenter)-riverWidth+.035)/.055,2.));
+  result=mix(result,middleColor,water*(ripples*broken*(.07+depth*.07)+bank*.045)*freeSpace);
+  // Each reference silhouette floats independently. Reflections use the same
+  // silhouette, mirrored through the waterline and broken by moving ripples.
+  for(int i=0;i<2;i++){
+    if(i>=boatCount)break;
+    vec4 b=boatShape[i],detail=boatDetail[i];
+    float roll=sin(time*.26+detail.y)*.014,c=cos(roll),s=sin(roll);
+    vec2 q=mat2(c,-s,s,c)*(p-b.xy);q.x*=detail.z;
+    vec2 reflectedQ=vec2(q.x+sin(q.y*.18-time*.7+detail.y)*1.8,-q.y/.7);
+    float reflectedBoat=boatInk(reflectedQ,b.zw,detail.x);
+    float bands=.2+.8*smoothstep(.25,.8,noise(vec2(detail.y,p.y*.21-time*.1)));
+    float reflectedAlpha=reflectedBoat*exp(-max(q.y,0.)/(b.w*.55))*bands*.28*step(1.,q.y);
+    result=mix(result,nearColor,reflectedAlpha*detail.w*water*freeSpace);
+    float rings=0.;
+    for(int j=0;j<2;j++){
+      float cycle=fract(time*.085+detail.y*.13+float(j)*.5),radius=.55+cycle*.85;
+      float oval=length(vec2(q.x/(b.z*.62),(q.y-3.)/(b.z*.11)));
+      rings+=exp(-pow((oval-radius)*27.,2.))*(1.-smoothstep(.55,1.,cycle))*.14;
+    }
+    float shadow=exp(-dot(q/vec2(b.z*.54,b.z*.07),q/vec2(b.z*.54,b.z*.07)))*.045;
+    result=mix(result,middleColor,(rings+shadow)*detail.w*water*freeSpace);
+    float pigment=boatInk(q,b.zw,detail.x);
+    result=mix(result,nearColor,pigment*.94*detail.w*freeSpace);
   }
   float filaments=smoothstep(.56,.84,vapor)*exp(-abs(d-17.)/34.);
   result=mix(result,paperColor,filaments*.38);
   result=mix(result,cloudColor,cloud);
+  result=mix(result,paperColor,layoutMist*exp(-abs(d)/28.)*(.4+vapor*.6));
+  // The red sun sits at the top right of the chrome. Its light catches only
+  // the upper/right cloud edges; the underside retains a quiet ink wash.
+  vec2 cloudNormal=normalize(vec2(dFdx(d),-dFdy(d))+vec2(.0001));
+  float facing=max(dot(cloudNormal,normalize(vec2(.76,-.65))),0.);
+  float lightBreak=smoothstep(.49,.76,fbm(vec2(p.x*.014,p.y*.033)+seed));
+  float litEdge=edge+(vapor-.5)*28.;
+  float silver=exp(-pow((litEdge-2.)/12.,2.))*facing*lightBreak*(.16+vapor*.13);
+  float glow=cloudCore*.025*smoothstep(.48,.85,vapor);
+  result=mix(result,sunlightColor,clamp(silver+glow,0.,.23));
   // A restrained deposit keeps the edge ink-like without a cartoon outline.
   float deposit=exp(-pow((edge-7.)/13.,2.))*(1.-cloud)*smoothstep(.35,.78,vapor);
   result=mix(result,nearColor,deposit*.075);
@@ -73,22 +205,35 @@ void main(){
   color=vec4(result+grain,1.);
 }`
 
-// Geometry textures contain only signed distances. No mountain/cloud bitmap,
-// offscreen painting or pre-rendered scene is used by this renderer.
+// Geometry textures hold signed distances; three local reference brushes add
+// pigment detail. The composition, water and all transitions remain generated.
 export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'low-power',preserveDrawingBuffer:true})
   if(!gl)throw Error('WebGL2 unavailable')
   const shaders:WebGLShader[]=[],textures:WebGLTexture[]=[]
-  let program:WebGLProgram|null=null,buffer:WebGLBuffer|null=null,vao:WebGLVertexArrayObject|null=null
-  let width=1,height=1,geometry='',landscapeGeometry='',fieldReady=false,morphStarted=0,revision=0,mountainRevision=0
+  let program:WebGLProgram|null=null,buffer:WebGLBuffer|null=null,vao:WebGLVertexArrayObject|null=null,terrainBuffer:WebGLFramebuffer|null=null
+  let width=1,height=1,geometry='',fieldGeometry='',landscapeGeometry='',fieldReady=false,morphStarted=0,paintStarted=-10000,revision=0,mountainRevision=0,memoryIndex=5
+  let lastLayoutKey:string|undefined,companionEligible=false,layoutMistStarted=-10000,occlusionFog=0
+  let companionFrom:InkCompanionPaint={opacity:0,reveal:0,mist:0},companionVisible=false,companionStarted=-10000
+  let silhouettes:InkPineSilhouettes|undefined
+  const compositions=new Map<string,{geometry:string;mask:number}>()
   let fromField:InkField|null=null,toField:InkField|null=null
+  let fromPlan:InkLandscapePlan|null=null,toPlan:InkLandscapePlan|null=null
   let frame=0,active=false,disposed=false,invalidated=false,last=0,elapsed=0,fps=24
+  let brushesReady=false
+  const applyPalette=(next:InkPalette)=>{
+    gl.useProgram(program)
+    for(const key of ['paper','far','middle','near','cloud','water','sunlight'] as const){
+      const color=next[key].slice(1)
+      gl.uniform3f(gl.getUniformLocation(program!,`${key}Color`),...([0,2,4].map(i=>parseInt(color.slice(i,i+2),16)/255) as [number,number,number]))
+    }
+  }
   const release=()=>{
     cancelAnimationFrame(frame)
     // Context loss already released this generation's resources. Deleting
     // those old handles after restoration would target the new GL generation.
     if(invalidated)return
-    textures.forEach(t=>gl.deleteTexture(t));shaders.forEach(s=>gl.deleteShader(s));gl.deleteProgram(program);gl.deleteBuffer(buffer);gl.deleteVertexArray(vao)
+    textures.forEach(t=>gl.deleteTexture(t));shaders.forEach(s=>gl.deleteShader(s));gl.deleteProgram(program);gl.deleteBuffer(buffer);gl.deleteVertexArray(vao);gl.deleteFramebuffer(terrainBuffer)
   }
   try{
     const compile=(type:number,source:string)=>{
@@ -103,29 +248,74 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
     gl.useProgram(program);vao=gl.createVertexArray();gl.bindVertexArray(vao);buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW)
     const position=gl.getAttribLocation(program,'position');gl.enableVertexAttribArray(position);gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0)
-    for(let i=0;i<2;i++){
+    terrainBuffer=gl.createFramebuffer();if(!terrainBuffer)throw Error('Ink stroke memory unavailable')
+    for(let i=0;i<10;i++){
       const texture=gl.createTexture();if(!texture)throw Error('Ink field unavailable')
       textures.push(texture);gl.bindTexture(gl.TEXTURE_2D,texture)
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+      if(i>=5)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
     }
     gl.uniform1i(gl.getUniformLocation(program,'field'),0);gl.uniform1i(gl.getUniformLocation(program,'previousField'),1)
-    for(const key of ['paper','far','middle','near','cloud'] as const){
-      const color=palette[key].slice(1)
-      gl.uniform3f(gl.getUniformLocation(program,`${key}Color`),...([0,2,4].map(i=>parseInt(color.slice(i,i+2),16)/255) as [number,number,number]))
-    }
+    gl.uniform1i(gl.getUniformLocation(program,'mountainBrush'),2);gl.uniform1i(gl.getUniformLocation(program,'rockBrush'),3);gl.uniform1i(gl.getUniformLocation(program,'pineBrush'),4)
+    gl.uniform1i(gl.getUniformLocation(program,'terrainMemory'),5)
+    gl.uniform1i(gl.getUniformLocation(program,'sailBrush'),7);gl.uniform1i(gl.getUniformLocation(program,'fishingBrush'),8)
+    gl.uniform1i(gl.getUniformLocation(program,'uprightPineBrush'),9)
+    gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,textures[memoryIndex])
+    applyPalette(palette)
   }catch(error){release();throw error}
   const uniform=(name:string)=>gl.getUniformLocation(program!,name)
-  const locations={resolution:uniform('resolution'),size:uniform('size'),time:uniform('time'),seed:uniform('seed'),blend:uniform('fieldBlend'),count:uniform('mountainCount'),shape:uniform('mountainShape[0]'),detail:uniform('mountainDetail[0]'),bounds:uniform('mountainBounds[0]')}
+  const locations={resolution:uniform('resolution'),size:uniform('size'),time:uniform('time'),seed:uniform('seed'),blend:uniform('fieldBlend'),paint:uniform('paintProgress'),capture:uniform('captureTerrain'),pines:uniform('pineMask'),pineKinds:uniform('pineKinds'),companion:uniform('companionPaint'),mist:uniform('layoutMist'),occlusion:uniform('pineOcclusionFog'),count:uniform('mountainCount'),shape:uniform('mountainShape[0]'),detail:uniform('mountainDetail[0]'),river:uniform('river'),boats:uniform('boatShape[0]'),boatDetail:uniform('boatDetail[0]'),boatCount:uniform('boatCount')}
+  const slotsLocation=uniform('pineSlots[0]')
+  const shape=new Float32Array(12),detail=new Float32Array(12),boats=new Float32Array(8),boatDetails=new Float32Array(8)
   const transitionProgress=()=>{
-    const t=active?Math.max(0,Math.min(1,(performance.now()-morphStarted)/650)):1
+    const t=active?Math.max(0,Math.min(1,(performance.now()-morphStarted)/1100)):1
     return t*t*(3-2*t)
   }
-  const draw=()=>{
-    if(disposed||!fieldReady||gl.isContextLost())return
+  const companionState=()=>paintInkCompanion(companionFrom,companionVisible,active?(performance.now()-companionStarted)/(companionVisible?1200:900):1)
+  const prepare=()=>{
     gl.useProgram(program);gl.bindVertexArray(vao);gl.viewport(0,0,canvas.width,canvas.height)
+    const progress=transitionProgress()
+    if(fromPlan&&toPlan){
+      const plan=blendInkLandscape(fromPlan,toPlan,progress)
+      plan.mountains.forEach((m,i)=>{shape.set([m.x,m.y,m.width,m.height],i*4);detail.set([m.depth,m.phase,m.direction,0],i*4)})
+      gl.uniform1i(locations.count,plan.mountains.length);gl.uniform4fv(locations.shape,shape);gl.uniform4fv(locations.detail,detail)
+      gl.uniform2iv(locations.pineKinds,new Int32Array(plan.pineKinds.map(k=>k==='upright'?1:0)))
+      gl.uniform3fv(slotsLocation,new Float32Array(plan.pineSlots.flatMap(s=>[s.scale,s.offset,s.level])))
+      gl.uniform4f(locations.river,plan.river.center,plan.river.bend,plan.river.horizon,plan.river.width)
+      const movingBoats=plan.boats.map(b=>({...b,...inkBoatPosition(b,elapsed)}))
+      movingBoats.forEach((b,i)=>{boats.set([b.x,b.y,b.width,b.width*.6875],i*4);boatDetails.set([b.kind==='sail'?0:1,b.phase,b.direction,b.opacity],i*4)})
+      gl.uniform1i(locations.boatCount,plan.boats.length);gl.uniform4fv(locations.boats,boats);gl.uniform4fv(locations.boatDetail,boatDetails)
+      canvas.dataset.visibleBoatPlan=JSON.stringify(movingBoats)
+      canvas.dataset.visibleMountainPlan=JSON.stringify(plan.mountains)
+    }
+    const paint=active?Math.max(0,Math.min(1,(performance.now()-paintStarted)/1700)):1
+    const companion=companionState()
+    gl.uniform3f(locations.companion,companion.opacity,companion.reveal,companion.mist)
+    gl.uniform1i(locations.pines,toPlan?.pineMask??1)
+    const mistProgress=active?Math.min(1,Math.max(0,(performance.now()-layoutMistStarted)/900)):1
+    gl.uniform1f(locations.mist,Math.sin(mistProgress*Math.PI)*.075);gl.uniform1f(locations.occlusion,occlusionFog)
+    canvas.dataset.companionPaint=JSON.stringify(companion)
+    gl.uniform1f(locations.paint,paint);canvas.dataset.paintProgress=String(paint)
     gl.uniform2f(locations.resolution,canvas.width,canvas.height);gl.uniform2f(locations.size,width,height);gl.uniform1f(locations.time,elapsed)
-    gl.uniform1f(locations.blend,transitionProgress());gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.uniform1f(locations.blend,progress)
+  }
+  const draw=()=>{
+    if(disposed||!fieldReady||!brushesReady||gl.isContextLost())return
+    prepare();gl.drawArrays(gl.TRIANGLES,0,3)
+  }
+  const rememberVisibleInk=()=>{
+    if(!fieldReady||!brushesReady)return
+    // Ping-pong GPU memory records the actual partially erased/drawn ink.
+    // A second menu click therefore continues from the visible brush marks.
+    prepare()
+    const next=memoryIndex===5?6:5
+    gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_2D,textures[next])
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,canvas.width,canvas.height,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,terrainBuffer);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,textures[next],0)
+    gl.uniform1i(locations.capture,1);gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.uniform1i(locations.capture,0)
+    memoryIndex=next;gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,textures[memoryIndex])
   }
   const tick=(now:number)=>{
     if(!active||disposed)return
@@ -133,40 +323,101 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
     if(last&&now-last<1000/fps-1)return
     elapsed+=last?Math.min((now-last)/1000,.12):0;last=now;draw()
   }
+  const ready=loadInkBrushes().then(images=>{
+    if(disposed||invalidated)return
+    images.forEach((image,index)=>{
+      const unit=index<3?index+2:index+4
+      gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,textures[unit]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image)
+    })
+    silhouettes=sampleInkPineSilhouettes(images);brushesReady=true;draw()
+  })
   return {
-    resize(w:number,h:number,panels:InkRect[],guards:InkRect[],seed:number){
+    ready,
+    setPalette(next:InkPalette){
+      if(disposed||invalidated||gl.isContextLost())return
+      applyPalette(next);draw()
+    },
+    resize(w:number,h:number,panels:InkRect[],guards:InkRect[],seed:number,layoutKey?:string,phase:'moving'|'settled'|'clear'='clear',interacted=true){
       if(disposed||invalidated||!w||!h)return
-      width=Math.round(w);height=Math.round(h)
-      const ratio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(720_000/(width*height)))
-      const key=inkGeometryKey(width,height,panels,guards,seed)+ratio
+      const nextWidth=Math.round(w),nextHeight=Math.round(h)
+      const ratio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(720_000/(nextWidth*nextHeight)))
+      const nextFieldGeometry=inkGeometryKey(nextWidth,nextHeight,panels,guards,seed)+ratio
+      // Panel geometry identifies the page composition. Live clock glyphs and
+      // status text may change their protection field without forgetting it.
+      const compositionGeometry=inkGeometryKey(nextWidth,nextHeight,panels,[],seed)
+      const key=JSON.stringify([nextFieldGeometry,layoutKey,phase])
       if(key===geometry)return
       geometry=key
-      const nextLandscapeGeometry=JSON.stringify([width,height,seed])
+      const candidate=toPlan&&width===nextWidth&&height===nextHeight?toPlan:planInkLandscape(nextWidth,nextHeight,panels,guards,seed,silhouettes)
+      const layoutChanged=fieldReady&&layoutKey!==lastLayoutKey
+      if(layoutChanged){companionEligible ||= interacted;layoutMistStarted=performance.now()}
+      const cached=layoutKey?compositions.get(layoutKey):undefined
+      const cacheMatches=cached?.geometry===compositionGeometry
+      const reference=toPlan&&cacheMatches&&phase==='clear'?{...toPlan,pineMask:cached.mask}:toPlan
+      let update=reference?continueInkLandscape(reference,candidate,nextWidth,nextHeight,guards,phase!=='moving',phase==='clear'&&companionEligible&&!(cacheMatches&&cached.mask===1),silhouettes):{plan:candidate,mode:'replace' as const}
+      if(toPlan&&update.mode!=='replace'&&update.plan.pineMask!==toPlan.pineMask)update={...update,mode:update.plan.pineMask&2?'add':'prune'}
+      if(phase==='settled'&&toPlan&&!(toPlan.pineMask&2)&&update.plan.pineMask&2)update={plan:toPlan,mode:'retain'}
+      const plan={...update.plan,boats:planInkBoats(nextWidth,nextHeight,update.plan.river,guards,seed,width===nextWidth&&height===nextHeight?toPlan?.boats:undefined)}
+      const nextLandscapeGeometry=JSON.stringify([plan.mountains,plan.pineKinds,plan.pineSlots])
+      const progress=transitionProgress()
+      const visiblePlan=fromPlan&&toPlan?blendInkLandscape(fromPlan,toPlan,progress):plan
+      if(nextLandscapeGeometry!==landscapeGeometry){
+        rememberVisibleInk();paintStarted=fieldReady?performance.now():-10000
+      }
+      if(!!(plan.pineMask&2)!==companionVisible){
+        companionFrom=companionState();companionVisible=!!(plan.pineMask&2)
+        // A fully hidden tree is drawn from the root again. Interrupted
+        // strokes keep their visible progress instead of jumping backwards.
+        if(companionVisible&&companionFrom.opacity<.001)companionFrom={...companionFrom,reveal:0}
+        companionStarted=performance.now()
+      }
+      occlusionFog=plan.mountains.length?inkPineOcclusion(plan,1,guards,nextWidth,nextHeight,silhouettes).blocked:0
+      if(phase==='clear'&&layoutKey){
+        compositions.set(layoutKey,{geometry:compositionGeometry,mask:plan.pineMask})
+        if(compositions.size>24)compositions.delete(compositions.keys().next().value!)
+      }
+      canvas.dataset.sceneUpdate=update.mode;canvas.dataset.layoutPhase=phase
+      canvas.dataset.sceneLayoutKey=layoutKey??''
+      canvas.dataset.pineMask=String(plan.pineMask);canvas.dataset.pineCount=String([0,1].filter(i=>plan.pineMask&(1<<i)).length)
+      canvas.dataset.pineKinds=plan.pineKinds.join(',')
+      canvas.dataset.basePine=JSON.stringify({mountain:plan.mountains[2],kind:plan.pineKinds[0],slot:plan.pineSlots[0]})
+      canvas.dataset.pineSlots=JSON.stringify(plan.pineSlots)
+      canvas.dataset.boatPlan=JSON.stringify(plan.boats);canvas.dataset.boatCount=String(plan.boats.length);canvas.dataset.boatKinds=plan.boats.map(b=>b.kind).join(',')
+      canvas.dataset.riverPlan=JSON.stringify(plan.river)
+      lastLayoutKey=layoutKey
+      width=nextWidth;height=nextHeight
+      fromPlan=visiblePlan;toPlan=plan
       gl.useProgram(program)
       if(nextLandscapeGeometry!==landscapeGeometry){
         landscapeGeometry=nextLandscapeGeometry
-        const mountains=planInkMountains(width,height,seed)
-        const shape=new Float32Array(36),detail=new Float32Array(36),bounds=new Float32Array(36)
-        mountains.forEach((m,i)=>{shape.set([m.x,m.y,m.width,m.height],i*4);detail.set([m.depth,m.phase,0,0],i*4);bounds.set([m.bounds.x,m.bounds.y,m.bounds.width,m.bounds.height],i*4)})
-        gl.uniform1i(locations.count,mountains.length);gl.uniform1f(locations.seed,seed*97)
-        gl.uniform4fv(locations.shape,shape);gl.uniform4fv(locations.detail,detail);gl.uniform4fv(locations.bounds,bounds)
-        canvas.dataset.mountainRevision=String(++mountainRevision);canvas.dataset.mountainPlan=JSON.stringify(mountains)
+        gl.uniform1f(locations.seed,seed*97)
+        canvas.dataset.mountainRevision=String(++mountainRevision);canvas.dataset.mountainPlan=JSON.stringify(plan.mountains)
       }
       const pixelWidth=Math.max(1,Math.round(width*ratio)),pixelHeight=Math.max(1,Math.round(height*ratio))
       if(canvas.width!==pixelWidth)canvas.width=pixelWidth
       if(canvas.height!==pixelHeight)canvas.height=pixelHeight
-      const field=buildInkField(width,height,panels,guards)
-      const visibleField=fromField&&toField?blendInkFields(fromField,toField,transitionProgress()):field
-      fromField=blendInkFields(visibleField,field,0);toField=field
-      gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[0]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,field.columns,field.rows,0,gl.RG,gl.UNSIGNED_BYTE,field.pixels)
-      gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,textures[1])
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,fromField.columns,fromField.rows,0,gl.RG,gl.UNSIGNED_BYTE,fromField.pixels)
-      morphStarted=fieldReady?performance.now():-1000;fieldReady=true
-      canvas.dataset.fieldRevision=String(++revision)
+      if(fieldGeometry!==nextFieldGeometry){
+        fieldGeometry=nextFieldGeometry
+        const field=buildInkField(width,height,panels,guards)
+        const visibleField=fromField&&toField?blendInkFields(fromField,toField,transitionProgress()):field
+        fromField=blendInkFields(visibleField,field,0);toField=field
+        gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[0]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,field.columns,field.rows,0,gl.RG,gl.UNSIGNED_BYTE,field.pixels)
+        gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,textures[1])
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,fromField.columns,fromField.rows,0,gl.RG,gl.UNSIGNED_BYTE,fromField.pixels)
+        morphStarted=fieldReady?performance.now():-1000;fieldReady=true
+        canvas.dataset.fieldRevision=String(++revision)
+      }
       canvas.dataset.sceneRegions=JSON.stringify(panels);canvas.dataset.sceneSeed=String(seed);draw()
     },
-    setMotion(enabled:boolean,rate:number){if(invalidated)return;fps=rate;if(active===enabled)return;active=enabled;last=0;cancelAnimationFrame(frame);if(active)frame=requestAnimationFrame(tick);else draw()},
+    setMotion(enabled:boolean,rate:number){
+      if(invalidated)return
+      fps=rate;if(active===enabled)return
+      active=enabled;last=0;cancelAnimationFrame(frame)
+      if(active)frame=requestAnimationFrame(tick)
+      else{paintStarted=-10000;morphStarted=-10000;companionFrom=paintInkCompanion(companionFrom,companionVisible,1);companionStarted=-10000;draw()}
+    },
     contextLost(){invalidated=true;active=false;cancelAnimationFrame(frame)},
     dispose(){disposed=true;active=false;release()},
   }

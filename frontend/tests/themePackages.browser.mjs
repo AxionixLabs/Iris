@@ -23,7 +23,6 @@ async function open(id,tone,{native=true,accent='#F596AA',width=960,dialog='',fi
     window.chrome.webview={postMessage(){},addEventListener(type,fn){if(type==='message')listeners.add(fn)},removeEventListener(type,fn){listeners.delete(fn)}}
     window.__themeConfig=config=>{for(const fn of listeners)fn({data:{kind:'config-updated',config}})}
   },{native})
-  await context.route('https://fonts.googleapis.com/**',route=>route.abort())
   await context.route('**/src/platform/browserMock.ts*',async route=>{
     const response=await route.fetch()
     let body=await response.text()

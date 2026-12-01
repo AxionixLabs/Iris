@@ -40,7 +40,6 @@ async function fixture(id,tone,dialog='',setup){
   window.deskflowNative={api};
   window.chrome=window.chrome||{};window.chrome.webview={postMessage(){},addEventListener(){},removeEventListener(){}};
  })();`})
- await context.route('https://fonts.googleapis.com/**',route=>route.abort())
  const page=await context.newPage()
  page.on('request',request=>requests.push(request.url()))
  page.on('pageerror',error=>errors.push(error.message))

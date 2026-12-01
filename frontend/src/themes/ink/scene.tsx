@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import type {ThemeSceneProps} from '../types'
 import {inkPalettes} from './palette'
 import {createInkRenderer,type InkRect} from './renderer'
+import {inkGeometryKey} from './decorations'
 
 const panels='[data-scene-region="panel"]'
 const protectedRegions='[data-scene-region="media"],[data-scene-region="overlay"]'
@@ -10,17 +11,18 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
   const seedRef=useRef<number|null>(null)
-  const latest=useRef({visible,videoActive,layoutKey})
+  const rendererRef=useRef<ReturnType<typeof createInkRenderer>|null>(null)
+  const latest=useRef({visible,videoActive,layoutKey,tone})
   const [generation,setGeneration]=useState(0)
-  latest.current={visible,videoActive,layoutKey}
+  latest.current={visible,videoActive,layoutKey,tone}
   useEffect(()=>{
     const canvas=canvasRef.current,root=canvas?.parentElement
     if(!canvas||!root)return
     let renderer:ReturnType<typeof createInkRenderer>
-    try{renderer=createInkRenderer(canvas,inkPalettes[tone])}
+    try{renderer=createInkRenderer(canvas,inkPalettes[latest.current.tone]);rendererRef.current=renderer}
     catch(error){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback';return}
     delete canvas.dataset.sceneError
-    let pending=0,available=true
+    let pending=0,settlePending=0,revealPending=0,available=false,alive=true,interactionUntil=0,stableGeometry=''
     const measure=()=>{
       if(!available||!latest.current.visible||!canvas.isConnected)return
       const bounds=canvas.getBoundingClientRect(),viewport=root.querySelector('main')?.getBoundingClientRect()
@@ -38,7 +40,7 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       // Geometry only: no device state, text, business class or page whitelist.
       const guards=Array.from(document.querySelectorAll<HTMLElement>(`${protectedRegions},[data-control],[data-scene-region="chrome"] :is(svg,img)`)).flatMap(element=>{
         if(!root.contains(element)&&!element.closest('[data-scene-region="overlay"]'))return []
-        if(element.hasAttribute('data-control')&&element.closest(panels))return []
+        if(element.dataset.control==='card')return []
         const b=element.getBoundingClientRect();return visible(element,b)?[toRect(element,b)]:[]
       })
       // Protect glyphs and controls rather than whole chrome rectangles, so
@@ -46,11 +48,25 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),range=document.createRange()
       for(let node=walker.nextNode();node;node=walker.nextNode()){
         const element=node.parentElement
-        if(!element||element.closest(`${panels},svg,script,style,textarea,select,[data-control],${protectedRegions}`))continue
+        if(!element||element.closest(`svg,script,style,textarea,select,${protectedRegions}`))continue
+        const control=element.closest<HTMLElement>('[data-control]')
+        if(control&&control.dataset.control!=='card')continue
         range.selectNodeContents(node)
         for(const b of range.getClientRects())if(visible(element,b))guards.push(toRect(element,b))
       }
-      renderer.resize(canvas.clientWidth,canvas.clientHeight,clouds,guards,seedRef.current)
+      const width=canvas.clientWidth,height=canvas.clientHeight,seed=seedRef.current,layout=latest.current.layoutKey
+      const key=inkGeometryKey(width,height,clouds,guards,seed)+layout
+      if(key===stableGeometry)return
+      stableGeometry=key;clearTimeout(settlePending);clearTimeout(revealPending)
+      const interacted=performance.now()<interactionUntil
+      const apply=(phase:'moving'|'settled'|'clear')=>{
+        if(stableGeometry!==key||!alive)return
+        if(!available||!latest.current.visible){stableGeometry='';return}
+        renderer.resize(width,height,clouds,guards,seed,layout,phase,interacted)
+      }
+      apply('moving')
+      settlePending=window.setTimeout(()=>apply('settled'),300)
+      revealPending=window.setTimeout(()=>apply('clear'),650)
       root.dataset.inkSceneReady='true';canvas.dataset.cloudCount=String(clouds.length)
     }
     const schedule=()=>{clearTimeout(pending);pending=window.setTimeout(measure,65)}
@@ -61,6 +77,10 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
     })
     mutations.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class','style','data-scene-region','data-scene-key']})
     root.addEventListener('scroll',schedule,true)
+    // Bootstrap data and font measurements must not grow the initial pine
+    // into a forest. Additions follow an actual interface interaction.
+    const interact=()=>{interactionUntil=performance.now()+2200}
+    root.addEventListener('click',interact);root.addEventListener('keydown',interact)
     const reduced=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(prefers-contrast: more)'),forced=matchMedia('(forced-colors: active)')
     const motion=()=>{
       if(!available)return
@@ -69,20 +89,26 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       canvas.dataset.sceneMotion=enabled?'running':latest.current.visible?'still':'paused';canvas.dataset.sceneFps=String(latest.current.videoActive?15:24)
       if(latest.current.visible)schedule()
     }
-    const lost=(event:Event)=>{event.preventDefault();available=false;clearTimeout(pending);renderer.contextLost();delete root.dataset.inkSceneReady;canvas.dataset.sceneMotion='fallback'}
+    const lost=(event:Event)=>{event.preventDefault();available=false;clearTimeout(pending);clearTimeout(settlePending);clearTimeout(revealPending);renderer.contextLost();delete root.dataset.inkSceneReady;canvas.dataset.sceneMotion='fallback'}
     const restored=()=>setGeneration(value=>value+1)
     canvas.addEventListener('webglcontextlost',lost);canvas.addEventListener('webglcontextrestored',restored)
     for(const query of [reduced,contrast,forced])query.addEventListener('change',motion)
     document.addEventListener('visibilitychange',motion)
-    refreshRef.current=()=>{observe();motion()};observe();measure();motion()
+    refreshRef.current=()=>{observe();motion()};observe()
+    void renderer.ready.then(()=>{if(alive&&!canvas.getContext('webgl2')?.isContextLost()){available=true;measure();motion()}},error=>{
+      if(alive){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback'}
+    })
     return()=>{
-      clearTimeout(pending);resize.disconnect();mutations.disconnect();root.removeEventListener('scroll',schedule,true)
+      alive=false
+      clearTimeout(pending);clearTimeout(settlePending);clearTimeout(revealPending);resize.disconnect();mutations.disconnect();root.removeEventListener('scroll',schedule,true)
+      root.removeEventListener('click',interact);root.removeEventListener('keydown',interact)
       for(const query of [reduced,contrast,forced])query.removeEventListener('change',motion)
       document.removeEventListener('visibilitychange',motion);delete root.dataset.inkSceneReady
       canvas.removeEventListener('webglcontextlost',lost);canvas.removeEventListener('webglcontextrestored',restored)
-      renderer.dispose();refreshRef.current=()=>{}
+      renderer.dispose();rendererRef.current=null;refreshRef.current=()=>{}
     }
-  },[tone,generation])
+  },[generation])
+  useEffect(()=>{rendererRef.current?.setPalette(inkPalettes[tone])},[tone])
   useEffect(()=>{refreshRef.current()},[visible,videoActive,layoutKey])
   return <canvas ref={canvasRef} className="ink-landscape" aria-hidden="true" data-visible={visible}/>
 }

@@ -15,7 +15,6 @@ async function open(id,tone,{fixture,dialog='',width=960,expected=id}={}){
   document.addEventListener('DOMContentLoaded',()=>document.documentElement.classList.add('native-host'))
   const listeners=new Set();window.chrome={webview:{postMessage(){},addEventListener(t,f){if(t==='message')listeners.add(f)},removeEventListener(t,f){listeners.delete(f)}}}
  })
- await context.route('https://fonts.googleapis.com/**',r=>r.abort())
  await context.route('**/src/platform/browserMock.ts*',async route=>{
   const response=await route.fetch();let body=await response.text()
   for(const [key,value]of Object.entries({theme:tone,scene_theme:id==='classic'?'none':id,separate_screen_mode:true}))body=body.replace(new RegExp('\\b'+key+':\\s*(?:"[^"]*"|\x27[^\x27]*\x27|[\\d.]+|true|false)'),key+':'+JSON.stringify(value))

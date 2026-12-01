@@ -19,7 +19,6 @@ async function fixture({id='classic',tone='dark',dialog='',setup}={}){
   window.__themeConfig=config=>{for(const fn of listeners)fn({data:{kind:'config-updated',config}})}
   window.__themeSaves=[];window.__themeSaveFail=false
  })
- await context.route('https://fonts.googleapis.com/**',route=>route.abort())
  await context.route('**/src/platform/browserMock.ts*',async route=>{
   const response=await route.fetch()
   let body=await response.text()

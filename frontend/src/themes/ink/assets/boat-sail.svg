@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="220" viewBox="0 0 320 220">
+ <defs>
+  <linearGradient id="sail" x1="151" y1="26" x2="218" y2="155" gradientUnits="userSpaceOnUse"><stop stop-color="#7d7d7d" stop-opacity=".62"/><stop offset=".55" stop-color="#666" stop-opacity=".77"/><stop offset="1" stop-color="#aaa" stop-opacity=".5"/></linearGradient>
+  <linearGradient id="hull" x1="152" y1="171" x2="157" y2="210" gradientUnits="userSpaceOnUse"><stop stop-color="#393939"/><stop offset=".45" stop-color="#171717"/><stop offset="1" stop-color="#363636" stop-opacity=".85"/></linearGradient>
+  <filter id="brush" x="-8%" y="-8%" width="116%" height="116%"><feTurbulence type="fractalNoise" baseFrequency=".12 .24" numOctaves="3" seed="17" result="grain"/><feDisplacementMap in="SourceGraphic" in2="grain" scale="2.3" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="wash"><feGaussianBlur stdDeviation="1.1"/></filter>
+ </defs>
+ <g filter="url(#brush)">
+  <path d="M148 15c-6 35-8 72-12 106l-5 57" stroke="#585858" stroke-width="4" stroke-linecap="round" opacity=".74"/>
+  <path d="M152 26c12 26 38 33 46 54 17 23 25 37 21 57-4 19-18 31-38 38-4-28-13-65-29-149Z" fill="url(#sail)"/>
+  <path d="M151 23c10 47 16 102 28 151" stroke="#494949" stroke-width="3.6" opacity=".65"/>
+  <path d="m163 54 32 29m-27-3 39 28m-34-3 41 24m-34 3 30 12" stroke="#aaa" stroke-width="1.6" opacity=".23"/>
+  <path d="M149 19c-2 41-4 90-9 156" stroke="#777" stroke-width="1" opacity=".39"/>
+  <path d="M61 178c8-12 18-22 28-22 7 1 13 7 14 14-11-4-15 1-17 11Z" fill="#727272" opacity=".61"/>
+  <path d="M20 169c37 17 87 16 132 14 57-1 110-5 151-22-12 20-28 30-55 39-47 13-89 15-135 9-43-4-73-16-93-40Z" fill="url(#hull)"/>
+  <path d="M25 169c53 23 126 14 178 11 43-4 70-6 99-19" fill="none" stroke="#474747" stroke-width="3" stroke-linecap="round"/>
+  <path d="M46 188c56 18 111 22 159 12m11-3 40-12" fill="none" stroke="#626262" stroke-width="1.7" opacity=".36"/>
+  <path d="M20 166 32 175m266-14 8-7" stroke="#777" stroke-width="3" opacity=".28"/>
+ </g>
+ <path d="M33 174c41 16 81 14 115 13" stroke="#aaa" stroke-width="3" opacity=".16" filter="url(#wash)"/>
+</svg>

@@ -6,7 +6,9 @@
     "middle": "#888888",
     "near": "#b2b2b2",
     "mist": "#191919",
-    "cloud": "#1d1d1d"
+    "cloud": "#1d1d1d",
+    "water": "#202020",
+    "sunlight": "#d8d8d8"
   },
   "light": {
     "paper": "#f3f3f3",
@@ -14,6 +16,8 @@
     "middle": "#7d7d7d",
     "near": "#383838",
     "mist": "#f3f3f3",
-    "cloud": "#f6f6f6"
+    "cloud": "#f6f6f6",
+    "water": "#eeeeee",
+    "sunlight": "#fff3dc"
   }
 }
