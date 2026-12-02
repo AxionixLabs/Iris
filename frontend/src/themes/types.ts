@@ -10,7 +10,12 @@ import type {ThemeStyleTree} from './themeStyleTokens'
 export type ThemeTone = 'dark'|'light'
 export type ThemeSceneRegion = 'panel'|'media'|'chrome'|'toolbar'|'overlay'
 export type ThemeIconRole = keyof typeof icons
-export type ThemeSceneProps = {tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string}
+export type ThemeSceneProps = {
+  tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string
+  entrance?:{key:number;complete:()=>void}
+}
+export type ThemeEntranceProps={tone:ThemeTone;visible:boolean;complete:(skipReveal?:boolean)=>void}
+export type ThemeSceneComponent=ComponentType<ThemeSceneProps>&{Entrance?:ComponentType<ThemeEntranceProps>}
 export type ThemeManifest = {
   schemaVersion:5; id:string;name:string;description:string;version:string;format:'deskflow-theme'
   controls:Record<ThemeTone,ThemeControls>
@@ -26,7 +31,7 @@ export type ThemeManifest = {
   scenePalettes?:Record<ThemeTone,Record<string,string>>
 }
 export type ThemeRuntime = {
-  Scene?:ComponentType<ThemeSceneProps>|null
+  Scene?:ThemeSceneComponent|null
   icons?:Record<string,LucideIcon>
   Brand?:ComponentType
 }
@@ -35,6 +40,6 @@ export type ThemePackageSummary = Pick<ThemeManifest,'id'|'name'|'description'|'
 }
 export type ThemePackageDefinition = Omit<ThemeRuntime,'Scene'> & {
   manifest:ThemeManifest
-  loadScene?:()=>Promise<ComponentType<ThemeSceneProps>|null>
+  loadScene?:()=>Promise<ThemeSceneComponent|null>
 }
 export type LoadedThemePackage = {manifest:ThemeManifest;runtime:ThemeRuntime}

@@ -8,6 +8,7 @@ const urls=[
   new URL('./assets/boat-sail.svg',import.meta.url).href,
   new URL('./assets/boat-fishing.svg',import.meta.url).href,
   new URL('./assets/pine-upright-brush.png',import.meta.url).href,
+  new URL('./assets/mountain-scenes.png',import.meta.url).href,
 ]
 let pending:Promise<HTMLImageElement[]>|null=null
 export function loadInkBrushes(){

@@ -3750,6 +3750,7 @@ export default function App() {
   const sceneTheme=themeManager.scene
   const activeThemePackage=themeManager.manifest
   const ThemeScene=themeManager.Scene
+  const ThemeEntrance=themeManager.prelude?.Component
   const sceneThemeBusy=themeManager.busy
   const changeSceneTheme = async (next:SceneTheme) => {
     if(next===sceneTheme)return
@@ -3823,10 +3824,14 @@ export default function App() {
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
     }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
 
-    {ThemeScene&&!clipboardPopup&&<ThemeScene tone={activeTheme}
+    {ThemeScene&&!clipboardPopup&&<ThemeScene key={themeManager.id} tone={activeTheme}
+      entrance={themeManager.entrance}
       visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
       videoActive={tab==='device'&&!config.separate_screen_mode&&screenMirror.active}
       layoutKey={`${tab}:${settingsSection}:${config.separate_screen_mode}:${selectedDeviceSerial}:${!!selectedDevice}`}/>}
+    {ThemeEntrance&&!clipboardPopup&&<ThemeEntrance key={themeManager.prelude!.id} tone={themeManager.prelude!.tone}
+      visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
+      complete={themeManager.prelude!.complete}/>}
     <AppHeader model={{zentaoConnection, submissionRecordsOpen, openSubmissionRecords, call, windowFullscreen, toggleWindowFullscreen}} />
 
     <div className="body">

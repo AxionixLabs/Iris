@@ -59,6 +59,10 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 海岛仍完整持有 scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts、styles.css；palette.ts 读取自己的 scene.json。鸟、船、树由包内 Canvas 程序生成纹理，没有外部参考包资源。新增主题可以自行提供绘制代码，只改该主题包；纯 JSON 不会自动生成新布局或绘制算法。
 
+场景的 `ThemeSceneProps` 可收到一次性的 `entrance?: {key, complete}` 入场请求。仅当前窗口主动切换到另一主题包且目标有场景时提供；启动恢复、外部配置同步、亮暗切换和普通切页不创建请求。包内决定是否播放、如何播放以及时长；完成或跳过后调用 `complete()`，过期请求不会清除新请求。入场不得阻塞控件交互，卸载须清理定时器和绘制，减少动画、隐藏窗口与高对比度时应直接显示最终状态。该运行时参数没有新增 manifest 或发布清单字段。海岛示例与验收见 [海岛入场动画](coastal-entrance.md)。
+
+需要在原主题上播放前奏时，可给场景组件附加可选的 `Scene.Entrance` 组件，接收 `ThemeEntranceProps` 的 `tone`（目标亮暗模式）、`visible` 与 `complete(skipReveal?)`。资源准备好后，管理器将其挂在仍使用原主题的主窗口中；调用 `complete()` 后才应用目标主题。隐藏、减少动画或高对比度时调用 `complete(true)`，同时跳过后续场景显现。前奏必须使用自己声明的色板，不能依赖当前文档已经应用目标主题；独立窗口不加载或播放前奏。没有该静态组件的主题沿用直接应用流程。
+
 资源扩展名允许 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。logo 声明 ./assets/<文件名>，缺失会拒绝；浏览器加载失败时使用 icons.brand。公共图标名称见完整指南中的图标表，新增 SVG 在本包入口注册。
 
 ## 编译、加载与兼容

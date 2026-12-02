@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatFootprint,inkBoatPosition,inkCliffRim,inkGeometryKey,inkPineFits,inkPineFootprint,inkPineGeometry,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape} from '../src/themes/ink/decorations.ts'
+import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatFootprint,inkBoatPosition,inkCliffRim,inkGeometryKey,inkMountainSceneBounds,inkMountainSceneSlices,inkPineFits,inkPineFootprint,inkPineGeometry,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape} from '../src/themes/ink/decorations.ts'
 
 const panels=[{x:210,y:85,width:720,height:70},{x:210,y:170,width:330,height:360},{x:560,y:170,width:370,height:170}]
 const guards=[{x:0,y:0,width:960,height:66},{x:0,y:730,width:960,height:30},{x:0,y:80,width:185,height:210}]
@@ -25,6 +25,30 @@ test('resizing scales the same composition instead of selecting different gaps',
     for(const key of ['x','y','width','height'])assert.equal(b.mountains[i][key],m[key]*2)
     assert.equal(m.phase,b.mountains[i].phase)
   })
+})
+
+test('one supplied mountain is seeded per scene and keeps its shape through navigation and resizing',()=>{
+  const variants=new Set()
+  for(let i=0;i<100;i++){
+    const plan=planInkLandscape(960,760,[],[],i/100),scaled=planInkLandscape(1920,1520,[],[],i/100)
+    variants.add(plan.mountainVariant)
+    assert.equal(scaled.mountainVariant,plan.mountainVariant)
+    const {bounds,slice}=inkMountainSceneBounds(plan,960,760)
+    const [,,w,h]=inkMountainSceneSlices[plan.mountainVariant]
+    assert.ok(Math.abs(bounds[2]/bounds[3]-w/h)<.00001,'reference artwork must retain its aspect ratio')
+    if(plan.mountainVariant===inkMountainSceneSlices.length-1){
+      assert.ok(bounds[0]>=960/2,'the cropped cliff must stay on the right side')
+      assert.ok(bounds[0]+bounds[2]>960,'the cropped cliff must continue beyond the right edge')
+      const otherBank={...plan,mountains:plan.mountains.map(m=>({...m,direction:-m.direction}))}
+      assert.deepEqual(inkMountainSceneBounds(otherBank,960,760).bounds,bounds,'the cliff must stay right even when the pine shore changes sides')
+    }
+    assert.deepEqual(inkMountainSceneBounds(scaled,1920,1520).slice,slice)
+    assert.deepEqual(inkMountainSceneBounds(scaled,1920,1520).bounds,bounds.map(v=>v*2))
+    const next=continueInkLandscape(plan,plan,960,760,[],true,true).plan
+    assert.equal(next.mountainVariant,plan.mountainVariant)
+    assert.equal(blendInkLandscape(plan,next,.5).mountainVariant,plan.mountainVariant)
+  }
+  assert.equal(variants.size,inkMountainSceneSlices.length,'all five reference silhouettes must be reachable')
 })
 
 test('one or two distinct boat silhouettes are seeded once and stay in the river',()=>{

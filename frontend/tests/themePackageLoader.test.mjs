@@ -33,6 +33,19 @@ test('failed entry and scene loads can retry without dropping a valid base packa
  assert.equal(entries,2);assert.equal(scenes,2)
 })
 
+test('scene preludes remain lazy, and invalid prelude components fail before a theme switch',async()=>{
+ let loads=0,invalid=true
+ const Entrance=()=>null
+ const Scene=()=>null
+ const loader=new ThemePackageLoader({coast:async()=>({default:{...definition('coast'),loadScene:async()=>{loads++;Scene.Entrance=invalid?'invalid':Entrance;return Scene}}})})
+ assert.equal((await loader.load('coast')).runtime.Scene,null)
+ assert.equal(loads,0,'independent windows must not load the prelude')
+ await assert.rejects(loader.load('coast',true),/入场前奏组件无效/)
+ invalid=false
+ assert.equal((await loader.load('coast',true)).runtime.Scene.Entrance,Entrance)
+ assert.equal(loads,2,'an invalid prelude must allow a corrected retry')
+})
+
 test('entry identity, unresolved assets, unexpected fields and absent packages fail clearly',async()=>{
  const loader=new ThemePackageLoader({wrong:async()=>({default:definition('different')}),unresolved:async()=>({default:{...definition('unresolved'),manifest:{...definition('unresolved').manifest,assets:{logo:'./assets/logo.ico'}}}}),unknown:async()=>({default:{...definition('unknown'),Scene:()=>null}})})
  await assert.rejects(loader.load('wrong'),/入口配置无效/)

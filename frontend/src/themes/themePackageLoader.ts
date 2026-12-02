@@ -80,6 +80,7 @@ export class ThemePackageLoader {
     if(cached)return cached
     const pending=Promise.resolve().then(()=>this.importWithStyles(id+':scene',()=>definition.loadScene!())).then(Scene=>{
       if(Scene!==null&&typeof Scene!=='function'&&typeof Scene!=='object')throw new Error('主题场景组件无效：'+id)
+      if(Scene?.Entrance!==undefined&&(Scene.Entrance===null||typeof Scene.Entrance!=='function'&&typeof Scene.Entrance!=='object'))throw new Error('主题入场前奏组件无效：'+id)
       return {...base,runtime:{...base.runtime,Scene}}
     }).catch(error=>{this.scenes.delete(id);throw error})
     this.scenes.set(id,pending)

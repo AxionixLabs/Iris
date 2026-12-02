@@ -112,3 +112,46 @@ html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"] :is
 html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"][data-scene-decoration="edge"] {
   min-height:68px;
 }
+
+/* The entrance replaces the background beneath the live page. Keep chrome
+   and controls above both the incoming water and the outgoing scene. */
+.app-shell:not(.dialog-shell):has(>.coastal-entry-rain) {
+  position:relative;
+  isolation:isolate;
+}
+.app-shell:not(.dialog-shell):has(>.coastal-entry-rain)>:is(.topbar,.body,.app-footer) {
+  position:relative;
+  z-index:1;
+}
+.app-shell>.coastal-entry-rain {
+  position:absolute;
+  inset:0;
+  z-index:0;
+  overflow:hidden;
+  pointer-events:none;
+  contain:strict;
+}
+.coastal-entry-flood {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+}
+.coastal-entry-rain>i {
+  position:absolute;
+  top:-52px;
+  width:2px;
+  height:var(--coast-rain-length);
+  border-radius:2px;
+  background:linear-gradient(to bottom,transparent,var(--coast-entry-rain) 65%,color-mix(in srgb,var(--coast-entry-rain) 72%,var(--coast-entry-foam)));
+  opacity:0;
+  animation:coast-entry-rainfall var(--coast-rain-duration) cubic-bezier(.35,.05,.68,.65) var(--coast-rain-delay) infinite both;
+}
+@keyframes coast-entry-rainfall {
+  0% {transform:translate3d(-18px,0,0) rotate(-6deg);opacity:0}
+  12%,82% {opacity:var(--coast-rain-opacity)}
+  100% {transform:translate3d(18px,var(--coast-entry-travel,100vh),0) rotate(-6deg);opacity:0}
+}
+@media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {
+  .coastal-entry-rain {display:none}
+}

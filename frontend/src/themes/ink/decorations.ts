@@ -6,7 +6,29 @@ export type InkPineKind='leaning'|'upright'
 export type InkPineSlot={scale:number;offset:number;level:number}
 export type InkPineSample={u:number;v:number;weight:number}
 export type InkPineSilhouettes=Record<InkPineKind,InkPineSample[]>
-export type InkLandscapePlan={seed:number;mountains:InkMountain[];pineMask:number;pineKinds:InkPineKind[];pineSlots:InkPineSlot[];river:InkRiver;boats:InkBoat[]}
+export type InkLandscapePlan={seed:number;mountainVariant:number;mountains:InkMountain[];pineMask:number;pineKinds:InkPineKind[];pineSlots:InkPineSlot[];river:InkRiver;boats:InkBoat[]}
+// Isolated silhouettes from the supplied reference, packed on a 1024x1600
+// transparent atlas. Each scene adds one wash without neighboring fragments.
+export const inkMountainSceneSlices=[
+  [8,32,1008,256],
+  [286,425,451,109],
+  [215,712,593,175],
+  [64,1010,896,219],
+  [52,1288,919,304],
+] as const
+export function inkMountainSceneBounds(plan:InkLandscapePlan,width:number,height:number){
+  const [x,y,w,h]=inkMountainSceneSlices[plan.mountainVariant]
+  const brushWidth=Math.min(width*.82,height*.27*w/h),brushHeight=brushWidth*h/w
+  const side=plan.mountains[2]?.direction??1
+  // The last cutout ends in a cropped foreground cliff. Let it continue off
+  // the right edge so its heavy rock face never floats in the open river.
+  const left=plan.mountainVariant===inkMountainSceneSlices.length-1?
+    Math.max(width*.52,width-brushWidth*.8):(width-brushWidth)/2+side*width*.07
+  return {
+    slice:[x/1024,y/1600,w/1024,h/1600] as [number,number,number,number],
+    bounds:[left,height*(plan.river.horizon+.025)-brushHeight,brushWidth,brushHeight] as [number,number,number,number],
+  }
+}
 const clamp=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v))
 export function inkRectDistance(x:number,y:number,r:InkRect){
   const radius=Math.min(20,r.width/4,r.height/4)
@@ -59,7 +81,7 @@ export function blendInkFields(from:InkField,to:InkField,amount:number):InkField
 // Compose one landscape from actual occupied areas, with a broad river through
 // the empty space. Stable slots let the renderer morph layouts without a reset.
 export function planInkLandscape(width:number,height:number,panels:InkRect[],guards:InkRect[],seed:number,silhouettes?:InkPineSilhouettes):InkLandscapePlan{
-  const empty={seed,mountains:[],pineMask:0,pineKinds:[],pineSlots:[],river:{center:.52,bend:0,horizon:.61,width:.43},boats:[]}
+  const empty={seed,mountainVariant:0,mountains:[],pineMask:0,pineKinds:[],pineSlots:[],river:{center:.52,bend:0,horizon:.61,width:.43},boats:[]}
   if(width<100||height<80)return empty
   let state=(Math.floor(seed*2147483646)+1)>>>0
   const random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296}
@@ -88,7 +110,8 @@ export function planInkLandscape(width:number,height:number,panels:InkRect[],gua
   // Two ledges belong to this rock. Neither root nor scale is searched again
   // when a page changes; the small companion simply waits behind the mist.
   const pineSlots=[{scale:1,offset:-.18,level:0},{scale:primary==='leaning'?.62:.5,offset:primary==='leaning'?-.08:-.34,level:0}]
-  const plan=placeInkBasePine({seed,mountains,pineMask:1,pineKinds,pineSlots,river,boats:[]},guards,width,height,silhouettes)
+  const mountainVariant=Math.floor(random()*inkMountainSceneSlices.length)
+  const plan=placeInkBasePine({seed,mountainVariant,mountains,pineMask:1,pineKinds,pineSlots,river,boats:[]},guards,width,height,silhouettes)
   return {...plan,boats:planInkBoats(width,height,plan.river,guards,seed)}
 }
 
@@ -235,6 +258,7 @@ export function blendInkLandscape(from:InkLandscapePlan,to:InkLandscapePlan,amou
   if(t===1)return to
   return {
     seed:to.seed,
+    mountainVariant:to.mountainVariant,
     // Mountains are painted at their destination. The renderer preserves and
     // erases the visible old strokes; geometry never slides across the river.
     mountains:to.mountains,

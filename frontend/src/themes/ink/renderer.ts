@@ -1,21 +1,23 @@
 import type {InkPalette} from './palette'
 import {loadInkBrushes,sampleInkPineSilhouettes} from './decoration-atlas'
-import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatPosition,inkGeometryKey,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape,type InkCompanionPaint,type InkField,type InkLandscapePlan,type InkPineSilhouettes,type InkRect} from './decorations'
+import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatPosition,inkGeometryKey,inkMountainSceneBounds,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape,type InkCompanionPaint,type InkField,type InkLandscapePlan,type InkPineSilhouettes,type InkRect} from './decorations'
 export type {InkRect} from './decorations'
 
 const vertexSource=`#version 300 es
-in vec2 position;
+layout(location=0) in vec2 position;
 void main(){gl_Position=vec4(position,0.,1.);}`
 const fragmentSource=`#version 300 es
 precision highp float;
 uniform sampler2D field,previousField;
-uniform sampler2D mountainBrush,rockBrush,pineBrush,uprightPineBrush;
-uniform sampler2D terrainMemory;
+uniform sampler2D mountainBrush,rockBrush,pineBrush,uprightPineBrush,mountainScene;
+uniform sampler2D terrainMemory,terrainCache,cloudTexture;
 uniform sampler2D sailBrush,fishingBrush;
 uniform vec2 resolution,size;
+uniform vec4 terrainBounds,captureBounds,sceneMountain;
+uniform vec4 sceneSlice;
 uniform float time,seed,fieldBlend,paintProgress,layoutMist,pineOcclusionFog;
 uniform vec3 companionPaint;
-uniform int mountainCount,captureTerrain,pineMask,boatCount;
+uniform int mountainCount,pineMask,boatCount;
 uniform ivec2 pineKinds;
 uniform vec3 pineSlots[2];
 uniform vec4 mountainShape[3],mountainDetail[3],river,boatShape[2],boatDetail[2];
@@ -27,6 +29,19 @@ float fbm(vec2 p){float a=.5,v=0.;for(int i=0;i<3;i++){v+=a*noise(p);p=mat2(.8,.
 vec4 inkOver(vec4 under,vec3 pigment,float alpha){
   float a=alpha+under.a*(1.-alpha);
   return vec4((pigment*alpha+under.rgb*under.a*(1.-alpha))/max(a,.00001),a);
+}
+vec4 suppliedMountain(vec2 p){
+  if(mountainCount==0)return vec4(0.);
+  vec2 local=(p-sceneMountain.xy)/sceneMountain.zw;
+  float inside=step(0.,local.x)*step(local.x,1.)*step(0.,local.y)*step(local.y,1.);
+  vec2 uv=sceneSlice.xy+clamp(local,0.,1.)*sceneSlice.zw;
+  vec4 brush=texture(mountainScene,uv);
+  float luminance=dot(brush.rgb,vec3(.299,.587,.114));
+  float density=smoothstep(.025,.92,1.-luminance);
+  float feather=smoothstep(0.,.035,local.x)*(1.-smoothstep(.965,1.,local.x))*(1.-smoothstep(.82,1.,local.y));
+  float alpha=brush.a*inside*(.07+density*.35)*feather;
+  // Material weights keep this wash recolorable with the cached terrain.
+  return vec4(0.,1.-density*.22,density*.22,alpha);
 }
 // Stroke memory stores paper/middle/near material weights, not display RGB.
 // Existing and partially painted strokes can then change tone in place.
@@ -71,6 +86,9 @@ vec4 paintTerrain(vec2 p){
     erase=smoothstep(front-.08,front+.08,path);
   }
   ink.a*=erase;
+  vec4 supplied=suppliedMountain(p);
+  supplied.a*=brushReveal((p-sceneMountain.xy)/sceneMountain.zw,0.,seed+sceneSlice.x*100.);
+  ink=inkOver(ink,supplied.rgb,supplied.a);
   for(int i=0;i<3;i++){
     if(i>=mountainCount)break;
     vec4 m=mountainShape[i],style=mountainDetail[i];
@@ -116,31 +134,59 @@ vec4 paintTerrain(vec2 p){
       alpha=companionPaint.x*reveal;
     }
     ink=inkOver(ink,vec3(0.,0.,1.),pine*.93*alpha*brushReveal(treeUv,2.,phase));
-    if(i==1){
-      float distance=length((treeUv-vec2(.53,.5))/vec2(.68,.7));
-      float mist=max(companionPaint.z,pineOcclusionFog*.24*companionPaint.x);
-      float fog=exp(-distance*distance*2.)*mist*(.7+fbm(p*.02+vec2(time*.015,seed))*.3);
-      ink=inkOver(ink,vec3(1.,0.,0.),fog*.54);
-    }
+  }
+  return ink;
+}
+vec4 cachedTerrain(vec2 p){
+  vec2 uv=(p-terrainBounds.xy)/terrainBounds.zw;
+  vec4 ink=texture(terrainCache,vec2(uv.x,1.-uv.y));
+  // Only this transient veil depends on time. Keep it outside the stable
+  // material cache so an occluded pine can breathe without repainting rocks.
+  float mist=max(companionPaint.z,pineOcclusionFog*.24*companionPaint.x);
+  if(mountainCount==3&&mist>.00001){
+    vec4 m=mountainShape[2];float side=mountainDetail[2].z,phase=mountainDetail[2].y+seed;
+    float offset=pineSlots[1].y,scale=pineSlots[1].x;
+    float ledge=cliffRim(.56+offset/.78,phase);
+    vec2 root=vec2(m.x+side*m.z*offset,m.y-m.w*.9+ledge*m.w*1.18+3.+pineSlots[1].z*m.w);
+    bool upright=pineKinds[1]==1;
+    float treeWidth=clamp(m.z*.61,125.,260.)*scale*(upright?.48*180./148.:1.);
+    float treeHeight=treeWidth*(upright?230./180.:.625);
+    vec2 treeUv=vec2((p.x-root.x)*side/treeWidth+(upright?.765:.98),(p.y-root.y)/treeHeight+(upright?.98:.52));
+    float distance=length((treeUv-vec2(.53,.5))/vec2(.68,.7));
+    float fog=exp(-distance*distance*2.)*mist*(.7+fbm(p*.02+vec2(time*.015,seed))*.3);
+    ink=inkOver(ink,vec3(1.,0.,0.),fog*.54);
   }
   return ink;
 }
 void main(){
-  vec2 uv=vec2(gl_FragCoord.x/resolution.x,1.-gl_FragCoord.y/resolution.y),p=uv*size;
-  vec4 terrain=paintTerrain(p);
-  if(captureTerrain==1){color=terrain;return;}
+  vec2 uv=vec2(gl_FragCoord.x/resolution.x,1.-gl_FragCoord.y/resolution.y);
+#ifdef INK_TERRAIN_PASS
+  color=paintTerrain(captureBounds.xy+uv*captureBounds.zw);
+#elif defined(INK_CLOUD_PASS)
+  // Three scales of horizontal wash are baked once. The extra paper margin
+  // lets the compositor drift them without wrapping seams at window edges.
+  vec2 p=uv*(size+64.)-32.;
+  float broad=fbm(p*vec2(.004,.018)+vec2(seed,seed*.73));
+  float wash=fbm(p*vec2(.006,.039)+vec2(broad*2.2,seed+7.));
+  float fibers=fbm(p*vec2(.011,.11)+vec2(broad*3.1,seed+23.));
+  color=vec4(broad,wash,fibers,1.);
+#else
+  vec2 p=uv*size;
+  vec4 terrain=cachedTerrain(p);
   vec2 distances=(mix(texture(previousField,uv).rg,texture(field,uv).rg,fieldBlend)-.5)*320.;
   float d=distances.r,guard=distances.g;
-  // The same continuous field shapes every cloud bank. Elongated domain
-  // noise breaks the edge into mist and dry ink instead of outlining a card.
-  vec2 flow=vec2(p.x*.013-time*.009,p.y*.037+seed);
-  float vapor=fbm(flow+vec2(fbm(flow*.48)*1.8,0));
-  // Keep cloud banks close to their semantic panel edge. The panel remains
-  // readable through a light wash instead of becoming a full white cloud.
-  float edge=d+(vapor-.5)*12.;
-  float cloudCore=1.-smoothstep(-3.,16.,edge);
-  float cloudRim=exp(-pow(edge/10.,2.))*smoothstep(.34,.82,vapor);
-  float cloud=clamp(cloudCore*.12+cloudRim*.18,0.,.3);
+  // Leave holes in the wash instead of filling the panel's interior. Only
+  // the cached pigment drifts; the control/text protection field stays fixed.
+  vec2 drift=vec2(sin(time*.021+seed)*7.,sin(time*.017+seed*.8)*1.2);
+  vec3 wash=texture(cloudTexture,(p+32.+drift)/(size+64.)).rgb;
+  float vapor=wash.g;
+  float edge=d+(wash.r-.5)*32.+(wash.b-.5)*7.;
+  float reach=1.-smoothstep(0.,30.,edge);
+  float rim=exp(-pow((edge-1.)/18.,2.));
+  float openings=1.-smoothstep(.49,.66,wash.r);
+  float density=smoothstep(.39,.67,wash.g);
+  float wisps=smoothstep(.42,.70,wash.b)*smoothstep(.33,.63,wash.g);
+  float cloud=reach*openings*(density*.22+wisps*.18);
   // A quiet underpainting continues beneath panels. Local cloud washes keep
   // text readable without cutting the scene at the sidebar/main boundary.
   float freeSpace=smoothstep(0.,10.,guard);
@@ -150,7 +196,7 @@ void main(){
   float water=smoothstep(river.z-.025,river.z+.065,uv.y)*(1.-smoothstep(riverWidth-.04,riverWidth+.03,abs(uv.x-riverCenter)));
   vec2 reflectedPoint=vec2(p.x+sin(p.y*.12-time*.4)*2.,river.z*size.y*2.-p.y);
   vec3 result=mix(paperColor,inkColor(terrain.rgb),terrain.a*freeSpace*(1.-water*.94));
-  vec4 reflected=paintTerrain(reflectedPoint);
+  vec4 reflected=cachedTerrain(reflectedPoint);
   vec3 reflection=mix(waterColor,inkColor(reflected.rgb),reflected.a*exp(-depth*3.)*.18);
   // Broad, quiet water is the principal negative space. Sparse horizontal
   // silk strokes and fragmented reflections give it a visible surface.
@@ -184,34 +230,35 @@ void main(){
     float pigment=boatInk(q,b.zw,detail.x);
     result=mix(result,nearColor,pigment*.94*detail.w*freeSpace);
   }
-  float filaments=smoothstep(.56,.84,vapor)*exp(-abs(d-17.)/34.);
-  result=mix(result,paperColor,filaments*.38);
-  result=mix(result,cloudColor,cloud);
+  float filaments=reach*openings*smoothstep(.51,.75,wash.b)*(.25+rim*.75);
+  result=mix(result,paperColor,filaments*.19);
+  vec3 cloudPigment=mix(cloudColor,middleColor,smoothstep(.25,.75,wash.b)*.24);
+  result=mix(result,cloudPigment,cloud*(1.-water*.55));
   result=mix(result,paperColor,layoutMist*exp(-abs(d)/28.)*(.4+vapor*.6));
   // The red sun sits at the top right of the chrome. Its light catches only
   // the upper/right cloud edges; the underside retains a quiet ink wash.
-  vec2 cloudNormal=normalize(vec2(dFdx(d),-dFdy(d))+vec2(.0001));
+  vec2 cloudNormal=normalize(vec2(dFdx(edge),-dFdy(edge))+vec2(.0001));
   float facing=max(dot(cloudNormal,normalize(vec2(.76,-.65))),0.);
-  float lightBreak=smoothstep(.49,.76,fbm(vec2(p.x*.014,p.y*.033)+seed));
-  float litEdge=edge+(vapor-.5)*28.;
-  float silver=exp(-pow((litEdge-2.)/12.,2.))*facing*lightBreak*(.16+vapor*.13);
-  float glow=cloudCore*.025*smoothstep(.48,.85,vapor);
-  result=mix(result,sunlightColor,clamp(silver+glow,0.,.23));
-  // A restrained deposit keeps the edge ink-like without a cartoon outline.
-  float deposit=exp(-pow((edge-7.)/13.,2.))*(1.-cloud)*smoothstep(.35,.78,vapor);
-  result=mix(result,nearColor,deposit*.075);
+  float lightBreak=smoothstep(.37,.65,wash.g)*smoothstep(.32,.64,wash.b)*openings;
+  float silver=rim*facing*lightBreak*.20;
+  result=mix(result,sunlightColor,silver);
+  // Broken deposits and dry flecks sit on the unlit side, never a full ring.
+  float dry=smoothstep(.49,.72,wash.g)*smoothstep(.50,.78,wash.b)*smoothstep(.42,.64,wash.r);
+  float deposit=reach*(rim*dry*.065+(1.-rim)*wisps*openings*.038)*(1.-facing*.55);
+  result=mix(result,nearColor,deposit);
   result=mix(paperColor,result,smoothstep(-2.,8.,guard));
   float grain=(hash(floor(p*1.25))-.5)*.006;
   color=vec4(result+grain,1.);
+#endif
 }`
 
-// Geometry textures hold signed distances; three local reference brushes add
+// Geometry textures hold signed distances; local reference brushes add
 // pigment detail. The composition, water and all transitions remain generated.
 export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'low-power',preserveDrawingBuffer:true})
   if(!gl)throw Error('WebGL2 unavailable')
   const shaders:WebGLShader[]=[],textures:WebGLTexture[]=[]
-  let program:WebGLProgram|null=null,buffer:WebGLBuffer|null=null,vao:WebGLVertexArrayObject|null=null,terrainBuffer:WebGLFramebuffer|null=null
+  let program:WebGLProgram|null=null,terrainProgram:WebGLProgram|null=null,cloudProgram:WebGLProgram|null=null,buffer:WebGLBuffer|null=null,vao:WebGLVertexArrayObject|null=null,terrainBuffer:WebGLFramebuffer|null=null
   let width=1,height=1,geometry='',fieldGeometry='',landscapeGeometry='',fieldReady=false,morphStarted=0,paintStarted=-10000,revision=0,mountainRevision=0,memoryIndex=5
   let lastLayoutKey:string|undefined,companionEligible=false,layoutMistStarted=-10000,occlusionFog=0
   let companionFrom:InkCompanionPaint={opacity:0,reveal:0,mist:0},companionVisible=false,companionStarted=-10000
@@ -221,6 +268,8 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
   let fromPlan:InkLandscapePlan|null=null,toPlan:InkLandscapePlan|null=null
   let frame=0,active=false,disposed=false,invalidated=false,last=0,elapsed=0,fps=24
   let brushesReady=false
+  let terrainKey='',terrainRevision=0,terrainWidth=0,terrainHeight=0,sceneSeed=0
+  let cloudKey='',cloudRevision=0
   const applyPalette=(next:InkPalette)=>{
     gl.useProgram(program)
     for(const key of ['paper','far','middle','near','cloud','water','sunlight'] as const){
@@ -233,7 +282,7 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
     // Context loss already released this generation's resources. Deleting
     // those old handles after restoration would target the new GL generation.
     if(invalidated)return
-    textures.forEach(t=>gl.deleteTexture(t));shaders.forEach(s=>gl.deleteShader(s));gl.deleteProgram(program);gl.deleteBuffer(buffer);gl.deleteVertexArray(vao);gl.deleteFramebuffer(terrainBuffer)
+    textures.forEach(t=>gl.deleteTexture(t));shaders.forEach(s=>gl.deleteShader(s));gl.deleteProgram(program);gl.deleteProgram(terrainProgram);gl.deleteProgram(cloudProgram);gl.deleteBuffer(buffer);gl.deleteVertexArray(vao);gl.deleteFramebuffer(terrainBuffer)
   }
   try{
     const compile=(type:number,source:string)=>{
@@ -245,52 +294,67 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
     program=gl.createProgram();if(!program)throw Error('Ink program unavailable')
     gl.attachShader(program,compile(gl.VERTEX_SHADER,vertexSource));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,fragmentSource));gl.linkProgram(program)
     if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program)||'Ink program failed')
+    terrainProgram=gl.createProgram();if(!terrainProgram)throw Error('Ink terrain program unavailable')
+    gl.attachShader(terrainProgram,shaders[0]);gl.attachShader(terrainProgram,compile(gl.FRAGMENT_SHADER,fragmentSource.replace('#version 300 es','#version 300 es\n#define INK_TERRAIN_PASS')));gl.linkProgram(terrainProgram)
+    if(!gl.getProgramParameter(terrainProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(terrainProgram)||'Ink terrain program failed')
+    cloudProgram=gl.createProgram();if(!cloudProgram)throw Error('Ink cloud program unavailable')
+    gl.attachShader(cloudProgram,shaders[0]);gl.attachShader(cloudProgram,compile(gl.FRAGMENT_SHADER,fragmentSource.replace('#version 300 es','#version 300 es\n#define INK_CLOUD_PASS')));gl.linkProgram(cloudProgram)
+    if(!gl.getProgramParameter(cloudProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(cloudProgram)||'Ink cloud program failed')
     gl.useProgram(program);vao=gl.createVertexArray();gl.bindVertexArray(vao);buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW)
     const position=gl.getAttribLocation(program,'position');gl.enableVertexAttribArray(position);gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0)
     terrainBuffer=gl.createFramebuffer();if(!terrainBuffer)throw Error('Ink stroke memory unavailable')
-    for(let i=0;i<10;i++){
+    for(let i=0;i<13;i++){
       const texture=gl.createTexture();if(!texture)throw Error('Ink field unavailable')
       textures.push(texture);gl.bindTexture(gl.TEXTURE_2D,texture)
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
       if(i>=5)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
     }
-    gl.uniform1i(gl.getUniformLocation(program,'field'),0);gl.uniform1i(gl.getUniformLocation(program,'previousField'),1)
-    gl.uniform1i(gl.getUniformLocation(program,'mountainBrush'),2);gl.uniform1i(gl.getUniformLocation(program,'rockBrush'),3);gl.uniform1i(gl.getUniformLocation(program,'pineBrush'),4)
-    gl.uniform1i(gl.getUniformLocation(program,'terrainMemory'),5)
-    gl.uniform1i(gl.getUniformLocation(program,'sailBrush'),7);gl.uniform1i(gl.getUniformLocation(program,'fishingBrush'),8)
-    gl.uniform1i(gl.getUniformLocation(program,'uprightPineBrush'),9)
+    for(const target of [program,terrainProgram]){
+      gl.useProgram(target)
+      for(const [unit,name] of ['field','previousField','mountainBrush','rockBrush','pineBrush','terrainMemory','','sailBrush','fishingBrush','uprightPineBrush','terrainCache','mountainScene','cloudTexture'].entries()){
+        if(name)gl.uniform1i(gl.getUniformLocation(target,name),unit)
+      }
+    }
     gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,textures[memoryIndex])
     applyPalette(palette)
   }catch(error){release();throw error}
-  const uniform=(name:string)=>gl.getUniformLocation(program!,name)
-  const locations={resolution:uniform('resolution'),size:uniform('size'),time:uniform('time'),seed:uniform('seed'),blend:uniform('fieldBlend'),paint:uniform('paintProgress'),capture:uniform('captureTerrain'),pines:uniform('pineMask'),pineKinds:uniform('pineKinds'),companion:uniform('companionPaint'),mist:uniform('layoutMist'),occlusion:uniform('pineOcclusionFog'),count:uniform('mountainCount'),shape:uniform('mountainShape[0]'),detail:uniform('mountainDetail[0]'),river:uniform('river'),boats:uniform('boatShape[0]'),boatDetail:uniform('boatDetail[0]'),boatCount:uniform('boatCount')}
-  const slotsLocation=uniform('pineSlots[0]')
+  const locate=(target:WebGLProgram)=>{
+    const uniform=(name:string)=>gl.getUniformLocation(target,name)
+    return {resolution:uniform('resolution'),size:uniform('size'),time:uniform('time'),seed:uniform('seed'),blend:uniform('fieldBlend'),paint:uniform('paintProgress'),pines:uniform('pineMask'),pineKinds:uniform('pineKinds'),companion:uniform('companionPaint'),mist:uniform('layoutMist'),occlusion:uniform('pineOcclusionFog'),count:uniform('mountainCount'),shape:uniform('mountainShape[0]'),detail:uniform('mountainDetail[0]'),river:uniform('river'),boats:uniform('boatShape[0]'),boatDetail:uniform('boatDetail[0]'),boatCount:uniform('boatCount'),slots:uniform('pineSlots[0]'),terrainBounds:uniform('terrainBounds'),captureBounds:uniform('captureBounds'),sceneMountain:uniform('sceneMountain'),sceneSlice:uniform('sceneSlice')}
+  }
+  const locations=locate(program!),terrainLocations=locate(terrainProgram!)
+  const cloudLocations={resolution:gl.getUniformLocation(cloudProgram!,'resolution'),size:gl.getUniformLocation(cloudProgram!,'size'),seed:gl.getUniformLocation(cloudProgram!,'seed')}
   const shape=new Float32Array(12),detail=new Float32Array(12),boats=new Float32Array(8),boatDetails=new Float32Array(8)
   const transitionProgress=()=>{
     const t=active?Math.max(0,Math.min(1,(performance.now()-morphStarted)/1100)):1
     return t*t*(3-2*t)
   }
   const companionState=()=>paintInkCompanion(companionFrom,companionVisible,active?(performance.now()-companionStarted)/(companionVisible?1200:900):1)
-  const prepare=()=>{
-    gl.useProgram(program);gl.bindVertexArray(vao);gl.viewport(0,0,canvas.width,canvas.height)
+  const frameState=()=>{
     const progress=transitionProgress()
-    if(fromPlan&&toPlan){
-      const plan=blendInkLandscape(fromPlan,toPlan,progress)
+    return {progress,plan:fromPlan&&toPlan?blendInkLandscape(fromPlan,toPlan,progress):null,
+      paint:active?Math.max(0,Math.min(1,(performance.now()-paintStarted)/1700)):1,companion:companionState()}
+  }
+  const prepare=(target:WebGLProgram,locations:ReturnType<typeof locate>,state:ReturnType<typeof frameState>)=>{
+    gl.useProgram(target);gl.bindVertexArray(vao)
+    const {progress,plan,paint,companion}=state
+    if(plan){
       plan.mountains.forEach((m,i)=>{shape.set([m.x,m.y,m.width,m.height],i*4);detail.set([m.depth,m.phase,m.direction,0],i*4)})
       gl.uniform1i(locations.count,plan.mountains.length);gl.uniform4fv(locations.shape,shape);gl.uniform4fv(locations.detail,detail)
       gl.uniform2iv(locations.pineKinds,new Int32Array(plan.pineKinds.map(k=>k==='upright'?1:0)))
-      gl.uniform3fv(slotsLocation,new Float32Array(plan.pineSlots.flatMap(s=>[s.scale,s.offset,s.level])))
+      gl.uniform3fv(locations.slots,new Float32Array(plan.pineSlots.flatMap(s=>[s.scale,s.offset,s.level])))
       gl.uniform4f(locations.river,plan.river.center,plan.river.bend,plan.river.horizon,plan.river.width)
       const movingBoats=plan.boats.map(b=>({...b,...inkBoatPosition(b,elapsed)}))
       movingBoats.forEach((b,i)=>{boats.set([b.x,b.y,b.width,b.width*.6875],i*4);boatDetails.set([b.kind==='sail'?0:1,b.phase,b.direction,b.opacity],i*4)})
       gl.uniform1i(locations.boatCount,plan.boats.length);gl.uniform4fv(locations.boats,boats);gl.uniform4fv(locations.boatDetail,boatDetails)
       canvas.dataset.visibleBoatPlan=JSON.stringify(movingBoats)
       canvas.dataset.visibleMountainPlan=JSON.stringify(plan.mountains)
+      const scene=inkMountainSceneBounds(plan,width,height)
+      gl.uniform4f(locations.sceneMountain,...scene.bounds)
+      gl.uniform4f(locations.sceneSlice,scene.slice[0],scene.slice[1],scene.slice[2],scene.slice[3])
     }
-    const paint=active?Math.max(0,Math.min(1,(performance.now()-paintStarted)/1700)):1
-    const companion=companionState()
     gl.uniform3f(locations.companion,companion.opacity,companion.reveal,companion.mist)
     gl.uniform1i(locations.pines,toPlan?.pineMask??1)
     const mistProgress=active?Math.min(1,Math.max(0,(performance.now()-layoutMistStarted)/900)):1
@@ -298,23 +362,66 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
     canvas.dataset.companionPaint=JSON.stringify(companion)
     gl.uniform1f(locations.paint,paint);canvas.dataset.paintProgress=String(paint)
     gl.uniform2f(locations.resolution,canvas.width,canvas.height);gl.uniform2f(locations.size,width,height);gl.uniform1f(locations.time,elapsed)
-    gl.uniform1f(locations.blend,progress)
+    gl.uniform1f(locations.blend,progress);gl.uniform1f(locations.seed,sceneSeed)
+  }
+  const paintToTexture=(texture:WebGLTexture,pixelWidth:number,pixelHeight:number,bounds:number[],state:ReturnType<typeof frameState>)=>{
+    prepare(terrainProgram!,terrainLocations,state)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,terrainBuffer);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0)
+    gl.viewport(0,0,pixelWidth,pixelHeight)
+    gl.uniform2f(terrainLocations.resolution,pixelWidth,pixelHeight);gl.uniform4fv(terrainLocations.captureBounds,bounds)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
   }
   const draw=()=>{
     if(disposed||!fieldReady||!brushesReady||gl.isContextLost())return
-    prepare();gl.drawArrays(gl.TRIANGLES,0,3)
+    const nextCloudKey=JSON.stringify([width,height,sceneSeed])
+    if(cloudKey!==nextCloudKey){
+      // Keep the static wash below 120k pixels. Page geometry and tone changes
+      // reuse it; only seed or paper-size changes need another noise pass.
+      const scale=Math.min(.5,Math.sqrt(120_000/((width+64)*(height+64))))
+      const cloudWidth=Math.max(1,Math.floor((width+64)*scale)),cloudHeight=Math.max(1,Math.floor((height+64)*scale))
+      gl.activeTexture(gl.TEXTURE12);gl.bindTexture(gl.TEXTURE_2D,textures[12])
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,cloudWidth,cloudHeight,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+      gl.useProgram(cloudProgram);gl.bindVertexArray(vao)
+      gl.bindFramebuffer(gl.FRAMEBUFFER,terrainBuffer);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,textures[12],0)
+      gl.viewport(0,0,cloudWidth,cloudHeight)
+      gl.uniform2f(cloudLocations.resolution,cloudWidth,cloudHeight);gl.uniform2f(cloudLocations.size,width,height);gl.uniform1f(cloudLocations.seed,sceneSeed)
+      gl.drawArrays(gl.TRIANGLES,0,3);gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+      cloudKey=nextCloudKey;canvas.dataset.cloudRevision=String(++cloudRevision)
+    }
+    const state=frameState()
+    // Include the mirrored coordinate range and a ripple/filter margin. A
+    // padded texture prevents reflections from smearing at the canvas edge.
+    const padX=3*width/canvas.width,padY=2*height/canvas.height
+    const minHorizon=Math.min(fromPlan?.river.horizon??0,toPlan?.river.horizon??0)
+    const maxHorizon=Math.max(fromPlan?.river.horizon??0,toPlan?.river.horizon??0)
+    const top=Math.min(0,(2*minHorizon-1)*height)-padY,bottom=Math.max(height,2*maxHorizon*height)+padY
+    const bounds=[-padX,top,width+2*padX,bottom-top]
+    const pixelWidth=canvas.width+6,pixelHeight=Math.ceil(bounds[3]*canvas.height/height)
+    // Palette, moving water, protection fields and transient fog do not alter
+    // the stored material weights. Brush/companion transitions do, until done.
+    const key=JSON.stringify([mountainRevision,sceneSeed,width,height,pixelWidth,pixelHeight,bounds,state.paint,state.companion.opacity,state.companion.reveal,toPlan?.pineMask])
+    gl.activeTexture(gl.TEXTURE10);gl.bindTexture(gl.TEXTURE_2D,textures[10])
+    if(key!==terrainKey){
+      if(terrainWidth!==pixelWidth||terrainHeight!==pixelHeight){
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,pixelWidth,pixelHeight,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+        terrainWidth=pixelWidth;terrainHeight=pixelHeight
+      }
+      paintToTexture(textures[10],pixelWidth,pixelHeight,bounds,state)
+      terrainKey=key;canvas.dataset.terrainRevision=String(++terrainRevision)
+    }
+    prepare(program!,locations,state);gl.viewport(0,0,canvas.width,canvas.height)
+    gl.uniform4fv(locations.terrainBounds,bounds);gl.drawArrays(gl.TRIANGLES,0,3)
   }
   const rememberVisibleInk=()=>{
     if(!fieldReady||!brushesReady)return
     // Ping-pong GPU memory records the actual partially erased/drawn ink.
     // A second menu click therefore continues from the visible brush marks.
-    prepare()
+    const state=frameState()
     const next=memoryIndex===5?6:5
     gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_2D,textures[next])
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,canvas.width,canvas.height,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,terrainBuffer);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,textures[next],0)
-    gl.uniform1i(locations.capture,1);gl.drawArrays(gl.TRIANGLES,0,3)
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.uniform1i(locations.capture,0)
+    paintToTexture(textures[next],canvas.width,canvas.height,[0,0,width,height],state)
     memoryIndex=next;gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,textures[memoryIndex])
   }
   const tick=(now:number)=>{
@@ -326,7 +433,7 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
   const ready=loadInkBrushes().then(images=>{
     if(disposed||invalidated)return
     images.forEach((image,index)=>{
-      const unit=index<3?index+2:index+4
+      const unit=index<3?index+2:index<6?index+4:11
       gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,textures[unit]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image)
     })
@@ -359,7 +466,7 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
       if(toPlan&&update.mode!=='replace'&&update.plan.pineMask!==toPlan.pineMask)update={...update,mode:update.plan.pineMask&2?'add':'prune'}
       if(phase==='settled'&&toPlan&&!(toPlan.pineMask&2)&&update.plan.pineMask&2)update={plan:toPlan,mode:'retain'}
       const plan={...update.plan,boats:planInkBoats(nextWidth,nextHeight,update.plan.river,guards,seed,width===nextWidth&&height===nextHeight?toPlan?.boats:undefined)}
-      const nextLandscapeGeometry=JSON.stringify([plan.mountains,plan.pineKinds,plan.pineSlots])
+      const nextLandscapeGeometry=JSON.stringify([plan.mountainVariant,plan.mountains,plan.pineKinds,plan.pineSlots])
       const progress=transitionProgress()
       const visiblePlan=fromPlan&&toPlan?blendInkLandscape(fromPlan,toPlan,progress):plan
       if(nextLandscapeGeometry!==landscapeGeometry){
@@ -383,6 +490,7 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
       canvas.dataset.pineKinds=plan.pineKinds.join(',')
       canvas.dataset.basePine=JSON.stringify({mountain:plan.mountains[2],kind:plan.pineKinds[0],slot:plan.pineSlots[0]})
       canvas.dataset.pineSlots=JSON.stringify(plan.pineSlots)
+      canvas.dataset.mountainVariant=String(plan.mountainVariant)
       canvas.dataset.boatPlan=JSON.stringify(plan.boats);canvas.dataset.boatCount=String(plan.boats.length);canvas.dataset.boatKinds=plan.boats.map(b=>b.kind).join(',')
       canvas.dataset.riverPlan=JSON.stringify(plan.river)
       lastLayoutKey=layoutKey
@@ -391,7 +499,7 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
       gl.useProgram(program)
       if(nextLandscapeGeometry!==landscapeGeometry){
         landscapeGeometry=nextLandscapeGeometry
-        gl.uniform1f(locations.seed,seed*97)
+        sceneSeed=seed*97
         canvas.dataset.mountainRevision=String(++mountainRevision);canvas.dataset.mountainPlan=JSON.stringify(plan.mountains)
       }
       const pixelWidth=Math.max(1,Math.round(width*ratio)),pixelHeight=Math.max(1,Math.round(height*ratio))
