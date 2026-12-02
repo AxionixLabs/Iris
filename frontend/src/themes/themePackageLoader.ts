@@ -12,6 +12,8 @@ export class ThemePackageLoader {
   private failedStyles=new Map<string,HTMLLinkElement[]>()
   private fonts=new Map<string,Promise<void>>()
   constructor(entries:Record<string,PackageEntry>){this.entries=entries}
+  register(id:string,entry:PackageEntry){this.entries[id]=entry;this.definitions.delete(id);this.scenes.delete(id)}
+  unregister(id:string){delete this.entries[id];this.definitions.delete(id);this.scenes.delete(id)}
 
   private async importWithStyles<T>(id:string,load:()=>Promise<T>):Promise<T>{
     const failed=this.failedStyles.get(id)
@@ -46,7 +48,8 @@ export class ThemePackageLoader {
       const value=module.default
       if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==5||value.manifest.format!=='deskflow-theme'||!value.manifest.controls||!value.manifest.styles||!value.manifest.fonts)
         throw new Error('主题包入口配置无效：'+id)
-      if(Object.keys(value).some(key=>!['manifest','icons','Brand','loadScene'].includes(key)))throw new Error('主题包入口存在未定义字段：'+id)
+      if(Object.keys(value).some(key=>!['manifest','icons','Brand','loadScene','activate'].includes(key)))throw new Error('主题包入口存在未定义字段：'+id)
+      if(value.activate!==undefined&&typeof value.activate!=='function')throw new Error('主题包 activate 必须是函数：'+id)
       if(value.loadScene!==undefined&&typeof value.loadScene!=='function')throw new Error('主题包 loadScene 必须是函数：'+id)
       if(typeof value.manifest.assets?.logo!=='string'||!value.manifest.assets.logo||value.manifest.assets.logo.startsWith('./assets/'))
         throw new Error('主题包入口未解析品牌资源：'+id)
@@ -63,7 +66,7 @@ export class ThemePackageLoader {
     if(typeof fonts.url!=='string'||!fonts.url||fonts.url.startsWith('./assets/'))return Promise.reject(new Error('主题包字体资源未解析：'+manifest.id))
     if(typeof document==='undefined')return Promise.resolve()
     if(typeof FontFace==='undefined')return Promise.reject(new Error('当前运行环境不支持自定义字体'))
-    const family=themeFontFamilyName(manifest.id,fonts.family),key=[family,fonts.url,fonts.weight,fonts.style].join('|')
+    const family=themeFontFamilyName(manifest.id,fonts.family,fonts.url),key=[family,fonts.url,fonts.weight,fonts.style].join('|')
     const cached=this.fonts.get(key)
     if(cached)return cached
     const pending=new FontFace(family,`url(${JSON.stringify(fonts.url)})`,{weight:fonts.weight,style:fonts.style,display:'swap'})
@@ -74,7 +77,7 @@ export class ThemePackageLoader {
 
   async load(id:string,includeScene=false):Promise<LoadedThemePackage>{
     const definition=await this.definition(id)
-    const base={manifest:definition.manifest,runtime:{icons:definition.icons,Brand:definition.Brand,Scene:null}}
+    const base={manifest:definition.manifest,runtime:{icons:definition.icons,Brand:definition.Brand,activate:definition.activate,Scene:null}}
     if(!includeScene||!definition.loadScene)return base
     const cached=this.scenes.get(id)
     if(cached)return cached

@@ -1,6 +1,6 @@
 import {createContext,useContext,useEffect,useState,type ReactNode} from 'react'
 import {waitForApi} from '../platform/nativeApi'
-import {themePackageLoader} from './themePackageRegistry'
+import {themePackageLoader,refreshThemeCatalog} from './themePackageRegistry'
 import {normalizeThemePackage,sceneThemeValue} from './themePackages'
 import type {ThemeConfig} from './themeManager'
 import type {LoadedThemePackage} from './types'
@@ -28,6 +28,7 @@ function loadInitialTheme():Promise<InitialTheme>{
       const fetched=await api.get_config()
       if(!fetched||typeof fetched!=='object'||Array.isArray(fetched))throw new Error('无法读取应用配置，请重新加载')
       config=beforeRead===revision?fetched:{...fetched,...config}
+      await refreshThemeCatalog()
       const includeScene=!new URLSearchParams(window.location.search).get('dialog')
       for(;;){
         const beforeLoad=revision

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -142,6 +143,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             packagedApplication = isPackagedApplication;
             string root = AppDomain.CurrentDomain.BaseDirectory;
             config = new ConfigStore(Path.Combine(root, "config.json"), platform.Paths.UserDataDirectory);
+            themePackages = new ThemePackageCatalog(Path.Combine(root,"frontend","dist"),Path.Combine(config.UserDirectory,"themes"));
             config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
             Dictionary<string, object> startupConfig = config.Get();
             object rawStartTab;
@@ -633,6 +635,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     frontendDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping("deskflow-themes.local",ThemeCacheDirectory,CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "deskflow-device.local",
                     devices.OutputDirectory,
@@ -818,7 +821,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (!String.IsNullOrWhiteSpace(dialogId)) return;
                 activeView = JsonUtil.StringValue(Get(request, "view"), "settings");
                 if (string.Equals(activeView, "devicemesh", StringComparison.Ordinal))
-                    ShowDeviceMeshAsync(ReadViewBounds(Get(request, "bounds")));
+                    ShowDeviceMeshAsync(ReadViewBounds(Get(request, "bounds")),
+                        Math.Max(0, (int)Math.Ceiling(JsonUtil.DoubleValue(Get(request, "cornerRadius"), 0))));
                 else HideDeviceMesh();
                 return;
             }
@@ -1387,7 +1391,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Execute("window.openAiSubmission&&window.openAiSubmission()");
         }
 
-        private async void ShowDeviceMeshAsync(Rectangle bounds)
+        private async void ShowDeviceMeshAsync(Rectangle bounds, int cornerRadius)
         {
             if (webViewEnvironment == null || quitting) return;
             try
@@ -1418,6 +1422,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     1.0,
                     normalizedBounds.Width / (double)DeviceMeshPreferredViewportWidth));
                 deviceMeshBrowser.Bounds = normalizedBounds;
+                ApplyDeviceMeshClip(deviceMeshBrowser, cornerRadius);
                 deviceMeshBrowser.ZoomFactor = zoom;
                 if (!string.Equals(activeView, "devicemesh", StringComparison.Ordinal))
                 {
@@ -1446,6 +1451,28 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 browser.BringToFront();
             }
             if (!quitting) deviceMeshDisposeTimer.Start();
+        }
+
+        internal static void ApplyDeviceMeshClip(Control viewport, int radius)
+        {
+            Region previous = viewport.Region;
+            int diameter = Math.Min(Math.Max(0, radius) * 2,
+                Math.Min(viewport.ClientSize.Width, viewport.ClientSize.Height));
+            if (diameter <= 0) viewport.Region = null;
+            else
+            {
+                int width = viewport.ClientSize.Width, height = viewport.ClientSize.Height;
+                using (GraphicsPath outline = new GraphicsPath())
+                {
+                    outline.AddArc(0, 0, diameter, diameter, 180, 90);
+                    outline.AddArc(width - diameter, 0, diameter, diameter, 270, 90);
+                    outline.AddArc(width - diameter, height - diameter, diameter, diameter, 0, 90);
+                    outline.AddArc(0, height - diameter, diameter, diameter, 90, 90);
+                    outline.CloseFigure();
+                    viewport.Region = new Region(outline);
+                }
+            }
+            if (previous != null) previous.Dispose();
         }
 
         private void DisposeDeviceMeshBrowser()
@@ -2326,8 +2353,45 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             nativeBackdropActive = backdrop.Apply(Handle, !fullScreen, ThemeAcrylicTint, ThemeDarkMode);
         }
 
-        private readonly ThemePackageCatalog themePackages = new ThemePackageCatalog(
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "frontend", "dist"));
+        private readonly ThemePackageCatalog themePackages;
+        internal string ThemeCacheDirectory {get{return themePackages.Bundles.CacheRoot;}}
+        internal object GetThemePackages(){return new Dictionary<string,object>{{"ok",true},{"items",themePackages.Bundles.Refresh()}};}
+        internal object ImportThemePackage(Form owner,bool debugMode)
+        {
+            if(InvokeRequired)return Invoke(new Func<object>(()=>ImportThemePackage(owner,debugMode)));
+            if(!debugMode)return new Dictionary<string,object>{{"ok",false},{"message","请在调试模式中导入可信来源的主题包，主题包含可执行场景脚本"}};
+            using(var dialog=new OpenFileDialog{Filter="DeskFlow 主题包 (*.dftheme)|*.dftheme",Title="导入可信主题包"})
+            {
+                if(dialog.ShowDialog(owner??this)!=DialogResult.OK)return new Dictionary<string,object>{{"ok",true},{"cancelled",true}};
+                try{
+                    themePackages.Bundles.Import(dialog.FileName,true);
+                    NotifyThemePackagesChanged();
+                    return new Dictionary<string,object>{{"ok",true}};
+                }
+                catch(Exception error){return new Dictionary<string,object>{{"ok",false},{"message",error.Message}};}
+            }
+        }
+        internal void NotifyThemePackagesChanged()
+        {
+            const string updated="{\"kind\":\"theme-packages-updated\"}";
+            if(browser.CoreWebView2!=null)browser.CoreWebView2.PostWebMessageAsJson(updated);
+            foreach(var window in webViewDialogs.Values.ToArray())if(window.CoreWebView!=null)window.CoreWebView.PostWebMessageAsJson(updated);
+            ApplyCurrentBackdrop();
+            foreach(var window in webViewDialogs.Values.ToArray())window.ApplyNativeWindowChrome();
+        }
+
+        internal object ExportThemePackage(Form owner,string id,bool debugMode)
+        {
+            if(InvokeRequired)return Invoke(new Func<object>(()=>ExportThemePackage(owner,id,debugMode)));
+            if(!debugMode)return new Dictionary<string,object>{{"ok",false},{"message","仅调试模式可导出主题包"}};
+            try{
+                byte[] bytes=themePackages.Bundles.Export(id,true);
+                using(var dialog=new SaveFileDialog{Filter="DeskFlow 主题包 (*.dftheme)|*.dftheme",FileName=id+".dftheme",DefaultExt="dftheme",Title="导出当前主题包"}){
+                    if(dialog.ShowDialog(owner??this)!=DialogResult.OK)return new Dictionary<string,object>{{"ok",true},{"cancelled",true}};
+                    File.WriteAllBytes(dialog.FileName,bytes);return new Dictionary<string,object>{{"ok",true}};
+                }
+            }catch(Exception error){return new Dictionary<string,object>{{"ok",false},{"message",error.Message}};}
+        }
 
         internal string NormalizeThemeSelection(string selection) { return themePackages.NormalizeSelection(selection); }
         internal bool IsThemeAvailable(string selection) { return themePackages.IsAvailable(selection); }

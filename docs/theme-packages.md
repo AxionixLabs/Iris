@@ -1,6 +1,6 @@
 # DeskFlow 主题包 v5
 
-当前作者格式为 schemaVersion 5，内置 classic / coast 的包版本为 4.0.0。主题源码位于 frontend/src/themes/<id>/，每包自行声明区域、亮暗颜色、控件、图标、资源和场景，新增包无需改 App、公共 CSS 或原生主题分支。主题协议与发布/更新清单协议互不相干。
+当前作者格式为 schemaVersion 5，内置 classic / coast / ink 三套主题，包版本以各包元数据为准。主题源码位于 frontend/src/themes/<id>/，每包自行声明区域、亮暗颜色、控件、图标、资源和场景，新增包无需改 App、公共 CSS 或原生主题分支。主题协议与发布/更新清单协议互不相干。
 
 ## 作者交付物
 
@@ -15,7 +15,7 @@ npm.cmd --prefix frontend run validate:themes
 npm.cmd --prefix frontend run theme:preview
 ```
 
-工作台地址 http://127.0.0.1:5188/theme-kit.html。按中文页面/部件查找，编辑后验证；可在真实页面定位元素、检查亮暗/窄窗口和按钮状态，导出完整 ZIP。导入的 JS/CSS 场景不执行；原生毛玻璃、绘制算法和额外资源需要构建及宿主验证。所有预览使用模拟 API 和隔离的内存草稿，不能操作真实设备或建单。
+工作台地址 http://127.0.0.1:5188/theme-kit.html。按中文页面/部件查找，编辑后验证；可在真实页面定位元素、检查亮暗/窄窗口和按钮状态，导出可安装的单文件 `.dftheme`，并保留完整 ZIP 源码出口。可重新导入包含源码的 `.dftheme`；预览不执行导入的场景脚本，打包只编译脚本。原生毛玻璃、绘制算法和额外资源需要安装到宿主验证。所有预览使用模拟 API 和隔离的内存草稿，不能操作真实设备或建单。
 
 ## 源码格式
 
@@ -55,7 +55,9 @@ const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',
 export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]},fonts:{...manifest.fonts,url:manifest.fonts.source?assets[manifest.fonts.source]:undefined}} as ThemeManifest} satisfies ThemePackageDefinition
 ```
 
-两个 query import 由构建器生成配置/CSS，不是磁盘文件。运行时可选 icons、Brand、loadScene；loadScene 必须延迟导入包内场景。相对代码引用只允许包内文件及 ../types。可选磁盘代码为 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts；不得随意创建额外代码文件名。
+两个 query import 由构建器生成配置/CSS，不是磁盘文件。运行时可选 icons、Brand、loadScene、activate；loadScene 必须延迟导入包内场景。相对代码引用只允许包内文件及 ../types。可选磁盘代码为 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts；不得随意创建额外代码文件名。
+
+`activate()` 在主题应用到窗口后调用，可返回清理函数；切走、同 ID 更新和窗口卸载时清理观察器、事件与临时样式。不要在入口模块顶层启动 DOM 观察或全局事件，已导入模块会被缓存。墨隐按此约定管理选择纹理。
 
 海岛仍完整持有 scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts、styles.css；palette.ts 读取自己的 scene.json。鸟、船、树由包内 Canvas 程序生成纹理，没有外部参考包资源。新增主题可以自行提供绘制代码，只改该主题包；纯 JSON 不会自动生成新布局或绘制算法。
 
@@ -71,8 +73,16 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 源文件 → theme-source.mjs 按固定映射组装 → 完整渲染校验 → 本包虚拟配置/CSS → index.ts 动态导入 → ThemeManager/Provider → 各窗口。同一页面不会预先加载所有包；场景只在主窗口需要时加载，独立窗口加载基础配置、图标、品牌。
 
-frontend/dist/themes/<id>/theme.json 是生成的聚合机器文件，供宿主读取材质与颜色，不能手工编辑或作为作者模板。原生 ThemePackageCatalog 同步识别 v5，前端和宿主需一起构建。v4 单文件包不能直接使用，应转成完整 v5 结构；没有旧字段别名或静默兼容层。
+正式构建为每个主题生成 `frontend/dist/themes/<id>.dftheme`，不再另外输出 `<id>/theme.json` 或将全部主题编进业务 JS。包内 `compiled/theme.json` 是聚合机器文件，供宿主读取材质与颜色，不能手工编辑或作为作者模板。原生 ThemePackageCatalog 先校验包，再从运行缓存读取材质；前端和宿主需一起构建。v4 单文件包不能直接使用，应转成完整 v5 结构；没有旧字段别名或静默兼容层。
 
 契约职责：theme-authoring.contract.json 固定作者文件、短路径、页面说明与内部映射；theme-package.contract.json 固定编译后的渲染形状、CSS 绑定与变量白名单。二者不参与主业务 JS，参数索引和预览工具仅开发服务可用，不随正式入口加载。
 
 验证：validate:themes、typecheck、build；再检查亮/暗、宽/窄、状态、相关弹窗和独立窗口。作者工具的字段说明覆盖率不是“任意设计可纯 JSON 实现”的比例；真实支持边界见完整指南，不把属性色块替代实际页面验收。
+
+## 单文件交付、安装与版本管理
+
+[单文件包协议与验收](theme-bundle-migration.md) 固定容器结构、SDK、缓存、可信策略和命令。作者可继续维护分文件源码；希望一次只提交一个文件时，将导出的 `<id>.dftheme` 放在 `frontend/theme-bundles/`，开发服务和构建自动发现。不要与源码目录主题重名。内置源码保留用于代码评审与场景开发，现有源码不会自动删除。
+
+客户端在“设置 → 系统设置”中，只有开启会话调试模式才显示“导入主题包 / 导出当前主题包”；两条原生接口也检查同一个调试状态。导入成功广播目录变更，所有已打开窗口刷新；同 ID 的新哈希准备成功后替换，失败保留当前画面。普通模式可选择已安装主题，但不能导入或导出。
+
+应用自带包受安装来源信任；外部 JS 主题仅在调试模式下由用户主动导入可信文件。SHA-256 校验用于完整性，不是作者签名或脚本沙箱。SDK 共享应用 React/JSX 与模块重试传输，避免第二份 React；客户端无需 Node/Vite，也不执行 TS/TSX。

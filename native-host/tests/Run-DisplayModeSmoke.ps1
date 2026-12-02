@@ -47,6 +47,10 @@ Copy-Item -LiteralPath $sdk.LoaderPath -Destination $output -Force
 $frontendOutput = Join-Path $output 'frontend'
 New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'frontend\dist') -Destination $frontendOutput -Recurse -Force
+if ($ThemeSystemOnly) {
+    & node (Join-Path $repo 'frontend\tests\buildThemeBundleFixture.mjs') (Join-Path $output 'external-probe.dftheme')
+    if ($LASTEXITCODE -ne 0) { throw 'External theme fixture failed' }
+}
 [string[]]$smokeArguments = if ($SkipScreenCapture) { @('--skip-screen-capture') } else { @() }
 if ($RecordsOnly) { $smokeArguments += '--records-only' }
 if ($ScreenshotToolbarOnly) { $smokeArguments += '--screenshot-toolbar-only' }

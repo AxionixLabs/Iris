@@ -1,0 +1,170 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace DeskFlow.Native
+{
+    // A ZIP is a delivery container, not a script sandbox. Only application
+    // bundles or packages explicitly imported in developer mode are executable.
+    internal sealed class ThemeBundleStore
+    {
+        private readonly string bundledDirectory, userDirectory;
+        internal readonly string CacheRoot;
+        private readonly Dictionary<string, Dictionary<string, object>> items = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+        internal ThemeBundleStore(string frontendDirectory, string userRoot = null)
+        {
+            bundledDirectory = Path.Combine(frontendDirectory, "themes");
+            userDirectory = userRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow", "themes");
+            CacheRoot = Path.Combine(userDirectory, "cache");
+            Directory.CreateDirectory(CacheRoot);
+        }
+        private static Dictionary<string, object> Map(object value) { return value as Dictionary<string, object> ?? new Dictionary<string, object>(); }
+        private static string Text(Dictionary<string, object> value, string key) { object result; return value.TryGetValue(key, out result) ? JsonUtil.StringValue(result, "") : ""; }
+        private static string Hash(byte[] bytes) { using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
+        private static void Fields(Dictionary<string,object> value,params string[] fields)
+        {
+            if(value==null||value.Count!=fields.Length||fields.Any(field=>!value.ContainsKey(field)))throw new InvalidDataException("主题包清单字段不兼容");
+        }
+        private static byte[] Bytes(string file)
+        {
+            if(new FileInfo(file).Length>64*1024*1024)throw new InvalidDataException("主题包超过 64 MB");
+            return File.ReadAllBytes(file);
+        }
+        private static Dictionary<string,object> Parse(byte[] bytes)
+        {
+            string text=new UTF8Encoding(false,true).GetString(bytes);var stack=new Stack<HashSet<string>>();
+            foreach(Match token in Regex.Matches(text,"\"(?:\\\\.|[^\"\\\\])*\"|[{}\\[\\]]")){
+                if(token.Value=="{")stack.Push(new HashSet<string>(StringComparer.Ordinal));
+                else if(token.Value=="[")stack.Push(null);
+                else if(token.Value=="}"||token.Value=="]"){if(stack.Count>0)stack.Pop();}
+                else{int next=token.Index+token.Length;while(next<text.Length&&Char.IsWhiteSpace(text[next]))next++;
+                    if(next<text.Length&&text[next]==':'&&stack.Count>0&&stack.Peek()!=null&&!stack.Peek().Add(JsonUtil.CreateSerializer().Deserialize<string>(token.Value)))throw new InvalidDataException("主题包 JSON 存在重复字段");}
+            }
+            return JsonUtil.CreateSerializer().Deserialize<Dictionary<string,object>>(text);
+        }
+        private static bool Safe(string path)
+        {
+            if (String.IsNullOrEmpty(path) || path.Length > 240 || path.StartsWith("/") || Regex.IsMatch(path, @"[\\\x00-\x1f:]")) return false;
+            return path.Split('/').All(part => part != "" && part != "." && part != ".." && !part.EndsWith(".") && !part.EndsWith(" ") && !Regex.IsMatch(part, @"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)", RegexOptions.IgnoreCase));
+        }
+        private Dictionary<string, object> Read(string file,byte[] snapshot=null)
+        {
+            byte[] bytes = snapshot??Bytes(file);
+            if (bytes.Length > 64 * 1024 * 1024) throw new InvalidDataException("主题包超过 64 MB");
+            string archiveHash = Hash(bytes);
+            using (ZipArchive zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
+            {
+                if (zip.Entries.Count > 1024) throw new InvalidDataException("主题包文件过多");
+                var entries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                long total = 0;
+                foreach (ZipArchiveEntry entry in zip.Entries)
+                {
+                    if (!Safe(entry.FullName) || entries.ContainsKey(entry.FullName) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000) throw new InvalidDataException("主题包路径不安全或重复：" + entry.FullName);
+                    total += entry.Length;
+                    if (entry.Length > 32 * 1024 * 1024 || total > 128 * 1024 * 1024) throw new InvalidDataException("主题包解压大小超限");
+                    using (Stream input = entry.Open()) using (MemoryStream output = new MemoryStream())
+                    {
+                        var buffer = new byte[8192]; int count;
+                        while ((count = input.Read(buffer, 0, buffer.Length)) > 0) { if (output.Length + count > entry.Length) throw new InvalidDataException("主题包文件长度不匹配"); output.Write(buffer, 0, count); }
+                        if (output.Length != entry.Length) throw new InvalidDataException("主题包文件不完整");
+                        entries.Add(entry.FullName, output.ToArray());
+                    }
+                }
+                byte[] raw;
+                if (!entries.TryGetValue("manifest.json", out raw)) throw new InvalidDataException("缺少主题包清单");
+                var manifest = Parse(raw);
+                Fields(manifest,"format","schemaVersion","bundleKind","sdkVersion","theme","payload","contentSha256","files");
+                object value;
+                if (Text(manifest, "format") != "deskflow-theme-bundle" || !(manifest["schemaVersion"] is int) || (int)manifest["schemaVersion"] != 1 || Text(manifest, "bundleKind") != "runtime" || !(manifest["sdkVersion"] is int) || (int)manifest["sdkVersion"] != 1) throw new InvalidDataException("主题包格式或 SDK 不兼容，请重新打包");
+                var identity = Map(manifest["theme"]); string id = Text(identity, "id");
+                Fields(identity,"schemaVersion","id","name","description","version","format");
+                if (!Regex.IsMatch(id, "^[a-z][a-z0-9-]{0,63}$") || id == "none") throw new InvalidDataException("主题包 ID 无效");
+                var payload = Map(manifest["payload"]);
+                Fields(payload,"manifest","sourceRoot","entry","styles");
+                if(payload["sourceRoot"]!=null&&Text(payload,"sourceRoot")!="source")throw new InvalidDataException("主题源码目录不兼容");
+                if (Text(payload, "entry") != "runtime/index.js" || Text(payload, "manifest") != "compiled/theme.json") throw new InvalidDataException("主题包入口不兼容");
+                var declared = manifest["files"] as IList;
+                if (declared == null) throw new InvalidDataException("主题包文件清单无效");
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var records = new SortedDictionary<string, string>(StringComparer.Ordinal);
+                foreach (object item in declared)
+                {
+                    var record = Map(item); string path = Text(record, "path"), expected = Text(record, "sha256");
+                    Fields(record,"path","size","sha256");
+                    if (!Safe(path) || !names.Add(path) || path == "manifest.json" || !entries.TryGetValue(path, out raw) || !Regex.IsMatch(expected, "^[a-f0-9]{64}$") || !(record["size"] is int) || (int)record["size"] != raw.Length || Hash(raw) != expected) throw new InvalidDataException("主题文件摘要不匹配：" + path);
+                    if (!path.StartsWith("runtime/", StringComparison.Ordinal) && !path.StartsWith("source/", StringComparison.Ordinal) && path != "compiled/theme.json") throw new InvalidDataException("主题包包含未声明区域");
+                    records.Add(path, path + "\0" + expected + "\0" + raw.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0");
+                }
+                if (entries.Count != names.Count + 1 || Hash(Encoding.UTF8.GetBytes(String.Concat(records.Values))) != Text(manifest, "contentSha256")) throw new InvalidDataException("主题包内容摘要不匹配");
+                if (!entries.TryGetValue("compiled/theme.json", out raw) || !entries.ContainsKey("runtime/index.js")) throw new InvalidDataException("主题包缺少运行入口");
+                var theme = Parse(raw);
+                if(identity.Any(pair=>!theme.ContainsKey(pair.Key)||!Object.Equals(pair.Value,theme[pair.Key])))throw new InvalidDataException("主题包编译清单身份不匹配");
+                if (Text(theme, "id") != id || Text(theme, "version") != Text(identity, "version") || Text(theme, "format") != "deskflow-theme" || !theme.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 5) throw new InvalidDataException("主题包身份不匹配");
+                var window = Map(theme["window"]);
+                if (Text(window, "material") != "opaque" && Text(window, "material") != "acrylic") throw new InvalidDataException("主题窗口材质不兼容");
+                var styles = new List<string>(); var stylePaths = payload["styles"] as IList;
+                if (stylePaths == null) throw new InvalidDataException("主题样式清单无效");
+                foreach (object style in stylePaths) { string path = style as string; if (!Safe(path) || !path.StartsWith("runtime/",StringComparison.Ordinal) || !path.EndsWith(".css",StringComparison.Ordinal) || !entries.ContainsKey(path)) throw new InvalidDataException("主题样式缺失"); styles.Add(path); }
+                string relative = archiveHash, directory = Path.Combine(CacheRoot, archiveHash);
+                // Re-check cached contents too. A hash-named folder is not trust.
+                foreach (var pair in entries.Where(pair=>pair.Key.StartsWith("runtime/",StringComparison.Ordinal)||pair.Key=="compiled/theme.json"))
+                {
+                    string target = Path.Combine(directory, pair.Key.Replace('/', Path.DirectorySeparatorChar));
+                    if(target.Length>=260||Path.GetDirectoryName(target).Length>=248)throw new InvalidDataException("主题运行资源的缓存路径超过 Windows 限制，请缩短资源文件名或用户目录");
+                    if (!File.Exists(target) || Hash(File.ReadAllBytes(target)) != Hash(pair.Value)) { Directory.CreateDirectory(Path.GetDirectoryName(target)); File.WriteAllBytes(target, pair.Value); }
+                }
+                string baseUrl = "https://deskflow-themes.local/" + relative + "/";
+                return new Dictionary<string, object> {
+                    {"id", id}, {"name", Text(theme,"name")}, {"description",Text(theme,"description")}, {"version",Text(theme,"version")},
+                    {"preview", Map(window["background"])}, {"bundle",new Dictionary<string,object>{{"hash",archiveHash},{"entry",baseUrl+"runtime/index.js"},{"styles",styles.Select(path=>baseUrl+path).ToArray()}}},
+                    {"theme",theme},{"bundleFile",file},{"manifestPath",Path.Combine(directory,"compiled","theme.json")}
+                };
+            }
+        }
+        internal object[] Refresh()
+        {
+            lock (items)
+            {
+                items.Clear();
+                if (Directory.Exists(bundledDirectory)) foreach (string file in Directory.GetFiles(bundledDirectory, "*.dftheme")) Add(file);
+                string approvals = Path.Combine(userDirectory, "approved");
+                if (Directory.Exists(approvals)) foreach (string file in Directory.GetFiles(approvals, "*.dftheme"))
+                    try{if (File.Exists(file+".sha256") && File.ReadAllText(file+".sha256")==Hash(Bytes(file))) Add(file);}catch(Exception error){NativeLog.Write("Theme approval rejected: "+error.Message);}
+                return items.Values.Select(item => (object)new Dictionary<string, object>(item.Where(pair => pair.Key != "theme" && pair.Key != "manifestPath" && pair.Key != "bundleFile").ToDictionary(pair => pair.Key, pair => pair.Value))).ToArray();
+            }
+        }
+        private void Add(string file) { try { var item = Read(file); items[Text(item, "id")] = item; } catch (Exception error) { NativeLog.Write("Theme bundle rejected: " + Path.GetFileName(file) + " " + error.Message); } }
+        internal Dictionary<string, object> Theme(string id)
+        {
+            lock(items) { Dictionary<string,object> item; return items.TryGetValue(id,out item) ? Map(item["theme"]) : null; }
+        }
+        internal void Import(string file, bool developerMode)
+        {
+            if (!developerMode) throw new InvalidOperationException("自定义主题包含可执行脚本，请在调试模式中导入可信来源的主题包");
+            byte[] snapshot=Bytes(file);var item = Read(file,snapshot); string id = Text(item,"id");
+            if (id == "classic") throw new InvalidOperationException("classic 为启动恢复主题，不能被导入包替换");
+            string root = Path.Combine(userDirectory,"approved"); Directory.CreateDirectory(root);
+            string target = Path.Combine(root,id+".dftheme"),temporary=target+".tmp"; File.WriteAllBytes(temporary,snapshot);
+            if (File.Exists(target)) File.Replace(temporary,target,null); else File.Move(temporary,target);
+            File.WriteAllText(target+".sha256",Hash(File.ReadAllBytes(target)));
+            Refresh();
+        }
+        internal byte[] Export(string id,bool developerMode)
+        {
+            if(!developerMode)throw new InvalidOperationException("仅调试模式可导出主题包");
+            lock(items){
+                Refresh();Dictionary<string,object> item;
+                if(!items.TryGetValue(id,out item))throw new InvalidOperationException("当前主题包不可用");
+                byte[] bytes=Bytes(Text(item,"bundleFile"));
+                if(Hash(bytes)!=Text(Map(item["bundle"]),"hash"))throw new InvalidDataException("主题包在导出时已变化，请重试");
+                return bytes;
+            }
+        }
+    }
+}

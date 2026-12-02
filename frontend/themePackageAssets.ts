@@ -1,4 +1,4 @@
-import {readFileSync,readdirSync} from 'node:fs'
+import {readFileSync,readdirSync,existsSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {resolve,dirname,sep} from 'node:path'
 import type {Plugin} from 'vite'
@@ -7,6 +7,7 @@ import {resolveThemeVariables} from './src/themes/themeVariables.ts'
 import {renderThemeStyleCss} from './src/themes/themeStyleTokens.ts'
 import type {ThemeManifest} from './src/themes/types.ts'
 import {readThemeSource,sourceFiles} from './src/themes/theme-source.mjs'
+import {readBundledThemes} from './themeBundleSources.mjs'
 
 // Local theme content, separate from application update/release manifests.
 export function themePackageAssets():Plugin {
@@ -17,8 +18,8 @@ export function themePackageAssets():Plugin {
   const configId='\0deskflow-theme-config:'
   const normalize=(path:string)=>path.replaceAll('\\','/')
   const styleModule=(manifestPath:string)=>styleId+normalize(manifestPath)+'.css'
-  const manifests=()=>readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>
-    readThemeSource(root+entry.name) as ThemeManifest)
+  const manifests=()=>[...readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>
+    readThemeSource(root+entry.name) as ThemeManifest),...readBundledThemes(resolve(root,'../..')).map(bundle=>bundle.compiledManifest as ThemeManifest)]
   const preview=(manifest:ThemeManifest,tone:'dark'|'light')=>{
     const variables=resolveThemeVariables(manifest,tone) as Record<string,string>
     let value=manifest.regions[tone].page
@@ -26,7 +27,7 @@ export function themePackageAssets():Plugin {
     const background=value.includes('var(')?manifest.window.background[tone]:value
     // A flat paper colour cannot identify a pictorial theme. Embed its SVG
     // brand in the generated preview without loading the package runtime.
-    if(manifest.assets.logo.endsWith('.svg')&&!/(?:gradient|url)\(/i.test(background)){
+    if(manifest.assets.logo.endsWith('.svg')&&existsSync(resolve(root,manifest.id,manifest.assets.logo))&&!/(?:gradient|url)\(/i.test(background)){
       const logo=readFileSync(resolve(root,manifest.id,manifest.assets.logo)).toString('base64')
       return `url("data:image/svg+xml;base64,${logo}") center / contain no-repeat ${background}`
     }
@@ -76,13 +77,5 @@ export function themePackageAssets():Plugin {
   generateBundle() {
     const errors=validateThemeRoot(root)
     if(errors.length)this.error('主题包校验失败：\n'+errors.map(error=>' - '+error).join('\n'))
-    for(const directory of readdirSync(root,{withFileTypes:true})) {
-      if(!directory.isDirectory())continue
-      try {
-        const manifest=readThemeSource(root+directory.name)
-        const source=JSON.stringify(manifest)
-        this.emitFile({type:'asset',fileName:'themes/'+manifest.id+'/theme.json',source})
-      } catch { /* validator above reports the actionable error */ }
-    }
   }}
 }

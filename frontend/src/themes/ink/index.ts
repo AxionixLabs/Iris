@@ -6,7 +6,8 @@ const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',
 const inkDrops=['burst','speckle','stroke','splash','pool','trail'] as const
 // The workbench injects package CSS as text. Resolve this artwork through the
 // package entry as well, so its URL stays correct in previews and native builds.
-if(typeof document!=='undefined'){
+function activate(){
+ if(typeof document==='undefined')return
   const artwork=document.querySelector<HTMLStyleElement>('style[data-ink-art]')??document.createElement('style')
   artwork.dataset.inkArt='true'
   const drops=inkDrops.map(kind=>`--ink-selection-${kind}-art:url(${JSON.stringify(assets[`./assets/selection-${kind}.png`])})`).join(';')
@@ -61,10 +62,11 @@ if(typeof document!=='undefined'){
   }
   document.addEventListener('click',reselect,true)
   if(enabled())scan(document)
-  import.meta.hot?.dispose(()=>{selections.disconnect();document.removeEventListener('click',reselect,true)})
+  return()=>{selections.disconnect();document.removeEventListener('click',reselect,true);artwork.remove();document.querySelectorAll<HTMLElement>('[data-ink-selection-variant]').forEach(element=>{delete element.dataset.inkSelectionVariant;element.style.removeProperty('--ink-selection-art')})}
 }
 
 export default {
+  activate,
   manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]},fonts:{...manifest.fonts,url:manifest.fonts.source?assets[manifest.fonts.source]:undefined}} as ThemeManifest,
   loadScene:()=>import('./scene').then(module=>module.InkLandscape),
 } satisfies ThemePackageDefinition

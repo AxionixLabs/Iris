@@ -1,7 +1,7 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type Dispatch,type SetStateAction} from 'react'
 import {flushSync} from 'react-dom'
 import {themePackages,resolveThemeVariables,sceneThemeValue} from './themePackages'
-import {themePackageLoader} from './themePackageRegistry'
+import {themePackageLoader,themeCatalogRevision,subscribeThemeCatalog,refreshThemeCatalog} from './themePackageRegistry'
 import {ThemeManager,resolveFontVariables,resolveThemeSelection,type ThemeConfig} from './themeManager'
 import {transitionTheme} from '../features/theme/themeTransition'
 import {useSystemThemePreferences} from './useSystemThemePreferences'
@@ -12,6 +12,8 @@ type AppliedTheme={loaded:LoadedThemePackage;tone:ThemeTone;entryKey?:number}
 
 export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispatch<SetStateAction<T>>,save:(patch:ThemeConfig)=>Promise<ThemeConfig|null>){
   const initial=useInitialTheme()
+  const catalogRevision=useSyncExternalStore(subscribeThemeCatalog,themeCatalogRevision)
+  const appliedCatalog=useRef(catalogRevision)
   const [view,setView]=useState<AppliedTheme>(()=>({loaded:initial.loaded,tone:initial.config.theme==='light'?'light':'dark'}))
   const viewRef=useRef(view)
   const generation=useRef(0)
@@ -20,6 +22,12 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
   const finishPrelude=useRef<(()=>void)|null>(null)
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState(initial.error)
+  useEffect(()=>{
+    const webview=window.chrome?.webview
+    const refresh=(event:MessageEvent)=>{if(event.data?.kind==='theme-packages-updated')void refreshThemeCatalog(true).catch(reason=>setError(String(reason)))}
+    webview?.addEventListener('message',refresh)
+    return()=>webview?.removeEventListener('message',refresh)
+  },[])
   const [busy,setBusy]=useState(false)
   const system=useSystemThemePreferences()
   const pending=useRef(0)
@@ -52,11 +60,11 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
   useEffect(()=>{if(finishPrelude.current){finishPrelude.current();setPrelude(null)}},[desired.id,desired.tone])
   useEffect(()=>()=>{finishPrelude.current?.()},[])
   useEffect(()=>{
-    if(viewRef.current.loaded.manifest.id===desired.id&&viewRef.current.tone===desired.tone)return
+    if(viewRef.current.loaded.manifest.id===desired.id&&viewRef.current.tone===desired.tone&&appliedCatalog.current===catalogRevision)return
     const ticket=++generation.current
     setLoading(true)
     void themePackageLoader.load(desired.id,initial.includeScene).then(loaded=>{
-      if(ticket===generation.current)commit({loaded,tone:desired.tone})
+      if(ticket===generation.current){appliedCatalog.current=catalogRevision;commit({loaded,tone:desired.tone})}
     },reason=>{
       if(ticket!==generation.current)return
       setLoading(false);setError('主题加载失败：'+String(reason instanceof Error?reason.message:reason))
@@ -64,7 +72,7 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
       callbacks.current.setConfig(current=>({...current,theme:previous.tone,scene_theme:sceneThemeValue(previous.loaded.manifest.id)}))
     })
     return()=>{if(ticket===generation.current)generation.current++}
-  },[desired.id,desired.tone,initial.includeScene])
+  },[desired.id,desired.tone,initial.includeScene,catalogRevision])
   const resolved=useMemo(()=>{
     const {manifest,runtime}=view.loaded
     const entryKey=view.entryKey

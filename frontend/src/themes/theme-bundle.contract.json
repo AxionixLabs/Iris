@@ -1,0 +1,12 @@
+{
+  "format": "deskflow-theme-bundle",
+  "schemaVersion": 1,
+  "sdkVersion": 1,
+  "rootFields": ["format", "schemaVersion", "bundleKind", "sdkVersion", "theme", "payload", "contentSha256", "files"],
+  "themeFields": ["schemaVersion", "id", "name", "description", "version", "format"],
+  "sourcePayloadFields": ["manifest", "sourceRoot"],
+  "runtimePayloadFields": ["manifest", "sourceRoot", "entry", "styles"],
+  "fileFields": ["path", "size", "sha256"],
+  "paths": {"manifest": "manifest.json", "compiled": "compiled/theme.json", "source": "source", "entry": "runtime/index.js"},
+  "limits": {"archiveBytes": 67108864, "entryBytes": 33554432, "totalBytes": 134217728, "entries": 1024, "pathLength": 240}
+}

@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "theme:new": "node scripts/create-theme.mjs",
     "theme:guide": "node scripts/build-theme-guide.mjs",
-    "theme:preview": "vite --host 127.0.0.1 --port 5188 --open /theme-kit.html"
+    "theme:preview": "vite --host 127.0.0.1 --port 5188 --open /theme-kit.html",
+    "theme:bundle": "node scripts/package-theme.mjs"
   },
   "dependencies": {
     "lucide-react": "1.55.0",

@@ -12,7 +12,8 @@
     "optional": [
       "icons",
       "Brand",
-      "loadScene"
+      "loadScene",
+      "activate"
     ],
     "styleImport": "./theme.json?theme-styles.css"
   },

@@ -71,7 +71,7 @@ try{
  await rm(fontFixture,{recursive:true,force:true});await cp(join(repo,'theme-kit/starter'),fontFixture,{recursive:true})
  const fontConfig=JSON.parse(await readFile(join(fontFixture,'fonts.json'),'utf8'));fontConfig.family='Preview Sans';fontConfig.source='./assets/preview-font.ttf';fontConfig.weight='400';fontConfig.style='normal'
  await writeFile(join(fontFixture,'fonts.json'),JSON.stringify(fontConfig,null,2));await copyFile('C:/Windows/Fonts/arial.ttf',join(fontFixture,'assets/preview-font.ttf'))
- await page.locator('input[type=file]').setInputFiles(fontFixture)
+ await page.locator('input[webkitdirectory]').setInputFiles(fontFixture)
  await page.waitForFunction(()=>document.querySelector('.tk-notice')?.textContent.includes('已导入'))
  const fontFrame=page.frameLocator('iframe')
  await page.waitForFunction(()=>{const frame=document.querySelector('iframe'),root=frame?.contentDocument?.documentElement;return root?.dataset.themePackage==='classic'&&getComputedStyle(root).getPropertyValue('--df-font-family-root').includes('DeskFlow-classic-Preview-Sans')})

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 const controls=readManifest(new URL('../src/themes/classic/theme.json',import.meta.url)).controls
 import assert from 'node:assert/strict'
 import {ThemePackageLoader} from '../src/themes/themePackageLoader.ts'
+import {themeFontFamilyName} from '../src/themes/themeVariables.ts'
 
 const definition=id=>({manifest:{id,schemaVersion:5,controls,styles:{},fonts:{family:'system',source:'',weight:'400',style:'normal'},format:'deskflow-theme',assets:{logo:'/assets/'+id+'.ico'}}})
 
@@ -69,5 +70,23 @@ test('custom package fonts load once, and a failed font load can retry',async()=
  }finally{
   if(oldDocument)Object.defineProperty(globalThis,'document',oldDocument);else delete globalThis.document
   if(oldFontFace)Object.defineProperty(globalThis,'FontFace',oldFontFace);else delete globalThis.FontFace
+ }
+})
+test('preparing an updated package cannot replace the active version font face',async()=>{
+ const oldDocument=Object.getOwnPropertyDescriptor(globalThis,'document'),oldFace=Object.getOwnPropertyDescriptor(globalThis,'FontFace'),faces=[]
+ class Face{constructor(family){this.family=family}async load(){return this}}
+ Object.defineProperty(globalThis,'FontFace',{configurable:true,value:Face})
+ Object.defineProperty(globalThis,'document',{configurable:true,value:{fonts:{add(face){faces.push(face)}}}})
+ try{
+  const loader=new ThemePackageLoader({}),fonts={family:'Display Sans',source:'./assets/display.ttf',weight:'400',style:'normal'}
+  const url=version=>'https://deskflow-themes.local/'+version.repeat(64)+'/runtime/assets/display.ttf'
+  const previous={...definition('fixture').manifest,fonts:{...fonts,url:url('a')}},next={...previous,fonts:{...fonts,url:url('b')}}
+  await loader.ensureFonts(previous);await loader.ensureFonts(next)
+  const first=themeFontFamilyName('fixture',fonts.family,previous.fonts.url),second=themeFontFamilyName('fixture',fonts.family,next.fonts.url)
+  assert.notEqual(first,second);assert.deepEqual(faces.map(face=>face.family),[first,second])
+  await loader.ensureFonts(previous);assert.equal(faces.length,2)
+ }finally{
+  if(oldDocument)Object.defineProperty(globalThis,'document',oldDocument);else delete globalThis.document
+  if(oldFace)Object.defineProperty(globalThis,'FontFace',oldFace);else delete globalThis.FontFace
  }
 })

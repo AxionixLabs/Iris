@@ -2,6 +2,11 @@ import { createBrowserMockApi } from './browserMock'
 import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
 
 type ReleaseFailure = {ok:false;message:string}
+export type ThemeBundleApi={
+ get_theme_packages:()=>Promise<{ok:boolean;items?:import('../themes/types').ThemePackageSummary[];message?:string}>
+ import_theme_package:()=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
+ export_theme_package:(id:string)=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
+}
 export type ReleaseTokenSettings = {ok:boolean;configured?:boolean;source?:'saved'|'environment'|'none';message?:string}
 export type ReleaseNativeApi = {
   get_release_token_settings:()=>Promise<ReleaseTokenSettings>
@@ -20,7 +25,7 @@ export type WindowTransitionNativeApi = {
   toggle_fullscreen:(options?:WindowTransitionOptions)=>Promise<WindowFullscreenResult>
   complete_window_transition:(transitionId:string)=>Promise<{ok:boolean;message?:string}>
 }
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi>
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi>
 // Optional final boolean for device submission RPCs. False explicitly omits the
 // default video frame; the native host must not regenerate it as a fallback.
 export type DeviceSubmissionFrameChoice = boolean

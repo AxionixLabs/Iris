@@ -1,10 +1,11 @@
-import {createContext,useContext,type ReactNode} from 'react'
+import {createContext,useContext,useLayoutEffect,type ReactNode} from 'react'
 import type {ThemeManifest,ThemeRuntime} from './types'
 
 const ThemePackageContext = createContext<{manifest:ThemeManifest;runtime:ThemeRuntime}|null>(null)
 
 // The package comes from App's existing saved configuration; this adds no state.
 export function ThemePackageProvider({value,runtime,children}:{value:ThemeManifest;runtime:ThemeRuntime;children:ReactNode}) {
+  useLayoutEffect(()=>runtime.activate?.(),[runtime.activate])
   return <ThemePackageContext.Provider value={{manifest:value,runtime}}>{children}</ThemePackageContext.Provider>
 }
 

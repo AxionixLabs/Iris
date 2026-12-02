@@ -31,12 +31,14 @@ export type ThemeManifest = {
   scenePalettes?:Record<ThemeTone,Record<string,string>>
 }
 export type ThemeRuntime = {
+  activate?:()=>void|(()=>void)
   Scene?:ThemeSceneComponent|null
   icons?:Record<string,LucideIcon>
   Brand?:ComponentType
 }
 export type ThemePackageSummary = Pick<ThemeManifest,'id'|'name'|'description'|'version'> & {
   preview:Record<ThemeTone,string>
+  bundle?:{hash:string;entry:string;styles:string[]}
 }
 export type ThemePackageDefinition = Omit<ThemeRuntime,'Scene'> & {
   manifest:ThemeManifest

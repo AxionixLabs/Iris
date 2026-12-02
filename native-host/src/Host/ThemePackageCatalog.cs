@@ -6,14 +6,18 @@ using System.Text.RegularExpressions;
 
 namespace DeskFlow.Native
 {
-    // The frontend emits each package's own theme.json beside the built assets.
+    // Runtime bundles supply native chrome too. Legacy generated metadata is
+    // retained as a read-only compatibility input, never a theme install route.
     internal sealed class ThemePackageCatalog
     {
         private readonly string directory;
+        internal readonly ThemeBundleStore Bundles;
 
-        internal ThemePackageCatalog(string frontendDirectory)
+        internal ThemePackageCatalog(string frontendDirectory, string userDirectory = null)
         {
             directory = Path.Combine(frontendDirectory, "themes");
+            Bundles = new ThemeBundleStore(frontendDirectory, userDirectory);
+            Bundles.Refresh();
         }
 
         internal string NormalizeSelection(string selection)
@@ -86,6 +90,8 @@ namespace DeskFlow.Native
         {
             manifest = null;
             if (String.IsNullOrEmpty(id) || !Regex.IsMatch(id, "^[a-z][a-z0-9-]{0,63}$")) return false;
+            manifest=Bundles.Theme(id);
+            if(manifest!=null)return true;
             string path = Path.Combine(directory, id, "theme.json");
             if (!File.Exists(path)) return false;
             try

@@ -687,22 +687,28 @@ export default function App() {
   }, [dialogMode])
   useEffect(() => {
     const publishView = () => {
-      const main = document.querySelector<HTMLElement>('.main')
+      const main = document.querySelector<HTMLElement>(tab==='devicemesh'?'.devicemesh-viewport':'.main')
       const rect = main?.getBoundingClientRect()
+      const cornerRadius=main&&rect&&tab==='devicemesh'?(parseFloat(getComputedStyle(main).borderTopLeftRadius)||0)*rect.width/Math.max(1,main.offsetWidth):0
       window.chrome?.webview?.postMessage({
         kind:'app-view',
         view:tab,
         bounds:rect ? {x:rect.x,y:rect.y,width:rect.width,height:rect.height} : null,
+        cornerRadius,
       })
     }
     const frame = window.requestAnimationFrame(publishView)
+    const viewport=document.querySelector('.devicemesh-viewport')
+    const observer=viewport?new ResizeObserver(publishView):null
+    if(viewport)observer?.observe(viewport)
     window.addEventListener('resize',publishView)
     if (tab === 'settings' || tab === 'device' || tab === 'devicemesh' || tab === 'pc-desktop') previousMainTabRef.current = tab
     return () => {
       window.cancelAnimationFrame(frame)
+      observer?.disconnect()
       window.removeEventListener('resize',publishView)
     }
-  }, [tab,windowFullscreen,windowScale])
+  }, [tab,windowFullscreen,windowScale,config.theme,config.scene_theme])
   useEffect(() => {
     if (tab !== 'settings' && tab !== 'device' && tab !== 'devicemesh' && tab !== 'pc-desktop') return
     try { saveMainViewState({tab,settingsSection}) } catch {}
@@ -3839,7 +3845,7 @@ export default function App() {
       <main className="main">
         {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
         {tab==='screenshot'&&<section className="view screenshot-view" data-scene-region="panel" data-scene-key="screenshot-entry" data-scene-decoration="none"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><Button variant="confirm" className="primary" onClick={takeShot}><Camera size={16}/>立即截图</Button></section>}
-        {tab==='devicemesh'&&<section className="view devicemesh-page" data-scene-region="media" data-scene-key="devicemesh-host" aria-label="DeviceMesh"/>}
+        {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"><div className="devicemesh-viewport" data-scene-region="media" data-scene-key="devicemesh-host"/></section>}
         {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}
         {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}

@@ -14,9 +14,9 @@ npm.cmd --prefix frontend run theme:preview
 
 浏览器打开 `http://127.0.0.1:5188/theme-kit.html`。选择 starter 或已有包，选择页面和亮暗模式，再点“验证并预览”。左侧搜索中文位置，选中参数后编辑，点击“应用并验证”。“定位页面”在真实组件外画青色框；没有可见匹配时会明确提示。模板默认不包含自定义场景。
 
-工作台直接提供：全局基础、通用控件、主窗口、手机工具、桌面工具、一键提单编辑、提单记录、全屏截图、剪贴板历史、安装测试包和设置。右侧是真实 React 页面，使用模拟 API，不连接设备、不提交 BUG。下方属性样例只显示单个值，不代表完整级联；按钮样例按用途展示默认、悬停、按下、焦点、选中、禁用、加载状态。场景私有色板提供值索引；场景代码从包内模块读取色板，更改后需安装源码并重新构建验证绘制效果。
+工作台直接提供：全局基础、通用控件、主窗口、手机工具、桌面工具、一键提单编辑、提单记录、全屏截图、剪贴板历史、安装测试包和设置。右侧是真实 React 页面，使用模拟 API，不连接设备、不提交 BUG。下方属性样例只显示单个值，不代表完整级联；按钮样例按用途展示默认、悬停、按下、焦点、选中、禁用、加载状态。场景私有色板提供值索引；场景代码从包内模块读取色板，更改后重新编译主题包并导入宿主验证绘制效果，不需要重建应用。
 
-工作台内修改只保存在当前会话，刷新会丢失。字段先“应用并验证”，文件先“保存文件并验证”；未应用的编辑会阻止导出。完成后“导出完整主题 ZIP”，解压目录名必须与 theme.json 的 id 一致。导出包含入口和二进制资源。也可导入完整目录；导入的 JS/CSS 自定义场景不会执行，导出时原样保留。自定义场景、额外 SVG 注册、Windows DWM 毛玻璃、原生窗口动画必须在项目构建和宿主中验证。
+工作台内修改只保存在当前会话，刷新会丢失。字段先“应用并验证”，文件先“保存文件并验证”；未应用的编辑会阻止导出。完成后“导出 .dftheme”，会生成包含运行入口、场景、样式、资源和完整源码的一个文件。可以直接导入该文件继续编辑；只有运行资源、未附带源码的包会明确拒绝编辑。仍可导出完整主题 ZIP 或导入完整目录。预览不会执行导入脚本；编译生成包也不会执行它们，实际场景和 Windows 材质需导入宿主验证。
 
 ## 只有一份 Markdown 时
 
@@ -121,6 +121,22 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 
 必填配置文件集合见下面的逐文件索引，不允许遗漏；固定入口为 index.ts。额外代码文件只允许 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts。资源只允许 assets/ 下的单层小写文件名及 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。
 
-运行 `npm.cmd --prefix frontend run validate:themes` 检测文件名、JSON、字段集合、值类型、引用、循环变量、数字键、包外代码引用和资源缺失。构建时再次校验；不兼容包不会静默忽略字段。修改后执行 typecheck、build，并在亮/暗、宽/窄、悬停/焦点/禁用和相关独立窗口检查。构建后的 dist/themes/<id>/theme.json 是机器聚合产物，不能手工维护。
+运行 `npm.cmd --prefix frontend run validate:themes` 检测文件名、JSON、字段集合、值类型、引用、循环变量、数字键、包外代码引用和资源缺失。构建时再次校验；不兼容包不会静默忽略字段。修改后执行 typecheck、build，并在亮/暗、宽/窄、悬停/焦点/禁用和相关独立窗口检查。构建后的 dist/themes/<id>.dftheme 是运行交付物，其中 compiled/theme.json 为机器聚合产物，不能手工维护。
 
 下文的覆盖率只统计公开字段是否有文件位置、中文界面索引、值说明与可用样例种类；不能把这个数字当成“任意新设计有多少能仅改 JSON 实现”。新增布局结构、绘制算法和原生效果有上述边界。现场找不到元素时必须检查对应页面/状态，不能用通用色块替代真实验收。
+
+## 单文件主题交付
+
+在仓库根目录运行，npm 参数路径相对于 frontend：
+
+```powershell
+npm.cmd --prefix frontend run theme:bundle -- pack my-theme --source D:\MyThemes\my-theme --out theme-bundles\my-theme.dftheme
+npm.cmd --prefix frontend run theme:bundle -- verify theme-bundles\my-theme.dftheme
+npm.cmd --prefix frontend run theme:bundle -- extract theme-bundles\my-theme.dftheme ..\.tmp\my-theme-unpacked
+```
+
+只维护一个主题文件时，把 `<id>.dftheme` 放入 frontend/theme-bundles/，不要同时保留同 ID 的 src/themes/ 源码目录。工作台可重新导入带源码的包，完成后覆盖这一个文件。解包的 source/ 是完整作者文件；CLI 的 --source 可直接指向该目录。正式内置包为减小安装体积省略源码；需要编辑内置主题时从工作台的已有主题起点导出。
+
+已有客户端无需重建应用：开启调试模式后，在“设置 → 系统设置 → 主题包”导入可信 `.dftheme`，再到“外观与字体”选择。导入与导出入口仅调试模式可见，原生接口同时校验；普通模式仍可使用已安装主题。外部主题可能包含 JS，完整性哈希不代表作者身份，也不提供沙箱隔离。classic 为恢复主题，禁止外部包覆盖。
+
+包内代码继续导入 react / react/jsx-runtime / lucide-react；编译器连接应用共享 React。可选 activate() 在当前窗口应用主题时执行，并返回清理函数；主题切走或更新时移除全局事件、观察器和样式。场景继续通过 loadScene 动态导入，独立弹窗只加载基础主题。

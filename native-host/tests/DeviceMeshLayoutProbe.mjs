@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises'
+import assert from 'node:assert/strict'
 
 const port = Number(process.argv[2] || 9337)
 const screenshotPath = process.argv[3] || ''
@@ -52,8 +53,14 @@ const deviceMesh = await connect(deviceMeshTarget)
 const hostMetrics = await deskFlow.evaluate(`(()=>{
   const main=document.querySelector('.main')?.getBoundingClientRect();
   const shell=document.querySelector('.app-shell')?.getBoundingClientRect();
-  return {innerWidth,innerHeight,devicePixelRatio,visualScale:visualViewport?.scale||1,main,shell};
+  const viewport=document.querySelector('.devicemesh-viewport');
+  const content=viewport?.getBoundingClientRect();
+  const margin=main&&content?{left:content.left-main.left,right:main.right-content.right,top:content.top-main.top,bottom:main.bottom-content.bottom}:null;
+  return {innerWidth,innerHeight,devicePixelRatio,visualScale:visualViewport?.scale||1,main,shell,content,margin,cornerRadius:viewport?getComputedStyle(viewport).borderTopLeftRadius:null};
 })()`)
+assert(hostMetrics.margin&&Object.values(hostMetrics.margin).every(value=>value>0),'DeviceMesh must preserve page padding on all four edges')
+assert(Math.abs(hostMetrics.margin.left-hostMetrics.margin.right)<1,'DeviceMesh horizontal margins must match')
+assert(parseFloat(hostMetrics.cornerRadius)>0,'DeviceMesh viewport must inherit the theme card radius')
 const contentMetrics = await deviceMesh.evaluate(`(()=>({
   url:location.href,title:document.title,readyState:document.readyState,
   innerWidth,innerHeight,devicePixelRatio,visualScale:visualViewport?.scale||1,

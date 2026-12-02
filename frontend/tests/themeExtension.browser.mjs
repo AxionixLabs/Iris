@@ -1,5 +1,6 @@
 import {readThemeSource,writeThemeSource} from '../src/themes/theme-source.mjs'
 import {createTheme} from '../scripts/create-theme.mjs'
+import {verifyThemeBundle} from '../src/themes/themeBundle.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {mkdir,readFile,writeFile,rm,access} from 'node:fs/promises'
@@ -138,7 +139,7 @@ try {
   }finally{await writeFile(marginPath,marginSource)}
   const build=spawnSync(process.execPath,[join(frontend,'node_modules/vite/bin/vite.js'),'build'],{cwd:frontend,encoding:'utf8',windowsHide:true})
   assert.equal(build.status,0,build.stdout+build.stderr)
-  const emitted=JSON.parse(await readFile(join(frontend,'dist','themes',id,'theme.json'),'utf8'))
+  const emitted=verifyThemeBundle(await readFile(join(frontend,'dist','themes',id+'.dftheme'))).compiledManifest
   assert.deepEqual(emitted.window,JSON.parse(JSON.stringify(manifest.window)),'native metadata is emitted from the added package')
   assert.equal(emitted.controls.dark.button.variants.delete.states.hover.icon,'#12abc3','optional state overrides survive production compilation')
   console.log('PASS new theme directory only: automatic discovery, settings, custom scene/icons/assets/CSS, both tones, switching/reload, screenshot styling and native metadata emission')

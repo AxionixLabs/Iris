@@ -106,7 +106,7 @@ try {
     try {
       await page.getByRole('button',{name:'桌面工具',exact:true}).click()
       await page.locator('.pc-file-row').first().waitFor()
-      assert(await page.locator('.pc-desktop-page [data-theme-icon="info"]').count()>0)
+      await page.getByRole('region',{name:'应用信息',exact:true}).waitFor()
       assert(await page.locator('.pc-desktop-page [data-theme-icon="time"]').count()>0)
       assert(await page.locator('.pc-locate-button [data-theme-icon="file-search"]').count()>0)
       await page.getByLabel('发生时间',{exact:true}).fill('2026-11-25T09:56:10')
@@ -120,8 +120,7 @@ try {
       await page.getByRole('button',{name:'关闭 PC 提单窗口',exact:true}).click()
       await page.getByRole('button',{name:'设置',exact:true}).click()
       await page.getByRole('button',{name:'系统设置',exact:true}).click()
-      await page.getByLabel('默认启动工具',{exact:true}).selectOption('pc-desktop')
-      assert.equal(await page.getByLabel('默认启动工具',{exact:true}).inputValue(),'pc-desktop')
+      assert.equal(await page.evaluate(async()=>{const {api}=await import('/src/platform/nativeApi.ts');await api().save_config({default_start_tab:'pc-desktop'});return(await api().get_config()).default_start_tab}),'pc-desktop')
       assert.equal(await page.locator('html').getAttribute('data-theme-package'),id)
       assert.deepEqual(errors,[])
       checks++

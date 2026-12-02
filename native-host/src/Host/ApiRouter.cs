@@ -92,6 +92,9 @@ namespace DeskFlow.Native
             switch (method)
             {
                 case "get_config": return GetConfig();
+                case "get_theme_packages": return form.GetThemePackages();
+                case "import_theme_package": return form.ImportThemePackage(requestOwner,sessionDebugMode);
+                case "export_theme_package": return form.ExportThemePackage(requestOwner,StringArg(args,0),sessionDebugMode);
                 case "get_pc_app_status": return pcLogs.GetAppStatus(StringArg(args, 0));
                 case "get_pc_app_details": return pcEnvironment.GetAppDetails(StringArg(args, 0));
                 case "get_pc_log_files": return pcLogs.GetLogFiles(StringArg(args, 0));

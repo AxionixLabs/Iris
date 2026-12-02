@@ -6,12 +6,15 @@ type ThemePackage=ThemeManifest
 type ThemePackageTone=ThemeTone
 
 const kebab = (value:string) => value.replace(/[A-Z]/g,letter=>'-'+letter.toLowerCase())
-export const themeFontFamilyName=(id:string,family:string)=>`DeskFlow-${id}-${family.replace(/[^A-Za-z0-9-]/g,'-')}`
+export const themeFontFamilyName=(id:string,family:string,url?:string)=>{
+  const revision=url?.match(/\/([a-f0-9]{64})\/runtime\//)?.[1]
+  return `DeskFlow-${id}-${family.replace(/[^A-Za-z0-9-]/g,'-')}${revision?'-'+revision:''}`
+}
 const defaultFontFamily='system-ui,"Segoe UI","Microsoft YaHei",sans-serif'
 
 export function resolveThemeVariables(theme:ThemePackage,tone:ThemePackageTone):CSSProperties {
   const variables:Record<string,string> = {'--df-theme-package':theme.id}
-  variables['--df-font-family-root']=theme.fonts.family==='system'?defaultFontFamily:`"${themeFontFamilyName(theme.id,theme.fonts.family)}",${defaultFontFamily}`
+  variables['--df-font-family-root']=theme.fonts.family==='system'?defaultFontFamily:`"${themeFontFamilyName(theme.id,theme.fonts.family,theme.fonts.url)}",${defaultFontFamily}`
   for(const [key,value] of Object.entries(theme.tones[tone])) variables['--df-color-'+kebab(key)]=value
   for(const [key,value] of Object.entries(theme.regions[tone])) variables['--df-region-'+kebab(key)]=value
   for(const [key,value] of Object.entries(theme.typography)) variables['--df-text-'+kebab(key)]=value

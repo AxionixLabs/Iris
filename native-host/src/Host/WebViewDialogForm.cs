@@ -389,6 +389,7 @@ namespace DeskFlow.Native
                 if (closing || IsDisposed) return;
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "deskflow.local", frontendDirectory, CoreWebView2HostResourceAccessKind.Allow);
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping("deskflow-themes.local",owner.ThemeCacheDirectory,CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "deskflow-device.local", owner.DialogDeviceOutputDirectory,
                     CoreWebView2HostResourceAccessKind.Allow);
