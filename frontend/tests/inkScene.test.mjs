@@ -219,16 +219,20 @@ test('fog precedes fading and interrupted brush reveals resume from the visible 
 test('cloud distances fuse across neighbouring panels and keep media protection separate',()=>{
   const sample=(f,x,y,channel)=>{
     const column=Math.round(x/400*(f.columns-1)),row=Math.round(y/240*(f.rows-1))
-    return (f.pixels[(row*f.columns+column)*2+channel]/255-.5)*320
+    return (f.pixels[(row*f.columns+column)*3+channel]/255-.5)*320
   }
-  const a={x:20,y:20,width:170,height:160},b={x:210,y:20,width:170,height:160},media={x:120,y:80,width:80,height:60}
-  const field=buildInkField(400,240,[a,b],[media])
+  const a={x:20,y:20,width:170,height:160},b={x:210,y:20,width:170,height:160},media={x:120,y:80,width:80,height:60,protection:'media'},control={x:280,y:80,width:80,height:60}
+  const field=buildInkField(400,240,[a,b],[media,control])
   assert.ok(sample(field,200,100,0)<0,'nearby cloud banks must join instead of leaving a seam')
-  assert.ok(sample(field,150,100,1)<0,'media keeps its independent protection field')
+  assert.ok(sample(field,150,100,2)<0,'media keeps its independent protection field')
+  assert.ok(sample(field,310,100,1)<0,'controls retain their readability and decoration avoidance field')
+  assert.ok(sample(field,310,100,2)>0,'transparent controls must not become opaque media cutouts')
+  const glyphs=buildInkField(400,240,[],[{...control,protection:'text'}])
+  assert.ok(sample(glyphs,310,100,2)<0,'individual labels keep a readable backdrop without clearing the whole control')
   assert.ok(sample(field,30,220,0)>0,'open areas must remain available for ink landscape')
-  assert.deepEqual(field,buildInkField(400,240,[b,a],[media]))
+  assert.deepEqual(field,buildInkField(400,240,[b,a],[control,media]))
   const empty=buildInkField(400,240,[],[])
-  assert.equal(empty.pixels.length,empty.columns*empty.rows*2)
+  assert.equal(empty.pixels.length,empty.columns*empty.rows*3)
   assert.ok(empty.pixels.every(v=>v===255))
 })
 
@@ -236,16 +240,17 @@ test('content updates and region keys do not rebuild an unchanged geometry field
   const renamed=panels.map((r,i)=>({...r,key:'new-region-'+i}))
   assert.equal(inkGeometryKey(960,760,panels,guards,.2),inkGeometryKey(960,760,renamed.reverse(),guards,.2))
   assert.notEqual(inkGeometryKey(960,760,panels,guards,.2),inkGeometryKey(960,760,panels,guards,.8))
+  assert.notEqual(inkGeometryKey(960,760,panels,guards,.2),inkGeometryKey(960,760,panels,guards.map(r=>({...r,protection:'media'})),.2),'changing a control region to media must refresh its protection channel')
 })
 
 test('interrupted field transitions resume from the visible state without jumping to the previous target',()=>{
-  const a={columns:2,rows:2,pixels:new Uint8Array(8).fill(20)},b={...a,pixels:new Uint8Array(8).fill(220)}
+  const a={columns:2,rows:2,pixels:new Uint8Array(12).fill(20)},b={...a,pixels:new Uint8Array(12).fill(220)}
   const visible=blendInkFields(a,b,.25)
   assert.ok(visible.pixels.every(v=>v===70))
-  const c={...a,pixels:new Uint8Array(8).fill(120)}
+  const c={...a,pixels:new Uint8Array(12).fill(120)}
   assert.deepEqual(blendInkFields(visible,c,0),visible)
   assert.ok(blendInkFields(visible,c,.5).pixels.every(v=>v===95))
-  const resized={columns:3,rows:3,pixels:new Uint8Array(18).fill(120)}
+  const resized={columns:3,rows:3,pixels:new Uint8Array(27).fill(120)}
   assert.ok(blendInkFields(visible,resized,0).pixels.every(v=>v===70))
   assert.deepEqual(blendInkFields(visible,c,1),c)
 })

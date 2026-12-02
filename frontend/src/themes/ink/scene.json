@@ -2,6 +2,8 @@
   "enabled": true,
   "dark": {
     "paper": "#191919",
+    "entryInk": "#111214",
+    "entryRipple": "#929292",
     "far": "#707070",
     "middle": "#888888",
     "near": "#b2b2b2",
@@ -12,6 +14,8 @@
   },
   "light": {
     "paper": "#f3f3f3",
+    "entryInk": "#ffffff",
+    "entryRipple": "#737373",
     "far": "#aaaaaa",
     "middle": "#7d7d7d",
     "near": "#383838",

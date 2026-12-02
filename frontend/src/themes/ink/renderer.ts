@@ -3,6 +3,85 @@ import {loadInkBrushes,sampleInkPineSilhouettes} from './decoration-atlas'
 import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatPosition,inkGeometryKey,inkMountainSceneBounds,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape,type InkCompanionPaint,type InkField,type InkLandscapePlan,type InkPineSilhouettes,type InkRect} from './decorations'
 export type {InkRect} from './decorations'
 
+export const inkEntryTiming={drop:620,ripple:1050,spread:920,filled:2380,reveal:480} as const
+
+// A transient 2D surface stays above the scene background through the theme
+// commit. It uses no terrain/brush textures and stops as soon as ink fills it.
+export function createInkEntryRenderer(canvas:HTMLCanvasElement,palette:InkPalette,onFilled:()=>void){
+  const context=canvas.getContext('2d',{alpha:true})
+  if(!context)throw Error('Ink entrance canvas unavailable')
+  const ctx=context
+  let width=1,height=1,frame=0,started=0,last=0,elapsed=0,active=false,disposed=false,filled=false
+  const phase=Math.random()*Math.PI*2
+  const clamp=(value:number)=>Math.max(0,Math.min(1,value))
+  const outline=(x:number,y:number,radius:number)=>{
+    ctx.beginPath()
+    for(let i=0;i<=144;i++){
+      const angle=i/144*Math.PI*2
+      const edge=1+Math.sin(angle*5+phase)*.045+Math.sin(angle*11-phase)*.022+Math.cos(angle*23+phase)*.008
+      const px=x+Math.cos(angle)*radius*edge,py=y+Math.sin(angle)*radius*edge
+      if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py)
+    }
+    ctx.closePath()
+  }
+  const draw=()=>{
+    if(disposed)return
+    ctx.clearRect(0,0,width,height)
+    const x=width*.56,y=height*.41
+    const impact=elapsed-inkEntryTiming.drop
+    if(impact>=0){
+      ctx.strokeStyle=palette.entryRipple
+      for(let i=0;i<3;i++){
+        const t=clamp((impact-i*135)/inkEntryTiming.ripple)
+        if(t<=0||t>=1)continue
+        const radius=(18+t*Math.min(width,height)*.38)
+        ctx.globalAlpha=Math.pow(1-t,1.5)*.8;ctx.lineWidth=1.6-t*.8
+        ctx.beginPath();ctx.ellipse(x,y,radius,radius*.46,0,0,Math.PI*2);ctx.stroke()
+      }
+    }
+    ctx.globalAlpha=1;ctx.fillStyle=palette.entryInk
+    if(elapsed<inkEntryTiming.drop){
+      const t=clamp(elapsed/inkEntryTiming.drop),cy=-28+(y+28)*t*t
+      ctx.beginPath();ctx.moveTo(x,cy-22)
+      ctx.bezierCurveTo(x-3,cy-13,x-10,cy-5,x-10,cy+2)
+      ctx.bezierCurveTo(x-10,cy+15,x+10,cy+15,x+10,cy+2)
+      ctx.bezierCurveTo(x+10,cy-5,x+3,cy-13,x,cy-22);ctx.fill()
+      ctx.strokeStyle=palette.entryRipple;ctx.lineWidth=1.2;ctx.globalAlpha=.5
+      ctx.beginPath();ctx.moveTo(x-4,cy-5);ctx.quadraticCurveTo(x-7,cy,x-4,cy+6);ctx.stroke()
+    }else{
+      const t=clamp((elapsed-inkEntryTiming.spread)/(inkEntryTiming.filled-inkEntryTiming.spread))
+      const reach=Math.max(Math.hypot(x,y),Math.hypot(width-x,y),Math.hypot(x,height-y),Math.hypot(width-x,height-y))*1.15
+      const radius=9+reach*(t*t*(3-2*t))
+      ctx.globalAlpha=.13;outline(x,y,radius*1.07);ctx.fill()
+      ctx.globalAlpha=.28;outline(x,y,radius*1.025);ctx.fill()
+      ctx.globalAlpha=1;outline(x,y,radius);ctx.fill()
+      if(t===1)ctx.fillRect(0,0,width,height)
+    }
+    ctx.globalAlpha=1
+    const stage=elapsed<inkEntryTiming.drop?'drop':elapsed<inkEntryTiming.spread?'ripple':elapsed<inkEntryTiming.filled?'spread':'filled'
+    canvas.dataset.entryStage=stage;canvas.dataset.entryProgress=String(clamp(elapsed/inkEntryTiming.filled))
+    if(stage==='filled'&&!filled){filled=true;active=false;cancelAnimationFrame(frame);onFilled()}
+  }
+  const tick=(now:number)=>{
+    if(!active||disposed)return
+    frame=requestAnimationFrame(tick)
+    if(last&&now-last<1000/24-1)return
+    last=now;elapsed=Math.max(0,now-started);draw()
+  }
+  return {
+    resize(w:number,h:number){
+      width=Math.max(1,Math.round(w));height=Math.max(1,Math.round(h))
+      const ratio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(720_000/(width*height)))
+      const pw=Math.max(1,Math.round(width*ratio)),ph=Math.max(1,Math.round(height*ratio))
+      if(canvas.width!==pw)canvas.width=pw
+      if(canvas.height!==ph)canvas.height=ph
+      ctx.setTransform(pw/width,0,0,ph/height,0,0);draw()
+    },
+    start(offset=0){if(disposed||filled)return;started=performance.now()-offset;elapsed=offset;last=0;active=true;draw();if(active)frame=requestAnimationFrame(tick)},
+    dispose(){disposed=true;active=false;cancelAnimationFrame(frame)},
+  }
+}
+
 const vertexSource=`#version 300 es
 layout(location=0) in vec2 position;
 void main(){gl_Position=vec4(position,0.,1.);}`
@@ -173,8 +252,8 @@ void main(){
 #else
   vec2 p=uv*size;
   vec4 terrain=cachedTerrain(p);
-  vec2 distances=(mix(texture(previousField,uv).rg,texture(field,uv).rg,fieldBlend)-.5)*320.;
-  float d=distances.r,guard=distances.g;
+  vec3 distances=(mix(texture(previousField,uv).rgb,texture(field,uv).rgb,fieldBlend)-.5)*320.;
+  float d=distances.r,guard=distances.g,protectedArea=distances.b;
   // Leave holes in the wash instead of filling the panel's interior. Only
   // the cached pigment drifts; the control/text protection field stays fixed.
   vec2 drift=vec2(sin(time*.021+seed)*7.,sin(time*.017+seed*.8)*1.2);
@@ -186,10 +265,11 @@ void main(){
   float openings=1.-smoothstep(.49,.66,wash.r);
   float density=smoothstep(.39,.67,wash.g);
   float wisps=smoothstep(.42,.70,wash.b)*smoothstep(.33,.63,wash.g);
-  float cloud=reach*openings*(density*.22+wisps*.18);
+  float cloud=reach*openings*(density*.11+wisps*.09);
   // A quiet underpainting continues beneath panels. Local cloud washes keep
   // text readable without cutting the scene at the sidebar/main boundary.
-  float freeSpace=smoothstep(0.,10.,guard);
+  float freeSpace=smoothstep(-2.,8.,protectedArea);
+  float decorationSpace=freeSpace*smoothstep(0.,10.,guard);
   float depth=clamp((uv.y-river.z)/(1.-river.z),0.,1.);
   float riverCenter=river.x+river.y*sin(depth*2.4);
   float riverWidth=mix(.13,river.w,pow(depth,.65));
@@ -206,7 +286,7 @@ void main(){
   float ripples=exp(-pow((fract(waveY)-.5)*27.,2.));
   float broken=smoothstep(.51,.76,noise(vec2(p.x*.012-time*.025,waveRow+seed)));
   float bank=exp(-pow((abs(uv.x-riverCenter)-riverWidth+.035)/.055,2.));
-  result=mix(result,middleColor,water*(ripples*broken*(.07+depth*.07)+bank*.045)*freeSpace);
+  result=mix(result,middleColor,water*(ripples*broken*(.07+depth*.07)+bank*.045)*decorationSpace);
   // Each reference silhouette floats independently. Reflections use the same
   // silhouette, mirrored through the waterline and broken by moving ripples.
   for(int i=0;i<2;i++){
@@ -218,7 +298,7 @@ void main(){
     float reflectedBoat=boatInk(reflectedQ,b.zw,detail.x);
     float bands=.2+.8*smoothstep(.25,.8,noise(vec2(detail.y,p.y*.21-time*.1)));
     float reflectedAlpha=reflectedBoat*exp(-max(q.y,0.)/(b.w*.55))*bands*.28*step(1.,q.y);
-    result=mix(result,nearColor,reflectedAlpha*detail.w*water*freeSpace);
+    result=mix(result,nearColor,reflectedAlpha*detail.w*water*decorationSpace);
     float rings=0.;
     for(int j=0;j<2;j++){
       float cycle=fract(time*.085+detail.y*.13+float(j)*.5),radius=.55+cycle*.85;
@@ -226,12 +306,12 @@ void main(){
       rings+=exp(-pow((oval-radius)*27.,2.))*(1.-smoothstep(.55,1.,cycle))*.14;
     }
     float shadow=exp(-dot(q/vec2(b.z*.54,b.z*.07),q/vec2(b.z*.54,b.z*.07)))*.045;
-    result=mix(result,middleColor,(rings+shadow)*detail.w*water*freeSpace);
+    result=mix(result,middleColor,(rings+shadow)*detail.w*water*decorationSpace);
     float pigment=boatInk(q,b.zw,detail.x);
-    result=mix(result,nearColor,pigment*.94*detail.w*freeSpace);
+    result=mix(result,nearColor,pigment*.94*detail.w*decorationSpace);
   }
   float filaments=reach*openings*smoothstep(.51,.75,wash.b)*(.25+rim*.75);
-  result=mix(result,paperColor,filaments*.19);
+  result=mix(result,paperColor,filaments*.095);
   vec3 cloudPigment=mix(cloudColor,middleColor,smoothstep(.25,.75,wash.b)*.24);
   result=mix(result,cloudPigment,cloud*(1.-water*.55));
   result=mix(result,paperColor,layoutMist*exp(-abs(d)/28.)*(.4+vapor*.6));
@@ -240,13 +320,20 @@ void main(){
   vec2 cloudNormal=normalize(vec2(dFdx(edge),-dFdy(edge))+vec2(.0001));
   float facing=max(dot(cloudNormal,normalize(vec2(.76,-.65))),0.);
   float lightBreak=smoothstep(.37,.65,wash.g)*smoothstep(.32,.64,wash.b)*openings;
-  float silver=rim*facing*lightBreak*.20;
+  float silver=rim*facing*lightBreak*.10;
   result=mix(result,sunlightColor,silver);
   // Broken deposits and dry flecks sit on the unlit side, never a full ring.
   float dry=smoothstep(.49,.72,wash.g)*smoothstep(.50,.78,wash.b)*smoothstep(.42,.64,wash.r);
-  float deposit=reach*(rim*dry*.065+(1.-rim)*wisps*openings*.038)*(1.-facing*.55);
+  float deposit=reach*(rim*dry*.0325+(1.-rim)*wisps*openings*.019)*(1.-facing*.55);
   result=mix(result,nearColor,deposit);
-  result=mix(paperColor,result,smoothstep(-2.,8.,guard));
+  // Controls stay transparent. Only overly dark/light ink is compressed near
+  // their glyphs; ordinary washes continue through without a paper-white tile.
+  float contrast=dot(abs(result-paperColor),vec3(.299,.587,.114));
+  float limit=.20+.045*(1.-exp(-max(contrast-.20,0.)*4.));
+  float readable=min(1.,limit/max(contrast,.0001));
+  vec3 readableInk=mix(paperColor,result,readable);
+  result=mix(result,readableInk,1.-smoothstep(-2.,18.,guard));
+  result=mix(paperColor,result,freeSpace);
   float grain=(hash(floor(p*1.25))-.5)*.006;
   color=vec4(result+grain,1.);
 #endif
@@ -511,9 +598,9 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
         const visibleField=fromField&&toField?blendInkFields(fromField,toField,transitionProgress()):field
         fromField=blendInkFields(visibleField,field,0);toField=field
         gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,textures[0]);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1)
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,field.columns,field.rows,0,gl.RG,gl.UNSIGNED_BYTE,field.pixels)
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,field.columns,field.rows,0,gl.RGB,gl.UNSIGNED_BYTE,field.pixels)
         gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,textures[1])
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,fromField.columns,fromField.rows,0,gl.RG,gl.UNSIGNED_BYTE,fromField.pixels)
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,fromField.columns,fromField.rows,0,gl.RGB,gl.UNSIGNED_BYTE,fromField.pixels)
         morphStarted=fieldReady?performance.now():-1000;fieldReady=true
         canvas.dataset.fieldRevision=String(++revision)
       }

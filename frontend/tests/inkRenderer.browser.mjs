@@ -75,6 +75,22 @@ try {
       renderer.setMotion(true,15)
       for(let i=0;i<10;i++)step(80)
       check(revision()===paused,'resuming motion must reuse completed terrain')
+      // Transparent controls must preserve visible ink; only media may erase
+      // a full rectangle. Sample the same cliff before/after adding a guard.
+      renderer.setMotion(false,24)
+      const cliff=JSON.parse(canvas.dataset.mountainPlan)[2]
+      const sampleX=cliff.x-cliff.direction*cliff.width*.22,sampleY=cliff.y-cliff.height*.45
+      const readBackdrop=()=>{
+        const pixel=new Uint8Array(4)
+        gl.readPixels(Math.round(sampleX/(width-80)*canvas.width),Math.round((1-sampleY/(height-45))*canvas.height),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel)
+        return pixel[0]
+      }
+      const bareInk=readBackdrop(),control={x:sampleX-20,y:sampleY-12,width:40,height:24}
+      resize(width-80,height-45,[control],'readability')
+      const controlInk=readBackdrop()
+      check(controlInk>=bareInk&&controlInk<237,'a text field must soften dark ink without becoming a paper-white tile')
+      resize(width-80,height-45,[{...control,protection:'media'}],'readability')
+      check(Math.abs(readBackdrop()-243)<=1,'media must retain complete background protection')
       renderer.dispose()
       check(createdPrograms===deletedPrograms&&createdTextures===deletedTextures,'disposing must release both programs and every texture')
       check(pending.size===0,'disposing must cancel the scheduled animation')

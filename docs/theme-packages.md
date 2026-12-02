@@ -63,6 +63,8 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 需要在原主题上播放前奏时，可给场景组件附加可选的 `Scene.Entrance` 组件，接收 `ThemeEntranceProps` 的 `tone`（目标亮暗模式）、`visible` 与 `complete(skipReveal?)`。资源准备好后，管理器将其挂在仍使用原主题的主窗口中；调用 `complete()` 后才应用目标主题。隐藏、减少动画或高对比度时调用 `complete(true)`，同时跳过后续场景显现。前奏必须使用自己声明的色板，不能依赖当前文档已经应用目标主题；独立窗口不加载或播放前奏。没有该静态组件的主题沿用直接应用流程。
 
+需要连续绘制时，`Scene.Entrance` 可以引用场景组件本身，组件通过 props 区分前奏和常态阶段。管理器按主题包 ID 保留 React key，并在目标主题提交时才结束前奏；两阶段使用同一组件时，Canvas、动画时钟与本地状态可继续使用，避免卸载重建产生断帧。
+
 资源扩展名允许 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。logo 声明 ./assets/<文件名>，缺失会拒绝；浏览器加载失败时使用 icons.brand。公共图标名称见完整指南中的图标表，新增 SVG 在本包入口注册。
 
 ## 编译、加载与兼容

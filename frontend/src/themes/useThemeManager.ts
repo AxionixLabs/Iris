@@ -23,7 +23,7 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
   const [busy,setBusy]=useState(false)
   const system=useSystemThemePreferences()
   const pending=useRef(0)
-  const commit=(value:AppliedTheme)=>{generation.current++;viewRef.current=value;setView(value);setLoading(false);setError('')}
+  const commit=(value:AppliedTheme)=>{generation.current++;viewRef.current=value;setView(value);setPrelude(null);setLoading(false);setError('')}
   const callbacks=useRef({save,setConfig,commit});callbacks.current={save,setConfig,commit}
   const manager=useRef<ThemeManager|null>(null)
   if(!manager.current)manager.current=new ThemeManager(config,patch=>callbacks.current.save(patch),patch=>callbacks.current.setConfig(current=>({...current,...patch})),async desired=>{
@@ -36,7 +36,9 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
       await new Promise<void>(resolve=>{
         const complete=(skip=false)=>{
           skipReveal=skip
-          if(finishPrelude.current===complete){finishPrelude.current=null;setPrelude(null)}
+          // Keep the keyed visual mounted until the new package is committed.
+          // Clearing it here would tear down the canvas between await steps.
+          if(finishPrelude.current===complete)finishPrelude.current=null
           resolve()
         }
         finishPrelude.current=complete;setPrelude({id:selection.id,Component:Entrance,tone:selection.tone,complete})
@@ -47,7 +49,7 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
   })
   manager.current.synchronize(config)
   const desired=resolveThemeSelection(config,themePackages)
-  useEffect(()=>{finishPrelude.current?.()},[desired.id,desired.tone])
+  useEffect(()=>{if(finishPrelude.current){finishPrelude.current();setPrelude(null)}},[desired.id,desired.tone])
   useEffect(()=>()=>{finishPrelude.current?.()},[])
   useEffect(()=>{
     if(viewRef.current.loaded.manifest.id===desired.id&&viewRef.current.tone===desired.tone)return
@@ -87,7 +89,7 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
   const change=async(patch:ThemeConfig,animated=false)=>{
     pending.current++;setBusy(true)
     try{await manager.current!.change(patch,animated?apply=>transitionTheme(patch.theme==='light'?'light':'dark',()=>flushSync(apply)):undefined)}
-    finally{pending.current--;setBusy(pending.current>0)}
+    finally{if(!finishPrelude.current)setPrelude(null);pending.current--;setBusy(pending.current>0)}
   }
   return {...resolved,prelude,error,busy:busy||loading,change,receiveExternal:(value:ThemeConfig)=>manager.current!.receiveExternal(value)}
 }

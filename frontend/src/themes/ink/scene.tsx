@@ -1,26 +1,27 @@
-import {useEffect,useRef,useState} from 'react'
-import type {ThemeSceneProps} from '../types'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import type {ThemeEntranceProps,ThemeSceneProps} from '../types'
 import {inkPalettes} from './palette'
-import {createInkRenderer,type InkRect} from './renderer'
+import {createInkEntryRenderer,createInkRenderer,inkEntryTiming,type InkRect} from './renderer'
+import {loadInkBrushes} from './decoration-atlas'
 import {inkGeometryKey} from './decorations'
 
 const panels='[data-scene-region="panel"]'
 const protectedRegions='[data-scene-region="media"],[data-scene-region="overlay"]'
 const geometry='[data-scene-region],[data-control]'
-export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProps){
+function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{onReady:()=>void}){
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
   const seedRef=useRef<number|null>(null)
   const rendererRef=useRef<ReturnType<typeof createInkRenderer>|null>(null)
-  const latest=useRef({visible,videoActive,layoutKey,tone})
+  const latest=useRef({visible,videoActive,layoutKey,tone,onReady})
   const [generation,setGeneration]=useState(0)
-  latest.current={visible,videoActive,layoutKey,tone}
+  latest.current={visible,videoActive,layoutKey,tone,onReady}
   useEffect(()=>{
-    const canvas=canvasRef.current,root=canvas?.parentElement
+    const canvas=canvasRef.current,root=canvas?.closest<HTMLElement>('.app-shell')
     if(!canvas||!root)return
     let renderer:ReturnType<typeof createInkRenderer>
     try{renderer=createInkRenderer(canvas,inkPalettes[latest.current.tone]);rendererRef.current=renderer}
-    catch(error){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback';return}
+    catch(error){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback';latest.current.onReady();return}
     delete canvas.dataset.sceneError
     let pending=0,settlePending=0,revealPending=0,available=false,alive=true,interactionUntil=0,stableGeometry=''
     const measure=()=>{
@@ -29,7 +30,7 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       if(!bounds.width||!bounds.height||!viewport)return
       if(seedRef.current===null)seedRef.current=Math.random()
       const sx=canvas.clientWidth/bounds.width,sy=canvas.clientHeight/bounds.height
-      const toRect=(element:HTMLElement,b:DOMRect):InkRect=>({x:(b.left-bounds.left)*sx,y:(b.top-bounds.top)*sy,width:b.width*sx,height:b.height*sy,key:element.dataset.sceneKey})
+      const toRect=(element:HTMLElement,b:DOMRect):InkRect=>({x:(b.left-bounds.left)*sx,y:(b.top-bounds.top)*sy,width:b.width*sx,height:b.height*sy,key:element.dataset.sceneKey,protection:element.closest(protectedRegions)?'media':undefined})
       const visible=(element:HTMLElement,b:DOMRect)=>b.width>0&&b.height>0&&b.right>bounds.left&&b.left<bounds.right&&b.bottom>bounds.top&&b.top<bounds.bottom&&
         getComputedStyle(element).visibility!=='hidden'&&(!element.closest('main')||b.bottom>viewport.top&&b.top<viewport.bottom)
       const clouds=Array.from(root.querySelectorAll<HTMLElement>(panels)).flatMap(element=>{
@@ -43,16 +44,14 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
         if(element.dataset.control==='card')return []
         const b=element.getBoundingClientRect();return visible(element,b)?[toRect(element,b)]:[]
       })
-      // Protect glyphs and controls rather than whole chrome rectangles, so
-      // one uninterrupted landscape can pass behind every part of the shell.
+      // Controls receive a transparent wash; individual labels and media keep
+      // their clear paper. Do not turn the full input hit area into a white tile.
       const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),range=document.createRange()
       for(let node=walker.nextNode();node;node=walker.nextNode()){
         const element=node.parentElement
         if(!element||element.closest(`svg,script,style,textarea,select,${protectedRegions}`))continue
-        const control=element.closest<HTMLElement>('[data-control]')
-        if(control&&control.dataset.control!=='card')continue
         range.selectNodeContents(node)
-        for(const b of range.getClientRects())if(visible(element,b))guards.push(toRect(element,b))
+        for(const b of range.getClientRects())if(visible(element,b))guards.push({...toRect(element,b),protection:'text'})
       }
       const width=canvas.clientWidth,height=canvas.clientHeight,seed=seedRef.current,layout=latest.current.layoutKey
       const key=inkGeometryKey(width,height,clouds,guards,seed)+layout
@@ -89,14 +88,14 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
       canvas.dataset.sceneMotion=enabled?'running':latest.current.visible?'still':'paused';canvas.dataset.sceneFps=String(latest.current.videoActive?15:24)
       if(latest.current.visible)schedule()
     }
-    const lost=(event:Event)=>{event.preventDefault();available=false;clearTimeout(pending);clearTimeout(settlePending);clearTimeout(revealPending);renderer.contextLost();delete root.dataset.inkSceneReady;canvas.dataset.sceneMotion='fallback'}
+    const lost=(event:Event)=>{event.preventDefault();available=false;clearTimeout(pending);clearTimeout(settlePending);clearTimeout(revealPending);renderer.contextLost();delete root.dataset.inkSceneReady;canvas.dataset.sceneMotion='fallback';latest.current.onReady()}
     const restored=()=>setGeneration(value=>value+1)
     canvas.addEventListener('webglcontextlost',lost);canvas.addEventListener('webglcontextrestored',restored)
     for(const query of [reduced,contrast,forced])query.addEventListener('change',motion)
     document.addEventListener('visibilitychange',motion)
     refreshRef.current=()=>{observe();motion()};observe()
-    void renderer.ready.then(()=>{if(alive&&!canvas.getContext('webgl2')?.isContextLost()){available=true;measure();motion()}},error=>{
-      if(alive){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback'}
+    void renderer.ready.then(()=>{if(alive&&!canvas.getContext('webgl2')?.isContextLost()){available=true;measure();motion();latest.current.onReady()}},error=>{
+      if(alive){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback';latest.current.onReady()}
     })
     return()=>{
       alive=false
@@ -112,3 +111,72 @@ export function InkLandscape({tone,visible,videoActive,layoutKey}:ThemeSceneProp
   useEffect(()=>{refreshRef.current()},[visible,videoActive,layoutKey])
   return <canvas ref={canvasRef} className="ink-landscape" aria-hidden="true" data-visible={visible}/>
 }
+
+export function InkLandscape(props:ThemeSceneProps|ThemeEntranceProps){
+  const scene='layoutKey' in props?props:null
+  const prelude=scene===null,{tone,visible}=props
+  const completePrelude='complete' in props?props.complete:undefined
+  const hostRef=useRef<HTMLDivElement>(null),entryRef=useRef<HTMLCanvasElement>(null)
+  const started=useRef<number|null>(null),lifetime=useRef(0)
+  const latest=useRef({visible,completePrelude,entrance:scene?.entrance})
+  latest.current={visible,completePrelude,entrance:scene?.entrance}
+  const [entryVisible,setEntryVisible]=useState(prelude),[sceneReady,setSceneReady]=useState(false),[clearing,setClearing]=useState(false)
+  const ready=useCallback(()=>setSceneReady(true),[])
+  const finishOverlay=useCallback(()=>{setEntryVisible(false);latest.current.entrance?.complete()},[])
+  useLayoutEffect(()=>{
+    if(!prelude)return
+    const currentLifetime=++lifetime.current,canvas=entryRef.current,host=hostRef.current
+    if(!canvas||!host)return
+    let alive=true,signalled=false,waiting=false,watchdog=0
+    let renderer:ReturnType<typeof createInkEntryRenderer>|null=null
+    const prepare=loadInkBrushes()
+    const finish=(skip=false)=>{
+      if(signalled)return
+      if(skip){signalled=true;renderer?.dispose();setEntryVisible(false);latest.current.completePrelude?.(true);return}
+      if(waiting)return
+      waiting=true
+      void prepare.then(()=>{if(alive&&!signalled){signalled=true;latest.current.completePrelude?.()}},()=>{if(alive)finish(true)})
+    }
+    // A failed prefetch is handled when the stain completes (or skip occurs).
+    void prepare.catch(()=>{})
+    const preferences=['(prefers-reduced-motion: reduce)','(prefers-contrast: more)','(forced-colors: active)'].map(query=>matchMedia(query))
+    const motion=()=>{if(!latest.current.visible||document.visibilityState==='hidden'||preferences.some(query=>query.matches))finish(true)}
+    const resize=()=>renderer?.resize(host.clientWidth,host.clientHeight)
+    const observer=new ResizeObserver(resize)
+    motion()
+    if(!signalled){
+      try{
+        renderer=createInkEntryRenderer(canvas,inkPalettes[tone],()=>finish())
+        started.current??=performance.now();resize();observer.observe(host)
+        renderer.start(performance.now()-started.current)
+        watchdog=window.setTimeout(()=>finish(true),Math.max(0,inkEntryTiming.filled+4000-(performance.now()-started.current)))
+      }catch{finish(true)}
+    }
+    document.addEventListener('visibilitychange',motion)
+    preferences.forEach(query=>query.addEventListener('change',motion))
+    return()=>{
+      alive=false;clearTimeout(watchdog);observer.disconnect();renderer?.dispose()
+      document.removeEventListener('visibilitychange',motion);preferences.forEach(query=>query.removeEventListener('change',motion))
+      queueMicrotask(()=>{if(lifetime.current===currentLifetime&&!signalled)latest.current.completePrelude?.(true)})
+    }
+  },[prelude,tone])
+  useEffect(()=>{
+    if(!prelude||visible)return
+    setEntryVisible(false);latest.current.completePrelude?.(true)
+  },[prelude,visible])
+  useLayoutEffect(()=>{
+    if(prelude||!entryVisible)return
+    const preferences=['(prefers-reduced-motion: reduce)','(prefers-contrast: more)','(forced-colors: active)'].map(query=>matchMedia(query))
+    const motion=()=>{if(!latest.current.visible||document.visibilityState==='hidden'||preferences.some(query=>query.matches))finishOverlay()}
+    motion()
+    let timer=0
+    if(sceneReady){setClearing(true);timer=window.setTimeout(finishOverlay,inkEntryTiming.reveal+50)}
+    document.addEventListener('visibilitychange',motion);preferences.forEach(query=>query.addEventListener('change',motion))
+    return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',motion);preferences.forEach(query=>query.removeEventListener('change',motion))}
+  },[prelude,visible,entryVisible,sceneReady,finishOverlay])
+  return <div ref={hostRef} className="ink-scene-host" aria-hidden="true">
+    {scene&&<InkScene {...scene} onReady={ready}/>}
+    {entryVisible&&<canvas key="entry" ref={entryRef} className={`ink-entry-canvas${clearing?' is-clearing':''}`} onTransitionEnd={finishOverlay}/>}
+  </div>
+}
+InkLandscape.Entrance=InkLandscape

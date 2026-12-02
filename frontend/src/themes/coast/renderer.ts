@@ -119,7 +119,7 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
   let currentTexture=0,fieldReady=false,morphStarted=0,lastSeed=-1
   let appearedAt=new Map<string,number>()
   let entranceStarted:number|null=null
-  let entranceWaiting=false,floodNotified=false,floodComplete:(()=>void)|null=null
+  let entranceWaiting=false,entranceNotified=false,entranceComplete:(()=>void)|null=null
   const decorationKey=(item:CoastDecoration)=>[item.kind,item.x,item.y,item.width,item.height,item.phase].join(':')
   const release=()=>{
     window.cancelAnimationFrame(frame)
@@ -193,13 +193,14 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
     canvas.dataset.waterTime=String(elapsed)
     gl.drawArrays(gl.TRIANGLES,0,3)
     if(flood){
-      if(entry===1&&!floodNotified){floodNotified=true;floodComplete?.()}
+      if(entry===1&&!entranceNotified){entranceNotified=true;entranceComplete?.()}
       return
     }
     const now=performance.now()
     const reveal=Math.max(0,Math.min(1,(entry-.50)/.50))
     const decorationOpacity=reveal*reveal*(3-2*reveal)
     decorations?.draw(decorationPlan.items,width,height,elapsed,item=>decorationOpacity*(!active?1:Math.max(0,Math.min(1,(now-(appearedAt.get(decorationKey(item))||0))/250))))
+    if(entry===1&&!entranceNotified){entranceNotified=true;entranceComplete?.()}
   }
   const tick=(now:number)=>{
     if(!active||disposed)return
@@ -210,13 +211,13 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
   }
   return {
     contextLost(){invalidated=true;active=false;window.cancelAnimationFrame(frame)},
-    onFlooded(callback:(()=>void)|null){floodComplete=callback},
+    onEntranceComplete(callback:(()=>void)|null){entranceComplete=callback},
     revealCoast(){
       flood=false;fieldReady=false;geometry='';palmGeometry='';fieldGeometry=''
       gl.useProgram(program);gl.uniform1i(gl.getUniformLocation(program!,'floodOnly'),0)
     },
-    startEntrance(elapsedMs=0){entranceStarted=performance.now()-elapsedMs;entranceWaiting=!flood&&!fieldReady&&elapsedMs===0;if(fieldReady)draw()},
-    finishEntrance(){entranceStarted=null;entranceWaiting=false;if(fieldReady)draw()},
+    startEntrance(elapsedMs=0){entranceNotified=false;entranceStarted=performance.now()-elapsedMs;entranceWaiting=!flood&&!fieldReady&&elapsedMs===0;if(fieldReady)draw()},
+    finishEntrance(){entranceNotified=true;entranceStarted=null;entranceWaiting=false;if(fieldReady)draw()},
     resize(nextWidth:number,nextHeight:number,nextRects:CoastRect[],protectedRects:CoastRect[],palms:CoastPalmPlacement){
       if(disposed)return
       width=Math.max(1,Math.round(nextWidth));height=Math.max(1,Math.round(nextHeight));rects=nextRects.slice(0,10)

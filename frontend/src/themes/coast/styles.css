@@ -12,7 +12,7 @@ html[data-theme-package="coast"] .app-shell:not(.dialog-shell):not(.clipboard-po
   isolation:isolate;
   background:var(--df-region-page) !important;
 }
-.app-shell:not(.dialog-shell)>.coastal-scene {
+.app-shell:not(.dialog-shell) .coastal-scene-host>.coastal-scene {
   position:absolute;
   inset:0;
   z-index:0;
@@ -21,7 +21,7 @@ html[data-theme-package="coast"] .app-shell:not(.dialog-shell):not(.clipboard-po
   pointer-events:none;
   opacity:0;
 }
-.app-shell:not(.dialog-shell)>.coastal-scene.is-ready {opacity:1}
+.app-shell:not(.dialog-shell) .coastal-scene-host>.coastal-scene.is-ready {opacity:1}
 html[data-theme-package="coast"] .app-shell:not(.dialog-shell)>:is(.topbar,.body,.app-footer) {
   position:relative;
   z-index:1;
@@ -115,22 +115,36 @@ html[data-theme-package="coast"] .app-shell main [data-scene-region="panel"][dat
 
 /* The entrance replaces the background beneath the live page. Keep chrome
    and controls above both the incoming water and the outgoing scene. */
-.app-shell:not(.dialog-shell):has(>.coastal-entry-rain) {
+.app-shell:not(.dialog-shell):has(>.coastal-scene-host .coastal-entry-rain) {
   position:relative;
   isolation:isolate;
 }
-.app-shell:not(.dialog-shell):has(>.coastal-entry-rain)>:is(.topbar,.body,.app-footer) {
+.app-shell:not(.dialog-shell):has(>.coastal-scene-host .coastal-entry-rain)>:is(.topbar,.body,.app-footer) {
   position:relative;
   z-index:1;
 }
-.app-shell>.coastal-entry-rain {
+/* Native layout tints would veil the incoming sea. These scoped important
+   rules override appearance.css's important chrome backgrounds only while
+   this package enters; cards, buttons and fields retain their own materials. */
+html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.coastal-scene-host .coastal-entry-rain) :is(.topbar,.body,.sidebar,.main,.app-footer) {
+  background:transparent !important;
+}
+.app-shell>.coastal-scene-host {
   position:absolute;
   inset:0;
   z-index:0;
+  pointer-events:none;
+}
+.coastal-scene-host>.coastal-entry-rain {
+  position:absolute;
+  inset:0;
+  z-index:1;
   overflow:hidden;
   pointer-events:none;
   contain:strict;
 }
+.coastal-entry-rain.is-clearing {animation:coast-entry-rain-clear .2s ease-out both}
+@keyframes coast-entry-rain-clear {to{opacity:0}}
 .coastal-entry-flood {
   position:absolute;
   inset:0;

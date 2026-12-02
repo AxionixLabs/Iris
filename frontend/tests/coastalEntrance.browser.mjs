@@ -8,9 +8,10 @@ const output='artifacts/coastal-entrance',results=[]
 const browser=await chromium.launch({channel:'chrome',headless:true})
 await mkdir(output,{recursive:true})
 
-async function open({id='none',tone='dark',width=1325,separate=true,reducedMotion='no-preference',dialog='',failSave=false}={}){
+async function open({id='none',tone='dark',width=1325,separate=true,reducedMotion='no-preference',dialog='',failSave=false,nativeHost=false}={}){
   const context=await browser.newContext({viewport:{width,height:width===1325?828:900},reducedMotion})
-  await context.addInitScript(()=>{
+  await context.addInitScript(({nativeHost})=>{
+    if(nativeHost)document.addEventListener('DOMContentLoaded',()=>document.documentElement.classList.add('native-host'))
     const listeners=new Set()
     window.chrome=window.chrome||{}
     window.chrome.webview={postMessage(){},addEventListener(type,fn){if(type==='message')listeners.add(fn)},removeEventListener(type,fn){listeners.delete(fn)}}
@@ -23,6 +24,11 @@ async function open({id='none',tone='dark',width=1325,separate=true,reducedMotio
     WebGL2RenderingContext.prototype.drawArrays=function(...args){
       draw.apply(this,args)
       const canvas=this.canvas,p=Number(canvas.dataset.entranceProgress)
+      if(canvas.classList.contains('coastal-entry-flood')&&window.__coastPixelProbe){
+        const probe=window.__coastPixelProbe,box=canvas.getBoundingClientRect(),pixel=new Uint8Array(4)
+        const x=Math.floor((probe.x-box.left)*canvas.width/box.width),y=Math.floor((box.bottom-probe.y)*canvas.height/box.height)
+        this.readPixels(x,y,1,1,this.RGBA,this.UNSIGNED_BYTE,pixel);probe.expected=[...pixel]
+      }
       let key
       if(canvas.classList.contains('coastal-entry-flood')){
         if(p===1)key='full'
@@ -30,12 +36,13 @@ async function open({id='none',tone='dark',width=1325,separate=true,reducedMotio
         else if(p===0)key='start'
       }else if(canvas.classList.contains('coastal-scene')&&p<.1)key='reveal'
       if(!key||window.__coastFrames[key])return
+      if(key==='start')window.__coastCanvas=canvas
       const samples=[[1,canvas.height-2],[canvas.width-2,canvas.height-2],[1,1],[canvas.width-2,1]].map(([x,y])=>{
         const pixel=new Uint8Array(4);this.readPixels(x,y,1,1,this.RGBA,this.UNSIGNED_BYTE,pixel);return [...pixel]
       })
-      window.__coastFrames[key]={p,samples,theme:document.documentElement.dataset.themePackage,rain:!!document.querySelector('.coastal-entry-rain')}
+      window.__coastFrames[key]={p,samples,time:Number(canvas.dataset.waterTime),sameCanvas:canvas===window.__coastCanvas,theme:document.documentElement.dataset.themePackage,rain:!!document.querySelector('.coastal-entry-rain')}
     }
-  })
+  },{nativeHost})
   await context.route('**/src/platform/browserMock.ts*',async route=>{
     const response=await route.fetch()
     let body=await response.text()
@@ -80,8 +87,8 @@ const compareControls=(page,before,after)=>page.evaluate(async({before,after})=>
   }
   return {mean:difference/(a.width*a.height*3),changed:changed/(a.width*a.height)}
 },{before:before.toString('base64'),after:after.toString('base64')})
-const foregroundLayers=page=>page.locator('.app-shell:has(>.coastal-entry-rain)').evaluate(shell=>{
-  const background=Number(getComputedStyle(shell.querySelector('.coastal-entry-rain')).zIndex)
+const foregroundLayers=page=>page.locator('.app-shell:has(>.coastal-scene-host .coastal-entry-rain)').evaluate(shell=>{
+  const background=Number(getComputedStyle(shell.querySelector('.coastal-scene-host')).zIndex)
   return [...shell.children].filter(element=>element.matches('.topbar,.body,.app-footer')).map(element=>{
     const style=getComputedStyle(element)
     return {foreground:Number(style.zIndex)>background,visible:style.visibility==='visible'&&style.opacity==='1'}
@@ -89,6 +96,44 @@ const foregroundLayers=page=>page.locator('.app-shell:has(>.coastal-entry-rain)'
 })
 
 try{
+  for(const id of ['none','ink'])for(const tone of ['light','dark']){
+    const f=await open({id,tone,nativeHost:true})
+    try{
+      const originalBackground=await f.page.locator('.main').evaluate(element=>getComputedStyle(element).backgroundColor)
+      const originalLayout=await f.page.locator('.app-shell:not(.dialog-shell)').evaluate(shell=>Object.fromEntries(['.topbar','.body','.sidebar','.main','.app-footer'].map(selector=>[selector,getComputedStyle(shell.querySelector(selector)).backgroundColor])))
+      await switchTo(f.page,'海岛');await f.page.locator('.coastal-entry-rain').waitFor()
+      await f.page.waitForFunction(()=>Number(document.querySelector('.coastal-entry-flood')?.dataset.entranceProgress)>.74)
+      const background=await f.page.locator('.main').evaluate(element=>getComputedStyle(element).backgroundColor)
+      assert.equal(background,'rgba(0, 0, 0, 0)','native content tint must not veil the incoming sea: '+JSON.stringify({id,tone,originalBackground,background}))
+      const layout=await f.page.locator('.app-shell:not(.dialog-shell)').evaluate(shell=>Object.fromEntries(['.topbar','.body','.sidebar','.main','.app-footer'].map(selector=>[selector,getComputedStyle(shell.querySelector(selector)).backgroundColor])))
+      assert(Object.values(layout).every(color=>color==='rgba(0, 0, 0, 0)'),'native layout tints must not divide or wash out the incoming sea: '+JSON.stringify(layout))
+      const probe=await f.page.locator('.main').evaluate(element=>{
+        const box=element.getBoundingClientRect(),probe={x:Math.floor(box.right-60),y:Math.floor(box.bottom-52)}
+        window.__coastPixelProbe=probe;return probe
+      })
+      await f.page.waitForFunction(()=>!!window.__coastPixelProbe.expected)
+      const shot=await f.page.screenshot({clip:{...probe,width:1,height:1}})
+      const pixels=await f.page.evaluate(async source=>{
+        const image=new Image();image.src='data:image/png;base64,'+source;await image.decode()
+        const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1
+        const context=canvas.getContext('2d');context.drawImage(image,0,0)
+        return {actual:[...context.getImageData(0,0,1,1).data],expected:window.__coastPixelProbe.expected}
+      },shot.toString('base64'))
+      const difference=Math.max(...pixels.actual.slice(0,3).map((value,channel)=>Math.abs(value-pixels.expected[channel])))
+      assert(difference<=4,'composited native water must match the canvas without a white/dark tint: '+JSON.stringify({id,tone,...pixels,difference}))
+      await f.page.screenshot({path:`${output}/native-${id}-${tone}-tide.png`})
+      await finished(f.page)
+      if(id==='none'){
+        await switchTo(f.page,'经典')
+        await f.page.waitForFunction(()=>document.documentElement.dataset.themePackage==='classic')
+        assert.equal(await f.page.locator('.main').evaluate(element=>getComputedStyle(element).backgroundColor),originalBackground,'classic material must return outside the coastal entrance')
+        assert.deepEqual(await f.page.locator('.app-shell:not(.dialog-shell)').evaluate(shell=>Object.fromEntries(['.topbar','.body','.sidebar','.main','.app-footer'].map(selector=>[selector,getComputedStyle(shell.querySelector(selector)).backgroundColor]))),originalLayout)
+      }
+      assert.deepEqual(f.errors,[])
+      results.push({case:'native layout tints are cleared only for coastal entry',id,tone,originalLayout,layout,originalBackground,background,pixels,difference})
+    }finally{await f.context.close()}
+  }
+  if(process.env.DESKFLOW_ENTRANCE_STAGE!=='native'){
   for(const tone of process.env.DESKFLOW_ENTRANCE_STAGE==='lifecycle'?[]:['dark','light'])for(const width of [1325,720])for(const separate of [false,true]){
     const f=await open({tone,width,separate})
     try{
@@ -129,6 +174,9 @@ try{
       assert(frames.full.rain&&frames.full.samples.every(pixel=>pixel[3]===255),'rain must persist until water covers all four corners')
       const land=tone==='light'?[243,231,205]:[53,74,70]
       assert(frames.reveal&&frames.reveal.samples.every(pixel=>Math.max(...land.map((value,i)=>Math.abs(pixel[i]-value)))>15),'the new scene must start as water, without a flat land-colour backdrop')
+      assert(frames.reveal.sameCanvas,'flood and coast must share the same canvas')
+      assert(frames.reveal.time>=frames.full.time&&frames.reveal.time-frames.full.time<.1,'water motion must continue across the handoff')
+      assert(frames.reveal.samples.every((pixel,index)=>pixel.slice(0,3).every((value,channel)=>Math.abs(value-frames.full.samples[index][channel])<=2)),'the last flood frame and first coast frame must use continuous water colours')
       assert(await control.evaluate(element=>element===window.__entranceControl),'theme entrance must preserve the live control')
       assert(await control.evaluate(element=>element===document.activeElement),'theme handoff must retain keyboard focus')
       await f.page.screenshot({path:prefix+'-water.png'})
@@ -265,6 +313,44 @@ try{
       assert.equal(await f.page.locator('.coastal-entry-rain,.coastal-scene').count(),0)
       assert.deepEqual(f.errors,[]);results.push({case:'independent window stays static'})
     }finally{await f.context.close()}
+  }
+  {
+    const context=await browser.newContext(),page=await context.newPage()
+    try{
+      await page.route('**/__coast-progress',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><canvas width="320" height="240"></canvas>'}))
+      await page.goto(base+'/__coast-progress')
+      const sequence=await page.evaluate(async()=>{
+        const {createCoastalRenderer}=await import('/src/themes/coast/renderer.ts')
+        const {coastalPalettes}=await import('/src/themes/coast/palette.ts')
+        let clock=10000,id=0;const callbacks=new Map()
+        performance.now=()=>clock
+        window.requestAnimationFrame=callback=>{callbacks.set(++id,callback);return id}
+        window.cancelAnimationFrame=key=>callbacks.delete(key)
+        const step=value=>{clock=value;const pending=[...callbacks.values()];callbacks.clear();pending.forEach(callback=>callback(clock))}
+        const canvas=document.querySelector('canvas'),renderer=createCoastalRenderer(canvas,coastalPalettes.light,'flood')
+        renderer.startEntrance();renderer.resize(320,240,[],[],{panels:[],guards:[],seed:.2});renderer.setMotion(true,30);step(11600)
+        const gl=canvas.getContext('webgl2')
+        const sample=()=>{
+          const pixels=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+          let land=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]>pixels[i+2]+10)land++
+          const point=(x,y)=>[...pixels.slice(((canvas.height-1-y)*canvas.width+x)*4,((canvas.height-1-y)*canvas.width+x)*4+3)]
+          return {land,center:point(160,140),edge:point(84,140),image:canvas.toDataURL('image/png')}
+        }
+        renderer.revealCoast();renderer.startEntrance()
+        renderer.resize(320,240,[{x:80,y:80,width:160,height:120}],[],{panels:[],guards:[],seed:.2})
+        const start=clock,frames=[]
+        for(const progress of [0,.2,.4,.55,.7,.85,1]){if(progress)step(start+progress*1200);frames.push({progress,...sample()})}
+        renderer.dispose();return frames
+      })
+      assert.equal(sequence[0].land,0,'the coast must begin with the existing open water')
+      const middle=sequence.find(frame=>frame.progress===.55)
+      assert(middle.center[0]>middle.center[2]+10&&middle.edge[0]<middle.edge[2],'island centres must surface before their outer contours')
+      assert(sequence.at(-1).edge[0]>sequence.at(-1).edge[2]+10,'the outer coast must emerge by the final frame')
+      assert(sequence.slice(1).every((frame,index)=>frame.land>=sequence[index].land-20),'land must grow continuously through the water')
+      for(const frame of sequence)await writeFile(`${output}/shore-${frame.progress}.png`,Buffer.from(frame.image.split(',')[1],'base64'))
+      results.push({case:'islands surface from their centres to the coast',sequence:sequence.map(({image,...frame})=>frame)})
+    }finally{await context.close()}
+  }
   }
   await writeFile(output+'/results.json',JSON.stringify(results,null,2))
   console.log(`PASS coastal entrance: ${results.length} browser cases`)

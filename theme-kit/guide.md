@@ -115,6 +115,8 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 
 自定义场景可接收 `ThemeSceneProps.entrance` 的一次性 `{key, complete}` 请求，自行播放显现并在完成后调用 `complete()`。若需要先在原主题上播放效果，可给场景附加 `Scene.Entrance` 组件：它接收目标 `tone`、当前 `visible` 和 `complete(skipReveal?)`，调用后才应用新主题。前奏颜色须来自本包，不能依赖目标主题已经生效。隐藏、减少动画或高对比度时应调用 `complete(true)` 并清理动画；场景的 `entrance.complete()` 无参数。启动恢复、切页、亮暗切换与独立窗口不播放这些入场效果。纯 JSON 起步包未启用场景，保持原样即可。
 
+连续绘制可让 `Scene.Entrance` 引用场景本身，并通过 props 判断当前阶段。管理器按包 ID 保留组件身份，在提交新主题时才完成交接，因此可以继续使用同一张 Canvas 和同一个动画时钟。
+
 ## 固定文件与验证
 
 必填配置文件集合见下面的逐文件索引，不允许遗漏；固定入口为 index.ts。额外代码文件只允许 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts。资源只允许 assets/ 下的单层小写文件名及 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。
