@@ -5,6 +5,32 @@ import {createInkEntryRenderer,createInkMistRenderer,createInkRenderer,inkEntryT
 import {loadInkBrushes} from './decoration-atlas'
 import {inkGeometryKey} from './decorations'
 
+// Prelude geometry must exist before the destination package activates CSS.
+// React removes these scoped styles together with the owning scene.
+const sceneStyles=`
+.app-shell>.ink-scene-host {
+  position:absolute;
+  inset:0;
+  z-index:0;
+  pointer-events:none;
+}
+.app-shell:not(.dialog-shell):has(>.ink-scene-host .ink-entry-canvas) {position:relative;isolation:isolate}
+.app-shell:not(.dialog-shell):has(>.ink-scene-host .ink-entry-canvas)>:is(.topbar,.body,.app-footer) {position:relative;z-index:1}
+/* Incoming ink must sit above the outgoing background's native tints. The
+   scope lasts only for this package's entry; control materials stay intact. */
+html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.ink-scene-host .ink-entry-canvas) :is(.topbar,.body,.sidebar,.main,.app-footer) {background:transparent !important}
+.ink-scene-host>.ink-entry-canvas {
+  position:absolute;
+  inset:0;
+  z-index:1;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  opacity:1;
+}
+@media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {.ink-entry-canvas {display:none}}
+`
+
 const panels='[data-scene-region="panel"]'
 const protectedRegions='[data-scene-region="media"],[data-scene-region="overlay"]'
 const geometry='[data-scene-region],[data-control]'
@@ -187,6 +213,7 @@ export function InkLandscape(props:ThemeSceneProps|ThemeEntranceProps){
     return()=>{clearTimeout(timer);observer.disconnect();renderer?.dispose();document.removeEventListener('visibilitychange',motion);preferences.forEach(query=>query.removeEventListener('change',motion))}
   },[prelude,tone,visible,entryVisible,sceneReady,finishOverlay])
   return <div ref={hostRef} className="ink-scene-host" aria-hidden="true">
+    <style data-scene-styles="ink">{sceneStyles}</style>
     {scene&&<InkScene {...scene} onReady={ready}/>}
     {entryVisible&&<canvas key="entry" ref={entryRef} className={`ink-entry-canvas${clearing?' is-clearing':''}`}/>}
   </div>

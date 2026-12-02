@@ -117,6 +117,8 @@ JSON 不允许注释、尾逗号、重复键或未知字段。配置键固定，
 
 连续绘制可让 `Scene.Entrance` 引用场景本身，并通过 props 判断当前阶段。管理器按包 ID 保留组件身份，在提交新主题时才完成交接，因此可以继续使用同一张 Canvas 和同一个动画时钟。
 
+`.dftheme` 在前奏期间只预加载目标包的 CSS，整套样式要等新主题应用后才启用。前奏所需的绝对定位、画布尺寸、前景层级和关键帧必须随组件提供，例如在场景 JSX 内渲染 `<style data-scene-styles="包ID">{sceneStyles}</style>`；选择器只针对本包场景类及其存在时的布局容器。React 卸载场景时会移除该样式。不要仅把这些规则放进尚未生效的 `styles.css`，也不要提前启用目标包的全部 CSS 或副作用。
+
 ## 固定文件与验证
 
 必填配置文件集合见下面的逐文件索引，不允许遗漏；固定入口为 index.ts。额外代码文件只允许 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts。资源只允许 assets/ 下的单层小写文件名及 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。

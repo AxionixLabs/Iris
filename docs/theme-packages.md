@@ -67,6 +67,8 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 需要连续绘制时，`Scene.Entrance` 可以引用场景组件本身，组件通过 props 区分前奏和常态阶段。管理器按主题包 ID 保留 React key，并在目标主题提交时才结束前奏；两阶段使用同一组件时，Canvas、动画时钟与本地状态可继续使用，避免卸载重建产生断帧。
 
+运行时 `.dftheme` 的完整 CSS 在目标主题提交后才生效。前奏依赖的定位、尺寸、层级和关键帧应由场景组件自身随挂载提供，并在卸载时清理；不能依赖当前未激活的包样式。海岛和墨隐在 JSX 内使用包内作用域的 `<style data-scene-styles>` 提供这些规则，继续保持旧主题在前奏阶段有效。回归入口为 `frontend/tests/themeEntrance.production.mjs`，直接读取构建产物中的真实 `.dftheme`。
+
 资源扩展名允许 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。logo 声明 ./assets/<文件名>，缺失会拒绝；浏览器加载失败时使用 icons.brand。公共图标名称见完整指南中的图标表，新增 SVG 在本包入口注册。
 
 ## 编译、加载与兼容

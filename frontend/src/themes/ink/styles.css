@@ -1,26 +1,5 @@
 /* Package-owned materials. The scoped !important rules replace existing
    appearance.css native material declarations, which also use !important. */
-.app-shell>.ink-scene-host {
-  position:absolute;
-  inset:0;
-  z-index:0;
-  pointer-events:none;
-}
-.app-shell:not(.dialog-shell):has(>.ink-scene-host .ink-entry-canvas) {position:relative;isolation:isolate}
-.app-shell:not(.dialog-shell):has(>.ink-scene-host .ink-entry-canvas)>:is(.topbar,.body,.app-footer) {position:relative;z-index:1}
-/* Incoming ink must sit above the outgoing background's native tints. The
-   scope lasts only for this package's entry; control materials stay intact. */
-html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.ink-scene-host .ink-entry-canvas) :is(.topbar,.body,.sidebar,.main,.app-footer) {background:transparent !important}
-.ink-scene-host>.ink-entry-canvas {
-  position:absolute;
-  inset:0;
-  z-index:1;
-  width:100%;
-  height:100%;
-  pointer-events:none;
-  opacity:1;
-}
-@media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {.ink-entry-canvas {display:none}}
 html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) {
   position:relative;
   isolation:isolate;
