@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ThemeEntranceProps,ThemeSceneProps} from '../types'
 import {inkPalettes} from './palette'
-import {createInkEntryRenderer,createInkRenderer,inkEntryTiming,type InkRect} from './renderer'
+import {createInkEntryRenderer,createInkMistRenderer,createInkRenderer,inkEntryTiming,type InkRect} from './renderer'
 import {loadInkBrushes} from './decoration-atlas'
 import {inkGeometryKey} from './decorations'
 
@@ -117,7 +117,7 @@ export function InkLandscape(props:ThemeSceneProps|ThemeEntranceProps){
   const prelude=scene===null,{tone,visible}=props
   const completePrelude='complete' in props?props.complete:undefined
   const hostRef=useRef<HTMLDivElement>(null),entryRef=useRef<HTMLCanvasElement>(null)
-  const started=useRef<number|null>(null),lifetime=useRef(0)
+  const started=useRef<number|null>(null),mistStarted=useRef<number|null>(null),mistSeed=useRef<number|null>(null),lifetime=useRef(0)
   const latest=useRef({visible,completePrelude,entrance:scene?.entrance})
   latest.current={visible,completePrelude,entrance:scene?.entrance}
   const [entryVisible,setEntryVisible]=useState(prelude),[sceneReady,setSceneReady]=useState(false),[clearing,setClearing]=useState(false)
@@ -167,16 +167,28 @@ export function InkLandscape(props:ThemeSceneProps|ThemeEntranceProps){
   useLayoutEffect(()=>{
     if(prelude||!entryVisible)return
     const preferences=['(prefers-reduced-motion: reduce)','(prefers-contrast: more)','(forced-colors: active)'].map(query=>matchMedia(query))
-    const motion=()=>{if(!latest.current.visible||document.visibilityState==='hidden'||preferences.some(query=>query.matches))finishOverlay()}
-    motion()
-    let timer=0
-    if(sceneReady){setClearing(true);timer=window.setTimeout(finishOverlay,inkEntryTiming.reveal+50)}
+    let renderer:ReturnType<typeof createInkMistRenderer>|null=null,timer=0
+    const skip=()=>!latest.current.visible||document.visibilityState==='hidden'||preferences.some(query=>query.matches)
+    const motion=()=>{if(skip()){renderer?.dispose();finishOverlay()}}
+    const canvas=entryRef.current,host=hostRef.current
+    const resize=()=>{if(host)renderer?.resize(host.clientWidth,host.clientHeight)}
+    const observer=new ResizeObserver(resize)
+    if(skip())finishOverlay()
+    else if(sceneReady&&canvas&&host){
+      try{
+        mistSeed.current??=Math.random()*1000
+        renderer=createInkMistRenderer(canvas,inkPalettes[tone],finishOverlay,mistSeed.current)
+        mistStarted.current??=performance.now();resize();observer.observe(host)
+        setClearing(true);renderer.start(performance.now()-mistStarted.current)
+        timer=window.setTimeout(finishOverlay,Math.max(0,inkEntryTiming.reveal+1000-(performance.now()-mistStarted.current)))
+      }catch{finishOverlay()}
+    }
     document.addEventListener('visibilitychange',motion);preferences.forEach(query=>query.addEventListener('change',motion))
-    return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',motion);preferences.forEach(query=>query.removeEventListener('change',motion))}
-  },[prelude,visible,entryVisible,sceneReady,finishOverlay])
+    return()=>{clearTimeout(timer);observer.disconnect();renderer?.dispose();document.removeEventListener('visibilitychange',motion);preferences.forEach(query=>query.removeEventListener('change',motion))}
+  },[prelude,tone,visible,entryVisible,sceneReady,finishOverlay])
   return <div ref={hostRef} className="ink-scene-host" aria-hidden="true">
     {scene&&<InkScene {...scene} onReady={ready}/>}
-    {entryVisible&&<canvas key="entry" ref={entryRef} className={`ink-entry-canvas${clearing?' is-clearing':''}`} onTransitionEnd={finishOverlay}/>}
+    {entryVisible&&<canvas key="entry" ref={entryRef} className={`ink-entry-canvas${clearing?' is-clearing':''}`}/>}
   </div>
 }
 InkLandscape.Entrance=InkLandscape

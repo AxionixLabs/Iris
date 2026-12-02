@@ -19,9 +19,7 @@ html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.ink-s
   height:100%;
   pointer-events:none;
   opacity:1;
-  transition:opacity .48s ease-out;
 }
-.ink-scene-host>.ink-entry-canvas.is-clearing {opacity:0}
 @media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {.ink-entry-canvas {display:none}}
 html[data-theme-package="ink"] .app-shell:not(.dialog-shell):not(.clipboard-popup) {
   position:relative;

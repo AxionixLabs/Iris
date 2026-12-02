@@ -3,7 +3,7 @@ import {loadInkBrushes,sampleInkPineSilhouettes} from './decoration-atlas'
 import {blendInkFields,blendInkLandscape,buildInkField,continueInkLandscape,inkBoatPosition,inkGeometryKey,inkMountainSceneBounds,inkPineOcclusion,paintInkCompanion,planInkBoats,planInkLandscape,type InkCompanionPaint,type InkField,type InkLandscapePlan,type InkPineSilhouettes,type InkRect} from './decorations'
 export type {InkRect} from './decorations'
 
-export const inkEntryTiming={drop:620,ripple:1050,spread:920,filled:2380,reveal:480} as const
+export const inkEntryTiming={drop:620,ripple:1050,spread:920,filled:2380,reveal:1650} as const
 
 // A transient 2D surface stays above the scene background through the theme
 // commit. It uses no terrain/brush textures and stops as soon as ink fills it.
@@ -79,6 +79,83 @@ export function createInkEntryRenderer(canvas:HTMLCanvasElement,palette:InkPalet
     },
     start(offset=0){if(disposed||filled)return;started=performance.now()-offset;elapsed=offset;last=0;active=true;draw();if(active)frame=requestAnimationFrame(tick)},
     dispose(){disposed=true;active=false;cancelAnimationFrame(frame)},
+  }
+}
+
+// The filled entry becomes two drifting banks of mist. A small cached noise
+// field supplies the soft moving edge; the landscape below keeps its own cache.
+export function createInkMistRenderer(canvas:HTMLCanvasElement,palette:InkPalette,onClear:()=>void,seed=Math.random()*1000){
+  const context=canvas.getContext('2d',{alpha:true})
+  const mask=document.createElement('canvas'),maskContext=mask.getContext('2d')
+  if(!context||!maskContext)throw Error('Ink mist canvas unavailable')
+  const ctx=context,maskCtx=maskContext
+  const rgb=(hex:string)=>[0,2,4].map(index=>parseInt(hex.slice(index+1,index+3),16))
+  const ink=rgb(palette.entryInk),paper=rgb(palette.paper),cloud=rgb(palette.cloud)
+  const clamp=(value:number)=>Math.max(0,Math.min(1,value))
+  const smooth=(a:number,b:number,value:number)=>{const t=clamp((value-a)/(b-a));return t*t*(3-2*t)}
+  const hash=(x:number,y:number)=>{const value=Math.sin(x*127.1+y*311.7+seed)*43758.5453;return value-Math.floor(value)}
+  const noise=(x:number,y:number)=>{
+    const ix=Math.floor(x),iy=Math.floor(y),fx=smooth(0,1,x-ix),fy=smooth(0,1,y-iy)
+    return (hash(ix,iy)*(1-fx)+hash(ix+1,iy)*fx)*(1-fy)+(hash(ix,iy+1)*(1-fx)+hash(ix+1,iy+1)*fx)*fy
+  }
+  let width=1,height=1,frame=0,started=0,last=0,elapsed=0,active=false,disposed=false,finished=false
+  let pixels:ImageData|null=null,field=new Float32Array(0),curl=new Float32Array(0)
+  const draw=()=>{
+    if(disposed||!pixels)return
+    const t=clamp(elapsed/inkEntryTiming.reveal)
+    ctx.clearRect(0,0,width,height)
+    if(t===1){
+      canvas.dataset.mistProgress='1'
+      if(!finished){finished=true;active=false;cancelAnimationFrame(frame);onClear()}
+      return
+    }
+    // Resolve pure white/black into the package's paper before openings form.
+    // This avoids a whole-window color step when the entry layer is removed.
+    const settle=smooth(0,.22,t),front=-.22+smooth(.08,1,t)*1.65
+    const roll=Math.sin(t*Math.PI*1.6)*.065
+    const color=ink.map((channel,index)=>channel+(paper[index]-channel)*settle)
+    const data=pixels.data
+    for(let y=0;y<mask.height;y++){
+      const sway=Math.sin(y/mask.height*9+t*4+seed)*.022*Math.sin(t*Math.PI)
+      for(let x=0;x<mask.width;x++){
+        const i=y*mask.width+x,j=i*4
+        const alpha=smooth(front-.14,front+.14,field[i]+curl[i]*roll+sway)
+        const vapor=curl[i]*.35*settle
+        for(let channel=0;channel<3;channel++)data[j+channel]=color[channel]+(cloud[channel]-paper[channel])*vapor
+        data[j+3]=Math.round(alpha*255)
+      }
+    }
+    maskCtx.putImageData(pixels,0,0);ctx.drawImage(mask,0,0,width,height)
+    canvas.dataset.mistProgress=String(t)
+  }
+  const tick=(now:number)=>{
+    if(!active||disposed)return
+    frame=requestAnimationFrame(tick)
+    if(last&&now-last<1000/24-1)return
+    last=now;elapsed=Math.max(0,now-started);draw()
+  }
+  return {
+    resize(w:number,h:number){
+      width=Math.max(1,Math.round(w));height=Math.max(1,Math.round(h))
+      const ratio=Math.min(devicePixelRatio||1,1.25,Math.sqrt(720_000/(width*height)))
+      const pw=Math.max(1,Math.round(width*ratio)),ph=Math.max(1,Math.round(height*ratio))
+      if(canvas.width!==pw)canvas.width=pw
+      if(canvas.height!==ph)canvas.height=ph
+      ctx.setTransform(pw/width,0,0,ph/height,0,0);ctx.imageSmoothingEnabled=true
+      const sample=Math.min(.2,Math.sqrt(32_000/(width*height)))
+      mask.width=Math.max(2,Math.round(width*sample));mask.height=Math.max(2,Math.round(height*sample))
+      pixels=maskCtx.createImageData(mask.width,mask.height)
+      field=new Float32Array(mask.width*mask.height);curl=new Float32Array(field.length)
+      for(let y=0;y<mask.height;y++)for(let x=0;x<mask.width;x++){
+        const u=(x+.5)/mask.width,v=(y+.5)/mask.height,i=y*mask.width+x
+        const broad=noise(u*4,v*9),fine=noise(u*11+7,v*23+3)
+        field[i]=Math.abs(u-.52)*1.8+Math.abs(v-.55)*.10+.08+broad*.20+fine*.06
+        curl[i]=noise(u*6+17,v*16+11)*2-1
+      }
+      draw()
+    },
+    start(offset=0){if(disposed||finished)return;started=performance.now()-offset;elapsed=offset;last=0;active=true;draw();if(active)frame=requestAnimationFrame(tick)},
+    dispose(){disposed=true;active=false;cancelAnimationFrame(frame);mask.width=mask.height=1;pixels=null},
   }
 }
 

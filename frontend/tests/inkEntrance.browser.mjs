@@ -14,7 +14,7 @@ async function open({id='none',tone='light',width=1325,separate=true,native=true
     const listeners=new Set();window.chrome=window.chrome||{}
     window.chrome.webview={postMessage(){},addEventListener(type,fn){if(type==='message')listeners.add(fn)},removeEventListener(type,fn){listeners.delete(fn)}}
     window.__themeConfig=config=>{for(const fn of listeners)fn({data:{kind:'config-updated',config}})}
-    window.__failInkSave=false;window.__inkStages={};window.__inkReveal=null
+    window.__failInkSave=false;window.__inkStages={};window.__inkMistStages={};window.__inkReveal=null
     window.__setEntryVisibility=state=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:state});document.dispatchEvent(new Event('visibilitychange'))}
     document.addEventListener('DOMContentLoaded',()=>{
       new MutationObserver(records=>{
@@ -26,6 +26,16 @@ async function open({id='none',tone='light',width=1325,separate=true,native=true
         for(const record of records){
           const canvas=record.target
           if(!(canvas instanceof HTMLCanvasElement)||!canvas.classList.contains('ink-entry-canvas'))continue
+          if(record.attributeName==='data-mist-progress'){
+            const p=Number(canvas.dataset.mistProgress),stage=p===1?'clear':p>=.8?'tail':p>=.48?'parting':p>=.26?'forming':null
+            if(!stage||window.__inkMistStages[stage])continue
+            const context=canvas.getContext('2d'),pixels=context.getImageData(0,0,canvas.width,canvas.height).data
+            let clear=0,opaque=0,partial=0
+            for(let i=3;i<pixels.length;i+=4){if(pixels[i]<5)clear++;else if(pixels[i]>250)opaque++;else partial++}
+            const corner=[...context.getImageData(1,1,1,1).data]
+            window.__inkMistStages[stage]={p,clear,opaque,partial,corner,opacity:getComputedStyle(canvas).opacity,sameCanvas:canvas===window.__entryCanvas}
+            continue
+          }
           const stage=canvas.dataset.entryStage,p=Number(canvas.dataset.entryProgress)
           if(!stage||window.__inkStages[stage]||stage==='drop'&&p<.15||stage==='spread'&&p<.6)continue
           window.__entryCanvas??=canvas
@@ -34,7 +44,7 @@ async function open({id='none',tone='light',width=1325,separate=true,native=true
           const corners=[[1,1],[canvas.width-2,1],[1,canvas.height-2],[canvas.width-2,canvas.height-2]].map(([x,y])=>[...context.getImageData(x,y,1,1).data])
           window.__inkStages[stage]={p,theme:document.documentElement.dataset.themePackage,covered,corners,sameCanvas:canvas===window.__entryCanvas}
         }
-      }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-entry-stage','data-entry-progress']})
+      }).observe(document.body,{subtree:true,attributes:true,attributeFilter:['data-entry-stage','data-entry-progress','data-mist-progress']})
     })
   },{native})
   await context.route('**/src/platform/browserMock.ts*',async route=>{
@@ -69,10 +79,14 @@ try{
         if(width===1325&&tone==='light'&&separate)await f.page.screenshot({path:prefix+'-ripple.png'})
         await f.page.waitForFunction(()=>!!window.__inkStages.spread)
         await f.page.screenshot({path:prefix+'-spread.png'})
+        if(width===1325&&separate){
+          await f.page.waitForFunction(()=>!!window.__inkMistStages.parting)
+          await f.page.screenshot({path:prefix+'-mist.png'})
+        }
         await settled(f.page)
         const reveal=await f.page.evaluate(()=>window.__inkReveal)
         assert(reveal?.sameCanvas,'the filled stain must survive the theme commit')
-        assert(reveal.scene&&reveal.ready,'the scene must be painted before the stain fades')
+        assert(reveal.scene&&reveal.ready,'the scene must be painted before the mist opens')
         const stages=await f.page.evaluate(()=>window.__inkStages)
         assert.deepEqual(Object.keys(stages),['drop','ripple','spread','filled'])
         assert(stages.drop.covered>0&&stages.drop.covered<1000,'one small drop must fall first')
@@ -81,13 +95,20 @@ try{
         assert(Object.values(stages).every(stage=>stage.theme===(id==='none'?'classic':id)),'the outgoing theme must stay applied until ink fills the surface')
         const pigment=tone==='light'?[255,255,255]:[17,18,20]
         assert(stages.filled.corners.every(pixel=>pixel[3]===255&&pigment.every((channel,index)=>pixel[index]===channel)),'the tone-specific pigment must fill every corner before applying the theme')
+        const mist=await f.page.evaluate(()=>window.__inkMistStages),paper=tone==='light'?243:25
+        assert.deepEqual(Object.keys(mist),['forming','parting','tail','clear'])
+        assert(mist.forming.corner[3]===255&&mist.forming.corner.slice(0,3).every(channel=>Math.abs(channel-paper)<=2),'the covered mist must settle to the actual theme paper before parting')
+        assert(mist.parting.clear>0&&mist.parting.opaque>0&&mist.parting.partial>0,'mist must expose some areas while keeping soft opaque banks elsewhere')
+        assert(mist.tail.clear>mist.parting.clear,'the openings must spread toward the window edges')
+        assert(mist.clear.opaque===0&&mist.clear.partial===0,'the final cloud frame must fully expose the scene')
+        assert(Object.values(mist).every(stage=>stage.opacity==='1'&&stage.sameCanvas),'mist must disperse spatially on the same canvas instead of fading the whole layer')
         assert(await control.evaluate(element=>element===window.__entryControl&&element===document.activeElement),'controls and keyboard focus must survive the entry')
         const state=await f.page.locator('.ink-landscape').evaluate(canvas=>({error:canvas.dataset.sceneError,glError:canvas.getContext('webgl2').getError(),motion:canvas.dataset.sceneMotion}))
         assert.equal(state.error,undefined);assert.equal(state.glError,0);assert.deepEqual(f.errors,[])
         await f.page.screenshot({path:prefix+'-finished.png'})
         await switchTo(f.page,'手机工具')
         assert.equal(await f.page.locator('.ink-entry-canvas').count(),0,'page navigation must not replay entry')
-        results.push({case:'drop, ripple, stain and theme reveal',id,tone,width,separate,stages,state})
+        results.push({case:'drop, ripple, stain and mist dispersal',id,tone,width,separate,stages,mist,state})
       }finally{await f.context.close()}
     }
   }
@@ -100,10 +121,11 @@ try{
       assert.deepEqual(f.errors,[]);results.push({case:setup.id?'saved ink theme stays still at launch':'reduced motion skips the ink entry'})
     }finally{await f.context.close()}
   }
-  for(const cancel of ['hidden','reduced','contrast']){
+  for(const phase of ['drop','mist'])for(const cancel of ['hidden','reduced','contrast']){
     const f=await open()
     try{
       await switchTo(f.page,'墨隐');await f.page.locator('.ink-entry-canvas').waitFor()
+      if(phase==='mist')await f.page.waitForFunction(()=>Number(document.querySelector('.ink-entry-canvas')?.dataset.mistProgress)>.26)
       if(cancel==='hidden')await f.page.evaluate(()=>window.__setEntryVisibility('hidden'))
       if(cancel==='reduced')await f.page.emulateMedia({reducedMotion:'reduce'})
       if(cancel==='contrast')await f.page.emulateMedia({forcedColors:'active'})
@@ -112,7 +134,22 @@ try{
       if(cancel==='reduced')await f.page.emulateMedia({reducedMotion:'no-preference'})
       if(cancel==='contrast')await f.page.emulateMedia({forcedColors:'none'})
       assert.equal(await f.page.locator('.ink-entry-canvas').count(),0)
-      assert.deepEqual(f.errors,[]);results.push({case:'entry cancellation and restore',reason:cancel})
+      assert.deepEqual(f.errors,[]);results.push({case:'entry cancellation and restore',phase,reason:cancel})
+    }finally{await f.context.close()}
+  }
+  for(const change of ['resize','tone']){
+    const f=await open()
+    try{
+      await switchTo(f.page,'墨隐')
+      await f.page.waitForFunction(()=>Number(document.querySelector('.ink-entry-canvas')?.dataset.mistProgress)>.28)
+      const before=await f.page.locator('.app-shell:not(.dialog-shell) .ink-entry-canvas').evaluate(canvas=>{window.__mistCanvas=canvas;return Number(canvas.dataset.mistProgress)})
+      if(change==='resize')await f.page.setViewportSize({width:720,height:900})
+      else await switchTo(f.page,'暗色')
+      const continuation=await f.page.evaluate(()=>({same:window.__mistCanvas===document.querySelector('.ink-entry-canvas')&&window.__mistCanvas.isConnected,progress:Number(window.__mistCanvas.dataset.mistProgress)}))
+      assert(continuation.same&&continuation.progress>=before,'resizing or changing tone must continue the existing mist clock and canvas')
+      await settled(f.page)
+      if(change==='tone')assert(await f.page.locator('#root .app-shell:not(.dialog-shell)').evaluate(shell=>shell.classList.contains('theme-dark')))
+      assert.deepEqual(f.errors,[]);results.push({case:'mist continues through a window or tone change',change})
     }finally{await f.context.close()}
   }
   {
