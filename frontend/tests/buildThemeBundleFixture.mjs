@@ -7,7 +7,7 @@ import {createTheme} from '../scripts/create-theme.mjs'
 import {compileTheme} from '../scripts/compile-theme.mjs'
 const id='native-external-probe',temporary=mkdtempSync(join(tmpdir(),'deskflow-native-bundle-')),directory=join(temporary,id)
 try{
- createTheme({id,name:'外部主题验证',out:directory,guide:fileURLToPath(new URL('../../theme-kit/guide.md',import.meta.url))})
+ createTheme({id,name:'外部主题验证',out:directory,guide:fileURLToPath(new URL('../../theme-kit/standalone-guide.md',import.meta.url))})
  const metadata=JSON.parse(readFileSync(join(directory,'theme.json'),'utf8'));metadata.version='1.0.0';writeFileSync(join(directory,'theme.json'),JSON.stringify(metadata))
  writeFileSync(join(directory,'fonts.json'),JSON.stringify({family:'External Sans',source:'./assets/external.ttf',weight:'400',style:'normal'}))
  copyFileSync('C:/Windows/Fonts/arial.ttf',join(directory,'assets/external.ttf'))

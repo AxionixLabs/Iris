@@ -23,7 +23,7 @@ export function themeWorkbenchPlugin():Plugin{
    try{
     const url=new URL(req.url||'/','http://localhost')
     const ids=readdirSync(themes,{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>e.name)
-    if(req.method==='GET'&&url.pathname==='/guide'){res.setHeader('Content-Type','text/plain; charset=utf-8');res.end(readFileSync(fileURLToPath(new URL('../theme-kit/guide.md',import.meta.url))));return}
+    if(req.method==='GET'&&url.pathname==='/guide'){res.setHeader('Content-Type','text/plain; charset=utf-8');res.end(readFileSync(fileURLToPath(new URL('../theme-kit/standalone-guide.md',import.meta.url))));return}
     if(req.method==='GET'&&url.pathname==='/catalog'){send(200,{authoring,packages:['starter',...ids]});return}
     if(req.method==='GET'&&url.pathname==='/source'){
      const id=url.searchParams.get('id')||'starter'

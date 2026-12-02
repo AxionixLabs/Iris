@@ -175,7 +175,7 @@ try{
   const temporary=await mkdtemp(resolve(tmpdir(),'deskflow-runtime-probe-')),id='external-runtime-probe',directory=resolve(temporary,id)
   let f
   try{
-   createTheme({id,name:'外部主题验证',out:directory,guide:resolve(frontend,'../theme-kit/guide.md')})
+   createTheme({id,name:'外部主题验证',out:directory,guide:resolve(frontend,'../theme-kit/standalone-guide.md')})
    await writeFile(resolve(directory,'fonts.json'),JSON.stringify({family:'External Sans',source:'./assets/external.ttf',weight:'400',style:'normal'}))
    await copyFile('C:/Windows/Fonts/arial.ttf',resolve(directory,'assets/external.ttf'))
    const icons=JSON.parse(await readFile(resolve(directory,'icons.json'),'utf8'));icons.phone='external-phone';await writeFile(resolve(directory,'icons.json'),JSON.stringify(icons))

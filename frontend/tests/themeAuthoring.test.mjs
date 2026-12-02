@@ -38,7 +38,10 @@ test('every public field has a page, readable location, value instructions and a
  assert.deepEqual(waiting.path,['waitingMessage','base','margin']);assert.equal(waiting.file,'pages/records/history.json')
 })
 test('standalone Markdown embeds every starter text file and creates a valid package without reading a reference',()=>{
- const guide=readFileSync(join(repo,'theme-kit/guide.md'),'utf8'),files=extractGuide(guide)
+ const compactGuide=readFileSync(join(repo,'theme-kit/guide.md'),'utf8')
+ assert(compactGuide.length<20*1024,'guide.md must remain a compact model-facing guide')
+ assert.match(compactGuide,/reference\/index\.md/)
+ const guide=readFileSync(join(repo,'theme-kit/standalone-guide.md'),'utf8'),files=extractGuide(guide)
  assert.deepEqual(Object.keys(files).sort(),walk(starter).sort())
  for(const [file,text]of Object.entries(files))assert.equal(text.replaceAll('\r\n','\n'),readFileSync(join(starter,file),'utf8').replaceAll('\r\n','\n'),file)
  const root=mkdtempSync(join(tmpdir(),'deskflow-guide-'))

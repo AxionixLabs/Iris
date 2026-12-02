@@ -19,7 +19,7 @@ const output=process.env.DESKFLOW_THEME_TEST_OUTPUT||resolve(frontend,'../artifa
 const port=5187
 let server,browser
 try{await access(directory);throw new Error('Refusing to overwrite existing theme: '+directory)}catch(error){if(error.code!=='ENOENT')throw error}
-const guide=fileURLToPath(new URL('../../theme-kit/guide.md',import.meta.url))
+const guide=fileURLToPath(new URL('../../theme-kit/standalone-guide.md',import.meta.url))
 const manifest=readThemeSource(fileURLToPath(new URL('../../theme-kit/starter/',import.meta.url)))
 manifest.id=id
 manifest.name='极光扩展验证'

@@ -4,7 +4,8 @@
 
 ## 作者交付物
 
-- [完整独立指南和模板](../theme-kit/guide.md)：一份 Markdown 包含使用说明、按页面参数表和全部起步文件，可单独交付和提取。
+- [完整独立指南和模板](../theme-kit/standalone-guide.md)：一份 Markdown 包含使用说明、按页面参数表和全部起步文件，可单独交付和提取。
+- [精简开发指南](../theme-kit/guide.md)：给模型和作者读取的规则、工作流与文件职责。
 - [独立起步包](../theme-kit/starter/)：直接可用的完整源码，不引用 classic；没有海岛场景依赖。
 - [简明说明](../theme-kit/README.md)：创建、编辑、预览、导出与能力边界。
 - [实施及验收](theme-authoring.md)：本轮检查项、结果与限制。
