@@ -237,7 +237,7 @@ namespace DeskFlow.Native
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
                 case "clear_clipboard_history": return clipboard.Clear();
                 case "take_screenshot": return form.CaptureScreenshot(true);
-                case "get_pending_screenshot": return form.GetPendingScreenshot();
+                case "get_pending_screenshot": return form.GetPendingScreenshotAsync();
                 case "get_screenshot_history": return screenshot.GetHistory();
                 case "get_screenshot_history_item": return screenshot.GetHistoryItem(StringArg(args, 0));
                 case "delete_screenshot_history": return screenshot.DeleteHistory(StringArg(args, 0));

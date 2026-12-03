@@ -47,6 +47,7 @@ declare global {
       removeEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
     } }
     openScreenshot?:(url?:string,path?:string)=>void
+    applyScreenshotStartupSelection?:(captureId:string,selection:{x:number;y:number;w:number;h:number})=>void
     openClipboard?:()=>void
     openAiSubmission?:()=>void
     openSubmissionFeedback?:(submissionId:string,analysisEndpoint?:string)=>void

@@ -190,6 +190,8 @@ export default function App() {
   const [screenshotActive, setScreenshotActive] = useState(false)
   const [screenshotCaptureId, setScreenshotCaptureId] = useState('')
   const [screenshotPaintedCaptureId, setScreenshotPaintedCaptureId] = useState('')
+  const screenshotStartupSelectionRef = useRef('')
+  const screenshotRequestSerialRef = useRef(0)
   const [imageSize, setImageSize] = useState({width:0,height:0})
   const [viewport, setViewport] = useState({width:window.innerWidth,height:window.innerHeight})
   const screenshotToolbarRef = useRef<HTMLDivElement>(null)
@@ -625,12 +627,6 @@ export default function App() {
     if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
   }, [])
   useEffect(() => {
-    if (!screenshotDialog || !configReady) return
-    // Preload the renderer while its native window is hidden. The host starts
-    // each capture explicitly after the desktop image is available.
-    window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId})
-  }, [screenshotDialog, configReady])
-  useEffect(() => {
     if (!screenshotDialog || !screenshotActive || !screenshotCaptureId ||
         screenshotPaintedCaptureId !== screenshotCaptureId) return
     let secondFrame = 0
@@ -649,6 +645,14 @@ export default function App() {
       window.cancelAnimationFrame(secondFrame)
     }
   }, [screenshotDialog,screenshotActive,screenshotCaptureId,screenshotPaintedCaptureId])
+  useEffect(() => {
+    window.applyScreenshotStartupSelection = (captureId, rectangle) => {
+      if (captureId !== screenshotCaptureId || !screenshotActive) return
+      screenshotStartupSelectionRef.current = captureId
+      setSelection(rectangle)
+    }
+    return () => { window.applyScreenshotStartupSelection = undefined }
+  }, [screenshotCaptureId,screenshotActive])
   useEffect(() => {
     if (!deviceMenuOpen && !monitorTemplateMenuOpen) return
     const closeMenu = (event:PointerEvent) => {
@@ -734,10 +738,12 @@ export default function App() {
       setTab(previousMainTabRef.current)
     }
     window.openScreenshot = (url='', path='') => {
+      const requestSerial = ++screenshotRequestSerialRef.current
       // Hide the previous page before the pending capture request resolves.
       document.body.classList.remove('screenshot-closing')
       document.body.classList.add('screenshot-active')
       const activate = (capture:any) => {
+        if (requestSerial !== screenshotRequestSerialRef.current) return
         const data = typeof capture === 'string' ? capture : capture?.data || ''
         if (!data) {
           document.body.classList.remove('screenshot-active')
@@ -746,6 +752,7 @@ export default function App() {
         setClipboardPopup(false)
         setScreenshotCaptureId(String(capture?.capture_id || ''))
         setScreenshotPaintedCaptureId('')
+        screenshotStartupSelectionRef.current = ''
         if (capture?.width && capture?.height)
           setImageSize({width:capture.width,height:capture.height})
         setShot(data)
@@ -763,6 +770,7 @@ export default function App() {
       if (url) activate({data:url, history_id:path})
       else void (async () => {
         const a = await waitForApi(3000)
+        if (requestSerial !== screenshotRequestSerialRef.current) return
         if (!hasApiMethod(a, 'get_pending_screenshot')) {
           document.body.classList.remove('screenshot-active')
           return
@@ -771,7 +779,8 @@ export default function App() {
           const pending = await a.get_pending_screenshot()
           activate(pending)
         } catch {
-          document.body.classList.remove('screenshot-active')
+          if (requestSerial === screenshotRequestSerialRef.current)
+            document.body.classList.remove('screenshot-active')
         }
       })()
     }
@@ -1039,6 +1048,13 @@ export default function App() {
       if (!activeSelection && draft) drawAnnotation(ctx, draft)
       if (screenshotActive && screenshotCaptureId)
         setScreenshotPaintedCaptureId(screenshotCaptureId)
+      if (screenshotStartupSelectionRef.current === screenshotCaptureId && screenshotCaptureId) {
+        screenshotStartupSelectionRef.current = ''
+        const captureId = screenshotCaptureId
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+          window.chrome?.webview?.postMessage({kind:'screenshot-preview-selection-ready',dialog_id:dialogId,capture_id:captureId})
+        }))
+      }
     }
     if (imageSourceRef.current !== shot || !imageRef.current) {
       const image = new Image()
@@ -3773,6 +3789,25 @@ export default function App() {
     setTab('settings')
   }
   const styleVariables = {...themeManager.variables,'--df-screenshot-history-height':`${clampPanelPercent(config.screenshot_history_height)}%`,'--df-window-scale':String(windowScale)} as React.CSSProperties
+  useEffect(() => {
+    if (!screenshotDialog || !configReady) return
+    // Resolve the package's dim color with the browser, including CSS variables.
+    // The native bitmap preview consumes the exact same RGBA channels.
+    const probe = document.createElement('canvas')
+    probe.width = probe.height = 1
+    probe.hidden = true
+    Object.entries(themeManager.variables).forEach(([key,value]) => probe.style.setProperty(key,String(value)))
+    probe.style.color = 'var(--df-capture-dim)'
+    document.body.appendChild(probe)
+    const context = probe.getContext('2d')
+    if (context) {
+      context.fillStyle = getComputedStyle(probe).color
+      context.fillRect(0,0,1,1)
+    }
+    const dim = context ? Array.from(context.getImageData(0,0,1,1).data) : [0,0,0,0]
+    probe.remove()
+    window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId,capture_dim:dim})
+  }, [screenshotDialog,configReady,themeManager.variables])
   const submissionDialogBug = submissionDecisionDialog?.response.outcome?.action === 'create_bug'
     ? submissionDecisionDialog.response.outcome
     : null

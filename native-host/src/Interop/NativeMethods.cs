@@ -16,6 +16,7 @@ namespace DeskFlow.Native
         internal const int SW_RESTORE = 9;
         internal const int GWL_EXSTYLE = -20;
         internal const int WS_EX_TOOLWINDOW = 0x00000080;
+        internal const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
         internal const int DWMWA_CLOAK = 13;
         internal const int DWMWA_CLOAKED = 14;
         internal const uint MOD_ALT = 0x0001;

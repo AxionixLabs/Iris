@@ -102,6 +102,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private bool suspendAutoHide;
         private bool autoHideOnDeactivate;
         private Dictionary<string, object> pendingScreenshot;
+        private ScreenshotCapture pendingScreenshotCapture;
+        private Task<Dictionary<string, object>> pendingScreenshotEncoding;
         private Stopwatch screenshotStartupTimer;
         private DateTime focusGraceUntil = DateTime.MinValue;
         private string activeView = "settings";
@@ -789,7 +791,14 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (kind == "screenshot-renderer-ready")
             {
                 WebViewDialogForm dialog = FindWebViewDialog(source);
-                if (dialog != null) dialog.NotifyScreenshotPageReady();
+                if (dialog != null) dialog.NotifyScreenshotPageReady(Get(request, "capture_dim") as object[]);
+                return;
+            }
+            if (kind == "screenshot-preview-selection-ready")
+            {
+                WebViewDialogForm dialog = FindWebViewDialog(source);
+                if (dialog != null) dialog.NotifyScreenshotPreviewSelectionReady(
+                    JsonUtil.StringValue(Get(request, "capture_id"), ""));
                 return;
             }
             if (kind == "screenshot-frame-ready")
@@ -943,7 +952,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 WebViewDialogForm existing = webViewDialogs[existingId];
                 if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
                 {
-                    existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
+                    existing.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""), pendingScreenshotCapture);
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
                 }
                 else if (context == null || context.Count == 0 || type == "submission-records" ||
@@ -971,7 +980,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
             WebViewDialogForm dialog = CreateWebViewDialog(type, context);
             if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
-                dialog.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""));
+                dialog.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""), pendingScreenshotCapture);
             else dialog.ShowAndActivate();
             return new Dictionary<string, object> { { "ok", true }, { "dialog_id", dialog.DialogId } };
         }
@@ -1136,6 +1145,9 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 webViewDialogParents.Remove(dialog.DialogId);
                 webViewDialogResultSent.Remove(dialog.DialogId);
             }
+            if (dialog.DialogType == "screenshot" && pendingScreenshotCapture != null &&
+                pendingScreenshotCapture.Id == dialog.ScreenshotCaptureId)
+                CloseScreenshot(true);
         }
 
         private void PostWebViewDialogResult(WebViewDialogForm dialog, Dictionary<string, object> result, bool completed = true)
@@ -1566,13 +1578,17 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     try { devices.StopMirror(""); }
                     catch (Exception exception) { NativeLog.Write("screenshot mirror stop failed: " + exception.Message); }
                 });
-                pendingScreenshot = screenshot.CapturePrimaryScreen();
-                pendingScreenshot["capture_id"] = Guid.NewGuid().ToString("N");
+                pendingScreenshotCapture = screenshot.CaptureDesktop();
+                pendingScreenshot = pendingScreenshotCapture.Metadata();
                 NativeLog.Write("screenshot captured elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
                 Dictionary<string, object> dialog = OpenWebViewDialog(
                     "screenshot", new Dictionary<string, object>());
                 if (!JsonUtil.BoolValue(Get(dialog, "ok"), false))
                     throw new InvalidOperationException(JsonUtil.StringValue(Get(dialog, "message"), "无法打开截图窗口"));
+                // The native bitmap is already painted and visible. Encoding
+                // starts only now; the renderer awaits it without blocking UI.
+                pendingScreenshotEncoding = pendingScreenshotCapture.EncodePngAsync();
+                NativeLog.Write("screenshot PNG encoding started elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
                 // The screenshot WebView fetches the image once. Sending the
                 // same multi-megabyte payload to the main WebView wastes time.
                 return new Dictionary<string, object> { { "ok", true }, { "dialog_id", Get(dialog, "dialog_id") } };
@@ -1583,6 +1599,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 screenshotActive = false;
                 pendingScreenshot = null;
                 HideScreenshotWindows();
+                ReleaseScreenshotCapture();
                 Hide();
                 if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
@@ -1594,12 +1611,52 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return pendingScreenshot;
         }
 
+        internal async Task<Dictionary<string, object>> GetPendingScreenshotAsync()
+        {
+            ScreenshotCapture capture = pendingScreenshotCapture;
+            Task<Dictionary<string, object>> encoding = pendingScreenshotEncoding;
+            if (capture == null || encoding == null) throw new InvalidOperationException("没有待编辑的截图");
+            try
+            {
+                Dictionary<string, object> result = await encoding;
+                if (!screenshotActive || capture != pendingScreenshotCapture)
+                    throw new OperationCanceledException("截图已关闭");
+                pendingScreenshot = result;
+                NativeLog.Write("screenshot PNG ready elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
+                return result;
+            }
+            catch (Exception exception)
+            {
+                if (capture == pendingScreenshotCapture)
+                {
+                    NativeLog.Write("screenshot PNG encoding failed: " + exception);
+                    CloseScreenshot(true);
+                }
+                throw;
+            }
+        }
+
+        private void ReleaseScreenshotCapture()
+        {
+            ScreenshotCapture capture = pendingScreenshotCapture;
+            pendingScreenshotCapture = null;
+            pendingScreenshotEncoding = null;
+            if (capture != null) capture.Dispose();
+        }
+
+        internal void OnScreenshotPreviewShown(string captureId)
+        {
+            if (pendingScreenshotCapture != null && pendingScreenshotCapture.Id == captureId)
+                NativeLog.Write("screenshot bitmap shown elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
+        }
+
         internal void OnScreenshotFrameShown(string captureId)
         {
             if (!screenshotActive || pendingScreenshot == null || screenshotStartupTimer == null ||
                 !screenshotStartupTimer.IsRunning ||
                 JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), "") != captureId) return;
             screenshotStartupTimer.Stop();
+            if (pendingScreenshotCapture != null) pendingScreenshotCapture.ReleaseBitmap();
             NativeLog.Write("screenshot shown elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
         }
 
@@ -1679,6 +1736,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Hide();
             screenshotActive = false;
             pendingScreenshot = null;
+            ReleaseScreenshotCapture();
             if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
             if (deviceToolsActivationRequested && !quitting)
                 BeginInvoke(new Action(ShowMainWindow));
@@ -2751,6 +2809,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             CancelWindowTransition();
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");
+            HideScreenshotWindows();
+            ReleaseScreenshotCapture();
             clipboardTimer.Stop();
             deviceNotificationTimer.Stop();
             deviceNotificationTimer.Dispose();

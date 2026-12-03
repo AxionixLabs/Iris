@@ -14,6 +14,8 @@ namespace DeskFlow.Native
         private readonly string frontendDirectory;
         private readonly string bridgeScript;
         private readonly WebView2 browser;
+        private readonly ScreenshotPreviewControl screenshotPreview;
+        private bool screenshotSelectionPending;
         private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
         private bool nativeBackdropActive;
         private bool initialized;
@@ -76,6 +78,13 @@ namespace DeskFlow.Native
                 RevealContent();
             };
             Controls.Add(browser);
+            if (IsScreenshotWindow)
+            {
+                screenshotPreview = new ScreenshotPreviewControl();
+                screenshotPreview.Cancelled += delegate { owner.CloseScreenshot(true); };
+                screenshotPreview.SelectionFinished += RevealContent;
+                Controls.Add(screenshotPreview);
+            }
             Shown += async delegate { await PreloadAsync(); };
             Deactivate += delegate
             {
@@ -95,6 +104,7 @@ namespace DeskFlow.Native
 
         internal string DialogId { get; private set; }
         internal string DialogType { get; private set; }
+        internal string ScreenshotCaptureId { get { return screenshotRequestId; } }
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
         internal bool CanReuse { get { return !closing && !backgroundWork && !IsDisposed; } }
         private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
@@ -151,19 +161,43 @@ namespace DeskFlow.Native
             return initializationTask;
         }
 
-        internal void PrepareScreenshot(string requestId)
+        internal void PrepareScreenshot(string requestId, ScreenshotCapture capture)
         {
+            if (capture == null) throw new ArgumentNullException("capture");
             screenshotRequestId = requestId;
             screenshotRequested = true;
             contentReady = false;
+            screenshotSelectionPending = false;
             SetContentCloaked(true);
+            // Remove the previous browser surface from the first native frame.
+            // It is restored underneath the painted bitmap after presentation.
+            browser.Visible = false;
+            screenshotPreview.Attach(capture);
             ShowAndActivate();
+            RemoveScreenshotNoActivateStyle();
+            screenshotPreview.BringToFront();
+            screenshotPreview.Refresh();
+            try { NativeMethods.DwmFlush(); } catch { }
+            SetContentCloaked(false);
+            try { NativeMethods.DwmFlush(); } catch { }
+            browser.Visible = true;
+            screenshotPreview.BringToFront();
+            Activate();
+            BringToFront();
+            screenshotPreview.Focus();
+            owner.OnScreenshotPreviewShown(requestId);
             RequestScreenshotFrame();
         }
 
-        internal void NotifyScreenshotPageReady()
+        internal void NotifyScreenshotPageReady(object[] dim = null)
         {
             if (!IsScreenshotWindow || closing || IsDisposed) return;
+            if (dim != null && dim.Length == 4)
+            {
+                int[] channels = Array.ConvertAll(dim, value => Math.Max(0, Math.Min(255, Convert.ToInt32(value))));
+                screenshotPreview.Dim = Color.FromArgb(channels[3], channels[0], channels[1], channels[2]);
+                screenshotPreview.Invalidate();
+            }
             screenshotPageReady = true;
             NativeLog.Write("screenshot renderer preloaded");
             RequestScreenshotFrame();
@@ -184,18 +218,43 @@ namespace DeskFlow.Native
             RevealContent();
         }
 
+        internal void NotifyScreenshotPreviewSelectionReady(string requestId)
+        {
+            if (!screenshotSelectionPending || requestId != screenshotRequestId || !Visible || closing) return;
+            screenshotSelectionPending = false;
+            screenshotPreview.Detach();
+            RevealContent();
+        }
+
         private void RevealContent()
         {
             if (!navigationCompleted || !contentReady || closing || backgroundWork || IsDisposed) return;
+            if (IsScreenshotWindow && !Visible) return;
             if (IsScreenshotWindow)
             {
-                // The first visible frame is already painted in WebView2.
-                // Uncloak before activating so DWM presents that frame in the
-                // same composition pass instead of revealing an old surface.
-                SetContentCloaked(false);
-                try { NativeMethods.DwmFlush(); } catch { }
+                if (screenshotPreview.Visible)
+                {
+                    if (screenshotPreview.Dragging || screenshotSelectionPending) return;
+                    Rectangle selection = screenshotPreview.Selection;
+                    if (!selection.IsEmpty)
+                    {
+                        screenshotSelectionPending = true;
+                        screenshotPreview.Enabled = false;
+                        ExecuteScript("window.applyScreenshotStartupSelection&&window.applyScreenshotStartupSelection('" +
+                            screenshotRequestId + "',{x:" + selection.X + ",y:" + selection.Y +
+                            ",w:" + selection.Width + ",h:" + selection.Height + "});");
+                        return;
+                    }
+                }
+                // Finish composition-affecting style changes while cloaked.
+                // Calling ShowAndActivate here reapplies native chrome after
+                // revealing the frame and can flash the fullscreen surface.
                 RemoveScreenshotNoActivateStyle();
-                ShowAndActivate();
+                try { NativeMethods.DwmFlush(); } catch { }
+                SetContentCloaked(false);
+                screenshotPreview.Detach();
+                Activate();
+                BringToFront();
                 browser.Focus();
             }
             else
@@ -228,6 +287,8 @@ namespace DeskFlow.Native
                 contentReady = false;
                 screenshotRequested = false;
                 screenshotRequestId = "";
+                screenshotSelectionPending = false;
+                screenshotPreview.Detach();
             }
         }
 
@@ -237,6 +298,7 @@ namespace DeskFlow.Native
             // WebView2 is disposed. Keep JS alive for the pending upload RPC.
             bool wasVisible = Visible;
             Hide();
+            if (screenshotPreview != null) screenshotPreview.Detach();
             browser.Visible = false;
             if (wasVisible) try { NativeMethods.DwmFlush(); } catch { }
         }
@@ -340,6 +402,19 @@ namespace DeskFlow.Native
         private void ApplyNativeWindowChromeCore()
         {
             if (!IsHandleCreated || closing || IsDisposed) return;
+            if (IsScreenshotWindow)
+            {
+                // This window replaces an already captured desktop. A native
+                // show/activation fade would expose intermediate surfaces.
+                try
+                {
+                    int disabled = 1;
+                    int result = NativeMethods.DwmSetWindowAttribute(Handle,
+                        NativeMethods.DWMWA_TRANSITIONS_FORCEDISABLED, ref disabled, sizeof(int));
+                    if (result < 0) NativeLog.Write("screenshot transition control unavailable status=" + result.ToString("X"));
+                }
+                catch { }
+            }
             MainForm.ApplyThemeMode(Handle,owner.ThemeDarkMode);
             if(SystemInformation.HighContrast){nativeBackdropActive=false;backdrop.Disable(Handle);BackColor=SystemColors.Window;browser.DefaultBackgroundColor=BackColor;return;}
             try
