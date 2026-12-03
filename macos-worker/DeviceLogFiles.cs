@@ -55,52 +55,88 @@ internal static class DeviceLogFiles
 
 internal static class RollingDeviceLog
 {
-    internal static async Task CopyAsync(Stream input, FileStream file, long maximumBytes = 32L * 1024 * 1024)
+    internal sealed class Sink(FileStream initial, long maximumBytes = 32L * 1024 * 1024) : IDisposable
+    {
+        private readonly object gate = new();
+        private readonly byte[] retained = new byte[(int)Math.Clamp(maximumBytes, 1, 64 * 1024)];
+        private FileStream file = initial;
+        private bool droppingLine;
+
+        internal void Rotate(string path, string archived)
+        {
+            lock (gate)
+            {
+                var replacement = path + ".next-" + Guid.NewGuid().ToString("N");
+                using (File.Create(replacement)) { }
+                try
+                {
+                    File.Move(path, archived);
+                    try { File.Move(replacement, path); }
+                    catch { File.Move(archived, path); throw; }
+                    var previous = file;
+                    file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                    previous.Dispose();
+                }
+                finally { File.Delete(replacement); }
+            }
+        }
+
+        internal void Append(byte[] buffer, int read)
+        {
+            lock (gate)
+            {
+                var offset = 0;
+                if (file.Position + read > maximumBytes)
+                {
+                    var end = file.Position;
+                    var cut = Math.Max(end / 2, end + read - maximumBytes);
+                    file.Position = Math.Max(0, cut - 1);
+                    var boundary = cut == 0 || file.ReadByte() == '\n';
+                    file.Position = cut;
+                    while (!boundary && file.Position < end)
+                    {
+                        if (file.ReadByte() == '\n') { boundary = true; break; }
+                    }
+                    var source = file.Position;
+                    droppingLine = !boundary;
+                    long destination = 0;
+                    while (source < end)
+                    {
+                        file.Position = source;
+                        var length = file.Read(retained, 0, (int)Math.Min(retained.Length, end - source));
+                        if (length == 0) throw new EndOfStreamException();
+                        file.Position = destination;
+                        file.Write(retained, 0, length);
+                        source += length;
+                        destination += length;
+                    }
+                    file.SetLength(destination);
+                    file.Position = destination;
+                }
+                if (droppingLine)
+                {
+                    var newline = Array.IndexOf(buffer, (byte)'\n', 0, read);
+                    if (newline < 0) return;
+                    offset = newline + 1;
+                    droppingLine = false;
+                }
+                file.Write(buffer, offset, read - offset);
+                file.Flush();
+            }
+        }
+
+        internal void Flush(bool toDisk) { lock (gate) file.Flush(toDisk); }
+        public void Dispose() { lock (gate) file.Dispose(); }
+    }
+
+    internal static Task CopyAsync(Stream input, FileStream file, long maximumBytes = 32L * 1024 * 1024)
+        => CopyAsync(input, new Sink(file, maximumBytes), maximumBytes);
+
+    internal static async Task CopyAsync(Stream input, Sink sink, long maximumBytes = 32L * 1024 * 1024)
     {
         if (maximumBytes < 1) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
         var buffer = new byte[(int)Math.Min(64 * 1024, maximumBytes)];
-        var retained = new byte[buffer.Length];
-        var droppingLine = false;
         int read;
-        while ((read = await input.ReadAsync(buffer)) > 0)
-        {
-            var offset = 0;
-            if (file.Position + read > maximumBytes)
-            {
-                var end = file.Position;
-                var cut = Math.Max(end / 2, end + read - maximumBytes);
-                file.Position = Math.Max(0, cut - 1);
-                var boundary = cut == 0 || file.ReadByte() == '\n';
-                file.Position = cut;
-                while (!boundary && file.Position < end)
-                {
-                    if (file.ReadByte() == '\n') { boundary = true; break; }
-                }
-                var source = file.Position;
-                droppingLine = !boundary;
-                long destination = 0;
-                while (source < end)
-                {
-                    file.Position = source;
-                    var length = file.Read(retained, 0, (int)Math.Min(retained.Length, end - source));
-                    if (length == 0) throw new EndOfStreamException();
-                    file.Position = destination;
-                    file.Write(retained, 0, length);
-                    source += length;
-                    destination += length;
-                }
-                file.SetLength(destination);
-                file.Position = destination;
-            }
-            if (droppingLine)
-            {
-                var newline = Array.IndexOf(buffer, (byte)'\n', 0, read);
-                if (newline < 0) continue;
-                offset = newline + 1;
-                droppingLine = false;
-            }
-            await file.WriteAsync(buffer.AsMemory(offset, read - offset));
-            await file.FlushAsync();
-        }
+        while ((read = await input.ReadAsync(buffer)) > 0) sink.Append(buffer, read);
     }
 }

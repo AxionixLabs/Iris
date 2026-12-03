@@ -162,6 +162,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
             launcher = new LauncherService(platform);
             devices = new AndroidDeviceService(ResolveAnalysisEndpoint(), platform, phoneToolsActivated != 0);
+            SubmissionTaskStore.Current.ConfigureSuccessCleanup(devices.RotateForSuccessfulSubmission, message => {
+                PublishWorkflowEvent(message);
+                PublishWorkflowEvent(new Dictionary<string, object> {{"kind", "device-log-records-changed"}, {"device_serial", ""}});
+            }, NativeLog.Write);
             devices.ExternalScrcpyExited += OnExternalScrcpyExited;
             devices.RecordingInterrupted += OnRecordingInterrupted;
             devices.DeviceConnectionChanged += NotifyDeviceConnectionState;
@@ -1030,6 +1034,12 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 message["submission_ids"] = Get(value, "submission_ids") ?? new string[0];
             else if (kind == "device-log-records-changed")
                 message["device_serial"] = JsonUtil.StringValue(Get(value, "device_serial"), "");
+            else if (kind == "submission-history-cleanup")
+            {
+                message["bug_id"] = Get(value, "bug_id");
+                message["retained"] = Get(value, "retained");
+                message["ok"] = Get(value, "ok");
+            }
             else return new Dictionary<string, object> { { "ok", false }, { "message", "不支持的窗口事件" } };
             Action publish = delegate
             {

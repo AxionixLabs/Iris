@@ -21,6 +21,9 @@ namespace DeskFlow.Native
         private bool readable = true;
         private FileStream writerLock;
         private System.Threading.Timer cleanupTimer;
+        private Action<long, DateTime> successfulSubmission;
+        private readonly object successGate = new object();
+        private readonly HashSet<string> uploading = new HashSet<string>(StringComparer.Ordinal);
         public void Dispose() { lock(gate) { readable = false; if (cleanupTimer != null) cleanupTimer.Dispose(); if (writerLock != null) { writerLock.Dispose(); writerLock = null; } } }
         internal SubmissionTaskStore(string directory)
         {
@@ -108,7 +111,8 @@ namespace DeskFlow.Native
         }
         private bool Pinned(string path)
         {
-            return tasks.Any(t => Text(t,"state") != "completed" && RequiredRows(t,"files").Any(f => Within(Text(f,"path"),path) || Within(path,Text(f,"path"))));
+            return tasks.Any(t => (Text(t,"state") != "completed" || uploading.Contains(Text(t,"id"))) &&
+                RequiredRows(t,"files").Any(f => Within(Text(f,"path"),path) || Within(path,Text(f,"path"))));
         }
         internal bool IsProtected(string path)
         {
@@ -147,9 +151,10 @@ namespace DeskFlow.Native
                     (Text(t,"state") != "completed" && RequiredRows(t,"files").Any(f => paths.Any(p => String.Equals(Text(p,"path"),Text(f,"path"),PathComparison)))));
                 if (existing != null) return Text(existing,"id");
                 tasks.Add(new Dictionary<string,object>{{"id",id},{"endpoint",endpoint},{"source",source},{"files",paths},{"state","unknown"},{"confirmation",""}});
-                Save(); return "";
+                Save(); uploading.Add(id); return "";
             }
         }
+        internal void EndUpload(string id) { lock (gate) uploading.Remove(id); }
         internal string Endpoint(string id) { lock(gate) { var t = tasks.FirstOrDefault(x=>Text(x,"id")==id); return t == null ? "" : Text(t,"endpoint"); } }
         internal bool BeginConfirmation(string id,string endpoint,string action,int revision,string requestId)
         {
@@ -165,6 +170,8 @@ namespace DeskFlow.Native
         }
         internal void Observe(string id,Dictionary<string,object> response)
         {
+            long confirmedBug = 0;
+            DateTime confirmedAt = default(DateTime);
             lock(gate)
             {
                 var task = tasks.FirstOrDefault(t=>Text(t,"id")==id);
@@ -174,7 +181,14 @@ namespace DeskFlow.Native
                 var outcome = Value(response,"outcome") as Dictionary<string,object>; long bugId;
                 if (status=="analyzed" && outcome != null && Text(outcome,"action")=="create_bug" && Int64.TryParse(Text(outcome,"bugId"),out bugId) && bugId>0)
                 {
-                    var receipts = Value(outcome,"attachments") == null ? new List<Dictionary<string,object>>() : RequiredRows(outcome,"attachments");
+                    if (Text(task,"confirmed_bug_id") == "")
+                    {
+                        confirmedBug = bugId;
+                        confirmedAt = DateTime.UtcNow;
+                        task["confirmed_bug_id"] = bugId;
+                        task["history_cleanup_boundary"] = confirmedAt.Ticks;
+                    }
+                    var receipts = OptionalRows(Value(outcome,"attachments"));
                     bool complete = true;
                     foreach(var file in RequiredRows(task,"files"))
                     {
@@ -185,6 +199,162 @@ namespace DeskFlow.Native
                 }
                 Save();
             }
+            if (confirmedBug > 0) QueueSuccessCleanup(id, confirmedBug, confirmedAt);
+        }
+
+        private readonly HashSet<string> queuedCleanup = new HashSet<string>(StringComparer.Ordinal);
+
+        private void QueueSuccessCleanup(string id, long bug, DateTime boundary)
+        {
+            lock (gate)
+            {
+                if (!readable || successfulSubmission == null || !queuedCleanup.Add(id)) return;
+            }
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                lock (successGate)
+                {
+                    successfulSubmission(bug, boundary);
+                    lock (gate)
+                    {
+                        queuedCleanup.Remove(id);
+                        if (!readable) return;
+                        var task = tasks.FirstOrDefault(t => Text(t, "id") == id);
+                        if (task == null) return;
+                        task.Remove("history_cleanup_boundary");
+                        try { Save(); } catch (Exception failure) { NativeLog.Write("Submission cleanup journal: " + failure.Message); }
+                    }
+                }
+            });
+        }
+
+        private static List<Dictionary<string,object>> OptionalRows(object value)
+        {
+            return (value as IEnumerable ?? new object[0]).Cast<object>().OfType<Dictionary<string,object>>().ToList();
+        }
+
+        internal void ConfigureSuccessCleanup(Func<DateTime, IEnumerable<string>> prepare,
+            Action<Dictionary<string,object>> publish, Action<string> log)
+        {
+            successfulSubmission = (bug, boundary) => {
+                var result = new Dictionary<string,object>{{"kind","submission-history-cleanup"},{"bug_id",bug}};
+                try
+                {
+                    int retained;
+                    result["deleted"] = CollectSuccessfulHistory(boundary, prepare(boundary), out retained);
+                    result["retained"] = retained;
+                    result["ok"] = true;
+                }
+                catch (Exception failure) { result["ok"] = false; log(failure.Message); }
+                try { publish(result); } catch (Exception failure) { log(failure.Message); }
+            };
+            lock (gate)
+            {
+                foreach (var task in tasks)
+                {
+                    long id, ticks;
+                    if (Int64.TryParse(Text(task, "confirmed_bug_id"), out id) && id > 0 &&
+                        Int64.TryParse(Text(task, "history_cleanup_boundary"), out ticks) && ticks > 0 && ticks <= DateTime.MaxValue.Ticks)
+                        QueueSuccessCleanup(Text(task,"id"), id, new DateTime(ticks, DateTimeKind.Utc));
+                }
+            }
+        }
+
+        internal bool IsTaskPinned(string path)
+        {
+            lock (gate) return !readable || Pinned(Path.GetFullPath(path));
+        }
+
+        internal int CollectSuccessfulHistory(DateTime boundary, IEnumerable<string> protectedPaths, out int retained)
+        {
+            var protectedRoots = protectedPaths.Where(p => !String.IsNullOrWhiteSpace(p)).Select(Path.GetFullPath).ToArray();
+            lock (gate)
+            {
+                if (!readable) throw new IOException("任务索引无法读取，历史日志保留");
+                int expiredIndexEntries = released.RemoveWhere(path => IsSubmissionArtifact(path) && !File.Exists(path) && !Directory.Exists(path));
+                var candidates = new HashSet<string>(released.Where(IsSubmissionArtifact), PathComparer);
+                string deviceRoot = Path.Combine(root, "DeviceTools");
+                if (Directory.Exists(deviceRoot) && !HasLink(deviceRoot))
+                {
+                    foreach (string path in Directory.GetFiles(deviceRoot))
+                    {
+                        string name = Path.GetFileName(path);
+                        if (System.Text.RegularExpressions.Regex.IsMatch(name,
+                            @"^(android|ios)_log_[A-Za-z0-9_.-]+_\d{8}_\d{6}(?:_\d{3}_[0-9a-f]{32})?\.txt(?:\.device)?$")) candidates.Add(path);
+                    }
+                    string monitor = Path.Combine(deviceRoot, "PhoneMonitor");
+                    if (Directory.Exists(monitor) && !HasLink(monitor))
+                    {
+                        var files = new HashSet<string>(PathComparer);
+                        Inventory(monitor, files);
+                        foreach (string path in files)
+                        {
+                            string name = Path.GetFileName(path);
+                            string folder = Path.GetDirectoryName(path);
+                            string session = Path.GetDirectoryName(folder);
+                            bool archivedCycle = name.StartsWith("cycle-", StringComparison.Ordinal) && name.EndsWith(".log", StringComparison.Ordinal);
+                            if (Path.GetFileName(folder) != "logs") continue;
+                            if (archivedCycle || ((name == "all.log" || name == "all.previous.log" || name == "processes.tsv") &&
+                                File.Exists(Path.Combine(session, "confirmed-bug.txt")))) candidates.Add(path);
+                        }
+                    }
+                }
+                string pcSnapshots = Path.Combine(root, "PcLogSnapshots");
+                if (Directory.Exists(pcSnapshots) && !HasLink(pcSnapshots))
+                {
+                    foreach (string path in Directory.GetFiles(pcSnapshots, "*.txt"))
+                    {
+                        if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"^[0-9a-f]{32}$") && !IsProtected(path))
+                            candidates.Add(path);
+                    }
+                }
+                var deviceLogPaths = new HashSet<string>(candidates.Except(released, PathComparer), PathComparer);
+                int deleted = 0;
+                retained = 0;
+                foreach (string path in candidates.OrderBy(p => p.EndsWith(".device", StringComparison.Ordinal)))
+                {
+                    if (!Within(path, root) || !File.Exists(path) || HasLink(path) || File.GetLastWriteTimeUtc(path) > boundary) continue;
+                    string logicalPath = path.EndsWith(".device", StringComparison.Ordinal) ? path.Substring(0, path.Length - 7) : path;
+                    if (protectedRoots.Any(p => Within(path, p) || Within(logicalPath, p))) continue;
+                    if (File.Exists(logicalPath + ".submitted") && !released.Contains(path)) { retained++; continue; }
+                    if (path != logicalPath && File.Exists(logicalPath)) { retained++; continue; }
+                    if (deviceLogPaths.Contains(path) && Pinned(path) && FreezeHistoryAttachment(path)) retained++;
+                    if (Pinned(logicalPath) || Pinned(path) ||
+                        (!deviceLogPaths.Contains(path) && !CanDelete(path))) { retained++; continue; }
+                    // Keep recordings in the recording lifecycle, including cross-process native iOS pins.
+                    if (String.Equals(Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase)) continue;
+                    File.Delete(path);
+                    evidence.Remove(path);
+                    released.Remove(path);
+                    deleted++;
+                }
+                if (deleted > 0 || expiredIndexEntries > 0) Save();
+                return deleted;
+            }
+        }
+
+        private bool IsSubmissionArtifact(string path)
+        {
+            var extensions = new[] { ".log", ".txt", ".tsv", ".png", ".jpg", ".jpeg", ".device" };
+            if (!extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase)) return false;
+            return new[] { "DeviceTools", "PcLogSnapshots", "submission_images", "TemporaryPhoneScreenshots", "CanvasLogAttachments", "FrozenTaskLogs" }
+                .Any(folder => Within(path, Path.Combine(root, folder)));
+        }
+
+        private bool FreezeHistoryAttachment(string path)
+        {
+            var owners = tasks.Where(t => Text(t,"state") != "completed" && RequiredRows(t,"files").Any(f => Text(f,"path") == path)).ToList();
+            if (owners.Count == 0 || owners.Any(t => uploading.Contains(Text(t,"id")))) return false;
+            string directory = Path.Combine(root,"FrozenTaskLogs");
+            if (HasLink(directory)) return false;
+            Directory.CreateDirectory(directory);
+            string copy = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(path));
+            File.Copy(path, copy, false);
+            foreach (var owner in owners)
+                foreach (var file in RequiredRows(owner,"files").Where(f => Text(f,"path") == path)) file["path"] = copy;
+            evidence.Add(copy);
+            // Commit the replacement path before touching the public copy.
+            Save();
+            return true;
         }
         internal object Pending(object previous)
         {

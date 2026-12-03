@@ -7,6 +7,8 @@ worker_root="$repo_root/macos-worker"
 app_root="$host_root/dist/DeskFlow.app"
 resources="$app_root/Contents/Resources"
 
+(cd "$repo_root/frontend" && npm run build:macos)
+
 swift build --package-path "$host_root" -c release
 
 if [[ ! -x "$host_root/.build/arm64-apple-macosx/release/DeskFlowMacHost" ]]; then
@@ -17,8 +19,8 @@ if [[ ! -x "$worker_root/bin-self-contained/DeskFlowWorker" ]]; then
   print -u2 "Self-contained Worker was not produced"
   exit 1
 fi
-if [[ ! -f "$repo_root/frontend/dist/index.html" ]]; then
-  print -u2 "frontend/dist/index.html was not found"
+if [[ ! -f "$repo_root/frontend/dist-macos/index.html" ]]; then
+  print -u2 "frontend/dist-macos/index.html was not found"
   exit 1
 fi
 
@@ -36,7 +38,8 @@ mkdir -p "$app_root/Contents/MacOS" "$resources/frontend/dist"
 cp "$host_root/.build/arm64-apple-macosx/release/DeskFlowMacHost" "$app_root/Contents/MacOS/DeskFlowMacHost"
 cp "$host_root/Info.plist" "$app_root/Contents/Info.plist"
 cp "$repo_root/frontend/public/DeskFlow.ico" "$resources/DeskFlow.ico"
-cp -R "$repo_root/frontend/dist/." "$resources/frontend/dist/"
+cp "$repo_root/scripts/ios/renew_wda.py" "$resources/renew_wda.py"
+cp -R "$repo_root/frontend/dist-macos/." "$resources/frontend/dist/"
 cp -R "$worker_root/bin-self-contained/." "$resources/"
 chmod +x "$app_root/Contents/MacOS/DeskFlowMacHost" "$resources/DeskFlowWorker"
 

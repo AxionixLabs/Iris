@@ -255,6 +255,7 @@ internal sealed partial class DeskFlowService : IDisposable
         "hotkey", "screenshot_hotkey", "clipboard_hotkey",
         "startup_enabled", "clipboard_history_limit", "clipboard_history_width",
         "screenshot_history_height", "window_opacity", "theme", "theme_accent",
+        "scene_theme", "visual_mode", "default_start_tab",
         "screenshot_output_dir", "android_log_apps",
         "adb_path", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
         "submission_recording_radius_seconds", "submission_echo",
@@ -273,14 +274,14 @@ internal sealed partial class DeskFlowService : IDisposable
     private readonly string _screenshotDirectory;
     private readonly Dictionary<string, object?> _config;
     private Process? _logProcess;
-    private FileStream? _logFile;
+    private RollingDeviceLog.Sink? _logFile;
     private Task? _logCopyTask;
     private string _logSerial = string.Empty;
     private string _logTargetPackage = string.Empty;
     private string _logPath = string.Empty;
     private DateTimeOffset _logStartedAt;
     private Process? _iosLogProcess;
-    private FileStream? _iosLogFile;
+    private RollingDeviceLog.Sink? _iosLogFile;
     private Task? _iosLogCopyTask;
     private string _iosLogUdid = string.Empty;
     private string _iosLogPath = string.Empty;
@@ -295,7 +296,8 @@ internal sealed partial class DeskFlowService : IDisposable
     private string _iosMonitorDeviceName = string.Empty;
     private string _iosMonitorSessionId = string.Empty;
     private DateTimeOffset _iosMonitorStartedAt;
-    private ScrcpyStreamSession? _mirrorSession;
+    private sealed record MirrorSubscription(ScrcpyStreamSession Session, HashSet<string> Owners);
+    private readonly Dictionary<string, MirrorSubscription> _mirrors = new(StringComparer.Ordinal);
     private string _mirrorSerial = string.Empty;
     private CancellationTokenSource? _iosMirrorCancellation;
     private Task? _iosMirrorTask;
@@ -330,7 +332,12 @@ internal sealed partial class DeskFlowService : IDisposable
         _zentao = new ZentaoConfigService(_dataDirectory);
         MacMedia.FindTool = FindTool;
         _phoneMonitor = new PhoneMonitorService(RequireAdb, () => PrepareScrcpyTool() ?? "", () => FindTool("ffmpeg"), _deviceToolsDirectory, _ => { }, AnalysisEndpoint());
+        _phoneMonitor.StateChanged += WakeDeviceStateObserver;
         _phoneMonitor.PreviewUrl = path => _submissionMedia.Value.Register(path);
+        SubmissionTaskStore.Current.ConfigureSuccessCleanup(RotateLogsAfterSubmission, message => {
+            EmitEvent("submission-history-cleanup", message.ToDictionary(pair => pair.Key, pair => (object?)pair.Value));
+            EmitEvent("device-log-records-changed", new() { ["device_serial"] = "" });
+        }, Log);
     }
 
     public Task<object?> InvokeAsync(string method, JsonElement args)
@@ -362,6 +369,7 @@ internal sealed partial class DeskFlowService : IDisposable
             "copy_screenshot" => throw new WorkerException("HOST_REQUIRED", "此操作由 macOS AppKit 宿主执行"),
             "open_url" => Task.FromResult<object?>(OpenExternal("open", GetStringArg(args, 0), "无法打开链接")),
             "open_device_output_dir" => Task.FromResult<object?>(OpenExternal("open", _deviceToolsDirectory, "无法打开设备输出目录")),
+            "set_device_observation" => Task.FromResult<object?>(SetDeviceObservation(GetBoolArg(args, 0), GetBoolArg(args, 1))),
             "get_device_tool_state" => Task.FromResult<object?>(GetDeviceToolState()),
             "get_android_devices" => Task.FromResult<object?>(GetAndroidDevices(GetStringArg(args, 0))),
             "get_ios_devices" => Task.FromResult<object?>(GetIosDevices(GetStringArg(args, 0))),
@@ -380,9 +388,9 @@ internal sealed partial class DeskFlowService : IDisposable
             "register_ios_monitor_video" => Task.FromResult<object?>(RegisterIosMonitorVideo(GetStringArg(args, 0))),
             "get_ios_log_records" => Task.FromResult<object?>(GetIosLogRecords(GetStringArg(args, 0))),
             "delete_ios_log_records" => Task.FromResult<object?>(DeleteIosLogRecords(GetStringArg(args, 0), GetStringArrayArg(args, 1))),
-            "start_android_screen_mirror" => Task.FromResult<object?>(StartAndroidScreenMirror(GetStringArg(args, 0))),
+            "start_android_screen_mirror" => Task.FromResult<object?>(StartAndroidScreenMirror(GetStringArg(args, 0), GetStringArg(args, 1))),
             "get_android_screen_mirror_state" => Task.FromResult<object?>(GetAndroidScreenMirrorState(GetStringArg(args, 0))),
-            "stop_android_screen_mirror" => Task.FromResult<object?>(StopAndroidScreenMirror(GetStringArg(args, 0))),
+            "stop_android_screen_mirror" => Task.FromResult<object?>(StopAndroidScreenMirror(GetStringArg(args, 0), GetStringArg(args, 1))),
             "start_ios_screen_mirror" => Task.FromResult<object?>(StartIosScreenMirror(GetStringArg(args, 0))),
             "get_ios_screen_mirror_state" => Task.FromResult<object?>(GetIosScreenMirrorState(GetStringArg(args, 0))),
             "stop_ios_screen_mirror" => Task.FromResult<object?>(StopIosScreenMirror(GetStringArg(args, 0))),
@@ -417,6 +425,8 @@ internal sealed partial class DeskFlowService : IDisposable
         {
             _eventSink = sink;
             _eventSinkGeneration++;
+            if (sink is not null && _deviceStateTask is null)
+                _deviceStateTask = Task.Run(() => ObserveDeviceStateAsync(_deviceDiscoveryCancellation.Token));
             if (sink is not null && _deviceDiscoveryTask is null)
                 _deviceDiscoveryTask = Task.Run(() => ObserveAndroidConnectionsAsync(_deviceDiscoveryCancellation.Token));
         }
@@ -435,7 +445,7 @@ internal sealed partial class DeskFlowService : IDisposable
                 bool connected;
                 int generation;
                 lock (_gate) { connected = _eventSink is not null; generation = _eventSinkGeneration; }
-                if (connected)
+                if (connected && _deviceObservationEnabled)
                 {
                     var adb = FindTool("adb");
                     if (!string.IsNullOrEmpty(adb))
@@ -462,7 +472,7 @@ internal sealed partial class DeskFlowService : IDisposable
                 if (lastError != exception.Message) Log($"Android discovery retry: {exception.Message}");
                 lastError = exception.Message;
             }
-            try { await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken); }
+            try { await Task.Delay(TimeSpan.FromSeconds(_deviceObservationVisible ? 2 : 8), cancellationToken); }
             catch (OperationCanceledException) { break; }
         }
     }
@@ -476,85 +486,85 @@ internal sealed partial class DeskFlowService : IDisposable
         try { sink?.Invoke(line); } catch { }
     }
 
-    private Dictionary<string, object?> StartAndroidScreenMirror(string serial)
+    private Dictionary<string, object?> StartAndroidScreenMirror(string serial, string owner = "")
     {
         var adb = RequireAdb();
         RequireDevice(adb, serial);
         var scrcpy = PrepareScrcpyTool();
         if (string.IsNullOrWhiteSpace(scrcpy))
             throw new WorkerException("SCRCPY_NOT_FOUND", "未找到 scrcpy，请安装 scrcpy 并加入 PATH");
+        if (owner.Length == 0)
+        {
+            string previous;
+            lock (_gate) previous = _mirrorSerial;
+            if (previous.Length > 0 && previous != serial) StopAndroidScreenMirror(previous);
+        }
 
+        ScrcpyStreamSession? replaced = null;
+        ScrcpyStreamSession session;
         lock (_gate)
         {
-            if (_mirrorSession is { State.Active: true } && string.Equals(_mirrorSerial, serial, StringComparison.OrdinalIgnoreCase))
-                return _mirrorSession.State.ToDictionary(true).ToDictionary(item => item.Key, item => (object?)item.Value);
-            _mirrorSession?.Dispose();
-            _mirrorSerial = serial;
-            _mirrorSession = new ScrcpyStreamSession(adb, scrcpy, serial, _ => { },
-                packet => EmitEvent("device-screen-packet", new Dictionary<string, object?>
+            if (_externalScrcpySerial == serial && _externalScrcpyProcess is { HasExited: false })
+                throw new WorkerException("SCRCPY_EXTERNAL_ACTIVE", "请先关闭该设备的外部 scrcpy 窗口");
+            if (owner.Length == 0) _mirrorSerial = serial;
+            if (_mirrors.TryGetValue(serial, out var existing) && existing.Session.State.Active)
+            {
+                existing.Owners.Add(owner);
+                return GetAndroidScreenMirrorState(serial);
+            }
+            replaced = existing?.Session;
+            var owners = existing?.Owners ?? new HashSet<string>(StringComparer.Ordinal);
+            owners.Add(owner);
+            string? configuration = null;
+            session = new ScrcpyStreamSession(adb, scrcpy, serial, _ => { }, packet =>
+            {
+                var data = Convert.ToBase64String(packet.Data);
+                if (packet.IsConfig) configuration = data;
+                EmitEvent("device-screen-packet", new Dictionary<string, object?>
                 {
-                    ["serial"] = serial,
-                    ["data"] = Convert.ToBase64String(packet.Data),
-                    ["pts"] = packet.PresentationTimeUs,
-                    ["config"] = packet.IsConfig,
-                    ["key_frame"] = packet.IsKeyFrame,
-                    ["width"] = packet.Width,
-                    ["height"] = packet.Height,
-                    ["codec"] = packet.Codec,
-                }),
-                state => EmitEvent("device-screen-state", new Dictionary<string, object?>
-                {
-                    ["ok"] = string.IsNullOrWhiteSpace(state.Error),
-                    ["active"] = state.Active,
-                    ["ready"] = state.Ready,
-                    ["serial"] = state.Serial,
-                    ["device_name"] = state.DeviceName,
-                    ["backend"] = "scrcpy-stream",
-                    ["error"] = state.Error,
-                    ["width"] = state.Width,
-                    ["height"] = state.Height,
-                    ["codec"] = state.Codec,
-                }));
-            _mirrorSession.Start();
-            var initial = _mirrorSession.State.ToDictionary(true);
-            return initial.ToDictionary(item => item.Key, item => (object?)item.Value);
+                    ["serial"] = serial, ["data"] = data,
+                    ["pts"] = packet.PresentationTimeUs, ["config"] = packet.IsConfig,
+                    ["key_frame"] = packet.IsKeyFrame, ["width"] = packet.Width,
+                    ["height"] = packet.Height, ["codec"] = packet.Codec,
+                    ["codec_config"] = packet.IsKeyFrame ? configuration : null,
+                });
+            }, state => EmitEvent("device-screen-state", state.ToDictionary(string.IsNullOrWhiteSpace(state.Error))
+                .ToDictionary(pair => pair.Key, pair => (object?)pair.Value)));
+            _mirrors[serial] = new MirrorSubscription(session, owners);
         }
+        replaced?.Dispose();
+        lock (_gate)
+        {
+            if (_mirrors.TryGetValue(serial, out var current) && current.Session == session) session.Start();
+        }
+        return GetAndroidScreenMirrorState(serial);
     }
 
     private Dictionary<string, object?> GetAndroidScreenMirrorState(string serial)
     {
         lock (_gate)
         {
-            if (_mirrorSession is null)
-                return new ScrcpyStreamState { Serial = serial }.ToDictionary(true)
-                    .ToDictionary(item => item.Key, item => (object?)item.Value);
-            var state = _mirrorSession.State;
-            if (!string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, state.Serial, StringComparison.OrdinalIgnoreCase))
-                return new ScrcpyStreamState { Serial = serial, Error = "等待切换设备" }.ToDictionary(false)
-                    .ToDictionary(item => item.Key, item => (object?)item.Value);
-            return state.ToDictionary(true).ToDictionary(item => item.Key, item => (object?)item.Value);
+            if (serial.Length == 0) serial = _mirrorSerial;
+            var state = _mirrors.TryGetValue(serial, out var mirror) ? mirror.Session.State : new ScrcpyStreamState { Serial = serial };
+            return state.ToDictionary(string.IsNullOrWhiteSpace(state.Error)).ToDictionary(pair => pair.Key, pair => (object?)pair.Value);
         }
     }
 
-    private Dictionary<string, object?> StopAndroidScreenMirror(string serial)
+    private Dictionary<string, object?> StopAndroidScreenMirror(string serial, string owner = "")
     {
-        ScrcpyStreamSession? session;
+        ScrcpyStreamSession? session = null;
         lock (_gate)
         {
-            if (_mirrorSession is null) return new() { ["ok"] = true, ["message"] = "实时画面已停止" };
-            if (!string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, _mirrorSerial, StringComparison.OrdinalIgnoreCase))
-                return new() { ["ok"] = true, ["message"] = "实时画面已停止" };
-            session = _mirrorSession;
-            _mirrorSession = null;
-            _mirrorSerial = string.Empty;
+            if (serial.Length == 0 && owner.Length == 0) serial = _mirrorSerial;
+            if (owner.Length == 0 && _mirrorSerial == serial) _mirrorSerial = string.Empty;
+            if (_mirrors.TryGetValue(serial, out var mirror) && mirror.Owners.Remove(owner) && mirror.Owners.Count == 0)
+            {
+                _mirrors.Remove(serial);
+                session = mirror.Session;
+            }
         }
-        session.Dispose();
-        EmitEvent("device-screen-state", new Dictionary<string, object?>
-        {
-            ["ok"] = true, ["active"] = false, ["ready"] = false, ["serial"] = serial,
-            ["backend"] = "scrcpy-stream", ["error"] = string.Empty,
-        });
-        return new() { ["ok"] = true, ["message"] = "实时画面已停止" };
+        session?.Dispose();
+        return new() { ["ok"] = true, ["message"] = "已关闭当前视图的投屏" };
     }
 
     private Dictionary<string, object?> StartIosScreenMirror(string udid)
@@ -695,7 +705,11 @@ internal sealed partial class DeskFlowService : IDisposable
     private Dictionary<string, object?> SendAndroidScreenControl(Dictionary<string, JsonElement> message)
     {
         ScrcpyStreamSession? session;
-        lock (_gate) session = _mirrorSession;
+        lock (_gate)
+        {
+            var serial = message.TryGetValue("serial", out var target) ? target.GetString() : _mirrorSerial;
+            session = serial != null && _mirrors.TryGetValue(serial, out var mirror) ? mirror.Session : null;
+        }
         if (session is null || !session.State.Ready)
             return new() { ["ok"] = false, ["message"] = "实时画面尚未连接" };
         var action = message.TryGetValue("action", out var actionValue) ? actionValue.GetString() ?? string.Empty : string.Empty;
@@ -733,6 +747,11 @@ internal sealed partial class DeskFlowService : IDisposable
         RequireDevice(adb, serial);
         var scrcpy = PrepareScrcpyTool();
         if (string.IsNullOrWhiteSpace(scrcpy)) throw new WorkerException("SCRCPY_NOT_FOUND", "未找到 scrcpy，请安装 scrcpy 并加入 PATH");
+        lock (_gate)
+        {
+            if (_mirrors.TryGetValue(serial, out var mirror) && mirror.Owners.Any(owner => owner.Length > 0))
+                throw new WorkerException("CANVAS_MIRROR_ACTIVE", "此设备正在 DeskFlow Canvas 投屏");
+        }
         StopAndroidScreenMirror(serial);
         StopExternalScrcpy();
         var process = CreateProcess(scrcpy, new[] { "-s", serial, "--window-title", string.IsNullOrWhiteSpace(deviceName) ? serial : deviceName }, false);
@@ -991,6 +1010,16 @@ internal sealed partial class DeskFlowService : IDisposable
             foreach (var item in patch)
                 if (!AllowedConfigKeys.Contains(item.Key))
                     throw new WorkerException("UNSUPPORTED_SETTING", $"macOS 尚不支持此设置：{item.Key}");
+            if (patch.TryGetValue("default_start_tab", out var startTab) &&
+                (startTab.ValueKind != JsonValueKind.String || startTab.GetString() is not ("device" or "pc-desktop")))
+                throw new WorkerException("INVALID_SETTING", "启动页面必须为手机工具或桌面工具");
+            if (patch.TryGetValue("scene_theme", out var scene) &&
+                (scene.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(scene.GetString()) ||
+                 scene.GetString()!.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')))
+                throw new WorkerException("INVALID_SETTING", "无效的主题包名称");
+            if (patch.TryGetValue("visual_mode", out var visual) &&
+                (visual.ValueKind != JsonValueKind.String || visual.GetString() is not ("normal" or "transparent")))
+                throw new WorkerException("INVALID_SETTING", "无效的窗口显示模式");
             if (patch.TryGetValue("clipboard_history_limit", out var limit) && (!limit.TryGetInt32(out var count) || count < 10 || count > 500))
                 throw new WorkerException("INVALID_SETTING", "剪贴板历史条数必须在 10–500 之间");
             if (patch.TryGetValue("analysis_endpoint_mode", out var mode) &&
@@ -1042,6 +1071,7 @@ internal sealed partial class DeskFlowService : IDisposable
                 ["ios_available"] = !string.IsNullOrEmpty(ideviceId) && !string.IsNullOrEmpty(ideviceInfo) && !string.IsNullOrEmpty(idevicesyslog),
                 ["ios_pairing_tool_available"] = !string.IsNullOrEmpty(idevicepair),
                 ["output_dir"] = _deviceToolsDirectory,
+                ["revision"] = Interlocked.Increment(ref _deviceStateRevision),
                 ["log"] = new Dictionary<string, object?>
                 {
                     ["active"] = logActive,
@@ -1246,7 +1276,7 @@ internal sealed partial class DeskFlowService : IDisposable
             try
             {
                 if (!process.Start()) throw new InvalidOperationException("adb logcat 进程启动失败");
-                _logFile = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+                _logFile = new RollingDeviceLog.Sink(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
                 DeviceLogFiles.RegisterOwner(path, serial);
                 SubmissionTaskStore.Current.RegisterEvidence(new[] { path, path + ".device" });
                 _logCopyTask = CopyOutputAsync(process, _logFile);
@@ -1275,7 +1305,7 @@ internal sealed partial class DeskFlowService : IDisposable
     private Dictionary<string, object?> StopAndroidLog()
     {
         Process? process;
-        FileStream? file;
+        RollingDeviceLog.Sink? file;
         string path;
         string serial;
         DateTimeOffset started;
@@ -1333,7 +1363,34 @@ internal sealed partial class DeskFlowService : IDisposable
 
     private Dictionary<string, object?> StopAndroidMonitor() => _phoneMonitor.Stop().ToDictionary(p => p.Key, p => (object?)p.Value);
 
-    private async Task CopyOutputAsync(Process process, FileStream file)
+    private IEnumerable<string> RotateLogsAfterSubmission(DateTime boundary)
+    {
+        var protectedPaths = _phoneMonitor.RotateForSuccessfulSubmission().ToList();
+        lock (_gate)
+        {
+            RotateDeviceLog(_logFile, _logPath, _logSerial, "android", boundary);
+            RotateDeviceLog(_iosLogFile, _iosLogPath, _iosLogUdid, "ios", boundary);
+            protectedPaths.AddRange(_stoppingLogPaths);
+            protectedPaths.Add(_logPath);
+            protectedPaths.Add(_iosLogPath);
+        }
+        WakeDeviceStateObserver();
+        return protectedPaths;
+    }
+
+    private void RotateDeviceLog(RollingDeviceLog.Sink? sink, string path, string serial, string platform, DateTime boundary)
+    {
+        if (sink is null || path.Length == 0 || SubmissionTaskStore.Current.IsTaskPinned(path)) return;
+        var name = $"{platform}_log_{SanitizeFilePart(serial)}_{boundary.ToLocalTime():yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}.txt";
+        var archived = Path.Combine(_deviceToolsDirectory, name);
+        if (!DeviceLogFiles.IsPlainPath(path)) return;
+        sink.Rotate(path, archived);
+        DeviceLogFiles.RegisterOwner(archived, serial);
+        // Ownership sidecars are covered by their log's cutoff, including freshly archived copies.
+        File.SetLastWriteTimeUtc(archived + ".device", File.GetLastWriteTimeUtc(archived));
+    }
+
+    private async Task CopyOutputAsync(Process process, RollingDeviceLog.Sink file)
     {
         try
         {
@@ -1399,10 +1456,10 @@ internal sealed partial class DeskFlowService : IDisposable
             try
             {
                 if (!process.Start()) throw new InvalidOperationException("idevicesyslog 进程启动失败");
-                _iosLogFile = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+                _iosLogFile = new RollingDeviceLog.Sink(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
                 DeviceLogFiles.RegisterOwner(path, udid);
                 SubmissionTaskStore.Current.RegisterEvidence(new[] { path, path + ".device" });
-                _iosLogCopyTask = CopyRollingIosLogAsync(process.StandardOutput.BaseStream, _iosLogFile);
+                _iosLogCopyTask = CopyOutputAsync(process, _iosLogFile);
                 _iosLogProcess = process;
                 _iosLogUdid = udid;
                 _iosLogPath = path;
@@ -1434,7 +1491,7 @@ internal sealed partial class DeskFlowService : IDisposable
     private Dictionary<string, object?> StopIosLog()
     {
         Process? process;
-        FileStream? file;
+        RollingDeviceLog.Sink? file;
         string path;
         string udid;
         DateTimeOffset started;
@@ -1896,6 +1953,7 @@ internal sealed partial class DeskFlowService : IDisposable
             ["window_opacity"] = 0, ["theme"] = "dark", ["theme_accent"] = "#DE7622",
             ["screenshot_output_dir"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Pictures", "DeskFlow"),
             ["separate_screen_mode"] = false,
+            ["default_start_tab"] = "device", ["scene_theme"] = "none", ["visual_mode"] = "normal",
             ["submission_echo"] = true,
             ["analysis_endpoint_mode"] = "auto",
             ["submission_recording_radius_seconds"] = 15,
@@ -2006,15 +2064,17 @@ internal sealed partial class DeskFlowService : IDisposable
     {
         try { StopRecording(); } catch { }
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _phoneMonitor.StateChanged -= WakeDeviceStateObserver;
         _deviceDiscoveryCancellation.Cancel();
+        try { _deviceStateTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
         try { _deviceDiscoveryTask?.Wait(TimeSpan.FromSeconds(7)); } catch { }
         _deviceDiscoveryCancellation.Dispose();
         try { _phoneMonitor.Dispose(); } catch { }
         if (_submissionMedia.IsValueCreated) _submissionMedia.Value.Dispose();
         try { if (_logProcess is { HasExited: false }) _logProcess.Kill(entireProcessTree: true); } catch { }
         try { if (_iosLogProcess is { HasExited: false }) _iosLogProcess.Kill(entireProcessTree: true); } catch { }
-        try { _mirrorSession?.Shutdown(); } catch { }
-        _mirrorSession = null;
+        foreach (var mirror in _mirrors.Values.ToArray()) try { mirror.Session.Shutdown(); } catch { }
+        _mirrors.Clear();
         try { StopIosScreenMirror(_iosMirrorSerial); } catch { }
         try { StopExternalScrcpy(); } catch { }
         try { _logFile?.Dispose(); } catch { }

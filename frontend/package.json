@@ -7,6 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc -b",
     "build": "tsc -b && vite build",
+    "build:macos": "tsc -b && vite build --mode macos",
     "validate:themes": "node scripts/validate-theme-packages.mjs",
     "preview": "vite preview",
     "theme:new": "node scripts/create-theme.mjs",

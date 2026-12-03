@@ -475,6 +475,7 @@ namespace DeskFlow.Native
             catch (TaskCanceledException) { return SubmissionFailure(submissionId, endpoint, "日志分析接口请求超时"); }
             catch (HttpRequestException exception) { return SubmissionFailure(submissionId, endpoint, "无法连接日志分析接口：" + exception.Message); }
             catch (Exception exception) { return SubmissionFailure(submissionId, endpoint, "提交脱敏日志失败：" + exception.Message); }
+            finally { if (SubmissionTaskStore.Current != null) SubmissionTaskStore.Current.EndUpload(submissionId); }
         }
 
         private static Dictionary<string, object> SubmissionFailure(string id, string endpoint, string message)

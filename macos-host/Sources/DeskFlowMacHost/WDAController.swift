@@ -32,6 +32,7 @@ final class WDAController {
     private(set) var serial = ""
     private(set) var latestFrame: Data?
     private var controlPort = 0, videoPort = 0
+    private static var reservedPorts: Set<Int> = []
     private var forwarder: Process?, runner: Process?
     private var runnerSerial = ""
     private var runnerLog: FileHandle?
@@ -45,6 +46,8 @@ final class WDAController {
     private var token = UUID(), videoToken = UUID()
     private var sessionID = "", frameSession = ""
     private var error = "", phase = "stopped"
+    private var signing: WDASigning?
+    private var signingUpdateSerial: String?
     private var ready = false, delivering = false
     private var lastFrame = Date.distantPast, statsAt = Date()
     private var frames = 0, sequence = 0, width = 0, height = 0
@@ -67,11 +70,15 @@ final class WDAController {
     private var statusFailureCount = 0
     private let http: URLSession
     private let healthHTTP: URLSession
-    private static var directory: URL {
+    private let signingDirectory: URL
+    private let separateRunnerLog: Bool
+    static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DeskFlow/WDA")
     }
 
-    init() {
+    init(signingDirectory: URL = WDAController.directory, separateRunnerLog: Bool = false) {
+        self.signingDirectory = signingDirectory
+        self.separateRunnerLog = separateRunnerLog
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = 30; config.timeoutIntervalForResource = 35
@@ -102,11 +109,13 @@ final class WDAController {
     }
 
     func state(for requested: String) -> [String: Any] {
-        let active = serviceTask != nil && requested == serial
-        return ["ok": error.isEmpty, "active": active, "ready": active && ready && freshVideo,
+        let active = requested == serial && (serviceTask != nil || phase == "signature-updating")
+        var value: [String: Any] = ["ok": error.isEmpty, "active": active, "ready": active && ready && freshVideo,
                 "serial": requested, "backend": "ios-wda", "error": error,
                 "input_ready": active && inputReady && ready && freshVideo, "session_id": frameSession, "phase": phase, "width": width, "height": height,
                 "control_port": controlPort, "video_port": videoPort]
+        if requested == serial { value["signing"] = signing?.state(at: Date()) }
+        return value
     }
     private func emitState() {
         var value = state(for: serial); value["kind"] = "device-screen-state"
@@ -115,9 +124,18 @@ final class WDAController {
 
     func start(serial: String, reconnect: Bool = false) -> [String: Any] {
         guard !serial.isEmpty else { return ["ok": false, "error": "未选择 iPhone"] }
-        if self.serial == serial, serviceTask != nil, !reconnect { return state(for: serial) }
+        if self.serial == serial, phase == "signature-updating" || (!reconnect && phase != "stopped") {
+            return state(for: serial)
+        }
         stop(preservingRunner: runnerSerial == serial)
         self.serial = serial; error = ""; phase = "connecting"; frameSession = UUID().uuidString
+        signing = WDASigning.load(serial: serial, directory: signingDirectory)
+        if signingUpdateSerial == serial {
+            phase = "signature-updating"
+            emitState()
+            return state(for: serial)
+        }
+        if stopIfSignatureExpired() { return state(for: serial) }
         statusFailureCount = 0; serviceFailureSince = nil
         let generation = token
         videoHealth.begin(at: ProcessInfo.processInfo.systemUptime)
@@ -127,6 +145,7 @@ final class WDAController {
                 do { try await Task.sleep(for: .milliseconds(500)) }
                 catch { return }
                 guard let self, self.token == generation else { return }
+                if self.stopIfSignatureExpired() { return }
                 if self.videoHealth.isStale(at: ProcessInfo.processInfo.systemUptime) {
                     self.invalidateVideo(message: Self.usbRecoveryMessage)
                 }
@@ -216,7 +235,7 @@ final class WDAController {
     // Closing a phone view only releases its video/input/USB channels. Keep our
     // XCTest launcher alive so returning to this phone can reuse the Runner.
     // App exit, a different iPhone, and native mirroring still release ownership.
-    func stop(preservingRunner: Bool = false) {
+    func stop(preservingRunner: Bool = false, emitStopped: Bool = true) {
         token = UUID(); videoToken = UUID(); serviceTask?.cancel(); serviceTask = nil
         healthTask?.cancel(); healthTask = nil; videoHealth = WDAVideoHealth()
         input.reset(); stream?.stop(); stream = nil
@@ -235,9 +254,42 @@ final class WDAController {
         try? forwarderLog?.close(); forwarderLog = nil
         serviceFailureSince = nil; statusFailureCount = 0
         ready = false; inputReady = false; delivering = false; previewPending = nil; timings.removeAll(); latestFrame = nil; sessionID = ""
-        phase = "stopped"; error = ""; width = 0; height = 0; sequence = 0
-        if !serial.isEmpty { emitState() }
+        phase = "stopped"; error = ""; signing = nil; width = 0; height = 0; sequence = 0
+        if emitStopped && !serial.isEmpty { emitState() }
         serial = ""
+    }
+
+    func renewSigning(serial: String) async throws {
+        guard !serial.isEmpty, self.serial == serial else { throw WDAError("请先打开这台 iPhone 的独立控制模式") }
+        guard signingUpdateSerial == nil else { throw WDAError("WDA 签名正在更新") }
+        guard signing?.state(at: Date())["can_renew"] as? Bool == true else {
+            throw WDAError("未找到这台 iPhone 注册的 WDA 工程，请先配置 Xcode 签名")
+        }
+        signingUpdateSerial = serial
+        setSigningPhase("signature-updating", message: "")
+        defer {
+            signingUpdateSerial = nil
+            if self.serial == serial, phase == "signature-updating" {
+                phase = "stopped"
+                _ = start(serial: serial, reconnect: true)
+            }
+        }
+        try await WDASigning.renew(serial: serial, directory: signingDirectory)
+    }
+
+    private func stopIfSignatureExpired() -> Bool {
+        guard let signing, signing.expires_at <= Date().timeIntervalSince1970 else { return false }
+        setSigningPhase("signature-expired", message: "WDA 签名描述文件已过期，请更新签名并重新安装 Runner")
+        return true
+    }
+
+    private func setSigningPhase(_ phase: String, message: String) {
+        let selected = serial, installedSigning = signing
+        stop(emitStopped: false)
+        serial = selected; signing = installedSigning; frameSession = UUID().uuidString
+        self.phase = phase; error = message
+        emitState()
+        if !message.isEmpty { onLog?("WDA \(phase): \(message)") }
     }
 
     func screenshotPNG(serial: String) throws -> Data {
@@ -307,9 +359,19 @@ final class WDAController {
         guard let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw WDAError("缺少 USB 转发工具 iproxy，请安装 libimobiledevice / libusbmuxd")
         }
-        controlPort = try Self.availablePort(preferred: 18100)
-        videoPort = try Self.availablePort(preferred: 19100)
-        if videoPort == controlPort { videoPort = try Self.availablePort(preferred: 19101) }
+        let control = try Self.reservePort(preferred: 18100)
+        var video: Int?
+        var launched = false
+        defer {
+            if !launched {
+                Self.releasePort(control)
+                if let video { Self.releasePort(video) }
+            }
+        }
+        let preview = try Self.reservePort(preferred: 19100)
+        video = preview
+        controlPort = control
+        videoPort = preview
         let process = Process(); process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["--udid", serial, "--local", "--source", "127.0.0.1", "\(controlPort):8100", "\(videoPort):9100"]
         try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
@@ -321,6 +383,8 @@ final class WDAController {
         process.terminationHandler = { [weak self] process in
             let pid = process.processIdentifier, status = process.terminationStatus
             Task { @MainActor in
+                Self.releasePort(control)
+                Self.releasePort(preview)
                 guard let self else { return }
                 self.onLog?("WDA USB forwarder ended pid=\(pid) status=\(status)")
                 guard self.forwarder?.processIdentifier == pid else { return }
@@ -328,20 +392,14 @@ final class WDAController {
                 self.invalidateVideo(message: Self.usbRecoveryMessage)
             }
         }
-        try process.run(); forwarder = process
+        try process.run(); launched = true; forwarder = process
         onLog?("WDA USB forwarder pid=\(process.processIdentifier) device=\(serial) control=\(controlPort) video=\(videoPort)")
     }
 
     private func ensureRunner() throws {
-        if let current = runner, !current.isRunning {
-            onLog?("WDA clearing stale Runner pid=\(current.processIdentifier) device=\(runnerSerial)")
-            runner = nil
-            runnerSerial = ""
-            try? runnerLog?.close()
-            runnerLog = nil
-            runnerAttempt = .distantPast
-        }
-        if let runner, runner.isRunning {
+        if let runner {
+            // Let the termination handler inspect this launch's log before another attempt.
+            guard runner.isRunning else { return }
             // Only restart the process this controller launched, after allowing XCTest startup time.
             guard let since = serviceFailureSince, Date().timeIntervalSince(since) > 20,
                   Date().timeIntervalSince(runnerAttempt) > 20 else { return }
@@ -364,10 +422,12 @@ final class WDAController {
         guard Date().timeIntervalSince(runnerAttempt) > 5 else { return }
         runnerAttempt = Date()
         try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        let logURL = Self.directory.appendingPathComponent("runner.log")
+        let logURL = Self.directory.appendingPathComponent(separateRunnerLog ? "runner-\(serial).log" : "runner.log")
         if !FileManager.default.fileExists(atPath: logURL.path) { FileManager.default.createFile(atPath: logURL.path, contents: nil) }
         try? runnerLog?.close()
-        runnerLog = try FileHandle(forWritingTo: logURL); try runnerLog?.seekToEnd()
+        let output = try FileHandle(forWritingTo: logURL)
+        let logOffset = try output.seekToEnd()
+        runnerLog = output
         let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/xcodebuild")
         process.arguments = ["-xctestrun", testRun, "-destination", "platform=iOS,id=\(serial)",
                              "-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner", "test-without-building"]
@@ -383,7 +443,13 @@ final class WDAController {
                 self.runnerSerial = ""
                 try? self.runnerLog?.close()
                 self.runnerLog = nil
-                self.runnerAttempt = .distantPast
+                if status != 0, reason == "exit", self.serviceTask != nil, !self.freshVideo {
+                    if self.stopIfSignatureExpired() { return }
+                    let report = WDASigning.lastLogText(at: logURL, after: logOffset)
+                    if report.localizedCaseInsensitiveContains("Developer App Certificate is not trusted") {
+                        self.setSigningPhase("signature-untrusted", message: "iPhone 拒绝启动 WDA Runner：开发者签名不受信任。请在手机的 VPN 与设备管理中检查信任状态，或更新 WDA 签名。")
+                    }
+                }
             }
         }
         try process.run(); runner = process; runnerSerial = serial
@@ -480,7 +546,17 @@ final class WDAController {
         })
     }
 
-    static func availablePort(preferred: Int) throws -> Int {
+    static func reservePort(preferred: Int) throws -> Int {
+        for _ in 0..<16 {
+            let port = try availablePort(preferred: reservedPorts.contains(preferred) ? 0 : preferred)
+            if reservedPorts.insert(port).inserted { return port }
+        }
+        throw WDAError("无法为设备分配独立的 WDA 转发端口")
+    }
+
+    static func releasePort(_ port: Int) { reservedPorts.remove(port) }
+
+    private static func availablePort(preferred: Int) throws -> Int {
         func bindPort(_ port: Int) -> Int? {
             let fd = socket(AF_INET, SOCK_STREAM, 0); guard fd >= 0 else { return nil }
             defer { Darwin.close(fd) }

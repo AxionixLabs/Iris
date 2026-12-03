@@ -1139,6 +1139,38 @@ namespace DeskFlow.Native
             finally { QueueTaskStateChanged(); }
         }
 
+        internal IEnumerable<string> RotateForSuccessfulSubmission(DateTime boundary)
+        {
+            var protectedPaths = phoneMonitor.RotateForSuccessfulSubmission().ToList();
+            lock (gate)
+            {
+                if (logWriter == null || logPath.Length == 0) return protectedPaths;
+                if (!SubmissionTaskStore.Current.IsTaskPinned(logPath))
+                {
+                    string path = Path.Combine(outputDirectory, "android_log_" + SafePart(logSerial) + "_" +
+                        boundary.ToLocalTime().ToString("yyyyMMdd_HHmmss_fff") + "_" + Guid.NewGuid().ToString("N") + ".txt");
+                    var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew), new UTF8Encoding(false));
+                    try
+                    {
+                        writer.AutoFlush = true;
+                        writer.WriteLine("# DeskFlow Android log");
+                        writer.WriteLine("# Device: " + logSerial);
+                        writer.WriteLine("# Application: " + (logTargetPackage.Length > 0 ? logTargetPackage : "all"));
+                        writer.WriteLine("# Started: " + boundary.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff"));
+                        writer.WriteLine();
+                    }
+                    catch { writer.Dispose(); throw; }
+                    var previous = logWriter;
+                    logWriter = writer;
+                    logPath = path;
+                    previous.Dispose();
+                }
+                protectedPaths.Add(logPath);
+            }
+            QueueTaskStateChanged();
+            return protectedPaths;
+        }
+
         private Dictionary<string, object> StartLogCore(string serial, string targetPackage)
         {
             DateTime captureStartedAt = LogcatTimeFilter.Normalize(DateTime.Now);

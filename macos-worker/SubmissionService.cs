@@ -16,6 +16,7 @@ internal sealed partial class DeskFlowService
         "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_screenshot_ai_analysis",
         "submit_ios_log_ai_analysis",
         "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data",
+        "stage_canvas_logs", "discard_canvas_draft",
     };
     private object SubmissionRpc(string method, JsonElement args)
     {
@@ -27,6 +28,16 @@ internal sealed partial class DeskFlowService
         IEnumerable<Dictionary<string, object>> Images(int index) => args.GetArrayLength() > index && args[index].ValueKind == JsonValueKind.Array
             ? args[index].EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object).Select(e => (Dictionary<string, object>)JavaScriptSerializer.Convert(e)!).ToArray()
             : Array.Empty<Dictionary<string, object>>();
+        string submissionToken = "";
+        bool needsSubmitter = method is "submit_android_monitor_ai_analysis" or
+            "submit_android_log_record_ai_analysis" or "submit_ios_log_ai_analysis" or
+            "submit_screenshot_ai_analysis" ||
+            (method == "confirm_android_monitor_analysis" && S(1).Trim().Equals("create_bug", StringComparison.OrdinalIgnoreCase));
+        if (needsSubmitter)
+        {
+            var identity = _zentao.GetSubmissionAccessToken(out submissionToken);
+            if (!JsonUtil.BoolValue(identity["ok"], false)) return identity;
+        }
         bool echo;
         lock (_gate) echo = !_config.TryGetValue("submission_echo", out var value) || value is not false;
         return method switch
@@ -40,14 +51,16 @@ internal sealed partial class DeskFlowService
             "confirm_android_monitor_bug" => _phoneMonitor.ConfirmBug(S(0)),
             "keep_android_monitor" => _phoneMonitor.Keep(S(0)),
             "prepare_android_log_record_analysis" => _phoneMonitor.PrepareLogRecordAnalysis(S(0), S(1), _logPath),
-            "submit_android_monitor_ai_analysis" => _phoneMonitor.SubmitAiAnalysis(S(0), D(1), I(2), S(3), S(4), S(5), S(6), Images(7), S(8), _zentao.GetAccessToken(), echo, IncludeFrame(9)),
-            "submit_android_log_record_ai_analysis" => _phoneMonitor.SubmitLogRecordAiAnalysis(S(0), S(1), _logPath, D(2), I(3), S(4), S(5), S(6), S(7), Images(8), S(9), _zentao.GetAccessToken(), echo, IncludeFrame(10)),
+            "submit_android_monitor_ai_analysis" => _phoneMonitor.SubmitAiAnalysis(S(0), D(1), I(2), S(3), S(4), S(5), S(6), Images(7), S(8), submissionToken, echo, IncludeFrame(9)),
+            "submit_android_log_record_ai_analysis" => _phoneMonitor.SubmitLogRecordAiAnalysis(S(0), S(1), _logPath, D(2), I(3), S(4), S(5), S(6), S(7), Images(8), S(9), submissionToken, echo, IncludeFrame(10)),
             "submit_ios_log_ai_analysis" => SubmitIosLogWithCleanup(S(0), S(1), () =>
                 _phoneMonitor.SubmitIosLogAiAnalysis(S(0), S(1), D(2), S(3), S(4), S(5), S(6), Images(7), S(8),
-                    _zentao.GetAccessToken(), echo, Optional(9) ?? "", IncludeFrame(10))),
-            "submit_screenshot_ai_analysis" => _phoneMonitor.SubmitScreenshotAiAnalysis(ResolveSubmissionImage(S(0)), S(1), S(2), S(3), Images(4), _zentao.GetAccessToken(), echo),
+                    submissionToken, echo, Optional(9) ?? "", IncludeFrame(10))),
+            "submit_screenshot_ai_analysis" => _phoneMonitor.SubmitScreenshotAiAnalysis(ResolveSubmissionImage(S(0)), S(1), S(2), S(3), Images(4), submissionToken, echo, ResolveCanvasLogs(args)),
+            "stage_canvas_logs" => StageCanvasLogs(args[0]),
+            "discard_canvas_draft" => DiscardCanvasDraft(GetStringArrayArg(args, 0)),
             "get_android_monitor_analysis" => _phoneMonitor.GetAnalysisStatus(S(0), S(1)),
-            "confirm_android_monitor_analysis" => _phoneMonitor.ConfirmAnalysis(S(0), S(1), S(2), I(3), S(4), _zentao.GetAccessToken(), S(5), args.GetArrayLength() > 6 && args[6].ValueKind == JsonValueKind.Array ? GetStringArrayArg(args, 6) : null, Optional(7), Optional(8)),
+            "confirm_android_monitor_analysis" => _phoneMonitor.ConfirmAnalysis(S(0), S(1), S(2), I(3), S(4), submissionToken, S(5), args.GetArrayLength() > 6 && args[6].ValueKind == JsonValueKind.Array ? GetStringArrayArg(args, 6) : null, Optional(7), Optional(8)),
             "stage_submission_image" => StageSubmissionImage(S(0), S(1)),
             "import_submission_images" => ImportSubmissionImages(GetStringArrayArg(args, 0)),
             "get_submission_image_data" => SubmissionImageData(S(0)),

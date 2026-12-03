@@ -60,6 +60,40 @@ try
  store.ReleaseEvidence(new[]{expired,recent}); File.SetLastWriteTimeUtc(expired,DateTime.UtcNow.AddDays(-2));
  File.SetLastWriteTimeUtc(b,DateTime.UtcNow.AddDays(-2));
  Check(store.CollectReleased(DateTime.UtcNow.AddHours(-24))==1 && !File.Exists(expired) && File.Exists(recent) && File.Exists(b),"automatic age cleanup preserves pending tasks and recent files");
+ var boundary = DateTime.UtcNow.AddMinutes(-1);
+ var oldAndroid=Make("android_log_alpha_20261201_120000.txt");
+ var oldIos=Make("ios_log_bravo_20261201_120000.txt");
+ var live=Make("ios_log_live_20261201_120000.txt");
+ var after=Make("android_log_new_20261201_120000.txt");
+ var uploaded=Make("android_log_upload_20261201_120000.txt");
+ var pending=Make("ios_log_pending_20261201_120000.txt");
+ var unconfirmed=Make("PhoneMonitor/device/session/logs/all.log");
+ var archive=Make("PhoneMonitor/device/session/logs/cycle-old.log");
+ var diagnostic=Path.Combine(root,"host.log"); File.WriteAllText(diagnostic,"diagnostic");
+ foreach(var file in new[]{oldAndroid,oldIos,live,uploaded,pending,unconfirmed,archive,diagnostic}) File.SetLastWriteTimeUtc(file,boundary.AddSeconds(-1));
+ store.ReleaseEvidence(new[]{diagnostic});
+ store.Begin("upload-in-progress","endpoint","upload-test",Files(uploaded));
+ store.Begin("pending-for-freeze","endpoint","pending-test",Files(pending));
+ store.EndUpload("pending-for-freeze");
+ var deleted=store.CollectSuccessfulHistory(boundary,new[]{live},out var retained);
+ Check(deleted==4 && !File.Exists(oldAndroid)&&!File.Exists(oldIos)&&!File.Exists(archive)&&!File.Exists(pending),"successful cleanup removes all eligible Android/iOS history and archives frozen references");
+ Check(retained==2&&File.Exists(after)&&File.Exists(uploaded)&&File.Exists(live)&&File.Exists(unconfirmed)&&File.Exists(diagnostic),"preserve post-boundary data, upload, running capture, unknown capture and diagnostics");
+ Check(Directory.GetFiles(Path.Combine(root,"FrozenTaskLogs")).Single() is string frozen && store.IsProtected(frozen) && File.ReadAllText(frozen)=="evidence","unfinished attachment is independently frozen and pinned");
+ using (var triggerStore=new SubmissionTaskStore(Path.Combine(root,"trigger")))
+ {
+ using var completed=new ManualResetEventSlim(false);
+ int runs=0;
+ triggerStore.ConfigureSuccessCleanup(_=>new[]{live,uploaded},message=>{Interlocked.Increment(ref runs);completed.Set();},_=>{});
+ triggerStore.Begin("success-trigger","endpoint","success-trigger-test",Files()); triggerStore.EndUpload("success-trigger");
+ triggerStore.Observe("success-trigger",new(){["ok"]=true,["status"]="analyzed"});
+ Check(!completed.Wait(TimeSpan.FromMilliseconds(100)),"AI analysis cannot trigger cleanup");
+ triggerStore.Observe("success-trigger",Receipt("wrong-task"));
+ Check(!completed.Wait(TimeSpan.FromMilliseconds(100)),"another task's Bug ID cannot trigger cleanup");
+ triggerStore.Observe("success-trigger",Receipt("success-trigger"));
+ Check(completed.Wait(TimeSpan.FromSeconds(5)),"valid server receipt triggers background cleanup");
+ triggerStore.Observe("success-trigger",Receipt("success-trigger"));
+ Check(Volatile.Read(ref runs)==1,"polling cannot repeat the successful cleanup");
+ }
  store.Dispose(); store=new SubmissionTaskStore(root); Check(!store.CanDelete(b),"pending pin persists after cleanup restart"); store.Dispose();
  File.WriteAllText(Path.Combine(root,"submission-tasks.json"),"broken"); store=new SubmissionTaskStore(root);
  Check(store.IsProtected(b)&&!(bool)store.Overview(true)["ok"]&&File.Exists(b),"corrupt manifest fails closed");

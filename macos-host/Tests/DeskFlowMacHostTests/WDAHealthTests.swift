@@ -80,4 +80,39 @@ final class WDAHealthTests: XCTestCase {
         XCTAssertEqual(controller.state(for: "test-phone-B")["active"] as? Bool, false)
         XCTAssertNil(controller.latestFrame)
     }
+
+    @MainActor func testExpiredSigningBlocksUSBAndReportsTheReason() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let serial = "test-phone"
+        let bundle = "example.WDARunner.xctrunner"
+        let registry = [serial: ["bundle_id": bundle]]
+        try JSONEncoder().encode(registry).write(to: directory.appendingPathComponent("devices.json"))
+        let expiry = Date().timeIntervalSince1970 - 1
+        let record: [String: Any] = ["bundle_id": bundle, "project": directory.path, "expires_at": expiry]
+        try JSONSerialization.data(withJSONObject: record).write(to: directory.appendingPathComponent("\(serial).signing.json"))
+
+        let controller = WDAController(signingDirectory: directory)
+        for retry in [false, true] {
+            let state = controller.start(serial: serial, reconnect: retry)
+            XCTAssertEqual(state["phase"] as? String, "signature-expired")
+            XCTAssertEqual(state["active"] as? Bool, false)
+            XCTAssertEqual(state["control_port"] as? Int, 0)
+            XCTAssertTrue((state["error"] as? String)?.contains("已过期") == true)
+        }
+        XCTAssertEqual(WDASigning.upcomingExpirations(in: directory, now: Date(timeIntervalSince1970: expiry - 86_401)), [:])
+        XCTAssertEqual(WDASigning.upcomingExpirations(in: directory, now: Date(timeIntervalSince1970: expiry - 86_400)), [serial: expiry])
+        XCTAssertEqual(WDASigning.upcomingExpirations(in: directory, now: Date(timeIntervalSince1970: expiry)), [:])
+    }
+
+    @MainActor func testIndependentForwardersReserveUniquePortsBeforeEitherProcessBinds() throws {
+        let first = try WDAController.reservePort(preferred: 18100)
+        defer { WDAController.releasePort(first) }
+        let second = try WDAController.reservePort(preferred: 18100)
+        defer { WDAController.releasePort(second) }
+        let third = try WDAController.reservePort(preferred: first)
+        defer { WDAController.releasePort(third) }
+        XCTAssertEqual(Set([first, second, third]).count, 3)
+    }
 }

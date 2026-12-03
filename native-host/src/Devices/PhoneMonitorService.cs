@@ -339,6 +339,68 @@ namespace DeskFlow.Native
             }
         }
 
+        internal string[] RotateForSuccessfulSubmission()
+        {
+            lock (gate)
+            {
+                var protectedPaths = pendingSessions.Values.Select(item => item.Directory).ToList();
+                if (stopping && !String.IsNullOrWhiteSpace(sessionDirectory)) protectedPaths.Add(sessionDirectory);
+                if (active && logWriter != null)
+                {
+                    if (!SubmissionTaskStore.Current.IsTaskPinned(rawLogPath) &&
+                        !SubmissionTaskStore.Current.IsTaskPinned(previousLogPath))
+                    {
+                        string suffix = Guid.NewGuid().ToString("N");
+                        var previousWriter = logWriter;
+                        previousWriter.Dispose();
+                        try
+                        {
+                            if (File.Exists(rawLogPath)) File.Move(rawLogPath, Path.Combine(logsDirectory, "cycle-" + suffix + ".log"));
+                            if (File.Exists(previousLogPath)) File.Move(previousLogPath, Path.Combine(logsDirectory, "cycle-previous-" + suffix + ".log"));
+                            if (File.Exists(processMapPath) && !SubmissionTaskStore.Current.IsTaskPinned(processMapPath))
+                                File.Move(processMapPath, Path.Combine(logsDirectory, "cycle-processes-" + suffix + ".log"));
+                        }
+                        finally { logWriter = OpenMonitorLogWriter(rawLogPath, true, DateTime.Now); }
+                    }
+                    protectedPaths.AddRange(new[] { rawLogPath, previousLogPath, processMapPath });
+                }
+                return protectedPaths.ToArray();
+            }
+        }
+
+        internal byte[] ReadCanvasLogTail(string targetSerial, int maximumBytes)
+        {
+            lock (gate)
+            {
+                if (active && String.Equals(serial, targetSerial, StringComparison.Ordinal))
+                    return ReadTail(rawLogPath, maximumBytes);
+                var record = DiscoverLogRecords(targetSerial, "").FirstOrDefault(item => item.Kind == "monitor");
+                return record == null ? new byte[0] : ReadTail(record.LogPath, maximumBytes);
+            }
+        }
+
+        internal static byte[] ReadTail(string path, int maximumBytes)
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return new byte[0];
+            using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var tail = new MemoryStream())
+            {
+                long start = Math.Max(0, input.Length - maximumBytes);
+                input.Position = start;
+                int remaining = maximumBytes;
+                if (start > 0)
+                    while (remaining > 0) { remaining--; if (input.ReadByte() == '\n') break; }
+                byte[] bytes = new byte[remaining];
+                int read;
+                while (remaining > 0 && (read = input.Read(bytes, 0, remaining)) > 0)
+                {
+                    tail.Write(bytes, 0, read);
+                    remaining -= read;
+                }
+                return tail.ToArray();
+            }
+        }
+
         internal Dictionary<string, object> DeleteLogRecords(string targetSerial, IEnumerable<string> recordIds,
             string activeLogPath)
         {
@@ -680,7 +742,7 @@ namespace DeskFlow.Native
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,
             string promptTitle, string systemPrompt, string additionalContext,
             IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken,
-            bool echo = true)
+            bool echo = true, IEnumerable<KeyValuePair<string,string>> deviceLogs = null)
         {
             string path = (screenshotPath ?? "").Trim();
             try { path = Path.GetFullPath(path); }
@@ -737,6 +799,9 @@ namespace DeskFlow.Native
             if (supplementalError.Length > 0) return Result(false, supplementalError);
             string attachmentError = ValidateScreenshotSubmissionAttachments(attachments);
             if (attachmentError.Length > 0) return Result(false, attachmentError);
+            foreach (var log in deviceLogs ?? Enumerable.Empty<KeyValuePair<string,string>>())
+                attachments.Add(new SubmissionAttachment { Path = log.Key, FileName = log.Value,
+                    Category = "log", Role = "source_log", ContentType = "text/plain" });
 
             try
             {
@@ -1543,9 +1608,13 @@ namespace DeskFlow.Native
                         .Cast<Match>().Select(match => match.Value).Distinct().ToArray());
                     try
                     {
-                        File.AppendAllText(processMapPath,
-                            DateTime.Now.ToString("o") + "\t" + packageName + "\t" + pids + Environment.NewLine,
-                            new UTF8Encoding(false));
+                        lock (gate)
+                        {
+                            if (!active || currentGeneration != generation) return;
+                            File.AppendAllText(processMapPath,
+                                DateTime.Now.ToString("o") + "\t" + packageName + "\t" + pids + Environment.NewLine,
+                                new UTF8Encoding(false));
+                        }
                     }
                     catch { }
                 }
@@ -2220,7 +2289,7 @@ namespace DeskFlow.Native
                 " sha256=" + ShortHash(original) + "]";
         }
 
-        private static string RedactSensitiveValues(string value)
+        internal static string RedactSensitiveValues(string value)
         {
             string redacted = Regex.Replace(value ?? "",
                 @"(?i)(\b(?:authorization|cookie|set-cookie)\b\s*[:=]\s*)([^\r\n]+)", "$1<redacted>");
@@ -2404,7 +2473,11 @@ namespace DeskFlow.Native
             {
                 string existing = PhoneScreenshotCache.Current.Begin(submissionId,
                     attachments.Select(item => new KeyValuePair<string,string>(item.Path,item.FileName)), endpoint);
-                if (existing.Length > 0) return GetAnalysisStatus(existing, PhoneScreenshotCache.Current.Endpoint(existing));
+                if (existing.Length > 0)
+                {
+                    if (SubmissionTaskStore.Current != null) SubmissionTaskStore.Current.EndUpload(submissionId);
+                    return GetAnalysisStatus(existing, PhoneScreenshotCache.Current.Endpoint(existing));
+                }
             }
             try
             {
@@ -2459,6 +2532,7 @@ namespace DeskFlow.Native
             }
             catch (HttpRequestException exception) { var failure = EndpointResult(false, "无法连接日志分析接口：" + exception.Message, endpoint); failure["submission_id"] = submissionId; return failure; }
             catch (Exception exception) { var failure = EndpointResult(false, "提交附件失败：" + exception.Message, endpoint); failure["submission_id"] = submissionId; return failure; }
+            finally { if (SubmissionTaskStore.Current != null) SubmissionTaskStore.Current.EndUpload(submissionId); }
         }
 
         internal Dictionary<string, object> GetAnalysisStatus(string submissionId, string requestedEndpoint = "")

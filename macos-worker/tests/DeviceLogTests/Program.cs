@@ -109,6 +109,18 @@ try
         file.Position = 0;
         Check(new StreamReader(file, leaveOpen: true).ReadToEnd() == "OK\n", "oversized line does not leak partial tail");
     }
+    var activeLog=Path.Combine(root,"live-log.txt");
+    var closedLog=Path.Combine(root,"previous-cycle.txt");
+    using (var sink=new RollingDeviceLog.Sink(new FileStream(activeLog,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read)))
+    {
+        var before=Encoding.UTF8.GetBytes("pre-boundary\n");
+        var after=Encoding.UTF8.GetBytes("post-boundary\n");
+        sink.Append(before,before.Length);
+        sink.Rotate(activeLog,closedLog);
+        sink.Append(after,after.Length);
+        Check(File.ReadAllText(closedLog)=="pre-boundary\n","rotate detaches the previous cycle");
+        Check(File.ReadAllText(activeLog)=="post-boundary\n","same capture sink keeps writing to the fresh cycle");
+    }
     var reference = new DateTime(2027, 1, 1, 0, 0, 5);
     Check(LogcatTimeFilter.TryParse("12-31 23:59:59.999 123 456 I event", reference, out var android) && android.Year == 2026, "Android year rollover");
     Check(LogcatTimeFilter.TryParseIos("Dec 31 23:59:59.123 device event", reference, out var ios) && ios.Year == 2026 && ios.Millisecond == 123, "iOS year/milliseconds");

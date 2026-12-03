@@ -52,6 +52,10 @@ export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partia
   phone_screenshot_stage?:(id:string,data:string,name:string)=>Promise<any>
   import_screenshot?:(data:string,device?:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; message?:string}>
   take_ios_mirror_screenshot?:(serial:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; error?:string}>
+  renew_ios_wda_signing?:(serial:string)=>Promise<{ok:boolean; message?:string}>
+  subscribe_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<import('../domain/types').ScreenMirrorState>
+  unsubscribe_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<{ok:boolean}>
+  canvas_screen_control?:(serial:string,platform:'ios'|'android',payload:Record<string,unknown>,lease:string)=>Promise<{ok:boolean;message?:string}>
 }
 // Optional final boolean for device submission RPCs. False explicitly omits the
 // default video frame; the native host must not regenerate it as a fallback.
@@ -67,6 +71,7 @@ export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:impo
 
 declare global {
   interface Window {
+    __deskflowDialogParams?:string
     deskflowNative?: { api:NativeApi; platform?:'macos'|'windows' }
     chrome?: { webview?: {
       postMessage:(message:unknown)=>void
