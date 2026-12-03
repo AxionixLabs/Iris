@@ -47,7 +47,8 @@ internal static partial class DisplayModeSmoke
                 try
                 {
                     ThemePackageCatalogSmoke.Run();
-                    if (args.Contains("--theme-system-only")) await RunThemeSystem(form);
+                    if (args.Contains("--screenshot-startup-only")) await CheckScreenshotReuse(form);
+                    else if (args.Contains("--theme-system-only")) await RunThemeSystem(form);
                     else if (args.Contains("--coastal-only")) await RunCoastalTheme(form);
                     else if (args.Contains("--screenshot-toolbar-only")) await RunScreenshotToolbarTheme(form);
                     else if (args.Contains("--records-only")) await RunRecordWindows(form);
@@ -275,6 +276,15 @@ internal static partial class DisplayModeSmoke
                 "A hotkey capture was fetched by multiple screenshot renderers");
             Require(log.Count(line => line.Contains("WebView dialog content ready type=screenshot")) == 1,
                 "A hotkey capture revealed more than one screenshot surface");
+            int bitmapShown = Array.FindIndex(log, line => line.Contains("screenshot bitmap shown elapsed_ms="));
+            int encodingStarted = Array.FindIndex(log, line => line.Contains("screenshot PNG encoding started elapsed_ms="));
+            int pngReady = Array.FindIndex(log, line => line.Contains("screenshot PNG ready elapsed_ms="));
+            int editorShown = Array.FindIndex(log, line => line.Contains("screenshot shown elapsed_ms="));
+            Require(bitmapShown >= 0 && encodingStarted > bitmapShown && pngReady > encodingStarted && editorShown > pngReady,
+                "Screenshot PNG encoding blocked the native first frame or handoff order changed");
+            foreach (string phase in log.Where(line => line.Contains("screenshot bitmap shown elapsed_ms=") ||
+                line.Contains("screenshot PNG ready elapsed_ms=") || line.Contains("screenshot shown elapsed_ms=")))
+                Console.WriteLine(phase);
             await RequireJs(screenshot.CoreWebView,
                 "!!document.querySelector('.screenshot-overlay')&&!document.querySelector('.global-liquid-glass-canvas,.liquid-surface-gpu-canvas')&&getComputedStyle(document.querySelector('.screenshot-canvas')).filter==='none'&&getComputedStyle(document.querySelector('.screenshot-history-panel')).backdropFilter.includes('blur(')",
                 "Screenshot pixels stay clear while controls retain their glass material");
@@ -283,7 +293,39 @@ internal static partial class DisplayModeSmoke
             previousCaptureId = captureId;
             Console.WriteLine("PASS screenshot hotkey capture=" + capture + ": one cached window, one image read and one reveal");
         }
-        form.CloseWebViewDialog(screenshot.DialogId, new Dictionary<string, object> { { "action", "cancelled" } });
+        form.CaptureScreenshot(true);
+        var delayed = new TaskCompletionSource<Dictionary<string, object>>();
+        Set(form, "pendingScreenshotEncoding", delayed.Task);
+        Task<Dictionary<string, object>> staleRead = form.GetPendingScreenshotAsync();
+        ScreenshotPreviewControl preview = screenshot.Controls.OfType<ScreenshotPreviewControl>().Single();
+        Require(preview.Visible, "Native preview was not visible for early Escape");
+        object[] escape = { Message.Create(preview.Handle, 0, IntPtr.Zero, IntPtr.Zero), Keys.Escape };
+        typeof(ScreenshotPreviewControl).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(preview, escape);
+        Require(!screenshot.Visible && Get(form, "pendingScreenshotCapture") == null,
+            "Escape during encoding retained the preview or raw bitmap");
+        form.CaptureScreenshot(true);
+        string replacementId = Convert.ToString(form.GetPendingScreenshot()["capture_id"]);
+        delayed.SetResult(new Dictionary<string, object> { { "capture_id", "stale" }, { "data", "stale" } });
+        bool cancelled = false;
+        try { await staleRead; } catch (OperationCanceledException) { cancelled = true; }
+        Require(cancelled && Convert.ToString(form.GetPendingScreenshot()["capture_id"]) == replacementId && screenshot.Visible,
+            "Cancelled encoding overwrote or closed the replacement capture");
+        DateTime replacementDeadline = DateTime.UtcNow.AddSeconds(10);
+        while (((Stopwatch)Get(form,"screenshotStartupTimer")).IsRunning && DateTime.UtcNow < replacementDeadline)
+            await Task.Delay(25);
+        Require(!((Stopwatch)Get(form,"screenshotStartupTimer")).IsRunning, "Replacement editor did not complete");
+        await RequireJs(screenshot.CoreWebView, "document.body.classList.contains('screenshot-active')&&!!document.querySelector('canvas.screenshot-canvas')",
+            "An old cancelled RPC cleared the new screenshot page");
+        form.CloseScreenshot(true);
+        Require(Get(form,"pendingScreenshotCapture") == null && Get(form,"pendingScreenshotEncoding") == null,
+            "Closing retained a bitmap or encoding task");
+        Console.WriteLine("PASS screenshot early Escape, replacement capture, stale encoding isolation and release");
+        form.CaptureScreenshot(true);
+        screenshot.Close();
+        Require(Get(form,"pendingScreenshotCapture") == null && Get(form,"pendingScreenshotEncoding") == null &&
+            !(bool)Get(form,"screenshotActive"), "Native screenshot window close retained the capture session");
+        Console.WriteLine("PASS screenshot native window close releases the capture session");
     }
 
     private static async Task CheckWorkflowDialogs(MainForm form, CoreWebView2 mainWeb)
@@ -427,6 +469,7 @@ internal static partial class DisplayModeSmoke
             await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, output);
     }
     private static object Get(MainForm form, string name) { return typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(form); }
+    private static void Set(MainForm form, string name, object value) { typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(form, value); }
     private static void Require(bool valid, string message) { if (!valid) throw new InvalidOperationException(message); }
     private sealed class IsolatedPlatform : IPlatformServices, IPlatformPaths, IDesktopIntegration,
         IGlobalHotkeyService, IDeviceToolProvider, IProcessSupervisor

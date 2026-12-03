@@ -50,21 +50,17 @@ namespace DeskFlow.Native
             return normalized;
         }
 
-        internal Dictionary<string, object> CapturePrimaryScreen()
+        internal ScreenshotCapture CaptureDesktop()
         {
             Rectangle bounds = SystemInformation.VirtualScreen;
-            using (Bitmap image = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb))
+            Bitmap image = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+            try
             {
                 using (Graphics graphics = Graphics.FromImage(image))
                     graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
-                return new Dictionary<string, object>
-                {
-                    { "ok", true }, { "data", ToDataUrl(image) },
-                    { "left", bounds.Left }, { "top", bounds.Top },
-                    { "width", bounds.Width }, { "height", bounds.Height },
-                    { "screen_count", Screen.AllScreens.Length }
-                };
+                return new ScreenshotCapture(image, bounds, Screen.AllScreens.Length);
             }
+            catch { image.Dispose(); throw; }
         }
 
         internal object GetHistory()

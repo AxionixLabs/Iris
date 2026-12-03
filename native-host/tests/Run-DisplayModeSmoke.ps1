@@ -1,4 +1,4 @@
-param([switch]$SkipFrontend, [switch]$SkipScreenCapture, [switch]$RecordsOnly, [switch]$ScreenshotToolbarOnly, [switch]$CoastalThemeOnly, [switch]$ThemeCatalogOnly, [switch]$ThemeSystemOnly)
+param([switch]$SkipFrontend, [switch]$SkipScreenCapture, [switch]$RecordsOnly, [switch]$ScreenshotToolbarOnly, [switch]$CoastalThemeOnly, [switch]$ThemeCatalogOnly, [switch]$ThemeSystemOnly, [switch]$ScreenshotStartupOnly)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $sdk = & (Join-Path $repo 'native-host\resolve-webview2.ps1')
@@ -57,5 +57,6 @@ if ($ScreenshotToolbarOnly) { $smokeArguments += '--screenshot-toolbar-only' }
 if ($CoastalThemeOnly) { $smokeArguments += '--coastal-only' }
 if ($ThemeCatalogOnly) { $smokeArguments += '--theme-catalog-only' }
 if ($ThemeSystemOnly) { $smokeArguments += '--theme-system-only' }
+if ($ScreenshotStartupOnly) { $smokeArguments += '--screenshot-startup-only' }
 & (Join-Path $output 'DeskFlow.DisplayModeSmoke.exe') @smokeArguments
 if ($LASTEXITCODE -ne 0) { throw 'Display mode smoke failed' }
