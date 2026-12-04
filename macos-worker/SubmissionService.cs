@@ -40,6 +40,13 @@ internal sealed partial class DeskFlowService
         }
         bool echo;
         lock (_gate) echo = !_config.TryGetValue("submission_echo", out var value) || value is not false;
+        if ((method is "prepare_android_log_record_analysis" or "submit_android_log_record_ai_analysis") &&
+            Path.GetFileName(S(1)) == S(1))
+        {
+            lock (_gate)
+                if (ActiveLogPaths().Any(path => Path.GetFileName(path) == S(1)))
+                    return new Dictionary<string, object> { ["ok"] = false, ["message"] = "此日志仍在采集，请选择已归档的记录" };
+        }
         return method switch
         {
             "get_zentao_config" => _zentao.Get(),
@@ -73,8 +80,10 @@ internal sealed partial class DeskFlowService
         lock (_iosSubmissionGate)
         {
             string source = Path.GetFullPath(path);
+            if (DeviceLogFiles.Resolve(_deviceToolsDirectory, Path.GetFileName(source), "ios", udid) != source)
+                throw new WorkerException("INVALID_IOS_LOG", "找不到当前 iPhone 的日志记录");
             lock (_gate)
-                if (source == _iosLogPath)
+                if (ActiveLogPaths().Contains(source, StringComparer.Ordinal))
                     throw new WorkerException("IOS_LOG_ALREADY_ACTIVE", "请先停止本次 iOS 日志采集后再提单");
             SubmissionTaskStore.Current.RegisterEvidence(new[] { source });
             // Analysis acceptance is not confirmation of a Zentao ticket or its attachments.

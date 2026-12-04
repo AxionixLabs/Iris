@@ -1141,7 +1141,7 @@ namespace DeskFlow.Native
 
         internal IEnumerable<string> RotateForSuccessfulSubmission(DateTime boundary)
         {
-            var protectedPaths = phoneMonitor.RotateForSuccessfulSubmission().ToList();
+            var protectedPaths = phoneMonitor.RotateForSuccessfulSubmission(boundary).ToList();
             lock (gate)
             {
                 if (logWriter == null || logPath.Length == 0) return protectedPaths;

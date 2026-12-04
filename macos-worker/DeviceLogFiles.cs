@@ -59,25 +59,78 @@ internal static class RollingDeviceLog
     {
         private readonly object gate = new();
         private readonly byte[] retained = new byte[(int)Math.Clamp(maximumBytes, 1, 64 * 1024)];
+        private readonly Queue<(DateTime Time, long End)> writes = new();
         private FileStream file = initial;
         private bool droppingLine;
 
-        internal void Rotate(string path, string archived)
+        internal bool Rotate(string path, string archived, DateTime? cutoff = null)
         {
             lock (gate)
             {
+                long end = file.Position;
+                long split = end;
+                if (cutoff is DateTime before &&
+                    (writes.TryPeek(out _) ? writes.Last().Time > before : File.GetLastWriteTimeUtc(path) > before))
+                {
+                    split = writes.Where(write => write.Time <= before).Select(write => write.End).LastOrDefault();
+                    // Keep any line that straddles the cutoff.
+                    while (split > 0)
+                    {
+                        file.Position = split - 1;
+                        if (file.ReadByte() == '\n') break;
+                        split--;
+                    }
+                    file.Position = end;
+                }
+                if (split == 0) return false;
                 var replacement = path + ".next-" + Guid.NewGuid().ToString("N");
-                using (File.Create(replacement)) { }
+                FileStream? next = null;
+                bool archivedCreated = false;
                 try
                 {
-                    File.Move(path, archived);
-                    try { File.Move(replacement, path); }
-                    catch { File.Move(archived, path); throw; }
+                    next = new FileStream(replacement, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+                    file.Position = split;
+                    file.CopyTo(next);
+                    next.Flush(true);
+                    using (var history = new FileStream(archived, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                    {
+                        archivedCreated = true;
+                        file.Position = 0;
+                        long remaining = split;
+                        while (remaining > 0)
+                        {
+                            int length = file.Read(retained, 0, (int)Math.Min(retained.Length, remaining));
+                            if (length == 0) throw new EndOfStreamException();
+                            history.Write(retained, 0, length);
+                            remaining -= length;
+                        }
+                        history.Flush(true);
+                    }
+                    if (cutoff is DateTime confirmed) File.SetLastWriteTimeUtc(archived, confirmed.AddMilliseconds(-1));
+                    File.Move(replacement, path, overwrite: true);
                     var previous = file;
-                    file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                    file = next;
+                    next = null;
+                    var kept = writes.Where(write => write.End > split).ToArray();
+                    writes.Clear();
+                    foreach (var write in kept) writes.Enqueue((write.Time, write.End - split));
                     previous.Dispose();
+                    return true;
                 }
-                finally { File.Delete(replacement); }
+                catch
+                {
+                    if (next != null)
+                    {
+                        file.Position = end;
+                        if (archivedCreated) File.Delete(archived);
+                    }
+                    throw;
+                }
+                finally
+                {
+                    next?.Dispose();
+                    File.Delete(replacement);
+                }
             }
         }
 
@@ -112,6 +165,9 @@ internal static class RollingDeviceLog
                     }
                     file.SetLength(destination);
                     file.Position = destination;
+                    var kept = writes.Where(write => write.End > source - destination).ToArray();
+                    writes.Clear();
+                    foreach (var write in kept) writes.Enqueue((write.Time, write.End - (source - destination)));
                 }
                 if (droppingLine)
                 {
@@ -122,6 +178,8 @@ internal static class RollingDeviceLog
                 }
                 file.Write(buffer, offset, read - offset);
                 file.Flush();
+                writes.Enqueue((DateTime.UtcNow, file.Position));
+                if (writes.Count > 2048) writes.Dequeue();
             }
         }
 

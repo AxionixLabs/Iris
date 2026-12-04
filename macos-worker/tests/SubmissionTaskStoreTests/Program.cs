@@ -55,6 +55,14 @@ try
  store.Begin("generic-before-cache","http://127.0.0.1:8011/submissions","crash-gap",Files(stagedPath));
  cache.Collect(); cache=new PhoneScreenshotCache(root);
  Check(File.Exists(stagedPath) && ((IEnumerable)cache.History("ios:journal-gap")).Cast<object>().Count()==1,"legacy screenshot collection respects generic task persisted before screenshot journal");
+ Check((bool)((Dictionary<string,object>)cache.Delete((string)shot["history_id"]))["ok"] &&
+     !((IEnumerable)cache.History("ios:journal-gap")).Cast<object>().Any() && File.Exists(stagedPath),
+     "generic task can retain a staged attachment independently of public history");
+ store.EndUpload("generic-before-cache");
+ store.Observe("generic-before-cache",new(){["ok"]=true,["submissionId"]="unrelated",["status"]="cancelled"});
+ Check(File.Exists(stagedPath),"mismatched cancel leaves the attachment pinned");
+ store.Observe("generic-before-cache",new(){["ok"]=true,["submissionId"]="generic-before-cache",["status"]="cancelled"});
+ Check(!File.Exists(stagedPath),"server-confirmed cancellation reclaims the temporary attachment");
  SubmissionTaskStore.Current=null;
  var expired=Make("expired.txt"); var recent=Make("recent.txt");
  store.ReleaseEvidence(new[]{expired,recent}); File.SetLastWriteTimeUtc(expired,DateTime.UtcNow.AddDays(-2));
@@ -68,15 +76,17 @@ try
  var uploaded=Make("android_log_upload_20261201_120000.txt");
  var pending=Make("ios_log_pending_20261201_120000.txt");
  var unconfirmed=Make("PhoneMonitor/device/session/logs/all.log");
+ var closed=Make("PhoneMonitor/device/closed/logs/all.log");
+ Make("PhoneMonitor/device/closed/session.txt");
  var archive=Make("PhoneMonitor/device/session/logs/cycle-old.log");
  var diagnostic=Path.Combine(root,"host.log"); File.WriteAllText(diagnostic,"diagnostic");
- foreach(var file in new[]{oldAndroid,oldIos,live,uploaded,pending,unconfirmed,archive,diagnostic}) File.SetLastWriteTimeUtc(file,boundary.AddSeconds(-1));
+ foreach(var file in new[]{oldAndroid,oldIos,live,uploaded,pending,unconfirmed,closed,archive,diagnostic}) File.SetLastWriteTimeUtc(file,boundary.AddSeconds(-1));
  store.ReleaseEvidence(new[]{diagnostic});
  store.Begin("upload-in-progress","endpoint","upload-test",Files(uploaded));
  store.Begin("pending-for-freeze","endpoint","pending-test",Files(pending));
  store.EndUpload("pending-for-freeze");
  var deleted=store.CollectSuccessfulHistory(boundary,new[]{live},out var retained);
- Check(deleted==4 && !File.Exists(oldAndroid)&&!File.Exists(oldIos)&&!File.Exists(archive)&&!File.Exists(pending),"successful cleanup removes all eligible Android/iOS history and archives frozen references");
+ Check(deleted==5 && !File.Exists(oldAndroid)&&!File.Exists(oldIos)&&!File.Exists(closed)&&!File.Exists(archive)&&!File.Exists(pending),"successful cleanup removes all eligible Android/iOS history and archives frozen references");
  Check(retained==2&&File.Exists(after)&&File.Exists(uploaded)&&File.Exists(live)&&File.Exists(unconfirmed)&&File.Exists(diagnostic),"preserve post-boundary data, upload, running capture, unknown capture and diagnostics");
  Check(Directory.GetFiles(Path.Combine(root,"FrozenTaskLogs")).Single() is string frozen && store.IsProtected(frozen) && File.ReadAllText(frozen)=="evidence","unfinished attachment is independently frozen and pinned");
  using (var triggerStore=new SubmissionTaskStore(Path.Combine(root,"trigger")))

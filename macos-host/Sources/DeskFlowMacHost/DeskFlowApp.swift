@@ -84,7 +84,10 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         worker.setEventHandler { [weak self] eventJSON in
             DispatchQueue.main.async {
                 self?.deliver(eventJSON: eventJSON)
-                if eventJSON.contains("\"worker-reconnected\"") { self?.updateDeviceObservation() }
+                if eventJSON.contains("\"worker-reconnected\"") {
+                    self?.updateDeviceObservation()
+                    self?.restoreCanvasAndroidSubscriptions()
+                }
             }
         }
 
@@ -266,7 +269,7 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                         }
                     }
                 }
-                phonePageVisible = payload["view"] as? String == "device"
+                phonePageVisible = ["device", "device-canvas"].contains(payload["view"] as? String ?? "")
                 if phonePageVisible { phoneToolsActivated = true }
                 updateDeviceObservation()
                 if payload["view"] as? String == "devicemesh" {
@@ -374,12 +377,26 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
 
     private func releaseCanvasDevice(_ serial: String, lease: CanvasLease, owner: String) {
         if lease.platform == "ios" {
-            if !canvasDevices.values.contains(where: { $0[serial]?.platform == lease.platform }) {
+            if iosMonitorRecorder.serial != serial && !canvasDevices.values.contains(where: { $0[serial]?.platform == lease.platform }) {
                 if serial != primaryWDADevice { canvasWDA.removeValue(forKey: serial)?.stop() }
-                else if !primaryWDAAttached && iosMonitorRecorder.serial != serial { canvasWDA[serial]?.stop(preservingRunner: true) }
+                else if !primaryWDAAttached { canvasWDA[serial]?.stop(preservingRunner: true) }
             }
         } else {
             worker?.request(id: UUID().uuidString, method: "stop_android_screen_mirror", args: [serial, lease.workerOwner(owner)]) { _ in }
+        }
+    }
+
+    private func restoreCanvasAndroidSubscriptions() {
+        for (owner, devices) in canvasDevices {
+            for (serial, lease) in devices where lease.platform == "android" {
+                worker?.request(id: UUID().uuidString, method: "start_android_screen_mirror",
+                    args: [serial, lease.workerOwner(owner)]) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.canvasDevices[owner]?[serial] != lease else { return }
+                        self.releaseCanvasDevice(serial, lease: lease, owner: owner)
+                    }
+                }
+            }
         }
     }
 
@@ -917,7 +934,10 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     private func updateDeviceObservation() {
-        worker?.request(id: UUID().uuidString, method: "set_device_observation", args: [phoneToolsActivated, phonePageVisible && isVisible(window)]) { _ in }
+        let canvasVisible = businessWindows.values.contains { $0.type == "device-canvas" && isVisible($0.window) }
+        worker?.request(id: UUID().uuidString, method: "set_device_observation", args: [
+            phoneToolsActivated, canvasVisible || phonePageVisible && isVisible(window)
+        ]) { _ in }
     }
 
     private func handleBusinessWindowRPC(id: String, method: String, args: [Any]) -> Bool {
@@ -983,6 +1003,10 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
                 target.loadHTMLString(html, baseURL: directory)
                 dialogWindow.center()
                 dialogWindow.makeKeyAndOrderFront(nil)
+                if type == "device-canvas" {
+                    phoneToolsActivated = true
+                    updateDeviceObservation()
+                }
                 deliverHostResult(id: id, result: ["ok": true, "dialog_id": dialog.id])
             } catch {
                 dialogWindow.close()
@@ -1471,7 +1495,7 @@ final class WorkerClient: @unchecked Sendable {
         HostLog.write("starting worker: \(executable.path), socket: \(socketPath)")
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["--socket", socketPath]
+        process.arguments = ["--socket", socketPath, "--parent-pid", String(ProcessInfo.processInfo.processIdentifier)]
         process.standardOutput = FileHandle.standardOutput
         process.standardError = FileHandle.standardError
         process.terminationHandler = { [weak self] process in
@@ -1539,7 +1563,7 @@ final class WorkerClient: @unchecked Sendable {
             // the network request. Polls may also queue behind local operations.
             let timeoutSeconds: Double
             switch method {
-            case "submit_pc_log_analysis", "confirm_pc_log_analysis", "reanalyze_pc_log_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_screenshot_ai_analysis":
+            case "submit_pc_log_analysis", "confirm_pc_log_analysis", "reanalyze_pc_log_analysis", "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_ios_log_ai_analysis", "submit_screenshot_ai_analysis":
                 timeoutSeconds = 900
             case "stop_android_monitor", "prepare_android_log_record_analysis", "confirm_android_monitor_bug", "keep_android_monitor":
                 timeoutSeconds = 300
@@ -1646,7 +1670,9 @@ final class WorkerClient: @unchecked Sendable {
         buffer.removeAll(keepingCapacity: false)
         failAll(code: code, message: message)
         if let process, process.isRunning {
+            // Its termination callback starts the replacement after the old writer releases its journal.
             process.terminate()
+            return
         }
         self.process = nil
         scheduleRestartLocked()

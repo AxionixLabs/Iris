@@ -280,7 +280,7 @@ namespace DeskFlow.Native
                 Directory.CreateDirectory(logsDirectory);
                 Directory.CreateDirectory(videosDirectory);
                 WriteSessionInfo();
-                SubmissionTaskStore.Current.RegisterEvidence(new[] { rawLogPath, previousLogPath, processMapPath, Path.Combine(sessionDirectory, "session.txt") });
+                SubmissionTaskStore.Current.RegisterCapture(new[] { rawLogPath, previousLogPath, processMapPath, Path.Combine(sessionDirectory, "session.txt") });
 
                 try
                 {
@@ -339,7 +339,9 @@ namespace DeskFlow.Native
             }
         }
 
-        internal string[] RotateForSuccessfulSubmission()
+        private readonly Queue<KeyValuePair<DateTime,long>> currentLogWrites = new Queue<KeyValuePair<DateTime,long>>();
+
+        internal string[] RotateForSuccessfulSubmission(DateTime boundary)
         {
             lock (gate)
             {
@@ -355,7 +357,7 @@ namespace DeskFlow.Native
                         previousWriter.Dispose();
                         try
                         {
-                            if (File.Exists(rawLogPath)) File.Move(rawLogPath, Path.Combine(logsDirectory, "cycle-" + suffix + ".log"));
+                            RotateMonitorHistory(boundary, Path.Combine(logsDirectory, "cycle-" + suffix + ".log"));
                             if (File.Exists(previousLogPath)) File.Move(previousLogPath, Path.Combine(logsDirectory, "cycle-previous-" + suffix + ".log"));
                             if (File.Exists(processMapPath) && !SubmissionTaskStore.Current.IsTaskPinned(processMapPath))
                                 File.Move(processMapPath, Path.Combine(logsDirectory, "cycle-processes-" + suffix + ".log"));
@@ -366,6 +368,48 @@ namespace DeskFlow.Native
                 }
                 return protectedPaths.ToArray();
             }
+        }
+
+        private void RotateMonitorHistory(DateTime boundary, string archived)
+        {
+            if (!File.Exists(rawLogPath)) return;
+            if (File.GetLastWriteTimeUtc(rawLogPath) <= boundary &&
+                (currentLogWrites.Count == 0 || currentLogWrites.Last().Key <= boundary))
+            {
+                File.Move(rawLogPath, archived);
+                currentLogWrites.Clear();
+                return;
+            }
+            long split = currentLogWrites.Where(write => write.Key <= boundary).Select(write => write.Value).LastOrDefault();
+            if (split <= 0) return;
+            string replacement = rawLogPath + ".next-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var original = File.OpenRead(rawLogPath))
+                using (var history = new FileStream(archived, FileMode.CreateNew))
+                using (var remaining = new FileStream(replacement, FileMode.CreateNew))
+                {
+                    var buffer = new byte[64 * 1024];
+                    long left = split;
+                    while (left > 0)
+                    {
+                        int read = original.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
+                        if (read == 0) throw new EndOfStreamException();
+                        history.Write(buffer, 0, read);
+                        left -= read;
+                    }
+                    original.CopyTo(remaining);
+                    history.Flush(true);
+                    remaining.Flush(true);
+                }
+                File.SetLastWriteTimeUtc(archived, boundary.AddMilliseconds(-1));
+                File.Replace(replacement, rawLogPath, null);
+                var kept = currentLogWrites.Where(write => write.Value > split).ToArray();
+                currentLogWrites.Clear();
+                foreach (var write in kept)
+                    currentLogWrites.Enqueue(new KeyValuePair<DateTime,long>(write.Key, write.Value - split));
+            }
+            finally { TryDeleteFile(replacement); }
         }
 
         internal byte[] ReadCanvasLogTail(string targetSerial, int maximumBytes)
@@ -487,7 +531,7 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (!active) return Result(false, "手机监听当前未运行");
-                SubmissionTaskStore.Current.RegisterEvidence(new[] { sessionDirectory });
+                SubmissionTaskStore.Current.RegisterCapture(new[] { sessionDirectory });
                 active = false;
                 stopping = true;
                 NotifyStateChanged();
@@ -531,7 +575,7 @@ namespace DeskFlow.Native
                             MediaDurationSeconds = item.MediaDurationSeconds
                         })
                         .ToList();
-                    SubmissionTaskStore.Current.RegisterEvidence(new[] { stoppedSessionDirectory });
+                    SubmissionTaskStore.Current.RegisterCapture(new[] { stoppedSessionDirectory });
                     pendingSessions[stoppedSessionId] = new PendingSession
                     {
                         Id = stoppedSessionId, Directory = stoppedSessionDirectory, DeviceName = deviceName,
@@ -725,13 +769,14 @@ namespace DeskFlow.Native
                 video.EndedAt = video.StartedAt.AddSeconds(video.MediaDurationSeconds);
                 videos.Add(video);
             }
-            string submissionId = "deskflow-ai-ios-" + SafePart(udid) + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
+            string submissionSource = ResolveSubmissionSource(additionalContext);
+            string prefix = submissionSource == "manual_review" ? "deskflow-manual-ios-" : "deskflow-ai-ios-";
+            string submissionId = prefix + SafePart(udid) + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
             Dictionary<string, object> result = SubmitAnalysisCore(submissionId, submissionId, sessionPath,
                 logPath, "", sessionPath, sessionStart, sessionEnd, udid, videos, false,
-                defectSecond, 15, "ai_one_click", previousSubmissionId, zentaoToken, promptTitle,
+                defectSecond, 15, submissionSource, previousSubmissionId, zentaoToken, promptTitle,
                 systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo, includeDefectFrame, sourcePlatform: "iOS");
             result["platform"] = "ios";
-            result["submission_id"] = submissionId;
             result["session_path"] = sessionPath;
             result["log_path"] = logPath;
             result["video_available"] = result.ContainsKey("video_path") &&
@@ -873,6 +918,10 @@ namespace DeskFlow.Native
 
             try
             {
+                string sourceKey = submissionSource + ":" + Path.GetFullPath(sourceLog) + ":" + defectSecond.ToString("R", CultureInfo.InvariantCulture);
+                var journal = SubmissionTaskStore.Current;
+                string existing = journal == null ? "" : journal.FindAttempt(submissionId, sourceKey);
+                if (existing.Length > 0) return GetAnalysisStatus(existing, journal.Endpoint(existing));
                 DateTime defectTime = sessionStart.AddSeconds(defectSecond);
                 string prompt = BuildAiPrompt(defectTime, sourceDeviceName, sourcePlatform, promptTitle,
                     systemPrompt, additionalContext);
@@ -908,7 +957,11 @@ namespace DeskFlow.Native
                     if (clipEnd > clipStart && CreateVideoClip(sourceVideos, submissionDirectory, clipStart, clipEnd))
                         videoPath = Path.Combine(submissionDirectory, "defect_clip.mp4");
                 }
-                if (submissionSource == "ai_one_click" && !String.Equals(sourcePlatform, "iOS", StringComparison.OrdinalIgnoreCase) && videoPath.Length == 0)
+                bool expectedRecording = sourceVideos != null && sourceVideos.Count > 0;
+#if !MACOS
+                expectedRecording = true;
+#endif
+                if (submissionSource == "ai_one_click" && !String.Equals(sourcePlatform, "iOS", StringComparison.OrdinalIgnoreCase) && expectedRecording && videoPath.Length == 0)
                     return Result(false, "未能生成缺陷录屏，请确认该日志记录包含录屏后重试", sessionPath);
                 string fileName = "phone_log_" + sessionStart.ToString("yyyyMMdd_HHmmss") + "_all.log";
                 string excerptDirectory = Path.Combine(sessionPath, "submissions", SafePart(submissionId));
@@ -990,7 +1043,7 @@ namespace DeskFlow.Native
                         item.FileName + ":" + new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
                     submissionSource, previousSubmissionId, zentaoToken, prompt, echo,
-                    submissionSource + ":" + Path.GetFullPath(sourceLog) + ":" + defectSecond.ToString("R", CultureInfo.InvariantCulture));
+                    sourceKey);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                 {
                     NativeLog.Write("submission rejected id=" + submissionId + " message=" +
@@ -1027,10 +1080,30 @@ namespace DeskFlow.Native
         private CapturedLogRecord FindLogRecord(string targetSerial, string recordId, string activeLogPath)
         {
             recordId = (recordId ?? "").Trim();
+#if MACOS
+            string standalone = DeskFlow.Worker.DeviceLogFiles.Resolve(outputRoot, recordId, "android", targetSerial);
+            if (standalone != null)
+                return StandaloneLogRecord(standalone, recordId, targetSerial, activeLogPath);
+#endif
             if (!Regex.IsMatch(recordId, @"^(?:monitor|log)-[0-9a-f]{24}$")) return null;
             return DiscoverLogRecords((targetSerial ?? "").Trim(), activeLogPath)
                 .FirstOrDefault(item => String.Equals(item.Id, recordId, StringComparison.Ordinal));
         }
+
+#if MACOS
+        private CapturedLogRecord StandaloneLogRecord(string path, string id, string serial, string activeLogPath)
+        {
+            var file = new FileInfo(path);
+            DateTime start = file.CreationTime;
+            return new CapturedLogRecord
+            {
+                Id = id, Kind = "log", DeviceSerial = serial, DeviceName = serial, Application = "all",
+                LogPath = path, SessionPath = outputRoot, SessionId = Path.GetFileNameWithoutExtension(path),
+                StartedAt = start, EndedAt = file.LastWriteTime > start ? file.LastWriteTime : start,
+                Size = file.Length, Active = PathEquals(path, activeLogPath)
+            };
+        }
+#endif
 
         private List<CapturedLogRecord> DiscoverLogRecords(string targetSerial, string activeLogPath)
         {
@@ -1248,7 +1321,7 @@ namespace DeskFlow.Native
             {
                 if (active)
                 {
-                    SubmissionTaskStore.Current.RegisterEvidence(new[] { sessionDirectory });
+                    SubmissionTaskStore.Current.RegisterCapture(new[] { sessionDirectory });
                     active = false;
                     stoppedAt = DateTime.Now;
                     generation++;
@@ -1294,7 +1367,7 @@ namespace DeskFlow.Native
             try { ConsolidateMonitorLog(); } catch { }
             lock (gate) ClearCurrentSession();
             if (abandonedSession.Length > 0)
-                SubmissionTaskStore.Current.RegisterEvidence(new[] { abandonedSession });
+                SubmissionTaskStore.Current.RegisterCapture(new[] { abandonedSession });
             if (recorderStopped && mapperStopped)
             {
                 try { stopEvent.Dispose(); } catch { }
@@ -1354,6 +1427,8 @@ namespace DeskFlow.Native
                 {
                     if (logWriter.BaseStream.Length >= MonitorLogChunkBytes) RotateMonitorLogLocked();
                     logWriter.WriteLine(line);
+                    currentLogWrites.Enqueue(new KeyValuePair<DateTime,long>(DateTime.UtcNow, logWriter.BaseStream.Position));
+                    if (currentLogWrites.Count > 2048) currentLogWrites.Dequeue();
                     if (logError.Length > 0)
                     {
                         logError = "";
@@ -1374,6 +1449,7 @@ namespace DeskFlow.Native
 
         private void RotateMonitorLogLocked()
         {
+            currentLogWrites.Clear();
             StreamWriter current = logWriter;
             logWriter = null;
             try { if (current != null) current.Dispose(); } catch { }
@@ -1452,7 +1528,7 @@ namespace DeskFlow.Native
                     sequence++;
                     path = Path.Combine(videosDirectory,
                         "segment_" + sequence.ToString("000") + "_" + segmentStart.ToString("yyyyMMdd_HHmmss") + ".mp4");
-                    SubmissionTaskStore.Current.RegisterEvidence(new[] { path });
+                    SubmissionTaskStore.Current.RegisterCapture(new[] { path });
                 }
 
                 Process process = null;
@@ -2462,6 +2538,11 @@ namespace DeskFlow.Native
             string zentaoToken, string prompt, bool echo = true, string sourceKey = "")
         {
             string endpoint = SubmissionEndpoint;
+            if (PhoneScreenshotCache.Current != null)
+            {
+                string legacy = PhoneScreenshotCache.Current.FindPending(attachments.Select(item => item.Path));
+                if (legacy.Length > 0) return GetAnalysisStatus(legacy, PhoneScreenshotCache.Current.Endpoint(legacy));
+            }
             if (SubmissionTaskStore.Current != null)
             {
                 string existing = SubmissionTaskStore.Current.Begin(submissionId, endpoint,
@@ -2469,13 +2550,12 @@ namespace DeskFlow.Native
                     attachments.Select(item => new KeyValuePair<string,string>(item.Path,item.FileName)));
                 if (existing.Length > 0) return GetAnalysisStatus(existing, SubmissionTaskStore.Current.Endpoint(existing));
             }
-            if (PhoneScreenshotCache.Current != null)
+            else if (PhoneScreenshotCache.Current != null)
             {
                 string existing = PhoneScreenshotCache.Current.Begin(submissionId,
                     attachments.Select(item => new KeyValuePair<string,string>(item.Path,item.FileName)), endpoint);
                 if (existing.Length > 0)
                 {
-                    if (SubmissionTaskStore.Current != null) SubmissionTaskStore.Current.EndUpload(submissionId);
                     return GetAnalysisStatus(existing, PhoneScreenshotCache.Current.Endpoint(existing));
                 }
             }
@@ -2542,6 +2622,11 @@ namespace DeskFlow.Native
                 return Result(false, "日志分析任务标识无效");
             string endpoint = SubmissionEndpoint;
             requestedEndpoint = (requestedEndpoint ?? "").Trim();
+            if (SubmissionTaskStore.Current != null)
+            {
+                string saved = SubmissionTaskStore.Current.Endpoint(submissionId);
+                if (saved == LocalSubmissionEndpoint || saved == OnlineSubmissionEndpoint) requestedEndpoint = saved;
+            }
             if (String.Equals(requestedEndpoint, LocalSubmissionEndpoint, StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(requestedEndpoint, OnlineSubmissionEndpoint, StringComparison.OrdinalIgnoreCase))
                 endpoint = requestedEndpoint;
@@ -2752,6 +2837,13 @@ namespace DeskFlow.Native
                     : (String.IsNullOrWhiteSpace(detail) ? "日志分析接口返回 HTTP " + code : detail));
             foreach (KeyValuePair<string, object> item in parsed)
                 if (!result.ContainsKey(item.Key)) result[item.Key] = item.Value;
+            if (new[] { "submissionId", "submission_id" }.Any(key => parsed.ContainsKey(key) &&
+                !String.IsNullOrWhiteSpace(Convert.ToString(parsed[key])) && Convert.ToString(parsed[key]) != submissionId))
+            {
+                result["ok"] = false;
+                result["message"] = "分析服务返回了不同的任务标识，已保留原任务以便重新查询";
+                result.Remove("submissionId");
+            }
             result["http_status"] = code;
             result["submission_id"] = submissionId;
             result["analysis_status"] = analysisStatus;
@@ -2812,6 +2904,7 @@ namespace DeskFlow.Native
 
         private void ClearCurrentSession()
         {
+            currentLogWrites.Clear();
             logProcess = null;
             logWriter = null;
             videoProcess = null;

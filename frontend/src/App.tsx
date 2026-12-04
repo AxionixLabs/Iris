@@ -232,6 +232,7 @@ export default function App() {
   const screenshotHistoryEditsRef = useRef(new Map<string, {data:string; annotations:Annotation[]; selection:Selection|null}>())
   const screenshotSubmissionBusyRef = useRef(false)
   const screenshotHistoryOpenRef = useRef(0)
+  const screenshotHistoryRefreshRef = useRef(0)
   const [screenshotHistoryLoading, setScreenshotHistoryLoading] = useState(false)
   const [screenshotHistoryCollapsed, setScreenshotHistoryCollapsed] = useState(false)
   const [mode, setMode] = useState<'select'|'pen'|'arrow'|'rect'|'text'>('select')
@@ -1983,12 +1984,13 @@ export default function App() {
     }).catch(() => showToast('截图勾选保存失败','error'))
   }
   const refreshScreenshotHistory = async () => {
+    const request = ++screenshotHistoryRefreshRef.current
     setScreenshotHistoryLoading(true)
     const device = screenshotDeviceRef.current
     await screenshotSelectionWriteRef.current
     const r = await call(device ? 'phone_screenshot_history' : 'get_screenshot_history',device)
-    if (device !== screenshotDeviceRef.current) return
-    if (Array.isArray(r)) {
+    if (request !== screenshotHistoryRefreshRef.current) return
+    if (device === screenshotDeviceRef.current && Array.isArray(r)) {
       setScreenshotHistory(r)
       if (device) setScreenshotHistoryId(current => current.startsWith('phone-') && !r.some(item => item.id === current) ? '' : current)
       if (device) setScreenshotSubmissionIds(r.filter(item => item.selected).map(item => item.id))
@@ -3006,7 +3008,7 @@ export default function App() {
     return () => window.clearTimeout(timer)
   },[phoneToolsActivated,iosMonitorRetryTick,dialogMode,monitorDialog,tab,config.platform,monitorState.platform,selectedDeviceSerial,selectedDeviceIsIos,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active,iosModeBusy,iosMirrorMode,screenMirror.ready,screenMirror.serial,screenMirror.backend])
   const requestPhoneMonitorSubmission = async () => {
-    if (!monitorState.active) {
+    if (!monitorState.active || monitorState.device && monitorState.device !== selectedDeviceSerial) {
       showToast('当前设备尚未开始监听')
       return
     }
@@ -3478,6 +3480,8 @@ export default function App() {
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
     const screenshotOnly = !!session.screenshot_only
+    const sessionIsIos = session.platform ? session.platform === 'ios' : selectedDeviceIsIos
+    const sessionDevice = session.device || selectedDeviceSerial
     const screenshotPath=screenshotOnly
       ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||''
       : ''
@@ -3531,16 +3535,16 @@ export default function App() {
         )
       : analysisRecordId
       ? await callSubmission(
-          selectedDeviceIsIos ? 'submit_ios_log_ai_analysis' : 'submit_android_log_record_ai_analysis',
-          ...(selectedDeviceIsIos
-            ? [selectedDeviceSerial, session.path, defectSecond, monitorAiTemplate.name, systemPrompt,
+          sessionIsIos ? 'submit_ios_log_ai_analysis' : 'submit_android_log_record_ai_analysis',
+          ...(sessionIsIos
+            ? [sessionDevice, session.path, defectSecond, monitorAiTemplate.name, systemPrompt,
               supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, session.video_path||'', monitorIncludeDefectFrame]
-            : [selectedDeviceSerial, analysisRecordId, defectSecond, recordingRadius, monitorAiTemplate.name,
+            : [sessionDevice, analysisRecordId, defectSecond, recordingRadius, monitorAiTemplate.name,
               systemPrompt, supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame]),
         )
       : session.platform === 'ios'
       ? await callSubmission(
-          'submit_ios_log_ai_analysis', selectedDeviceSerial, session.path,
+          'submit_ios_log_ai_analysis', sessionDevice, session.path,
           defectSecond, monitorAiTemplate.name, systemPrompt, supplementalPrompt,
           previousSubmissionId, supplementalImages, defectFrameData, session.video_path||'', monitorIncludeDefectFrame,
         )
@@ -3786,12 +3790,15 @@ export default function App() {
   }
   const deleteScreenshotHistory = async (item:ScreenshotHistoryItem) => {
     if (screenshotSubmissionBusyRef.current || screenshotActionBusy) return
+    await screenshotSelectionWriteRef.current
     const result = await call('delete_screenshot_history', item.id)
     if (!result?.ok) {
       showToast(result?.message || '删除截图历史失败')
       return
     }
     screenshotHistoryOpenRef.current += 1
+    screenshotHistoryRefreshRef.current += 1
+    setScreenshotHistoryLoading(false)
     screenshotHistoryEditsRef.current.delete(item.id)
     setScreenshotSubmissionIds(ids => ids.filter(id => id !== item.id))
     setScreenshotHistory(items => items.filter(entry => entry.id !== item.id))

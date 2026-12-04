@@ -67,7 +67,10 @@ internal sealed partial class DeskFlowService
 
     private IEnumerable<KeyValuePair<string, string>> ResolveCanvasLogs(JsonElement args)
     {
-        if (args.GetArrayLength() <= 5) return Array.Empty<KeyValuePair<string, string>>();
+        if (args.GetArrayLength() <= 5 || args[5].ValueKind == JsonValueKind.Null)
+            return Array.Empty<KeyValuePair<string, string>>();
+        if (args[5].ValueKind != JsonValueKind.Array || args[5].EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String))
+            throw new WorkerException("INVALID_CANVAS_LOGS", "双端日志附件格式无效");
         var paths = GetStringArrayArg(args, 5);
         if (paths.Length > 2 || paths.Distinct(StringComparer.Ordinal).Count() != paths.Length)
             throw new WorkerException("INVALID_CANVAS_LOGS", "双端日志附件数量无效");

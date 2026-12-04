@@ -19,9 +19,10 @@ namespace DeskFlow.Native
         private HashSet<string> evidence = new HashSet<string>(PathComparer);
         private HashSet<string> released = new HashSet<string>(PathComparer);
         private bool readable = true;
+        internal bool HasWriter { get { lock (gate) return writerLock != null; } }
         private FileStream writerLock;
         private System.Threading.Timer cleanupTimer;
-        private Action<long, DateTime> successfulSubmission;
+        private Func<long, DateTime, bool> successfulSubmission;
         private readonly object successGate = new object();
         private readonly HashSet<string> uploading = new HashSet<string>(StringComparer.Ordinal);
         public void Dispose() { lock(gate) { readable = false; if (cleanupTimer != null) cleanupTimer.Dispose(); if (writerLock != null) { writerLock.Dispose(); writerLock = null; } } }
@@ -35,7 +36,7 @@ namespace DeskFlow.Native
                 if (HasLink(lockPath)) throw new IOException("Linked lock");
                 writerLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch { readable = false; return; }
+            catch (Exception failure) { readable = false; NativeLog.Write("Cannot acquire submission journal lock: " + failure); return; }
             if (!File.Exists(manifest)) { StartCleanup(); return; }
             try
             {
@@ -47,14 +48,15 @@ namespace DeskFlow.Native
                     RequiredRows(t,"files").Any(f => Text(f,"path") == "" || Text(f,"name") == "")) ||
                     tasks.Select(t => Text(t,"id")).Distinct().Count() != tasks.Count) throw new IOException("Invalid journal");
             }
-            catch { readable = false; }
+            catch (Exception failure) { readable = false; NativeLog.Write("Cannot read submission journal: " + failure); }
             if (readable) StartCleanup();
         }
         private void StartCleanup()
         {
             // Only explicitly released files age out; task pins and active evidence still win.
             cleanupTimer = new System.Threading.Timer(_ => {
-                try { CollectReleased(DateTime.UtcNow.AddHours(-24)); } catch { /* Fail closed; retry next interval. */ }
+                try { CollectReleased(DateTime.UtcNow.AddHours(-24)); QueuePendingCleanups(); }
+                catch (Exception failure) { NativeLog.Write("Submission cleanup deferred: " + failure.Message); }
             }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(15));
         }
         internal int CollectReleased(DateTime olderThanUtc)
@@ -69,7 +71,8 @@ namespace DeskFlow.Native
                     try { File.Delete(path); released.Remove(path); count++; }
                     catch(IOException) {} catch(UnauthorizedAccessException) {}
                 }
-                if(count > 0) Save();
+                int missing = released.RemoveWhere(path => !File.Exists(path));
+                if (count > 0 || missing > 0) Save();
                 return count;
             }
         }
@@ -120,11 +123,32 @@ namespace DeskFlow.Native
         }
         internal bool CanDelete(string path)
         {
-            lock(gate) { path = Path.GetFullPath(path); return Within(path,root) && path != root && released.Contains(path) && !IsProtected(path); }
+            lock (gate)
+            {
+                path = Path.GetFullPath(path);
+                if (!readable || !Within(path,root) || path == root || !released.Contains(path) || HasLink(path) || Pinned(path))
+                    return false;
+                if (Path.GetDirectoryName(path) == Path.Combine(root, "TemporaryPhoneScreenshots"))
+                    return IsTemporaryAttachment(path);
+                return IsTemporaryAttachment(path) || !evidence.Any(e => Within(e,path) || Within(path,e));
+            }
+        }
+        internal void DeleteUnprotected(string path)
+        {
+            lock (gate)
+            {
+                if (Within(path, root) && !IsProtected(path)) File.Delete(path);
+            }
         }
         internal void RegisterEvidence(IEnumerable<string> paths)
         {
             lock(gate) { foreach(string path in paths.Where(p => !String.IsNullOrWhiteSpace(p))) { string p = Path.GetFullPath(path); evidence.Add(p); released.Remove(p); } Save(); }
+        }
+        internal void RegisterCapture(IEnumerable<string> paths)
+        {
+            try { RegisterEvidence(paths); }
+            catch (IOException failure) { NativeLog.Write("Capture journal unavailable; capture files will be retained: " + failure.Message); }
+            catch (UnauthorizedAccessException failure) { NativeLog.Write("Capture journal unavailable; capture files will be retained: " + failure.Message); }
         }
         internal void ReleaseEvidence(IEnumerable<string> paths)
         {
@@ -140,6 +164,15 @@ namespace DeskFlow.Native
                 Save();
             }
         }
+        internal string FindAttempt(string id, string source)
+        {
+            lock (gate)
+            {
+                var task = tasks.FirstOrDefault(t => Text(t,"id") == id || String.Equals(Text(t,"source"),source,PathComparison));
+                return task == null ? "" : Text(task,"id");
+            }
+        }
+
         // Returns an existing task ID; empty means the new attempt was durably registered.
         internal string Begin(string id,string endpoint,string source,IEnumerable<KeyValuePair<string,string>> files)
         {
@@ -150,11 +183,21 @@ namespace DeskFlow.Native
                 var existing = tasks.FirstOrDefault(t => Text(t,"id") == id || String.Equals(Text(t,"source"),source,PathComparison) ||
                     (Text(t,"state") != "completed" && RequiredRows(t,"files").Any(f => paths.Any(p => String.Equals(Text(p,"path"),Text(f,"path"),PathComparison)))));
                 if (existing != null) return Text(existing,"id");
+                if (paths.Any(p => !File.Exists(Text(p, "path"))))
+                    throw new FileNotFoundException("提单附件已不存在，请重新准备附件");
                 tasks.Add(new Dictionary<string,object>{{"id",id},{"endpoint",endpoint},{"source",source},{"files",paths},{"state","unknown"},{"confirmation",""}});
                 Save(); uploading.Add(id); return "";
             }
         }
-        internal void EndUpload(string id) { lock (gate) uploading.Remove(id); }
+        internal void EndUpload(string id)
+        {
+            lock (gate)
+            {
+                uploading.Remove(id);
+                var task = tasks.FirstOrDefault(t => Text(t, "id") == id);
+                if (task != null && Text(task, "state") == "completed") CollectTemporaryFiles(task);
+            }
+        }
         internal string Endpoint(string id) { lock(gate) { var t = tasks.FirstOrDefault(x=>Text(x,"id")==id); return t == null ? "" : Text(t,"endpoint"); } }
         internal bool BeginConfirmation(string id,string endpoint,string action,int revision,string requestId)
         {
@@ -175,8 +218,9 @@ namespace DeskFlow.Native
             lock(gate)
             {
                 var task = tasks.FirstOrDefault(t=>Text(t,"id")==id);
-                if(task == null || Text(task,"state")=="completed" || !Object.Equals(Value(response,"ok"),true) || (Text(response,"submissionId")!="" && Text(response,"submissionId")!=id) || (Text(response,"submission_id")!="" && Text(response,"submission_id")!=id)) return;
+                if(!readable || task == null || Text(task,"state")=="completed" || !Object.Equals(Value(response,"ok"),true) || (Text(response,"submissionId")!="" && Text(response,"submissionId")!=id) || (Text(response,"submission_id")!="" && Text(response,"submission_id")!=id)) return;
                 string status = Text(response,"analysis_status"); if(status=="") status=Text(response,"status");
+                if (status == "" || status == "completed") return;
                 task["state"] = status;
                 var outcome = Value(response,"outcome") as Dictionary<string,object>; long bugId;
                 if (status=="analyzed" && outcome != null && Text(outcome,"action")=="create_bug" && Int64.TryParse(Text(outcome,"bugId"),out bugId) && bugId>0)
@@ -188,21 +232,65 @@ namespace DeskFlow.Native
                         task["confirmed_bug_id"] = bugId;
                         task["history_cleanup_boundary"] = confirmedAt.Ticks;
                     }
-                    var receipts = OptionalRows(Value(outcome,"attachments"));
-                    bool complete = true;
-                    foreach(var file in RequiredRows(task,"files"))
-                    {
-                        var receipt = receipts.FirstOrDefault(r=>Text(r,"fileName")==Text(file,"name") && Object.Equals(Value(r,"attached"),true));
-                        if(receipt==null) { complete=false; break; } receipts.Remove(receipt);
-                    }
-                    if(complete) { task["state"]="completed"; foreach(var file in RequiredRows(task,"files")) { string p=Text(file,"path"); evidence.Remove(p); released.Add(p); } }
+                }
+                if (CanReleaseAttachments(response, RequiredRows(task,"files")))
+                {
+                    task["state"]="completed";
+                    foreach(var file in RequiredRows(task,"files")) { string p=Text(file,"path"); evidence.Remove(p); released.Add(p); }
                 }
                 Save();
+                if (Text(task, "state") == "completed" && !uploading.Contains(id)) CollectTemporaryFiles(task);
             }
             if (confirmedBug > 0) QueueSuccessCleanup(id, confirmedBug, confirmedAt);
         }
 
         private readonly HashSet<string> queuedCleanup = new HashSet<string>(StringComparer.Ordinal);
+
+        internal static bool CanReleaseAttachments(Dictionary<string,object> response, IEnumerable<Dictionary<string,object>> files)
+        {
+            string status = Text(response, "analysis_status");
+            if (status == "") status = Text(response, "status");
+            var outcome = Value(response, "outcome") as Dictionary<string,object>;
+            if (status == "canceled" || status == "cancelled" ||
+                status == "analyzed" && outcome != null && Text(outcome, "action") == "notify_dingtalk")
+                return true;
+            long bug;
+            if (status != "analyzed" || outcome == null || Text(outcome, "action") != "create_bug" ||
+                !Int64.TryParse(Text(outcome, "bugId"), out bug) || bug <= 0) return false;
+            var receipts = OptionalRows(Value(outcome, "attachments"));
+            foreach (var file in files)
+            {
+                var receipt = receipts.FirstOrDefault(row => Text(row, "fileName") == Text(file, "name") && Object.Equals(Value(row, "attached"), true));
+                if (receipt == null) return false;
+                receipts.Remove(receipt);
+            }
+            return true;
+        }
+
+        private void CollectTemporaryFiles(Dictionary<string,object> task)
+        {
+            foreach (var file in RequiredRows(task, "files"))
+            {
+                string path = Text(file, "path");
+                if (!IsTemporaryAttachment(path) || !CanDelete(path)) continue;
+                try { File.Delete(path); }
+                catch (IOException failure) { NativeLog.Write("Attachment cleanup deferred: " + failure.Message); }
+                catch (UnauthorizedAccessException failure) { NativeLog.Write("Attachment cleanup deferred: " + failure.Message); }
+            }
+        }
+
+        private bool IsTemporaryAttachment(string path)
+        {
+            if (!IsSubmissionArtifact(path)) return false;
+            string directory = Path.GetDirectoryName(path);
+            string name = Path.GetFileName(path);
+            if (directory == Path.Combine(root, "TemporaryPhoneScreenshots"))
+                return name.StartsWith("attachment-", StringComparison.Ordinal);
+            if (!Within(path, Path.Combine(root, "DeviceTools"))) return true;
+            return (Path.GetFileName(directory).StartsWith("deskflow-", StringComparison.Ordinal) &&
+                Path.GetFileName(Path.GetDirectoryName(directory)) == "submissions") ||
+                (Path.GetFileName(directory) == "screenshots" && name.StartsWith("defect_", StringComparison.Ordinal));
+        }
 
         private void QueueSuccessCleanup(string id, long bug, DateTime boundary)
         {
@@ -213,11 +301,11 @@ namespace DeskFlow.Native
             System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                 lock (successGate)
                 {
-                    successfulSubmission(bug, boundary);
+                    bool cleaned = successfulSubmission(bug, boundary);
                     lock (gate)
                     {
                         queuedCleanup.Remove(id);
-                        if (!readable) return;
+                        if (!readable || !cleaned) return;
                         var task = tasks.FirstOrDefault(t => Text(t, "id") == id);
                         if (task == null) return;
                         task.Remove("history_cleanup_boundary");
@@ -244,9 +332,15 @@ namespace DeskFlow.Native
                     result["retained"] = retained;
                     result["ok"] = true;
                 }
-                catch (Exception failure) { result["ok"] = false; log(failure.Message); }
+                catch (Exception failure) { result["ok"] = false; log(failure.ToString()); }
                 try { publish(result); } catch (Exception failure) { log(failure.Message); }
+                return (bool)result["ok"];
             };
+            QueuePendingCleanups();
+        }
+
+        private void QueuePendingCleanups()
+        {
             lock (gate)
             {
                 foreach (var task in tasks)
@@ -294,7 +388,7 @@ namespace DeskFlow.Native
                             bool archivedCycle = name.StartsWith("cycle-", StringComparison.Ordinal) && name.EndsWith(".log", StringComparison.Ordinal);
                             if (Path.GetFileName(folder) != "logs") continue;
                             if (archivedCycle || ((name == "all.log" || name == "all.previous.log" || name == "processes.tsv") &&
-                                File.Exists(Path.Combine(session, "confirmed-bug.txt")))) candidates.Add(path);
+                                File.Exists(Path.Combine(session, "session.txt")))) candidates.Add(path);
                         }
                     }
                 }
@@ -303,7 +397,7 @@ namespace DeskFlow.Native
                 {
                     foreach (string path in Directory.GetFiles(pcSnapshots, "*.txt"))
                     {
-                        if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"^[0-9a-f]{32}$") && !IsProtected(path))
+                        if (System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"^[0-9a-f]{32}$"))
                             candidates.Add(path);
                     }
                 }
