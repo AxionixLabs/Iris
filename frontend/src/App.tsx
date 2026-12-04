@@ -1278,7 +1278,11 @@ export default function App() {
   const monitorActualImages = monitorSupplementalImages.filter(item=>item.role==='defect_screenshot')
   const monitorActualImageCount=actualResultImageCount(monitorSupplementalImages,
     monitorIncludeDefectFrame&&!monitorSession?.screenshot_only,!!monitorPreviewSegment)
-  const monitorActualImagesMissing=monitorActualImageCount===0
+  // Canvas submissions already have a staged screenshot path in the session.
+  // Keep the submit path usable if an independent window drops the image role
+  // while restoring its serialized context.
+  const canvasScreenshotReady=!!monitorSession?.screenshot_only&&!!String(monitorSession.screenshot_path||'').trim()
+  const monitorActualImagesMissing=monitorActualImageCount===0&&!canvasScreenshotReady
   const monitorExpectedImages = monitorSupplementalImages.filter(item=>item.role==='expected_screenshot')
   const monitorScreenshotPreview = monitorActualImages.find(item=>item.path===monitorSession?.screenshot_path) || monitorActualImages[0] || null
   const openMonitorFrameInViewer = async () => {
@@ -3491,7 +3495,7 @@ export default function App() {
     const sessionIsIos = session.platform ? session.platform === 'ios' : selectedDeviceIsIos
     const sessionDevice = session.device || selectedDeviceSerial
     const screenshotPath=screenshotOnly
-      ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||''
+      ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||String(session.screenshot_path||'')
       : ''
     const analysisRecordId = monitorAnalysisRecordId
     const previousSubmissionId = monitorPreviousSubmissionId
