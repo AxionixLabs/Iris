@@ -10,9 +10,9 @@ const bytes = (data:string) => Uint8Array.from(atob(data),character=>character.c
 const noFrame = '实时画面尚未连接'
 type Capture = () => CanvasCapture | Promise<CanvasCapture>
 
-type Props = {device:AndroidDevice;paused:boolean;register:(key:string,capture?:Capture)=>void;onError:(error:string)=>void}
+type Props = {device:AndroidDevice;paused:boolean;register:(key:string,capture?:Capture)=>void;onError:(error:string)=>void;onAspectRatio:(key:string,ratio:number)=>void}
 
-export function DeviceCanvasStream({device,paused,register,onError}:Props) {
+export function DeviceCanvasStream({device,paused,register,onError,onAspectRatio}:Props) {
   const platform = device.platform||'android'
   const serial = device.serial
   const key = canvasDeviceKey(device)
@@ -74,6 +74,7 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
     let live=true, decoder:VideoDecoder|undefined, decoderFormat='', config='', needsKey=true
     let pending:{data:string;stamp:number;session:string}|undefined, decoding=false, frameSession=''
     let visible=true
+    let reportedAspect=0
     const element=canvas.current
     const observer=element ? new IntersectionObserver(entries=>{visible=!!entries[entries.length-1]?.isIntersecting}) : null
     if (observer&&element) observer.observe(element)
@@ -81,6 +82,11 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
       const target=canvas.current
       if (!live || !target || !width || !height) return
       if (pausedRef.current || !visible) return
+      const aspect=width/height
+      if (aspect!==reportedAspect) {
+        reportedAspect=aspect
+        onAspectRatio(key,aspect)
+      }
       if (target.width!==width || target.height!==height) {target.width=width; target.height=height}
       target.getContext('2d')?.drawImage(source,0,0,width,height)
       timestamp.current=stamp
@@ -170,7 +176,7 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
       if (decoder && decoder.state!=='closed') decoder.close()
       void starting.then(()=>requested?native.unsubscribe_canvas_device?.(serial,platform,token):undefined).catch(()=>{})
     }
-  },[label,online,platform,serial])
+  },[key,label,onAspectRatio,online,platform,serial])
 
   const send=(payload:Record<string,unknown>)=>{
     if (!ready.current||paused) return

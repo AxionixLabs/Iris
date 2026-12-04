@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent} from 'react'
+import {Fragment,useCallback,useEffect,useLayoutEffect,useRef,useState,type CSSProperties,type PointerEvent} from 'react'
 import {ArrowUpRight, ChevronDown, Maximize2, Minimize2, MoreHorizontal, Pause, Play, Sparkles, X} from '../../themes/icons'
 import {api} from '../../platform/nativeApi'
 import type {AndroidDevice} from '../../domain/types'
@@ -7,6 +7,7 @@ import type {CanvasCapture} from '../../features/deviceCanvas/evidence'
 import './deviceCanvas.css'
 
 const storageKey='deskflow.device-canvas.v1'
+const defaultAspectRatio=9/19.5
 type Preferences={order:string[];paused:string[];closed:string[]}
 const readPreferences=():Preferences=>{
   try {
@@ -26,6 +27,7 @@ export function DeviceCanvasView({standalone=false,onOpenWindow,onFullscreen,onS
   const [busy,setBusy]=useState(false)
   const [dragged,setDragged]=useState('')
   const [availability,setAvailability]=useState('')
+  const [aspectRatios,setAspectRatios]=useState<Record<string,number>>({})
   const captures=useRef(new Map<string,()=>CanvasCapture|Promise<CanvasCapture>>())
   const tiles=useRef(new Map<string,HTMLElement>())
   const positions=useRef(new Map<string,DOMRect>())
@@ -34,6 +36,9 @@ export function DeviceCanvasView({standalone=false,onOpenWindow,onFullscreen,onS
   const register=useCallback((key:string,capture?:()=>CanvasCapture|Promise<CanvasCapture>)=>{
     if (capture) captures.current.set(key,capture)
     else captures.current.delete(key)
+  },[])
+  const updateAspectRatio=useCallback((key:string,ratio:number)=>{
+    setAspectRatios(previous=>previous[key]===ratio?previous:{...previous,[key]:ratio})
   },[])
 
   useEffect(()=>{
@@ -137,6 +142,7 @@ export function DeviceCanvasView({standalone=false,onOpenWindow,onFullscreen,onS
     finally {setBusy(false)}
   }
   const visibleMaximized=displayed.some(device=>canvasDeviceKey(device)===maximized)?maximized:''
+  const ratios=displayed.map(device=>aspectRatios[canvasDeviceKey(device)]??defaultAspectRatio)
   const toggle=(field:'paused'|'closed',key:string)=>update(current=>({...current,[field]:current[field].includes(key)?current[field].filter(value=>value!==key):[...current[field],key]}))
   return <section className="device-canvas-view" aria-label="DeskFlow Canvas">
     <header className="canvas-toolbar">
@@ -165,12 +171,19 @@ export function DeviceCanvasView({standalone=false,onOpenWindow,onFullscreen,onS
     <div ref={scroll} className="canvas-viewport">
       {availability&&<p className="canvas-empty" role="status">{availability}</p>}
       {!availability&&!displayed.length&&<p className="canvas-empty" role="status">暂无投屏设备</p>}
-      <div className={`canvas-grid${displayed.length===1?' single':''}${visibleMaximized?' maximized':''}`}>
+      <div className="canvas-grid">
         {displayed.map((device,index)=>{
           const key=canvasDeviceKey(device), paused=preferences.paused.includes(key)
           const selectedRow=index>=rowStart&&index<rowStart+2
-          return <article key={key} data-canvas-device={key} ref={node=>{if(node)tiles.current.set(key,node);else tiles.current.delete(key)}}
-            className={`canvas-device${selectedRow?' selected':''}${dragged===key?' dragging':''}`} hidden={!!visibleMaximized&&visibleMaximized!==key}
+          const aspect=ratios[index]
+          const first=index-index%2
+          const peer=visibleMaximized?0:ratios[index===first?first+1:first]??0
+          const status=device.state==='device'?(paused?'已暂停':'在线'):'离线'
+          return <Fragment key={key}>
+            {!visibleMaximized&&index>0&&index===first&&<div className="canvas-row-break" aria-hidden="true"/>}
+            <article data-canvas-device={key} ref={node=>{if(node)tiles.current.set(key,node);else tiles.current.delete(key)}}
+            className={`canvas-device${peer?' paired':''}${selectedRow?' selected':''}${dragged===key?' dragging':''}`} hidden={!!visibleMaximized&&visibleMaximized!==key}
+            style={{'--canvas-aspect':aspect,'--canvas-row-aspect':aspect+peer} as CSSProperties}
             onClick={event=>{if(event.target===event.currentTarget)setSelected(key)}}>
             <header className="canvas-device-title" onClick={()=>setSelected(key)}
               onPointerDown={event=>{
@@ -178,7 +191,10 @@ export function DeviceCanvasView({standalone=false,onOpenWindow,onFullscreen,onS
                 drag.current={key,pointer:event.pointerId,x:event.clientX,y:event.clientY,active:false}
                 event.currentTarget.setPointerCapture(event.pointerId)
               }} onPointerMove={dragMove} onPointerUp={finishDrag} onPointerCancel={finishDrag}>
+              <span className={`canvas-device-status ${device.state==='device'?(paused?'paused':'online'):'offline'}`}
+                role="img" aria-label={status} title={status}/>
               <button type="button" className="canvas-device-label" onClick={()=>setSelected(key)}
+                aria-pressed={selectedRow} title={canvasDeviceName(device)}
                 onKeyDown={event=>{
                   if (!event.altKey||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(event.key)) return
                   event.preventDefault()
@@ -186,15 +202,15 @@ export function DeviceCanvasView({standalone=false,onOpenWindow,onFullscreen,onS
                   const target=displayed[index+offset[event.key]]
                   if (target) move(key,canvasDeviceKey(target))
                 }}>{canvasDeviceName(device)}</button>
-              <span>{device.state==='device'?(paused?'已暂停':'在线'):'离线'}</span>
               <div className="canvas-tile-actions">
                 <button type="button" aria-label={paused?'恢复投屏':'暂停投屏'} title={paused?'恢复投屏':'暂停投屏'} onClick={event=>{event.stopPropagation();toggle('paused',key)}}>{paused?<Play size={15}/>:<Pause size={15}/>}</button>
                 <button type="button" aria-label={visibleMaximized===key?'恢复大小':'最大化画布'} title="调整画布大小" onClick={event=>{event.stopPropagation();setMaximized(current=>current===key?'':key)}}>{visibleMaximized===key?<Minimize2 size={15}/>:<Maximize2 size={15}/>}</button>
                 <button type="button" aria-label="关闭投屏" title="关闭投屏" onClick={event=>{event.stopPropagation();toggle('closed',key)}}><X size={15}/></button>
               </div>
             </header>
-            <DeviceCanvasStream device={device} paused={paused} register={register} onError={onError}/>
-          </article>
+            <DeviceCanvasStream device={device} paused={paused} register={register} onError={onError} onAspectRatio={updateAspectRatio}/>
+            </article>
+          </Fragment>
         })}
       </div>
     </div>
