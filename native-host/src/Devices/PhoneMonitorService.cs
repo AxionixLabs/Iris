@@ -1667,16 +1667,17 @@ namespace DeskFlow.Native
         {
             while (true)
             {
-                string adb;
                 string currentSerial;
                 string[] packages;
                 lock (gate)
                 {
                     if (!active || currentGeneration != generation) return;
-                    adb = adbProvider();
                     currentSerial = serial;
                     packages = trackedPackages.ToArray();
                 }
+                // Resolving ADB can take the Worker's device lock. Do it outside
+                // the monitor lock so state queries can safely take both locks.
+                string adb = packages.Length > 0 ? adbProvider() : "";
                 foreach (string packageName in packages)
                 {
                     CommandResult result = Run(adb, DeviceArgs(currentSerial, "shell pidof " + packageName), 3500);
