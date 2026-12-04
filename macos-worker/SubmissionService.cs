@@ -16,7 +16,7 @@ internal sealed partial class DeskFlowService
         "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis", "submit_screenshot_ai_analysis",
         "submit_ios_log_ai_analysis",
         "get_android_monitor_analysis", "confirm_android_monitor_analysis", "stage_submission_image", "get_submission_image_data",
-        "stage_canvas_logs", "discard_canvas_draft",
+        "stage_canvas_logs", "discard_canvas_draft", "capture_canvas_android",
     };
     private object SubmissionRpc(string method, JsonElement args)
     {
@@ -65,6 +65,7 @@ internal sealed partial class DeskFlowService
                     submissionToken, echo, Optional(9) ?? "", IncludeFrame(10))),
             "submit_screenshot_ai_analysis" => _phoneMonitor.SubmitScreenshotAiAnalysis(ResolveSubmissionImage(S(0)), S(1), S(2), S(3), Images(4), submissionToken, echo, ResolveCanvasLogs(args)),
             "stage_canvas_logs" => StageCanvasLogs(args[0]),
+            "capture_canvas_android" => CaptureCanvasAndroid(S(0)),
             "discard_canvas_draft" => DiscardCanvasDraft(GetStringArrayArg(args, 0)),
             "get_android_monitor_analysis" => _phoneMonitor.GetAnalysisStatus(S(0), S(1)),
             "confirm_android_monitor_analysis" => _phoneMonitor.ConfirmAnalysis(S(0), S(1), S(2), I(3), S(4), submissionToken, S(5), args.GetArrayLength() > 6 && args[6].ValueKind == JsonValueKind.Array ? GetStringArrayArg(args, 6) : null, Optional(7), Optional(8)),

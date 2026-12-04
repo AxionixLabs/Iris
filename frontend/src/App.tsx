@@ -3008,12 +3008,20 @@ export default function App() {
     return () => window.clearTimeout(timer)
   },[phoneToolsActivated,iosMonitorRetryTick,dialogMode,monitorDialog,tab,config.platform,monitorState.platform,selectedDeviceSerial,selectedDeviceIsIos,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active,iosModeBusy,iosMirrorMode,screenMirror.ready,screenMirror.serial,screenMirror.backend])
   const requestPhoneMonitorSubmission = async () => {
-    if (!monitorState.active || monitorState.device && monitorState.device !== selectedDeviceSerial) {
-      showToast('当前设备尚未开始监听')
+    const belongsToSelection = (session:MonitorTask|undefined) =>
+      !!session?.active && session.device === selectedDeviceSerial && session.capture_healthy !== false
+    let session:MonitorTask|undefined = monitorState
+    if (!belongsToSelection(session) && config.platform === 'macos') {
+      const state = await call('get_device_tool_state')
+      if (!state || selectedDeviceSerialRef.current !== selectedDeviceSerial) return
+      session = state.monitor
+    }
+    if (!belongsToSelection(session) || !session) {
+      showToast('当前设备的日志监听尚未就绪，请检查手机工具中的监听状态', 'error')
       return
     }
     monitorAutoStartAttemptRef.current = `dialog:${Date.now()}`
-    const snapshot = {...monitorState}
+    const snapshot = {...session}
     if (config.platform === 'macos') {
       setMonitorSession(snapshot)
       setMonitorTimelinePosition(normalizeMonitorSecond(Number(snapshot.duration_seconds) || 0))
@@ -4568,7 +4576,7 @@ export default function App() {
           monitor={selectedDevice&&<section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`} data-coast-landmark>
                 <div className="device-action-compact">
                   <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">{selectedDeviceIsIos?'日志监听':'手机监听'}</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
-                  <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
+                  <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
               </section>}
           records={selectedDevice&&<section className="device-operation-panel" aria-label="操作记录" data-coast-landmark>

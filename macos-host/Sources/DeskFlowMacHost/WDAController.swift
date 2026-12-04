@@ -293,12 +293,16 @@ final class WDAController {
     }
 
     func screenshotPNG(serial: String) throws -> Data {
+        try screenshotFrame(serial: serial).png
+    }
+
+    func screenshotFrame(serial: String) throws -> (png: Data, timestamp: Int) {
         guard self.serial == serial, ready, freshVideo, Date().timeIntervalSince(lastFrame) < 3,
               let jpeg = latestFrame, let image = NSBitmapImageRep(data: jpeg),
               let png = image.representation(using: .png, properties: [:]) else {
             throw WDAError("当前没有新鲜的 iPhone 视频帧，请等待视频连接恢复")
         }
-        return png
+        return (png, Int(lastFrame.timeIntervalSince1970 * 1000))
     }
 
     func sendControl(_ payload: [String: Any]) {

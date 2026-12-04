@@ -312,6 +312,10 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
         HostLog.write("bridge rpc request id=\(id) method=\(method)")
         let args = message["args"] as? [Any] ?? []
         if handleHostRPC(id: id, method: method, args: args) { return }
+        guard let worker else {
+            deliverHostError(id: id, message: "Worker 尚未连接")
+            return
+        }
         // A submission may reach the server even when the reply is lost. Commit
         // its video pin before IPC; failure to persist must prevent forwarding.
         if method == "submit_ios_log_ai_analysis" {
@@ -326,7 +330,7 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         }
         let expectedSubmissionID = method == "submit_ios_log_ai_analysis" ? nil : args.first as? String
-        worker?.request(id: id, method: method, args: args) { [weak self] responseJSON in
+        worker.request(id: id, method: method, args: args) { [weak self] responseJSON in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if method == "submit_ios_log_ai_analysis" || method == "get_android_monitor_analysis" || method == "confirm_android_monitor_analysis" {
@@ -436,6 +440,30 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
             }
             return
         }
+        if method == "capture_canvas_device" {
+            guard let lease = canvasDevices[owner]?[serial], lease.platform == platform,
+                  lease.token == args.dropFirst(2).first as? String else {
+                deliverHostError(id: id, message: "当前设备的画布订阅已失效")
+                return
+            }
+            do {
+                if platform == "ios" {
+                    guard let controller = canvasWDA[serial] else { throw WDAError("iPhone 画布尚未连接") }
+                    let frame = try controller.screenshotFrame(serial: serial)
+                    deliverHostResult(id: id, result: ["ok": true, "serial": serial, "timestamp": frame.timestamp,
+                        "data": "data:image/png;base64," + frame.png.base64EncodedString()])
+                } else {
+                    Task { @MainActor in
+                        do {
+                            let frame = try await requestWorkerResult(method: "capture_canvas_android", args: [serial])
+                            guard canvasDevices[owner]?[serial] == lease else { throw WDAError("设备截图完成前画布订阅已更换") }
+                            deliverHostResult(id: id, result: frame)
+                        } catch { deliverHostError(id: id, message: error.localizedDescription) }
+                    }
+                }
+            } catch { deliverHostError(id: id, message: error.localizedDescription) }
+            return
+        }
         if platform == "ios" && !serial.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
             deliverHostError(id: id, message: "iPhone UDID 无效"); return
         }
@@ -480,7 +508,7 @@ final class DeskFlowApplication: NSObject, NSApplicationDelegate, NSWindowDelega
     private func handleHostRPC(id: String, method: String, args: [Any]) -> Bool {
         if handleBusinessWindowRPC(id: id, method: method, args: args) { return true }
         switch method {
-        case "subscribe_canvas_device", "unsubscribe_canvas_device", "canvas_screen_control":
+        case "subscribe_canvas_device", "unsubscribe_canvas_device", "canvas_screen_control", "capture_canvas_device":
             handleCanvasRPC(id: id, method: method, args: args)
         case "mark_ios_monitor_anchor":
             guard !iosMonitorOperationInProgress, args.first as? String == iosMonitorRecorder.serial else {
@@ -1370,7 +1398,7 @@ private enum NativeBridge {
       api.take_ios_mirror_screenshot=function(){return invoke("take_ios_mirror_screenshot",Array.prototype.slice.call(arguments));};
       api.reconnect_ios_screen_mirror=function(){return invoke("reconnect_ios_screen_mirror",Array.prototype.slice.call(arguments));};
       api.renew_ios_wda_signing=function(serial){return invoke("renew_ios_wda_signing",[serial]);};
-      ["subscribe_canvas_device","unsubscribe_canvas_device","canvas_screen_control","stage_canvas_logs","discard_canvas_draft"].forEach(function(method){
+      ["subscribe_canvas_device","unsubscribe_canvas_device","canvas_screen_control","capture_canvas_device","stage_canvas_logs","discard_canvas_draft"].forEach(function(method){
         api[method]=function(){return invoke(method,Array.prototype.slice.call(arguments));};
       });
       window.deskflowNative={api:api,platform:"macos"};
@@ -1729,6 +1757,9 @@ private enum WorkerLocator {
         if let configured = environment["DESKFLOW_WORKER_PATH"] {
             candidates.append(URL(fileURLWithPath: configured))
         }
+        if let resource = Bundle.main.resourceURL {
+            candidates.append(resource.appendingPathComponent("DeskFlowWorker"))
+        }
         let current = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         candidates.append(current.appendingPathComponent("macos-worker/bin/DeskFlowWorker"))
         candidates.append(current.appendingPathComponent("macos-worker/bin/Debug/net8.0/DeskFlowWorker"))
@@ -1738,9 +1769,6 @@ private enum WorkerLocator {
         candidates.append(parent.appendingPathComponent("macos-worker/bin/DeskFlowWorker"))
         candidates.append(parent.appendingPathComponent("macos-worker/bin/Debug/net8.0/DeskFlowWorker"))
         candidates.append(parent.appendingPathComponent("macos-worker/bin/Release/net8.0/DeskFlowWorker"))
-        if let resource = Bundle.main.resourceURL {
-            candidates.append(resource.appendingPathComponent("DeskFlowWorker"))
-        }
         if let url = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
             return url
         }

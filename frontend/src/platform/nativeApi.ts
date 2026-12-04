@@ -54,6 +54,7 @@ export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partia
   take_ios_mirror_screenshot?:(serial:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; error?:string}>
   renew_ios_wda_signing?:(serial:string)=>Promise<{ok:boolean; message?:string}>
   subscribe_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<import('../domain/types').ScreenMirrorState>
+  capture_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<{ok:boolean;serial:string;data:string;timestamp:number}>
   unsubscribe_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<{ok:boolean}>
   canvas_screen_control?:(serial:string,platform:'ios'|'android',payload:Record<string,unknown>,lease:string)=>Promise<{ok:boolean;message?:string}>
 }

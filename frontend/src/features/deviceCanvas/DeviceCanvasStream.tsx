@@ -20,7 +20,6 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const keyboard = useRef<HTMLTextAreaElement>(null)
   const timestamp = useRef(0)
-  const captureRequest = useRef<((capture?:CanvasCapture)=>void)|null>(null)
   const ready = useRef(false)
   const readyForVideo = useRef(false)
   const lease = useRef('')
@@ -32,32 +31,41 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
   const online = device.state==='device'
 
   useEffect(()=>{
-    register(key,()=>{
-      const source = canvas.current
-      if (!source || !readyForVideo.current)
-        throw new Error(`${label} 没有可用的实时截图`)
-      if (!timestamp.current || Date.now()-timestamp.current>1000) {
-        return new Promise<CanvasCapture>((resolve,reject)=>{
-          const finish=(capture?:CanvasCapture)=>{
-            window.clearTimeout(timeout)
-            if (captureRequest.current===finish) captureRequest.current=null
-            if (capture) resolve(capture)
-            else reject(new Error(`${label} 未能在等待时间内提供实时截图`))
-          }
-          captureRequest.current?.()
-          const timeout=window.setTimeout(()=>finish(),2500)
-          captureRequest.current=finish
-        })
+    register(key,async()=>{
+      const native = api()
+      const token = lease.current
+      let failure = '当前宿主没有原始截图接口'
+      if (online && token && native?.capture_canvas_device) {
+        try {
+          const frame = await native.capture_canvas_device(serial,platform,token)
+          if (!frame?.ok || frame.serial!==serial || !frame.data.startsWith('data:image/png;base64,') ||
+              !Number.isFinite(frame.timestamp) || Math.abs(Date.now()-frame.timestamp)>3000)
+            throw new Error('设备返回的截图无效或已过期')
+          const source = new Image()
+          source.src = frame.data
+          await source.decode()
+          if (lease.current!==token || Date.now()-frame.timestamp>3000) throw new Error('截图已过期或画布订阅已更换')
+          const image = document.createElement('canvas')
+          image.width=source.naturalWidth; image.height=source.naturalHeight
+          const context = image.getContext('2d')
+          if (!context || !image.width || !image.height) throw new Error('无法读取设备截图')
+          context.drawImage(source,0,0)
+          return {serial,platform,label,image,timestamp:frame.timestamp}
+        } catch (error) { failure=error instanceof Error?error.message:String(error) }
       }
+      const source = canvas.current
+      const stamp = timestamp.current
+      if (!online || lease.current!==token || !readyForVideo.current || !source?.width || !source.height || !stamp || Date.now()-stamp>1500)
+        throw new Error(`${label} 截图失败：${failure}，且没有可用的新鲜投屏帧`)
       const image = document.createElement('canvas')
       image.width=source.width; image.height=source.height
       const context = image.getContext('2d')
-      if (!context) throw new Error(`${label} 无法读取截图`)
+      if (!context) throw new Error(`${label} 无法读取投屏画面`)
       context.drawImage(source,0,0)
-      return {serial,platform,label,image,timestamp:timestamp.current}
+      return {serial,platform,label,image,timestamp:stamp}
     })
     return ()=>register(key)
-  },[key,label,platform,register,serial])
+  },[key,label,online,platform,register,serial])
 
   useEffect(()=>{
     const native=api()
@@ -72,15 +80,6 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
     const draw=(source:CanvasImageSource,width:number,height:number,stamp:number)=>{
       const target=canvas.current
       if (!live || !target || !width || !height) return
-      if (captureRequest.current) {
-        const image=document.createElement('canvas')
-        image.width=width;image.height=height
-        const context=image.getContext('2d')
-        if (context) {
-          context.drawImage(source,0,0,width,height)
-          captureRequest.current({serial,platform,label,image,timestamp:stamp})
-        } else captureRequest.current()
-      }
       if (pausedRef.current || !visible) return
       if (target.width!==width || target.height!==height) {target.width=width; target.height=height}
       target.getContext('2d')?.drawImage(source,0,0,width,height)
@@ -105,7 +104,10 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
       readyForVideo.current=!!message.ready
       ready.current=!!message.ready && (platform==='android'||!!message.input_ready)
       const nextSession=String(message.session_id||'')
-      if (nextSession!==frameSession) {frameSession=nextSession;timestamp.current=0}
+      if (nextSession!==frameSession || !message.ready) {
+        frameSession=nextSession;timestamp.current=0;needsKey=true;config=''
+        if (decoder && decoder.state!=='closed') decoder.close()
+      }
       setIssue(String(message.error||''))
     }
     const onMessage=(event:MessageEvent)=>{
@@ -117,14 +119,14 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
       }
       if (message.kind==='device-screen-control-error') {setIssue(String(message.error||'设备操作失败'));return}
       if (platform==='ios'&&message.kind==='device-screen-image'&&message.backend==='ios-wda'&&message.session_id===frameSession) {
-        if ((pausedRef.current||!visible)&&!captureRequest.current) return
+        if (pausedRef.current||!visible) return
         pending={data:String(message.data),stamp:Number(message.received_at_ms)||Date.now(),session:frameSession}
         if (!decoding) void decodeImage()
         return
       }
       if (platform!=='android'||message.kind!=='device-screen-packet') return
       if (message.config) {config=String(message.data||'');return}
-      if ((pausedRef.current||!visible)&&!captureRequest.current) {needsKey=true;return}
+      if (pausedRef.current||!visible) {needsKey=true;return}
       const codec=String(message.codec||'avc1.42E01E'), width=Number(message.width), height=Number(message.height)
       const format=`${codec}:${width}x${height}`
       try {
@@ -162,7 +164,7 @@ export function DeviceCanvasStream({device,paused,register,onError}:Props) {
     }).catch(error=>{if(live)setIssue(String(error))})
     return ()=>{
       live=false;ready.current=false;readyForVideo.current=false;timestamp.current=0
-      captureRequest.current?.()
+      if (lease.current===token) lease.current=''
       observer?.disconnect()
       webview.removeEventListener('message',onMessage)
       if (decoder && decoder.state!=='closed') decoder.close()

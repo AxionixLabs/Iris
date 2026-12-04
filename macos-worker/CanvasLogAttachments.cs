@@ -10,6 +10,22 @@ internal sealed partial class DeskFlowService
 {
     private string CanvasLogDirectory => Path.Combine(_dataDirectory, "CanvasLogAttachments");
 
+    private object CaptureCanvasAndroid(string serial)
+    {
+        if (serial.Length is < 1 or > 128 || serial.Any(char.IsControl))
+            throw new WorkerException("INVALID_CANVAS_DEVICE", "Android 设备标识无效");
+        var adb = RequireAdb();
+        // Encode on the device so the existing timed text runner keeps PNG bytes intact.
+        var result = RunTool(adb, new[] { "-s", serial, "exec-out", "screencap -p | base64" }, TimeSpan.FromSeconds(5));
+        EnsureCommandSucceeded(result, "ANDROID_SCREENSHOT_FAILED", "Android 原始截图失败");
+        var png = string.Concat(result.Stdout.Where(character => !char.IsWhiteSpace(character)));
+        if (!png.StartsWith("iVBORw0KGgo", StringComparison.Ordinal))
+            throw new WorkerException("ANDROID_SCREENSHOT_INVALID", string.IsNullOrWhiteSpace(result.Stderr)
+                ? "ADB 未返回有效的 PNG 截图" : result.Stderr.Trim());
+        return new { ok = true, serial, data = "data:image/png;base64," + png,
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+    }
+
     private object StageCanvasLogs(JsonElement devices)
     {
         if (devices.ValueKind != JsonValueKind.Array || devices.GetArrayLength() is < 1 or > 2)
@@ -38,8 +54,14 @@ internal sealed partial class DeskFlowService
                 file.Write(Encoding.UTF8.GetBytes($"Platform: {platform}\nDevice: {serial}\nFrame received: {stamp.ToString("O", CultureInfo.InvariantCulture)}\n\n"));
                 file.Write(Encoding.UTF8.GetBytes(PhoneMonitorService.RedactSensitiveValues(Encoding.UTF8.GetString(content))));
             }
-            SubmissionTaskStore.Current.RegisterEvidence(new[] { path });
             items.Add(new() { ["available"] = true, ["path"] = path, ["name"] = name });
+        }
+        var paths = items.Where(item => item.ContainsKey("path")).Select(item => (string)item["path"]!).ToArray();
+        try { if (paths.Length > 0) SubmissionTaskStore.Current.RegisterEvidence(paths); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            Log($"Cannot register new Canvas log attachments: {failure}");
+            throw new WorkerException("SUBMISSION_JOURNAL_UNAVAILABLE", "无法保存提单附件索引，请正常退出 DeskFlow 后重新打开新版");
         }
         return new Dictionary<string, object?> { ["ok"] = true, ["items"] = items };
     }
