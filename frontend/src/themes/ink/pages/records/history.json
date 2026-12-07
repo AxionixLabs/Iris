@@ -115,8 +115,8 @@
   },
   "recordSource": {
     "base": {
-      "padding": "4px 9px",
-      "border": "1px solid var(--df-line-strong)",
+      "padding": "2px 4px",
+      "border": "0",
       "borderRadius": "999px"
     },
     "light": {

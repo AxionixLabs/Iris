@@ -110,7 +110,7 @@ namespace DeskFlow.Native
         private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
         private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
         private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report" ||
-            DialogType == "submission-records" || DialogType == "device-logs"; } }
+            DialogType == "submission-records" || DialogType == "device-logs" || DialogType == "submission-decision"; } }
         private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow; } }
 
         protected override void OnPaintBackground(PaintEventArgs args)
@@ -519,12 +519,14 @@ namespace DeskFlow.Native
             if (type == "monitor-report") return "DeskFlow - 一键提单";
             if (type == "submission-records") return "DeskFlow - 提单记录";
             if (type == "device-logs") return "DeskFlow - 日志记录";
+            if (type == "submission-decision") return "DeskFlow - 禅道回显";
             return "DeskFlow";
         }
 
         private static Size SizeFor(string type)
         {
             if (type == "submission-records" || type == "device-logs") return new Size(630, 544);
+            if (type == "submission-decision") return new Size(760, 720);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
                 return new Size(520, 168);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
@@ -537,6 +539,7 @@ namespace DeskFlow.Native
         private static Size MinimumSizeFor(string type)
         {
             if (type == "submission-records" || type == "device-logs") return new Size(620, 420);
+            if (type == "submission-decision") return new Size(620, 500);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
                 return new Size(420, 147);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))

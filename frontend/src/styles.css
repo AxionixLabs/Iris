@@ -1269,6 +1269,21 @@ html.native-host .app-shell.theme-light.clipboard-popup{
 .app-shell.clipboard-popup .clipboard-view{padding-bottom:var(--df-style-clipboard-app-shell-clipboard-popup-clipboard-view-base-padding-bottom)!important;grid-template-rows:auto auto minmax(0,1fr)}
 html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
 
+/* The Zentao echo uses the same document as the main app but owns a native
+   WebView window. Keep its content edge to edge inside that window. */
+.records-window-backdrop.submission-decision-backdrop{padding:0;place-items:stretch;background:transparent}
+.submission-decision-window{width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;box-shadow:none}
+.submission-decision-window>.submission-decision-content{overflow-y:auto}
+.submission-decision-window>.submission-decision-dialog{width:100%;height:100%}
+
+/* Keep each echo field at its semantic line height. Long content scrolls in
+   the textarea and never changes the dialog or field geometry. */
+.submission-decision-field textarea{overflow-y:auto;resize:none}
+.submission-decision-field.submission-decision-steps-field .submission-decision-autosize-steps{height:calc(var(--df-feature-body-size)*1.55*4);min-height:calc(var(--df-feature-body-size)*1.55*4);max-height:calc(var(--df-feature-body-size)*1.55*4);flex:0 0 auto}
+.submission-decision-field .submission-decision-autosize-expected,.submission-decision-field.submission-decision-edit-field .submission-decision-autosize-actual{height:calc(var(--df-feature-body-size)*1.55*3);min-height:calc(var(--df-feature-body-size)*1.55*3);max-height:calc(var(--df-feature-body-size)*1.55*3);flex:0 0 auto}
+.submission-decision-field.submission-decision-remark .submission-decision-autosize-remark{height:calc(var(--df-feature-body-size)*1.55*2);min-height:calc(var(--df-feature-body-size)*1.55*2);max-height:calc(var(--df-feature-body-size)*1.55*2);flex:0 0 auto}
+.pc-decision-step-row textarea{height:calc(var(--df-feature-body-size)*1.55*4);min-height:calc(var(--df-feature-body-size)*1.55*4);max-height:calc(var(--df-feature-body-size)*1.55*4);overflow-y:auto;resize:none;flex:0 0 auto}
+
 /* Screenshot controls use the captured canvas as their real backdrop. Keep
    the image untouched and apply the liquid material only to the controls. */
 .screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar){
@@ -1359,4 +1374,15 @@ html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
 :where(.app-shell) .window-actions .icon-btn svg{
   width:14px;
   height:14px;
+}
+
+/* Keep the record source badge attached to the card's inner upper-left edge. */
+.submission-record-title-row{
+  padding-left:calc(var(--df-description-size) * 2.6 + 2px);
+}
+.submission-record-source{
+  position:absolute;
+  top:0;
+  left:0;
+  font-weight:var(--df-description-weight);
 }

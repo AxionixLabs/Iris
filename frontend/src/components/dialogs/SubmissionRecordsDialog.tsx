@@ -39,7 +39,7 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
           {sortedSubmissionHistory.map((task:any)=>{
             const response=task.response
             const canOpen=response.echo!==false
-            const source=response.submissionSource==='pc_log'?'桌面日志':task.sessionPath?'设备提单':'截图提单'
+            const source=response.submissionSource==='pc_log'?'桌面':task.sessionPath?'设备':'截图'
             const title=response.analysis?.title||task.feature||'AI 一键提单'
             const time=formatSubmissionRecordTime(task)
             const wait=submissionWaitView(task)
@@ -53,7 +53,7 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
             const open=()=>{if(!canOpen)return;if(!standalone){submissionRecordsRestoreRef.current=true;setSubmissionRecordsOpen(false)}void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
             return <article data-control="card" className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(event.target===event.currentTarget&&canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
               <i className={`submission-record-status-mark status-${statusClass}`} aria-hidden="true" />
-              <div className="submission-record-copy"><div className="submission-record-title-row"><b title={title}>{title}</b><em className="submission-record-source">{source}</em></div><div className="submission-record-meta"><em className={`submission-record-status status-${statusClass}`}>{outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small></div>{detail&&<p className="submission-wait-message">{detail}</p>}</div>
+              <div className="submission-record-copy"><div className="submission-record-title-row"><em className="submission-record-source">{source}</em><b title={title}>{title}</b></div><div className="submission-record-meta"><em className={`submission-record-status status-${statusClass}`}>{outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small>{detail&&<span className={`submission-record-detail status-${statusClass}`} title={detail}>{detail}</span>}</div></div>
               <div className="submission-record-actions">{wait&&<SubmissionRefreshButton submissionId={response.submissionId} busy={submissionRefreshBusy.has(response.submissionId)} onRefresh={refreshSubmissionTask}/>}{bugOutcome&&<Button variant="icon" type="button" className="submission-record-link" title="打开禅道 Bug" aria-label="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></Button>}</div>
             </article>
           })}

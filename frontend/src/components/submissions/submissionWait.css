@@ -5,6 +5,9 @@
 .submission-refresh-button.tool.compact{width:var(--df-button-size-compact);min-width:var(--df-button-size-compact);padding:0}
 .submission-refresh-button svg{flex-shrink:0;color:var(--df-ui-accent-icon)}
 .submission-record-actions,.device-operation-latest-actions{display:flex;align-items:center;gap:var(--df-button-gap)}
+.submission-record-detail{min-width:0;max-width:58%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--df-ui-muted);font-size:var(--df-description-size);font-weight:var(--df-description-weight);text-align:right}
+.submission-record-detail.status-warning{color:var(--df-submission-warning)}
+.submission-record-detail.status-failed,.submission-record-detail.status-expired{color:var(--df-ui-danger)}
 .submission-record-copy>.submission-wait-message{margin:var(--df-style-submissions-submission-record-copy-child-submission-wait-message-base-margin);color:var(--df-ui-muted);font-size:var(--df-description-size);font-weight:var(--df-description-weight);white-space:normal;overflow-wrap:anywhere}
 .submission-record-status-mark.status-warning{background:var(--df-submission-warning)}
 .submission-record-status.status-warning,.analysis-status.warning{color:var(--df-submission-warning)}

@@ -79,7 +79,7 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
-type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|RecordsDialogMode
+type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|'submission-decision'|RecordsDialogMode
 
 export default function App() {
   const initialTheme=useInitialTheme()
@@ -89,6 +89,7 @@ export default function App() {
   const screenshotDialog = dialogMode === 'screenshot'
   const submissionRecordsWindow = dialogMode === 'submission-records'
   const deviceLogsWindow = dialogMode === 'device-logs'
+  const submissionDecisionWindow = dialogMode === 'submission-decision'
   const recordsWindow = submissionRecordsWindow || deviceLogsWindow
   const nativeRecordsAvailable = !!window.deskflowNative && hasApiMethod(api(),'open_webview_dialog')
   const dialogId = dialogParams.get('dialogId') || ''
@@ -1279,6 +1280,17 @@ export default function App() {
       }
     }
     if (screenshotDialog) return
+    if (submissionDecisionWindow) {
+      if (!submissionDecisionDialog) return
+      let paintedFrame=0
+      const frame=window.requestAnimationFrame(()=>{
+        paintedFrame=window.requestAnimationFrame(()=>{
+          if(document.querySelector('.submission-decision-window'))
+            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
+        })
+      })
+      return ()=>{window.cancelAnimationFrame(frame);window.cancelAnimationFrame(paintedFrame)}
+    }
     if (recordsWindow) {
       if (!(submissionRecordsWindow?submissionRecordsOpen:logRecordsDialog)) return
       let paintedFrame=0
@@ -1302,7 +1314,7 @@ export default function App() {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  },[dialogMode,clipboardDialog,screenshotDialog,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog])
+  },[dialogMode,clipboardDialog,screenshotDialog,submissionDecisionWindow,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog,!!submissionDecisionDialog])
   const beginDialogDrag = () => {
     if (!dialogMode || !dialogId) return
     if (window.chrome?.webview) {
@@ -1347,6 +1359,19 @@ export default function App() {
           setMonitorSupplementalImages(context.supplemental_images
             .map((item:any) => normalizeSupplementalImage(item))
             .filter((item:SupplementalImage|null):item is SupplementalImage => item !== null))
+        }
+        if (submissionDecisionWindow && context.response) {
+          const response = normalizeSubmissionResponse(context.response)
+          const decision:SubmissionDecisionDialog = {
+            recordId:String(context.record_id||response.submissionId||''),
+            title:String(context.title||'AI 一键提单'),
+            startedAt:String(context.started_at||response.receivedAt||''),
+            response,
+          }
+          setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[response.submissionId]||'')
+          setSubmissionDecisionDraft(response)
+          setSubmissionDecisionDialog(decision)
+          return
         }
         if (context.defect_second !== undefined)
           setMonitorTimelinePosition(normalizeMonitorSecond(Number(context.defect_second) || 0))
@@ -1533,6 +1558,10 @@ export default function App() {
       ? String(response.editedActualResult||'') : String(response.analysis?.actualResult||''))
   }
   const closeSubmissionDecision = () => {
+    if (submissionDecisionWindow) {
+      void closeNativeDialog({action:'closed'})
+      return
+    }
     const restoreRecords = submissionRecordsRestoreRef.current
     submissionRecordsRestoreRef.current = false
     setSubmissionDecisionDialog(null)
@@ -1547,17 +1576,31 @@ export default function App() {
     }
     else showToast(opened?.message||'无法打开提单记录','error')
   }
-  const openSubmissionDecision = (record:DeviceLogRecord, response:SubmissionResponse) => {
+  const openStandaloneSubmissionDecision = async (dialog:SubmissionDecisionDialog) => {
+    if (!nativeRecordsAvailable) return false
+    const opened = await call('open_webview_dialog','submission-decision',{
+      record_id:dialog.recordId,
+      title:dialog.title,
+      started_at:dialog.startedAt,
+      response:dialog.response,
+    })
+    if (opened?.ok) return true
+    showToast(opened?.message||'无法打开禅道回显窗口','error')
+    return false
+  }
+  const openSubmissionDecision = async (record:DeviceLogRecord, response:SubmissionResponse) => {
     if (response.echo===false) return
-    submissionRecordsRestoreRef.current = false
-    setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[response.submissionId]||'')
-    setSubmissionDecisionDraft(response)
-    setSubmissionDecisionDialog({
+    const dialog:SubmissionDecisionDialog = {
       recordId:record.id,
       title:record.kind==='monitor'?'手机监听':androidLogApps.find(item=>item.package===record.application)?.name||record.application||'日志记录',
       startedAt:record.started_at,
       response,
-    })
+    }
+    if (await openStandaloneSubmissionDecision(dialog)) return
+    submissionRecordsRestoreRef.current = false
+    setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[response.submissionId]||'')
+    setSubmissionDecisionDraft(response)
+    setSubmissionDecisionDialog(dialog)
   }
   const openSubmissionFeedback = async (submissionId:string,analysisEndpoint='',targetTab:MainTab='device',queryMethod='get_android_monitor_analysis') => {
     if (!submissionId || submissionDecisionBusy) return
@@ -1594,12 +1637,14 @@ export default function App() {
     setClipboardPopup(false)
     setTab(targetTab)
     setSubmissionDecisionRemark(submissionDecisionRemarksRef.current[submissionId]||'')
-    setSubmissionDecisionDraft(response)
-    setSubmissionDecisionDialog({
+    const dialog:SubmissionDecisionDialog = {
       recordId:submissionId,title:task?.feature||'AI 一键提单',
       startedAt:response.receivedAt||'',
       response:{...response,path:response.path||task?.sessionPath||''},
-    })
+    }
+    if (await openStandaloneSubmissionDecision(dialog)) return
+    setSubmissionDecisionDraft(dialog.response)
+    setSubmissionDecisionDialog(dialog)
   }
   const submitPcLogAnalysis = async (options:PcSubmissionOptions) => {
     const result = await callSubmission('submit_pc_log_analysis',options)
@@ -1701,7 +1746,7 @@ export default function App() {
     if (action==='reanalyze') submissionDecisionRemarksRef.current[response.submissionId] = remark
     setSubmissionDecisionBusy(action)
     submissionRecordsRestoreRef.current = false
-    setSubmissionDecisionDialog(null)
+    if (!submissionDecisionWindow) setSubmissionDecisionDialog(null)
     setSubmissionDecisionRemark('')
     // Invalidate an older in-flight poll before starting the next decision.
     // Its response must not overwrite the optimistic progress or a new revision.
@@ -1760,13 +1805,17 @@ export default function App() {
       const next = updateSubmissionTask({...result,submissionId:result.submissionId||result.submission_id||response.submissionId},current.title,sessionPath)
       if (action==='reanalyze') {
         showToast(requiresSubmissionConfirmation(next)?'已完成重新分析，请确认最新结果':'正在重新分析')
-        if (isPcSubmission && requiresSubmissionConfirmation(next)) {
+        if (requiresSubmissionConfirmation(next)) {
           setSubmissionDecisionDraft(next)
           setSubmissionDecisionDialog({...current,response:{...next,path:next.path||sessionPath}})
+        } else if (submissionDecisionWindow) {
+          await closeNativeDialog({action:'reanalyzed'})
         }
       } else {
         const presentation = submissionPresentation(next,sessionPath)
         showToast(presentation.message,presentation.status==='error'?'error':'default')
+        if (submissionDecisionWindow && presentation.status!=='error')
+          await closeNativeDialog({action:'submitted',decision:action})
       }
       if (pendingSubmissionStatuses.has(next.status))
         void pollPhoneMonitorAnalysis(next.submissionId,sessionPath,current.title,next.analysis_endpoint)
@@ -3575,7 +3624,7 @@ export default function App() {
     } finally { setCacheClearBusy(false) }
   }
   useEffect(() => {
-    if (!recordsWindow) return
+    if (!recordsWindow && !submissionDecisionWindow) return
     const closeRecordSurface=(event:KeyboardEvent)=>{
       if(event.key!=='Escape'||logRecordsBusy||submissionDecisionBusy) return
       event.preventDefault()
@@ -3586,7 +3635,7 @@ export default function App() {
     }
     window.addEventListener('keydown',closeRecordSurface)
     return ()=>window.removeEventListener('keydown',closeRecordSurface)
-  },[recordsWindow,logRecordsBusy,submissionDecisionBusy,submissionDecisionDialog,noTicketDetail])
+  },[recordsWindow,submissionDecisionWindow,logRecordsBusy,submissionDecisionBusy,submissionDecisionDialog,noTicketDetail])
   useEffect(() => {
     if (recordsWindow) return
     if (!environmentDialog&&!cacheClearDialog&&!submissionRecordsOpen) return
@@ -3981,10 +4030,10 @@ export default function App() {
        </div>
        <footer className="app-footer" data-scene-region="chrome" data-scene-key="window-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><Button variant="normal" type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</Button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
-    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow||submissionDecisionWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     {(!nativeRecordsAvailable||submissionRecordsWindow)&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />
-    {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}
+    {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
     <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
