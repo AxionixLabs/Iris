@@ -1,3 +1,8 @@
+/**
+ * DeskFlow 主应用编排组件：
+ * 负责主窗口与各类独立宿主页弹窗（剪贴板、全屏截图、监听提单、记录/审核窗口）的路由分流、
+ * 跨页面状态同步、原生宿主事件桥接、WebCodecs 实时投屏解码、全屏截图标注及 AI 缺陷提单流水线编排。
+ */
 import {Button} from './components/controls/Button'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
@@ -543,8 +548,7 @@ export default function App() {
       time:time.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:task.updatedAt})
   }
   const commitSubmissionTask = (task:SubmissionTask) => {
-    // The main WebView is the only shared task-store writer. Child windows send
-    // their updates to it so an in-flight poll cannot race a confirmation write.
+    // 主 WebView 是共享任务存储的唯一写入方；子窗口将更新发回主页面，防止后台轮询与用户确认写入发生竞态冲突。
     if (dialogMode&&hasApiMethod(api(),'publish_workflow_event')) {
       submissionTasksRef.current={...submissionTasksRef.current,[task.response.submissionId]:task}
       setSubmissionTasks(submissionTasksRef.current)
@@ -636,8 +640,7 @@ export default function App() {
         window.chrome?.webview?.postMessage({
           kind:'screenshot-frame-ready',dialog_id:dialogId,capture_id:screenshotCaptureId,
         })
-        // Loading history can serialize many thumbnails. Let the current
-        // screenshot become visible before starting that work.
+        // 加载历史记录需要序列化大量缩略图；先让当前截图首帧可见再异步拉取历史。
         void refreshScreenshotHistory()
       })
     })
@@ -690,11 +693,12 @@ export default function App() {
     document.body.classList.toggle('webview-dialog-window', !!dialogMode)
     return () => document.body.classList.remove('webview-dialog-window')
   }, [dialogMode])
+  // 向原生宿主同步当前主视图标签与内容区/Aether 视口边界及圆角，驱动独立 WebView2 裁剪与定位。
   useEffect(() => {
     const publishView = () => {
-      const main = document.querySelector<HTMLElement>(tab==='devicemesh'?'.devicemesh-viewport':'.main')
+      const main = document.querySelector<HTMLElement>(tab==='aether'?'.aether-viewport':'.main')
       const rect = main?.getBoundingClientRect()
-      const cornerRadius=main&&rect&&tab==='devicemesh'?(parseFloat(getComputedStyle(main).borderTopLeftRadius)||0)*rect.width/Math.max(1,main.offsetWidth):0
+      const cornerRadius=main&&rect&&tab==='aether'?(parseFloat(getComputedStyle(main).borderTopLeftRadius)||0)*rect.width/Math.max(1,main.offsetWidth):0
       window.chrome?.webview?.postMessage({
         kind:'app-view',
         view:tab,
@@ -703,11 +707,11 @@ export default function App() {
       })
     }
     const frame = window.requestAnimationFrame(publishView)
-    const viewport=document.querySelector('.devicemesh-viewport')
+    const viewport=document.querySelector('.aether-viewport')
     const observer=viewport?new ResizeObserver(publishView):null
     if(viewport)observer?.observe(viewport)
     window.addEventListener('resize',publishView)
-    if (tab === 'settings' || tab === 'device' || tab === 'devicemesh' || tab === 'pc-desktop') previousMainTabRef.current = tab
+    if (tab === 'settings' || tab === 'device' || tab === 'aether' || tab === 'pc-desktop') previousMainTabRef.current = tab
     return () => {
       window.cancelAnimationFrame(frame)
       observer?.disconnect()
@@ -715,7 +719,7 @@ export default function App() {
     }
   }, [tab,windowFullscreen,windowScale,config.theme,config.scene_theme])
   useEffect(() => {
-    if (tab !== 'settings' && tab !== 'device' && tab !== 'devicemesh' && tab !== 'pc-desktop') return
+    if (tab !== 'settings' && tab !== 'device' && tab !== 'aether' && tab !== 'pc-desktop') return
     try { saveMainViewState({tab,settingsSection}) } catch {}
   },[tab,settingsSection])
   useEffect(() => {
@@ -740,7 +744,7 @@ export default function App() {
     }
     window.openScreenshot = (url='', path='') => {
       const requestSerial = ++screenshotRequestSerialRef.current
-      // Hide the previous page before the pending capture request resolves.
+      // 在异步抓取截图返回前先隐藏上一页画面，避免闪烁。
       document.body.classList.remove('screenshot-closing')
       document.body.classList.add('screenshot-active')
       const activate = (capture:any) => {
@@ -801,6 +805,7 @@ export default function App() {
       })
     }
     let active = true
+    // 应用启动时补种桌面端默认 AI 提示词模板、拉取剪贴板与禅道连接状态。
     const loadInitialData = async () => {
       const a = await waitForApi()
       if (!active || !a) return
@@ -1028,8 +1033,7 @@ export default function App() {
       const image = imageRef.current
       const ctx = canvas.getContext('2d', {alpha:false})
       if (!image || !ctx) return
-      // Resizing a visible canvas clears its backing surface. Pointer moves
-      // only repaint; a new capture is the only reason to change dimensions.
+      // 修改可见 Canvas 尺寸会清空其后台像素缓冲；指针移动仅触发重绘，只有新截图才需要重置画布尺寸。
       if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth
       if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight
       ctx.drawImage(image, 0, 0)
@@ -1215,7 +1219,7 @@ export default function App() {
     }
     let temporary:ReturnType<typeof captureFrameSnapshot>|null=null
     try{
-      // Viewing a deleted frame is temporary and never adds it to attachments.
+      // 临时查看已移除的默认缺陷帧，不将其重新加入提单附件列表。
       const snapshot=monitorIncludeDefectFrame?currentMonitorDefectFrame!:
         (temporary=captureFrameSnapshot(video!,monitorFrameKey,monitorConfirmedSecond,video!.currentTime))
       const data=await encodeFrameSnapshot(snapshot)
@@ -1730,16 +1734,13 @@ export default function App() {
       while (normalizedSteps.length>0 && !normalizedSteps[normalizedSteps.length-1]) normalizedSteps.pop()
       const normalizedActualResult = String(submissionDecisionActualResult||'')
       const normalizedExpectedResult = String(submissionDecisionExpectedResult||'')
-      // Compare the untouched draft first. Trimming before this comparison
-      // would turn harmless AI whitespace into a false manual edit and add
-      // editedSteps to an otherwise original confirmation request.
+      // 先比较未 trim 的原始草稿：提前 trim 会把 AI 返回的无害空白误判为人工修改，从而给未改动确认请求附加 editedSteps。
       const stepsChanged = JSON.stringify(draftSteps)!==JSON.stringify(originalSteps)
       const expectedResultChanged = normalizedExpectedResult!==String(response.analysis?.expectedResult||'')
       const actualResultChanged = normalizedActualResult!==String(response.analysis?.actualResult||'')
       editedSteps = stepsChanged ? normalizedSteps : null
       editedExpectedResult = expectedResultChanged ? normalizedExpectedResult : null
-      // Step count/order changes must carry the current actual result so the
-      // service can synchronize any "第 N 步" references.
+      // 当操作步骤数量或顺序发生变化时，必须同步携带当前实际结果，便于服务端对齐“第 N 步”等引用。
       editedActualResult = stepsChanged||actualResultChanged ? normalizedActualResult : null
     }
     submissionDecisionRequestIdsRef.current[requestKey] = requestId
@@ -1748,8 +1749,7 @@ export default function App() {
     submissionRecordsRestoreRef.current = false
     if (!submissionDecisionWindow) setSubmissionDecisionDialog(null)
     setSubmissionDecisionRemark('')
-    // Invalidate an older in-flight poll before starting the next decision.
-    // Its response must not overwrite the optimistic progress or a new revision.
+    // 发起下一次决策请求前先使旧的在途轮询失效，避免旧响应覆盖乐观进度或新 revision。
     submissionPollsRef.current.delete(response.submissionId)
     const sessionPath = response.path||submissionTasksRef.current[response.submissionId]?.sessionPath||''
     const pendingStatus = action==='reanalyze'?'reanalyzing':'creating_bug'
@@ -2071,8 +2071,7 @@ export default function App() {
       const message = event.data || {}
       if (message.kind === 'android-devices-changed') {
         applyAndroidDeviceSnapshot(message)
-        // Fetch cached details for newly connected/selected devices. This RPC
-        // reads the manager snapshot and does not launch adb devices.
+        // 为新连接或新选中的设备拉取缓存详情；此 RPC 仅读取管理器快照，不会阻塞拉起 adb devices。
         void refreshAndroidDevices(true)
       }
       if (message.kind === 'device-tools-changed' && !message.state) {
@@ -2112,6 +2111,7 @@ export default function App() {
     const timer = window.setTimeout(() => void refreshDeviceLogRecords(selectedDeviceSerial), 180)
     return () => window.clearTimeout(timer)
   },[dialogMode,tab,selectedDeviceSerial])
+  /** 销毁 WebCodecs 视频解码器并重置投屏画布状态。 */
   const closeScreenDecoder = () => {
     const decoder = screenDecoderRef.current
     screenDecoderRef.current = null
@@ -2562,8 +2562,7 @@ export default function App() {
   },[dialogMode,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.session_id,monitorState.session_path])
   const startPhoneMonitor = async (message='', manageBusy=true) => {
     if (!selectedDevice) return null
-    // Native startup is idempotent. Keep the auto-attempt key intact so a
-    // missing dependency waits for native recovery instead of retrying per render.
+    // 原生侧启动具有幂等性；保留自动尝试标记 key，以便依赖缺失时等待原生恢复，而不是每次重渲染重复重试。
     if (manageBusy) setMonitorBusy(true)
     try {
       const result = await call(
@@ -2592,8 +2591,7 @@ export default function App() {
       monitorAutoStartAttemptRef.current = ''
       return
     }
-    // The native device service owns automatic capture and recovery. This only
-    // synchronizes the user's selected phone, independently of the open page.
+    // 原生设备服务负责自动采集与故障恢复；此处仅根据用户选中的手机同步监听目标，独立于当前打开页面。
     if (monitorBusy ||
       deviceToolState.log.active || deviceToolState.recording.active) return
     if (monitorAutoStartAttemptRef.current===selectedDevice.serial) return
@@ -2701,9 +2699,7 @@ export default function App() {
     monitorAutoStartAttemptRef.current = `dialog-confirm:${Date.now()}`
     setMonitorPreparingReport(true)
     setMonitorBusy(true)
-    // Keep the existing top-level dialog and switch its body immediately.
-    // The recording stop/finalization can take a moment; showing the report
-    // shell with its loading state avoids creating a second WebView2 window.
+    // 复用当前顶层弹窗并立即切换为提单报告骨架：停止与封装录屏可能需要片刻，直接展示加载态可避免再创建第二个 WebView2 窗口。
     if (dialogMode) void call('resize_webview_dialog',dialogId,'monitor-report')
     setMonitorDialog('ai-report')
     try {
@@ -3115,9 +3111,7 @@ export default function App() {
     }
     const response = updateSubmissionTask(result,analysisFeature,sessionPath,undefined,{operationId:pendingOperationId})
     if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
-    // A native dialog reports the complete response back to the main page;
-    // let the main page own polling after the dialog is closed so there is
-    // only one operation record and one status poller.
+    // 原生独立弹窗将完整响应回传给主页面；关闭弹窗后统一由主页面接管状态轮询，保证仅存在一条操作记录与一个轮询器。
     if (pendingSubmissionStatuses.has(response.status) && !dialogMode) {
       void pollPhoneMonitorAnalysis(submissionId, sessionPath, analysisFeature, response.analysis_endpoint)
     }
@@ -3201,8 +3195,7 @@ export default function App() {
   const refreshSubmissionTask = (submissionId:string) => {
     const task = submissionTasksRef.current[submissionId]
     if (!task || submissionQueryCountsRef.current.has(submissionId)) return
-    // Replace a sleeping poll; its token prevents a delayed response from
-    // overwriting this explicit refresh or a later user decision.
+    // 替换正在休眠的轮询任务；其令牌可防止延迟到达的旧响应覆盖本次显式刷新或后续用户决策。
     submissionPollsRef.current.delete(submissionId)
     void pollPhoneMonitorAnalysis(submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
   }
@@ -3389,7 +3382,7 @@ export default function App() {
         const handle=hitHandle(current,p)
         if(handle) { interactionRef.current={kind:'resize',handle,origin:p,selection:current}; return }
         if(selectionContains(current,p)) { interactionRef.current={kind:'move',origin:p,selection:current}; return }
-        // A completed selection stays active until the user explicitly chooses "重选".
+        // 已完成的选区保持激活状态，直到用户显式点击“重新框选”。
         return
       }
       const autoSelection = hoverSelection && selectionContains(hoverSelection,p) ? hoverSelection : null
@@ -3487,8 +3480,7 @@ export default function App() {
     screenshotClosingRef.current = true
     document.body.classList.add('screenshot-closing')
     try { await call('close_screenshot', force) } finally {
-      // Keep the captured canvas mounted until the native fullscreen window is
-      // hidden. Unmounting it first exposes the hidden app shell for one frame.
+      // 在原生全屏窗口隐藏前保持已捕获画布挂载；若提前卸载会让隐藏的主窗口壳在切出时闪露一帧。
       setScreenshotActive(false)
       setSelection(null)
       setSelectionDraft(null)
@@ -3840,8 +3832,7 @@ export default function App() {
   const styleVariables = {...themeManager.variables,'--df-screenshot-history-height':`${clampPanelPercent(config.screenshot_history_height)}%`,'--df-window-scale':String(windowScale)} as React.CSSProperties
   useEffect(() => {
     if (!screenshotDialog || !configReady) return
-    // Resolve the package's dim color with the browser, including CSS variables.
-    // The native bitmap preview consumes the exact same RGBA channels.
+    // 通过浏览器计算包含 CSS 变量在内的主题遮罩底色 RGBA，供原生位图预览使用完全一致的半透明遮罩通道。
     const probe = document.createElement('canvas')
     probe.width = probe.height = 1
     probe.hidden = true
@@ -3929,7 +3920,7 @@ export default function App() {
       <main className="main">
         {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
         {tab==='screenshot'&&<section className="view screenshot-view" data-scene-region="panel" data-scene-key="screenshot-entry" data-scene-decoration="none"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><Button variant="confirm" className="primary" onClick={takeShot}><Camera size={16}/>立即截图</Button></section>}
-        {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"><div className="devicemesh-viewport" data-scene-region="media" data-scene-key="devicemesh-host"/></section>}
+        {tab==='aether'&&<section className="view aether-page" aria-label="Aether"><div className="aether-viewport" data-scene-region="media" data-scene-key="aether-host"/></section>}
         {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}
         {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}

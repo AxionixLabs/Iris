@@ -4,8 +4,12 @@ using System.Text;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Windows Win32 与 DWM 原生 API P/Invoke 声明集合，供窗口置顶、全局热键、剪贴板监听与亚克力背景使用。
+    /// </summary>
     internal static class NativeMethods
     {
+        // 窗口消息、非客户区拖拽命中测试及窗口显隐/扩展样式常量
         internal const int WM_HOTKEY = 0x0312;
         internal const int WM_CLOSE = 0x0010;
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
@@ -16,21 +20,25 @@ namespace DeskFlow.Native
         internal const int SW_RESTORE = 9;
         internal const int GWL_EXSTYLE = -20;
         internal const int WS_EX_TOOLWINDOW = 0x00000080;
+        // DWM 窗口属性常量：禁用过渡动画及控制/查询窗口遮蔽（Cloak）状态
         internal const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
         internal const int DWMWA_CLOAK = 13;
         internal const int DWMWA_CLOAKED = 14;
+        // RegisterHotKey 修饰键标志；MOD_NOREPEAT 用于避免长按快捷键时重复触发
         internal const uint MOD_ALT = 0x0001;
         internal const uint MOD_CONTROL = 0x0002;
         internal const uint MOD_SHIFT = 0x0004;
         internal const uint MOD_WIN = 0x0008;
         internal const uint MOD_NOREPEAT = 0x4000;
 
+        // 全局热键注册与注销
         [DllImport("user32.dll")]
         internal static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint virtualKey);
 
         [DllImport("user32.dll")]
         internal static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
+        // 剪贴板序列号与变更格式监听器
         [DllImport("user32.dll")]
         internal static extern uint GetClipboardSequenceNumber();
 
@@ -40,6 +48,7 @@ namespace DeskFlow.Native
         [DllImport("user32.dll", SetLastError = true)]
         internal static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
+        // 窗口消息派发、无边框拖拽捕获释放及窗口枚举/几何查询
         [DllImport("user32.dll")]
         internal static extern bool ReleaseCapture();
 
@@ -79,6 +88,7 @@ namespace DeskFlow.Native
         [DllImport("user32.dll")]
         internal static extern int SetWindowLong(IntPtr hwnd, int index, int value);
 
+        // 前台窗口激活辅助：配合 AttachThreadInput 绕过 Windows 前台焦点锁定限制
         [DllImport("user32.dll")]
         internal static extern IntPtr GetForegroundWindow();
 
@@ -100,6 +110,7 @@ namespace DeskFlow.Native
         [DllImport("user32.dll")]
         internal static extern bool SetProcessDPIAware();
 
+        // DWM 窗口边框扩展与合成同步
         [DllImport("dwmapi.dll")]
         internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -113,9 +124,13 @@ namespace DeskFlow.Native
         internal static extern int DwmFlush();
 
 
+        // 未公开的 user32 合成属性接口，用于在 Windows 10/11 上启用 AccentPolicy 亚克力模糊
         [DllImport("user32.dll")]
         internal static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
+        /// <summary>
+        /// 窗口合成强调状态。
+        /// </summary>
         internal enum AccentState
         {
             Disabled = 0,
@@ -123,11 +138,17 @@ namespace DeskFlow.Native
             Acrylic = 4
         }
 
+        /// <summary>
+        /// SetWindowCompositionAttribute 支持的属性类型。
+        /// </summary>
         internal enum WindowCompositionAttribute
         {
             AccentPolicy = 19
         }
 
+        /// <summary>
+        /// 传递给 SetWindowCompositionAttribute 的强调策略结构体。
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         internal struct AccentPolicy
         {
@@ -137,6 +158,9 @@ namespace DeskFlow.Native
             internal int AnimationId;
         }
 
+        /// <summary>
+        /// SetWindowCompositionAttribute 的输入参数包装结构。
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         internal struct WindowCompositionAttributeData
         {
@@ -145,6 +169,9 @@ namespace DeskFlow.Native
             internal int SizeOfData;
         }
 
+        /// <summary>
+        /// DwmExtendFrameIntoClientArea 使用的客户端扩展边距（全设为 -1 可将透明帧延伸至整个客户区）。
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         internal struct Margins
         {
@@ -154,6 +181,9 @@ namespace DeskFlow.Native
             internal int Bottom;
         }
 
+        /// <summary>
+        /// Win32 RECT 结构体，表示窗口在屏幕坐标系中的边界。
+        /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         internal struct NativeRect
         {
@@ -163,6 +193,9 @@ namespace DeskFlow.Native
             internal int Bottom;
         }
 
+        /// <summary>
+        /// EnumWindows 枚举回调委托；返回 true 继续枚举，返回 false 提前终止。
+        /// </summary>
         internal delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     }
 }

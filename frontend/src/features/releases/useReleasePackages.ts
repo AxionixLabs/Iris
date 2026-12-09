@@ -1,3 +1,7 @@
+/**
+ * 测试包制品列表、详情查询与下载/安装进度轮询 Hook。
+ * 通过作用域与请求序号隔离切换项目/渠道后的并发响应，并在 WebView 重载后恢复运行中任务状态。
+ */
 import {useEffect, useRef, useState} from 'react'
 import type {DeviceOperation, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject} from '../../domain/types'
 import {callReleaseApi} from '../../platform/nativeApi'
@@ -65,8 +69,7 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
     return ()=>{scopeRef.current++}
   },[enabled,project,channel,refreshKey])
 
-  // Recover a running download when the WebView reloads. Completed tasks are only
-  // reported once per active page, and stale completions are not added on startup.
+  // WebView 重载后恢复宿主侧正在进行的下载/安装任务；每个活跃页面仅上报一次完成结果，启动时不补报历史完成记录。
   useEffect(()=>{
     if(!enabled) return
     let cancelled=false
@@ -94,7 +97,7 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
       } catch(error) {
         if(cancelled) return
         setError(messageOf(error))
-        // Keep observing the host task after transient bridge errors.
+        // 发生瞬时桥接通信异常时保持轮询，继续跟踪宿主后台任务。
         timer=window.setTimeout(()=>void poll(),1500)
       }
     }

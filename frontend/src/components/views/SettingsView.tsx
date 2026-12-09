@@ -1,3 +1,4 @@
+/** 设置页面视图：包含外观与字体、快捷键与截图、禅道与提单配置、系统设置及调试模式隐藏入口。 */
 import {Button} from '../controls/Button'
 import {FontSizeField} from '../controls/FontSizeField'
 import {ThemeBrand} from '../../themes/ThemeBrand'

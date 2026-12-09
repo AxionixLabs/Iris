@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import type {ThemeEntranceProps,ThemeSceneProps} from '../types'
 import {inkPalettes} from './palette'
-import {createInkEntryRenderer,createInkMistRenderer,createInkRenderer,inkEntryTiming,type InkRect} from './renderer'
+import {createInkEntryRenderer,createInkMistRenderer,createInkPointerRenderer,createInkRenderer,inkEntryTiming,type InkRect} from './renderer'
 import {loadInkBrushes} from './decoration-atlas'
 import {inkGeometryKey} from './decorations'
 
@@ -28,6 +28,7 @@ html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.ink-s
   pointer-events:none;
   opacity:1;
 }
+.ink-scene-host>.ink-pointer-canvas {position:absolute;inset:0;z-index:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:multiply}
 @media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {.ink-entry-canvas {display:none}}
 `
 
@@ -36,17 +37,24 @@ const protectedRegions='[data-scene-region="media"],[data-scene-region="overlay"
 const geometry='[data-scene-region],[data-control]'
 function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{onReady:()=>void}){
   const canvasRef=useRef<HTMLCanvasElement>(null)
+  const pointerCanvasRef=useRef<HTMLCanvasElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
   const seedRef=useRef<number|null>(null)
   const rendererRef=useRef<ReturnType<typeof createInkRenderer>|null>(null)
+  const pointerRendererRef=useRef<ReturnType<typeof createInkPointerRenderer>|null>(null)
   const latest=useRef({visible,videoActive,layoutKey,tone,onReady})
   const [generation,setGeneration]=useState(0)
   latest.current={visible,videoActive,layoutKey,tone,onReady}
   useEffect(()=>{
     const canvas=canvasRef.current,root=canvas?.closest<HTMLElement>('.app-shell')
     if(!canvas||!root)return
-    let renderer:ReturnType<typeof createInkRenderer>
-    try{renderer=createInkRenderer(canvas,inkPalettes[latest.current.tone]);rendererRef.current=renderer}
+    let renderer:ReturnType<typeof createInkRenderer>,pointerRenderer:ReturnType<typeof createInkPointerRenderer>
+    try{
+      renderer=createInkRenderer(canvas,inkPalettes[latest.current.tone]);rendererRef.current=renderer
+      const pointerCanvas=pointerCanvasRef.current
+      if(!pointerCanvas)throw Error('Ink pointer canvas unavailable')
+      pointerRenderer=createInkPointerRenderer(pointerCanvas,inkPalettes[latest.current.tone]);pointerRendererRef.current=pointerRenderer
+    }
     catch(error){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback';latest.current.onReady();return}
     delete canvas.dataset.sceneError
     let pending=0,settlePending=0,revealPending=0,available=false,alive=true,interactionUntil=0,stableGeometry=''
@@ -80,6 +88,7 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
         for(const b of range.getClientRects())if(visible(element,b))guards.push({...toRect(element,b),protection:'text'})
       }
       const width=canvas.clientWidth,height=canvas.clientHeight,seed=seedRef.current,layout=latest.current.layoutKey
+      pointerRenderer.resize(width,height)
       const key=inkGeometryKey(width,height,clouds,guards,seed)+layout
       if(key===stableGeometry)return
       stableGeometry=key;clearTimeout(settlePending);clearTimeout(revealPending)
@@ -102,6 +111,17 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
     })
     mutations.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class','style','data-scene-region','data-scene-key']})
     root.addEventListener('scroll',schedule,true)
+    const pointerMove=(event:PointerEvent)=>{
+      if(event.pointerType==='touch'||event.pointerType==='pen'||!latest.current.visible||!available)return
+      const bounds=canvas.getBoundingClientRect(),scaleX=canvas.clientWidth/Math.max(1,bounds.width),scaleY=canvas.clientHeight/Math.max(1,bounds.height)
+      const x=(event.clientX-bounds.left)*scaleX,y=(event.clientY-bounds.top)*scaleY
+      if(x<0||y<0||x>canvas.clientWidth||y>canvas.clientHeight)return
+      const previousX=Number(canvas.dataset.pointerInkX||x),previousY=Number(canvas.dataset.pointerInkY||y)
+      canvas.dataset.pointerInkX=String(x);canvas.dataset.pointerInkY=String(y)
+      pointerRenderer.move(x,y,(x-previousX)*60,(y-previousY)*60)
+    }
+    const pointerLeave=()=>{delete canvas.dataset.pointerInkX;delete canvas.dataset.pointerInkY}
+    root.addEventListener('pointermove',pointerMove,{passive:true});root.addEventListener('pointerleave',pointerLeave,{passive:true})
     // Bootstrap data and font measurements must not grow the initial pine
     // into a forest. Additions follow an actual interface interaction.
     const interact=()=>{interactionUntil=performance.now()+2200}
@@ -111,6 +131,7 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
       if(!available)return
       const enabled=latest.current.visible&&document.visibilityState!=='hidden'&&!reduced.matches&&!contrast.matches&&!forced.matches
       renderer.setMotion(enabled,latest.current.videoActive?15:24)
+      pointerRenderer.setMotion(enabled)
       canvas.dataset.sceneMotion=enabled?'running':latest.current.visible?'still':'paused';canvas.dataset.sceneFps=String(latest.current.videoActive?15:24)
       if(latest.current.visible)schedule()
     }
@@ -127,15 +148,19 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
       alive=false
       clearTimeout(pending);clearTimeout(settlePending);clearTimeout(revealPending);resize.disconnect();mutations.disconnect();root.removeEventListener('scroll',schedule,true)
       root.removeEventListener('click',interact);root.removeEventListener('keydown',interact)
+      root.removeEventListener('pointermove',pointerMove);root.removeEventListener('pointerleave',pointerLeave)
       for(const query of [reduced,contrast,forced])query.removeEventListener('change',motion)
       document.removeEventListener('visibilitychange',motion);delete root.dataset.inkSceneReady
       canvas.removeEventListener('webglcontextlost',lost);canvas.removeEventListener('webglcontextrestored',restored)
-      renderer.dispose();rendererRef.current=null;refreshRef.current=()=>{}
+      pointerRenderer.dispose();pointerRendererRef.current=null;renderer.dispose();rendererRef.current=null;refreshRef.current=()=>{}
     }
   },[generation])
-  useEffect(()=>{rendererRef.current?.setPalette(inkPalettes[tone])},[tone])
+  useEffect(()=>{rendererRef.current?.setPalette(inkPalettes[tone]);pointerRendererRef.current?.setPalette(inkPalettes[tone])},[tone])
   useEffect(()=>{refreshRef.current()},[visible,videoActive,layoutKey])
-  return <canvas ref={canvasRef} className="ink-landscape" aria-hidden="true" data-visible={visible}/>
+  return <>
+    <canvas ref={canvasRef} className="ink-landscape" aria-hidden="true" data-visible={visible}/>
+    <canvas ref={pointerCanvasRef} className="ink-pointer-canvas" aria-hidden="true" data-visible={visible}/>
+  </>
 }
 
 export function InkLandscape(props:ThemeSceneProps|ThemeEntranceProps){

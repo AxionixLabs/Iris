@@ -1,3 +1,4 @@
+/** 全屏区域截图编辑器：承载原图与标注画布、截图历史侧栏、选区手柄、浮动标注工具栏及 AI 一键提单入口。 */
 import {Button} from '../controls/Button'
 import { type CSSProperties } from 'react'
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleAlert, ClipboardCopy, Clock, Eraser, History as HistoryIcon, Image as ImageIcon, LoaderCircle, PencilLine, Redo2, RotateCcw, Save, Scan, Sparkles, Square, Type, Undo2, X } from '../../themes/icons'

@@ -1,22 +1,34 @@
+/**
+ * 应用全局前端配置模块：维护主视图导航持久化、PC 桌面软件目录，
+ * 以及移动端与桌面端默认 AI 缺陷分析提示词模板的规范化逻辑。
+ */
 import type { AiPromptTemplate, MainTab, MainViewState, PcSoftware, SettingsSection } from '../domain/types'
 
 const mainViewStorageKey = 'deskflow.main-view.v1'
 
-// Temporary entry visibility; keep the implementations available for restoration.
+// 临时控制功能入口可见性，保留底层实现以便后续恢复。
 export const uiFeatureVisibility = {
   issueFeedback:false,
 }
 
+/** 主界面默认激活的标签页与设置子分组。 */
 export const defaultMainView:MainViewState = {tab:'device',settingsSection:'appearance'}
+
+/** 支持进行日志分析与提单的 PC 桌面软件目录。 */
 export const pcSoftwareCatalog:PcSoftware[] = [
   {id:'neewer-control-center',name:'NEEWER Control Center',target_name:'NEEWER Control Center',prompt_template_id:'default-pc-ncc'},
   {id:'neewer-teleprompter',name:'NEEWER Teleprompter',target_name:'NEEWER Teleprompter',prompt_template_id:'default-pc-teleprompter'},
 ]
 
+/**
+ * 从 localStorage 读取上次的主视图状态，并将历史版本的标签页与设置分区名称
+ * 映射到当前有效值；解析失败时回退到默认视图。
+ */
 export const loadMainViewState = ():MainViewState => {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(mainViewStorageKey) || '{}')
-    const tab = ['settings','device','devicemesh','pc-desktop'].includes(parsed?.tab) ? parsed.tab as MainTab : defaultMainView.tab
+    const rawTab = parsed?.tab === 'devicemesh' ? 'aether' : parsed?.tab
+    const tab = ['settings','device','aether','pc-desktop'].includes(rawTab) ? rawTab as MainTab : defaultMainView.tab
     const settingsSectionMap:Record<string,SettingsSection> = {
       appearance:'appearance', font:'appearance',
       hotkeys:'hotkeys', screenshot:'hotkeys',
@@ -30,12 +42,14 @@ export const loadMainViewState = ():MainViewState => {
 
 const legacyDefaultAiPrompt = '你是一名移动端软件缺陷分析助手。请结合日志、缺陷发生节点截图和录屏，识别最可能的故障现象与根因，并生成可直接提交到禅道的 Bug 信息，包括标题、复现步骤、实际结果、预期结果、影响范围和关键分析依据。不要编造附件中不存在的事实。'
 
+/** 移动端设备缺陷分析的默认 AI 提示词模板。 */
 export const defaultAiPromptTemplate:AiPromptTemplate = {
   id:'default-mobile-bug',
   name:'Neewer Home',
   prompt:'项目上下文使用规则\n\n1、缺陷标题前缀：【Test】\n2、安卓开发：xxx；iOS开发：xxx',
 }
 
+/** NEEWER Control Center 桌面端日志分析的默认 AI 提示词模板。 */
 export const defaultPcAiPromptTemplate:AiPromptTemplate = {
   id:'default-pc-ncc',
   name:'NEEWER Control Center',
@@ -47,6 +61,7 @@ export const defaultPcAiPromptTemplate:AiPromptTemplate = {
   ].join('\n\n'),
 }
 
+/** NEEWER Teleprompter 桌面端日志分析的默认 AI 提示词模板。 */
 export const defaultPcTeleprompterAiPromptTemplate:AiPromptTemplate = {
   id:'default-pc-teleprompter',
   name:'NEEWER Teleprompter',
@@ -58,11 +73,19 @@ export const defaultPcTeleprompterAiPromptTemplate:AiPromptTemplate = {
   ].join('\n\n'),
 }
 
+/**
+ * 确保内置的 PC 桌面端 AI 提示词模板存在于模板列表中；
+ * 若已存在同 id 或同名称模板，或列表已达 20 条上限，则跳过补充。
+ */
 export const includePcAiPromptTemplate = (templates:AiPromptTemplate[]):AiPromptTemplate[] =>
   [defaultPcAiPromptTemplate,defaultPcTeleprompterAiPromptTemplate].reduce((current,template) =>
     current.length>=20 || current.some(item => item.id === template.id || item.name === template.name)
       ? current : [...current,template],templates)
 
+/**
+ * 校验并清洗用户配置的 AI 提示词模板列表：
+ * 过滤非法 ID 与空字段、按 ID 去重、限制数量与文本长度，并将旧版默认模板平滑迁移。
+ */
 export const normalizeAiPromptTemplates = (raw:unknown):AiPromptTemplate[] => {
   const seen = new Set<string>()
   const templates = (Array.isArray(raw) ? raw : []).flatMap((item:any) => {
@@ -78,6 +101,7 @@ export const normalizeAiPromptTemplates = (raw:unknown):AiPromptTemplate[] => {
   return templates.length ? templates : [{...defaultAiPromptTemplate}]
 }
 
+/** 将当前主视图标签页与设置子分组持久化到 localStorage。 */
 export const saveMainViewState = (value:MainViewState) => {
   window.localStorage.setItem(mainViewStorageKey,JSON.stringify(value))
 }

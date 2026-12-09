@@ -1,3 +1,7 @@
+/**
+ * 原生宿主 RPC 桥与全局窗口回调类型声明及等待封装。
+ * 生产环境通过 window.deskflowNative.api 与 WinForms/WebView2 通信，开发模式回退到 browserMock。
+ */
 import { createBrowserMockApi } from './browserMock'
 import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
 
@@ -26,8 +30,7 @@ export type WindowTransitionNativeApi = {
   complete_window_transition:(transitionId:string)=>Promise<{ok:boolean;message?:string}>
 }
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi>
-// Optional final boolean for device submission RPCs. False explicitly omits the
-// default video frame; the native host must not regenerate it as a fallback.
+// 设备提单 RPC 末尾可选布尔参数：传入 false 表示明确忽略默认视频抽帧，原生宿主不得自动补帧兜底。
 export type DeviceSubmissionFrameChoice = boolean
 export type RecordsDialogMode = 'submission-records' | 'device-logs'
 export type WorkflowEvent =
@@ -57,12 +60,15 @@ declare global {
   }
 }
 
+/** 开发模式下启用浏览器 Mock 接口，便于脱离原生宿主独立调试界面。 */
 const browserMockApi = import.meta.env.DEV ? createBrowserMockApi() : undefined
 
+/** 获取当前可用的原生或 Mock API 实例。 */
 export const api = ():NativeApi|undefined => window.deskflowNative?.api ?? browserMockApi
 export const hasApiMethod = (candidate:NativeApi|null|undefined,name:string):candidate is NativeApi =>
   !!candidate && typeof candidate[name] === 'function'
 
+/** 等待原生宿主注入 deskflowNative 桥（监听 deskflowready 事件并轮询兜底）。 */
 export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promise(resolve => {
   if (!window.deskflowNative && !browserMockApi) {
     resolve(null)
@@ -94,6 +100,7 @@ export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promis
   finish()
 })
 
+/** 调用测试包管理相关原生 RPC，若宿主版本过旧则抛出中文提示。 */
 export async function callReleaseApi<K extends keyof ReleaseNativeApi>(method:K,...args:Parameters<ReleaseNativeApi[K]>):Promise<Awaited<ReturnType<ReleaseNativeApi[K]>>> {
   const nativeApi = await waitForApi(3000)
   if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持测试包功能，请重启更新后的 DeskFlow')

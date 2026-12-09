@@ -6,6 +6,9 @@ using Microsoft.Win32;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Windows 桌面集成实现：负责开机自启注册表管理、文件/URI 启动及可执行扩展名判断。
+    /// </summary>
     internal sealed class WindowsDesktopIntegration : IDesktopIntegration
     {
         private readonly IPlatformPaths paths;

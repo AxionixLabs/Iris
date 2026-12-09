@@ -4,8 +4,7 @@ using System.Linq;
 
 namespace DeskFlow.Native
 {
-    // Called only on the host UI thread. Connection snapshots are independent
-    // from slow device-detail queries and video finalization.
+    // 仅在宿主 UI 线程调用。设备连接状态通知快照独立于耗时的设备详情查询和视频封尾流程。
     internal sealed class DeviceConnectionNotifications
     {
         private sealed class DeviceState
@@ -76,8 +75,7 @@ namespace DeskFlow.Native
                 if (state == "device")
                 {
                     device.ConnectedRevision = snapshot.ConnectionRevisionOf(serial);
-                    // Prefer one success toast after the recorder is ready. If
-                    // capture cannot start, do not claim that it is recording.
+                    // 尽量在后台录制就绪后只弹出一条成功通知；若录制未能启动，则不提示“正在录制”。
                     device.DueAt = utcNow().AddSeconds(5);
                 }
                 else if (state == "disconnected" || (state == "offline" && previous == "device"))
@@ -87,8 +85,7 @@ namespace DeskFlow.Native
                 }
                 else if (state != "connecting")
                 {
-                    // Authorization and validation errors may be transient
-                    // during USB enumeration. A newer state cancels this toast.
+                    // USB 枚举期间的未授权或校验异常可能是瞬态；若 2 秒内切换到新状态则取消该提示。
                     device.DueAt = utcNow().AddSeconds(2);
                 }
             }

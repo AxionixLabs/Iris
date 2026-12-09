@@ -3,6 +3,9 @@ using System.Runtime.InteropServices;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Windows Acrylic / DWM 背景材质与圆角、深色标题栏属性控制器。
+    /// </summary>
     internal sealed class WindowsAcrylicBackdrop
     {
         internal static readonly int WindowsBuild = GetWindowsBuild();
@@ -46,10 +49,8 @@ namespace DeskFlow.Native
             int cornerResult = ApplyCorners(window, useRoundedCorners);
             int alphaResult = windowsBuild >= 26100
                 ? NativeMethods.DwmSetWindowAttribute(window, 39, ref redirectionAlpha, sizeof(int)) : -1;
-            // Keep AccentPolicy Acrylic and DWMWA_SYSTEMBACKDROP_TYPE separate.
-            // Combining them can leave an opaque surface on Windows 11/LTSC.
-            // Configure a new HWND once. Reopening a window or changing its CSS
-            // theme must not tear down its live Acrylic surface.
+            // 将 AccentPolicy Acrylic 与 DWMWA_SYSTEMBACKDROP_TYPE 分开设置，避免 Windows 11/LTSC 下两者叠加导致表面变不透明；
+            // 新句柄仅配置一次，重新显示窗口或切换前端 CSS 主题时不销毁现有 Acrylic 表面。
             if (windowsBuild >= 22621)
                 NativeMethods.DwmSetWindowAttribute(window, 38, ref noBackdrop, sizeof(int));
             int accentResult = windowsBuild >= 17134
@@ -84,10 +85,7 @@ namespace DeskFlow.Native
             Reset();
         }
 
-        // Windows 10's Accent Acrylic recomputes the blur surface for every
-        // position in the native move loop. Use a lightweight gradient while
-        // moving so slow drags do not queue expensive DWM recompositions.
-        // Windows 11 keeps its existing compositor path.
+        // Windows 10 的 Accent Acrylic 会在拖动循环的每个位置重新计算模糊区域，拖动期间改用轻量纯色渐变，避免 DWM 队列堆积；Windows 11 保持原有合成路径。
         internal void SetMoving(IntPtr window, bool isMoving)
         {
             if (!initialized || !active || appliedWindow != window || windowsBuild >= 22000 ||
@@ -114,8 +112,7 @@ namespace DeskFlow.Native
                 ? NativeMethods.DwmSetWindowAttribute(window, 33, ref corner, sizeof(int)) : -1;
         }
 
-        // Environment.OSVersion can report a compatibility version when the
-        // host has no Windows 10 manifest. Query the real build for DWM gates.
+        // 未声明 Windows 10 清单时 Environment.OSVersion 可能返回兼容版本号，此处直接查询真实系统构建号用于 DWM 版本门控。
         private static int GetWindowsBuild()
         {
             try

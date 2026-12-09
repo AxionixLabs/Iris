@@ -1,3 +1,4 @@
+/** 主题工作台预览子页面入口：在隔离的 iframe 与内存存储中加载指定主题配置并响应元素定位高亮。 */
 import {createBrowserMockApi} from '../platform/browserMock'
 import {themePackageLoader} from '../themes/themePackageRegistry'
 import type {ThemeManifest} from '../themes/types'
@@ -6,7 +7,7 @@ export type PreviewPayload={manifest:ThemeManifest;css:string;variables:Record<s
 declare global {interface Window {__themePreview?:PreviewPayload}}
 const payload=window.parent.__themePreview
 if(!import.meta.env.DEV||window.parent===window||!payload)throw Error('预览入口只允许由本机主题工作台打开')
-// Isolate drafts/tasks from the developer's normal application storage.
+// 将草稿与任务存储隔离在内存 Map 中，避免污染开发者本地正常应用的 localStorage。
 const memory=new Map<string,string>()
 Object.defineProperty(window,'localStorage',{value:{get length(){return memory.size},clear:()=>memory.clear(),getItem:(key:string)=>memory.get(key)??null,key:(index:number)=>[...memory.keys()][index]??null,removeItem:(key:string)=>memory.delete(key),setItem:(key:string,value:string)=>memory.set(key,String(value))}})
 const now=Date.now()
@@ -60,7 +61,7 @@ window.addEventListener('message',event=>{
    elements[0].scrollIntoView({block:'nearest'});const r=elements[0].getBoundingClientRect()
    highlight=document.createElement('div');highlight.dataset.themeHighlight='true';highlight.style.cssText=`position:fixed;pointer-events:none;z-index:2147483647;outline:3px solid #00c9ec;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;`;document.body.appendChild(highlight)
   }
- }catch{/* A pseudo selector can have no DOM counterpart; use the property sample. */}
+ }catch{/* 伪类选择器可能没有对应的真实 DOM 节点，此时退回右侧属性样例展示。 */}
  if(!count&&attempt<8){setTimeout(()=>locate(attempt+1),100);return}
  parent.postMessage({kind:'theme-located',count,id:event.data.id},location.origin)
  }

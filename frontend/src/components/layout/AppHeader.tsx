@@ -1,3 +1,4 @@
+/** 主窗口顶部标题栏组件：包含品牌标识、拖动热区、禅道连接状态、提单记录入口及窗口控制按钮。 */
 import {Button} from '../controls/Button'
 import {ThemeBrand} from '../../themes/ThemeBrand'
 import { Maximize2, Minimize2, Minus, X } from '../../themes/icons'

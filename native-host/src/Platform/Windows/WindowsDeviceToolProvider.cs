@@ -6,6 +6,9 @@ using System.Linq;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Windows 平台设备工具（ADB、AAPT、scrcpy、FFmpeg）路径探测与 WinGet 安装启动器。
+    /// </summary>
     internal sealed class WindowsDeviceToolProvider : IDeviceToolProvider
     {
         private readonly IPlatformPaths paths;
@@ -40,9 +43,7 @@ namespace DeskFlow.Native
             string localAdb = candidates.FirstOrDefault(File.Exists);
             if (!String.IsNullOrWhiteSpace(localAdb)) return localAdb;
 
-            // A scrcpy distribution may ship adb alongside scrcpy.exe. Prefer
-            // an independently configured/local adb above; only use this copy
-            // when no local adb candidate was found.
+            // scrcpy 发行包常自带 adb.exe，此处优先使用前面找到的独立配置/本地 adb，找不到时再回退到随包副本。
             string scrcpy = FindScrcpy();
             if (!String.IsNullOrWhiteSpace(scrcpy))
             {
@@ -190,9 +191,7 @@ namespace DeskFlow.Native
 
         private void AddPathCandidates(List<string> candidates, string executable)
         {
-            // A launcher may retain an old environment after a tool is installed
-            // or upgraded. Read persisted PATH values on every detection as well,
-            // without changing this process or its children's environment.
+            // 启动器拉起宿主后可能仍持有旧环境变量；每次检测同步读取用户/系统持久化 PATH，但不改动当前进程及子进程环境。
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (EnvironmentVariableTarget target in new[] { EnvironmentVariableTarget.Process,
                 EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })

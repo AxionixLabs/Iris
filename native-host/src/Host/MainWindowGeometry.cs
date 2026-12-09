@@ -3,8 +3,7 @@ using System.Drawing;
 
 namespace DeskFlow.Native
 {
-    // Only the main window follows 8:5. Dialogs and full-screen surfaces keep
-    // their own geometry. Width is the source of truth; height is derived.
+    // 仅主窗口严格遵守 8:5 比例（以宽度为基准推导高度）；弹窗与全屏窗口保留各自独立几何尺寸。
     internal static class MainWindowGeometry
     {
         internal const int MinimumWidth = 832;
@@ -37,7 +36,7 @@ namespace DeskFlow.Native
 
         internal static Rectangle Resize(Rectangle proposed, int edge, Rectangle workArea)
         {
-            bool vertical = edge == 3 || edge == 6; // WMSZ_TOP / WMSZ_BOTTOM
+            bool vertical = edge == 3 || edge == 6; // 对应 Win32 缩放方向常量 WMSZ_TOP / WMSZ_BOTTOM
             int width = vertical ? (int)Math.Round(proposed.Height * 8.0 / 5.0) : proposed.Width;
             Size size = FitSize(width, workArea);
             bool left = edge == 1 || edge == 4 || edge == 7;
@@ -53,8 +52,7 @@ namespace DeskFlow.Native
             bool right = edge == 2 || edge == 5 || edge == 8;
             bool top = edge == 3 || edge == 4 || edge == 5;
             bool bottom = edge == 6 || edge == 7 || edge == 8;
-            // Keep an invertible rectangle when the pointer crosses the
-            // opposite edge; Resize applies the actual minimum dimensions.
+            // 指针越过对边时仍维持可反向恢复的矩形边界，随后由 Resize 统一钳位到最小尺寸。
             int x = left ? Math.Min(start.Right - 1, start.Left + deltaX) : start.Left;
             int y = top ? Math.Min(start.Bottom - 1, start.Top + deltaY) : start.Top;
             int endX = right ? Math.Max(start.Left + 1, start.Right + deltaX) : start.Right;

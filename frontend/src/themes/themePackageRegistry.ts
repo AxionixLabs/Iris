@@ -1,3 +1,4 @@
+/** 运行时主题包目录注册表：汇总内置主题摘要并同步宿主导入的外部 .dftheme 主题包。 */
 import catalog from 'virtual:deskflow-theme-catalog'
 import type {ThemePackageDefinition} from './types'
 import {ThemePackageLoader} from './themePackageLoader'
@@ -14,6 +15,7 @@ const installed=new Map<string,string>(),listeners=new Set<()=>void>()
 let revision=0,request=0
 export const subscribeThemeCatalog=(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener)}}
 export const themeCatalogRevision=()=>revision
+/** 从原生宿主或开发服务器拉取最新主题包目录，增量注册/注销外部主题包并通知订阅方刷新。 */
 export async function refreshThemeCatalog(force=false){
  const native=api()
  if(!native?.get_theme_packages&&!import.meta.env.DEV)return

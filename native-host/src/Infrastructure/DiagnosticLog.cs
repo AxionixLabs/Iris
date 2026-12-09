@@ -11,7 +11,10 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
-    // Shared with the standalone updater. Redaction always precedes disk writes.
+    // 与独立更新器共享；所有日志落盘前必须先经过脱敏处理。
+    /// <summary>
+    /// 日志脱敏器：在诊断信息写入磁盘前移除口令、令牌、Cookie、私钥、JWT 及图片 Base64 等敏感内容。
+    /// </summary>
     internal static class LogRedactor
     {
         private const string Hidden = "[REDACTED]";
@@ -33,6 +36,9 @@ namespace DeskFlow.Native
             return new Regex(value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         }
 
+        /// <summary>
+        /// 判断字段名是否属于敏感键（如密码、令牌、鉴权头、账号或 Base64 图像数据）。
+        /// </summary>
         internal static bool SensitiveKey(string key)
         {
             string name = Regex.Replace(key ?? "", "[^a-zA-Z0-9]", "").ToLowerInvariant();
@@ -44,6 +50,9 @@ namespace DeskFlow.Native
                 name == "base64" || name.EndsWith("base64") || name == "imagedata";
         }
 
+        /// <summary>
+        /// 递归清洗字典、集合、异常与字符串中的敏感字段；剪贴板场景下同时屏蔽正文内容。
+        /// </summary>
         internal static object Sanitize(object value, bool clipboard = false)
         {
             if (value == null) return null;
@@ -73,6 +82,9 @@ namespace DeskFlow.Native
             return value;
         }
 
+        /// <summary>
+        /// 按 RPC 方法名屏蔽敏感参数（如凭据配置、剪贴板与截图数据），避免原始负载进入日志。
+        /// </summary>
         internal static object RpcArguments(string method, object[] args)
         {
             object[] values = (object[])(args ?? new object[0]).Clone();
@@ -85,12 +97,18 @@ namespace DeskFlow.Native
             return Sanitize(values);
         }
 
+        /// <summary>
+        /// 先脱敏再序列化为 JSON 字符串，序列化异常时返回安全的占位文本。
+        /// </summary>
         internal static string Serialize(object value)
         {
             try { return new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue }.Serialize(Sanitize(value)); }
             catch { return "\"[REDACTED: unable to safely format diagnostic data]\""; }
         }
 
+        /// <summary>
+        /// 对任意文本中的内嵌 JSON、私钥、URL 凭据与查询参数、Cookie、Authorization 头及 JWT 进行脱敏。
+        /// </summary>
         internal static string Redact(string value)
         {
             try
@@ -150,11 +168,17 @@ namespace DeskFlow.Native
         }
     }
 
+    /// <summary>
+    /// 诊断日志写入器：负责跨进程互斥写入、按体积自动归档及不可写路径下的临时目录兜底。
+    /// </summary>
     internal static class DiagnosticLog
     {
         internal const long ArchiveBytes = 10L * 1024L * 1024L;
         private static readonly int ProcessId = Process.GetCurrentProcess().Id;
 
+        /// <summary>
+        /// 将脱敏后的日志记录追加到指定文件，达到归档阈值时按时间戳与 GUID 轮转至 Logs 子目录。
+        /// </summary>
         internal static void Write(string path, string message)
         {
             string safe = LogRedactor.Redact(message);
@@ -163,6 +187,7 @@ namespace DeskFlow.Native
             try
             {
                 string fullPath = Path.GetFullPath(path);
+                // 按目标路径哈希生成跨进程命名 Mutex，避免多进程（如宿主与更新器）并发追加或归档时发生竞争。
                 string mutexName;
                 using (SHA256 hash = SHA256.Create())
                     mutexName = "Local\\DeskFlow.Log." + BitConverter.ToString(hash.ComputeHash(
@@ -188,7 +213,7 @@ namespace DeskFlow.Native
             }
             catch (Exception exception)
             {
-                // Keep diagnostics available if the configured location is unwritable.
+                // 若配置路径不可写（权限不足或路径损坏），降级写入系统临时目录以保留诊断线索。
                 try
                 {
                     string fallback = Path.Combine(Path.GetTempPath(), "DeskFlowLogs");

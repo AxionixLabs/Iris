@@ -5,6 +5,9 @@ using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Windows 平台标准目录与路径提供器（配置、缓存、日志、截图与安装根目录）。
+    /// </summary>
     internal sealed class WindowsPlatformPaths : IPlatformPaths
     {
         private readonly string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -46,6 +49,7 @@ namespace DeskFlow.Native
         public string DownloadsDirectory { get { return Path.Combine(userProfile, "Downloads"); } }
         public string DesktopDirectory { get { return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } }
 
+        /// <summary>识别是否为“安装目录/App/版本号”结构，若是则回溯返回顶层安装目录。</summary>
         internal static string ResolveApplicationInstallDirectory(string baseDirectory, string localApplicationData)
         {
             try

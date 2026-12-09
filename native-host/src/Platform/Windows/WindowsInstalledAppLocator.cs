@@ -6,6 +6,9 @@ using Microsoft.Win32;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 通过 Windows 注册表卸载项（32/64 位 HKLM 与 HKCU）定位已安装桌面软件的安装目录。
+    /// </summary>
     internal sealed class WindowsInstalledAppLocator : IInstalledAppLocator
     {
         private const string UninstallRoot = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";

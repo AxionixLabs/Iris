@@ -1,3 +1,7 @@
+/**
+ * 浏览器开发预览模式下的原生 API Mock 实现。
+ * 模拟设备连接、剪贴板、PC 日志、测试包下载及 AI 提单流程，便于无原生宿主时调试界面。
+ */
 import {version as frontendVersion} from '../../package.json'
 import { defaultAiPromptTemplate, defaultPcAiPromptTemplate } from '../app/config'
 import type { AndroidDevice, AndroidLogApp, Clip, DeviceLogRecord, DeviceToolState, ReleaseArtifact, ReleaseDownloadState, UpdateState } from '../domain/types'
@@ -82,6 +86,7 @@ const initialConfig = {
   font_description_size:10, font_description_bold:false,
 }
 
+/** 创建模拟 `window.deskflowNative.api` 的异步方法集合。 */
 export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<any>> => {
   let config = {...initialConfig}
   const pcAnalysis = new Map<string, {createdAt:number; response:any}>()

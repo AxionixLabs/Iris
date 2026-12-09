@@ -1,7 +1,7 @@
+/** 亮暗主题切换的圆形遮罩过渡动画控制器。 */
 type Theme = 'dark' | 'light'
 
-// Keep an inert copy of the outgoing theme above the live React tree while the
-// circular mask reveals the new theme. It reuses the shell's theme variables.
+// 在真实 React 树上方保留一份不可交互的旧主题 DOM 副本，通过圆形裁剪遮罩渐显新主题，直接复用外壳的主题变量。
 export async function transitionTheme(nextTheme:Theme, applyTheme:()=>void) {
   const source = document.querySelector<HTMLElement>('.app-shell:not(.dialog-shell)')
   if (!source || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -27,7 +27,7 @@ export async function transitionTheme(nextTheme:Theme, applyTheme:()=>void) {
   let finish:(event:AnimationEvent)=>void = () => {}
   try {
     document.body.appendChild(layer)
-    // Scroll offsets only take effect after the copy has a layout box.
+    // 克隆节点挂载并生成布局框后，滚动偏移同步才能生效。
     sourceNodes.forEach((node, index) => {
       mirrorNodes[index].scrollTop = node.scrollTop
       mirrorNodes[index].scrollLeft = node.scrollLeft
@@ -40,7 +40,7 @@ export async function transitionTheme(nextTheme:Theme, applyTheme:()=>void) {
       layer.addEventListener('animationcancel', finish)
       timeout = window.setTimeout(resolve, 850)
     })
-    // Start the outgoing copy's animation before React applies the new theme.
+    // 先启动旧主题副本的离场动画，再由 React 应用新主题样式。
     layer.getAnimations()
     applyTheme()
     await finished

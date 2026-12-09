@@ -1,3 +1,4 @@
+/** 主题品牌标识渲染组件：优先使用包内自定义 Brand 组件，其次渲染品牌 Logo 图片或回退图标。 */
 import {useState} from 'react'
 import {useThemePackage,useThemeRuntime} from './ThemePackageProvider'
 import {ThemeIcon} from './icons'

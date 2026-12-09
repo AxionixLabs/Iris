@@ -1,3 +1,4 @@
+/** 主题配置规范化、字体变量生成及串行化主题切换管理器。 */
 import type {ThemeTone} from './types'
 
 export type ThemeConfig=Record<string,unknown>
@@ -11,6 +12,7 @@ export function resolveThemeSelection<T extends {id:string}>(config:ThemeConfig,
   return {id,tone,manifest:packages[id]}
 }
 
+/** 根据当前配置与全局字体设置生成四类标准字号与字重 CSS 变量。 */
 export function resolveFontVariables(config:ThemeConfig):Record<string,string>{
   const result:Record<string,string>={}
   for(const [role,fallback,weight] of [['app_title',14,'700'],['feature_title',25,'700'],['feature_body',12,'400'],['description',10,'400']] as const){
@@ -22,7 +24,7 @@ export function resolveFontVariables(config:ThemeConfig):Record<string,string>{
   return result
 }
 
-// One manager per WebView. The host's config-updated event synchronizes realms.
+// 每个 WebView 窗口持有一个管理器实例；由宿主的 config-updated 事件跨窗口同步配置。
 export type PreparedThemeChange={apply:()=>void;rollback:()=>void}
 export class ThemeManager {
   private config:ThemeConfig

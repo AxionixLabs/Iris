@@ -7,8 +7,7 @@ using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
-    // A separate HWND covers the destination before the host/WebView resize.
-    // A DOM overlay cannot cover pixels outside the old WebView surface.
+    // 在宿主与 WebView 调整尺寸前用独立窗体遮盖目标区域；DOM 覆盖层无法覆盖旧 WebView 表面之外的像素。
     internal sealed class WindowTransitionForm : Form
     {
         private readonly Timer timeout = new Timer { Interval = 4000 };
@@ -41,7 +40,7 @@ namespace DeskFlow.Native
             get
             {
                 CreateParams value = base.CreateParams;
-                value.ExStyle |= 0x08000000 | NativeMethods.WS_EX_TOOLWINDOW; // WS_EX_NOACTIVATE
+                value.ExStyle |= 0x08000000 | NativeMethods.WS_EX_TOOLWINDOW; // 启用 WS_EX_NOACTIVATE，避免过渡遮罩抢占焦点
                 return value;
             }
         }
@@ -50,8 +49,7 @@ namespace DeskFlow.Native
         {
             Show(owner);
             Update();
-            // The solid cover must reach desktop composition before Bounds
-            // expands the underlying Acrylic window.
+            // 必须确保纯色遮罩先提交到桌面合成器，再扩展底层 Acrylic 窗口的 Bounds。
             NativeMethods.DwmFlush();
             timeout.Start();
         }

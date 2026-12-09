@@ -10,6 +10,9 @@ using System.Threading;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 表示某一时刻的 ADB 设备列表不可变快照，供各业务模块安全读取或广播通知。
+    /// </summary>
     internal sealed class AdbDeviceSnapshot
     {
         internal readonly long Revision;
@@ -39,6 +42,10 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object>[] Devices { get { return Copy(devices); } }
         internal bool IsOnline(string serial) { return StateOf(serial) == "device"; }
+        /// <summary>
+        /// 返回指定设备本次保持在线（<c>device</c>）状态的起始连接修订号；
+        /// 用于区分设备拔插重连前后的不同连接会话，避免旧会话误复用。
+        /// </summary>
         internal long ConnectionRevisionOf(string serial)
         {
             Dictionary<string, object> device = devices.FirstOrDefault(item =>
@@ -72,8 +79,8 @@ namespace DeskFlow.Native
         }
     }
 
-    // Owns device discovery for every business module. A quiet tracker is normal;
-    // it sends full, length-prefixed snapshots only when the device list changes.
+    // 统一接管所有业务模块的 ADB 设备发现与状态追踪。
+    // 监听流在无设备变化时保持静默属于正常行为，仅当设备列表变更时才会发送带长度前缀的完整快照。
     internal sealed class AdbDeviceManager : IDisposable
     {
         private readonly object gate = new object();
@@ -139,6 +146,9 @@ namespace DeskFlow.Native
             return Current;
         }
 
+        /// <summary>
+        /// 后台低频兜底校验循环：在监听流异常或初始化阶段定时探测设备列表，出错时采用指数退避（上限 30 秒）避免高频空转。
+        /// </summary>
         private void ValidateLoop()
         {
             WaitHandle[] waits = { stop, refreshRequested };
@@ -161,8 +171,7 @@ namespace DeskFlow.Native
                 lock (gate)
                 {
                     if (disposed) return;
-                    // Coalesce initial readers with a tracker snapshot that arrived
-                    // while they were waiting for the single validation command.
+                    // 将初次并发读取请求与等待单一校验命令期间刚到达的监听快照合并，避免重复执行探测。
                     if (onlyIfUninitialized && initialized) return;
                     epoch = streamEpoch;
                 }
@@ -185,7 +194,7 @@ namespace DeskFlow.Native
                 AdbDeviceSnapshot update;
                 lock (gate)
                 {
-                    // A late polling result must never undo a newer USB event.
+                    // 较晚返回的轮询结果绝不能覆盖更新的 USB 监听事件快照（通过 streamEpoch 校验代数）。
                     if (disposed || epoch != streamEpoch) return;
                     adbPath = executable;
                     available = executable.Length > 0;
@@ -204,6 +213,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 维持 <c>adb track-devices -l</c> 长连接监听循环，以实时感知设备热插拔与状态变更。
+        /// </summary>
         private void TrackLoop()
         {
             int retry = retryIntervalMs;
@@ -270,8 +282,7 @@ namespace DeskFlow.Native
                     interrupted = UpdateLocked(devices);
                 }
                 Publish(interrupted);
-                // Query once on loss of the listener; never kill/restart the ADB
-                // server, which may belong to another application.
+                // 监听连接中断时触发一次兜底查询；绝不强行终止或重启 ADB server，因为该守护进程可能正由其他应用共享。
                 refreshRequested.Set();
                 if (stop.WaitOne(retry)) return;
                 retry = Math.Min(retry * 2, 30000);
@@ -310,9 +321,8 @@ namespace DeskFlow.Native
                         if (!process.Start()) throw new IOException("无法启动 adb 设备检测");
                         if (arguments == "start-server") preparationProcess = process;
                         else validationProcess = process;
-                        // A cold start-server may spawn the shared daemon.
-                        // Keep it out of the kill-on-close child job; only the
-                        // short-lived preparation client is owned by this manager.
+                        // 冷启动 start-server 时可能拉起全局共享的 ADB 守护进程。
+                        // 不将其纳入随宿主关闭而强杀的子进程作业对象；本管理器仅持有短生命周期的准备命令客户端。
                         if (processTracker != null && arguments != "start-server") processTracker(process);
                     }
                     process.BeginOutputReadLine();
@@ -343,6 +353,7 @@ namespace DeskFlow.Native
             }
         }
 
+        // 在持锁状态下比对前后设备集合与元数据；若无任何变化则返回 null，跳过无意义的快照重建与事件广播。
         private AdbDeviceSnapshot UpdateLocked(Dictionary<string, object>[] next)
         {
             Dictionary<string, Dictionary<string, object>> before = devices.ToDictionary(item => (string)item["serial"], StringComparer.OrdinalIgnoreCase);
@@ -372,6 +383,7 @@ namespace DeskFlow.Native
             return snapshot;
         }
 
+        // 广播快照变更并隔离各订阅者异常，防止单个业务模块的回调失败影响其余模块接收设备更新。
         private void Publish(AdbDeviceSnapshot update)
         {
             if (update == null) return;
@@ -443,6 +455,7 @@ namespace DeskFlow.Native
             }
         }
 
+        // 按 ADB 协议读取 4 字节十六进制长度前缀及对应 UTF-8 载荷，同时限制最大帧长以防止异常流导致内存暴涨。
         internal static string ReadSnapshot(Stream stream)
         {
             byte[] header = ReadExact(stream, 4);
@@ -476,6 +489,9 @@ namespace DeskFlow.Native
             try { if (process != null && !process.HasExited) { process.Kill(); process.WaitForExit(1000); } } catch { }
         }
 
+        /// <summary>
+        /// 停止设备监听与校验线程并终止活跃子进程；仅在确认后台线程已退出后才释放同步句柄，防止并发访问已销毁对象。
+        /// </summary>
         public void Dispose()
         {
             Process tracker;

@@ -7,6 +7,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 独立宿主页 WebView2 弹窗容器：托管剪贴板弹出窗、全屏截图窗以及提单/记录/日志工作流独立窗口。
+    /// </summary>
     internal sealed class WebViewDialogForm : Form
     {
         private readonly MainForm owner;
@@ -46,9 +49,7 @@ namespace DeskFlow.Native
             StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
                 String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
                 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
-            // Workflow windows share the main process's Windows application
-            // identity, so Explorer groups their previews under DeskFlow.
-            // Keep them unowned for independent focus and minimize behavior.
+            // 工作流独立窗口共享主进程的 Windows 应用身份，使资源管理器将其聚合在 DeskFlow 预览下；同时保持无 Owner，以支持独立焦点与最小化。
             ShowInTaskbar = IsWorkflowWindow;
             if (IsWorkflowWindow) Icon = owner.Icon;
             TopMost = IsClipboardWindow;
@@ -61,9 +62,7 @@ namespace DeskFlow.Native
                 Bounds = owner.GetScreenshotWindowBounds();
             else
                 ClientSize = SizeFor(type);
-            // Keep the native composition mode stable for every dialog. DWM
-            // cloaking hides preparation without switching WS_EX_LAYERED when
-            // the first frame is revealed.
+            // 所有弹窗保持固定的原生合成模式（Opacity = 1.0），通过 DWM Cloaking 隐藏加载过程，避免首帧显露时切换 WS_EX_LAYERED 闪烁。
             Opacity = 1.0;
 
             browser = new WebView2
@@ -129,9 +128,9 @@ namespace DeskFlow.Native
             {
                 CreateParams value = base.CreateParams;
                 if (IsWorkflowWindow)
-                    value.Style |= 0x00080000 | 0x00020000; // WS_SYSMENU | WS_MINIMIZEBOX
+                    value.Style |= 0x00080000 | 0x00020000; // 添加系统菜单与最小化按钮样式（WS_SYSMENU | WS_MINIMIZEBOX）
                 if (IsScreenshotWindow && String.IsNullOrEmpty(screenshotRequestId))
-                    value.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE during preload
+                    value.ExStyle |= 0x08000000; // 预热阶段启用 WS_EX_NOACTIVATE，避免抢占当前前台焦点
                 return value;
             }
         }
@@ -153,8 +152,7 @@ namespace DeskFlow.Native
         {
             if (initializationTask == null)
             {
-                // A hidden HWND is enough to initialize WebView2. Do not show
-                // or activate the fullscreen surface while warming it up.
+                // 仅创建隐藏句柄即可预热初始化 WebView2；预热阶段绝不显示或激活全屏表面。
                 IntPtr handle = Handle;
                 initializationTask = InitializeAsync();
             }
@@ -169,8 +167,7 @@ namespace DeskFlow.Native
             contentReady = false;
             screenshotSelectionPending = false;
             SetContentCloaked(true);
-            // Remove the previous browser surface from the first native frame.
-            // It is restored underneath the painted bitmap after presentation.
+            // 首帧原生绘制前先隐藏底层浏览器控件，待预览位图呈现后再在其下方恢复挂载。
             browser.Visible = false;
             screenshotPreview.Attach(capture);
             ShowAndActivate();
@@ -246,9 +243,7 @@ namespace DeskFlow.Native
                         return;
                     }
                 }
-                // Finish composition-affecting style changes while cloaked.
-                // Calling ShowAndActivate here reapplies native chrome after
-                // revealing the frame and can flash the fullscreen surface.
+                // 在窗口仍处于 DWM 遮罩隐藏状态时完成会影响合成层的样式修改；若先显露再调用 ShowAndActivate 会重刷原生边框导致全屏闪烁。
                 RemoveScreenshotNoActivateStyle();
                 try { NativeMethods.DwmFlush(); } catch { }
                 SetContentCloaked(false);
@@ -262,8 +257,7 @@ namespace DeskFlow.Native
                 bool hadFocus = Form.ActiveForm == this;
                 ApplyNativeWindowChrome();
                 SetContentCloaked(false);
-                // React has mounted the dialog and applied its theme, not just
-                // loaded index.html. Respect focus changes made during that work.
+                // 此时 React 已完成弹窗挂载并应用主题（不仅是 index.html 加载完毕）；仅当窗口仍保持焦点时才把焦点转入浏览器，尊重期间的焦点切换。
                 if (hadFocus && Form.ActiveForm == this) browser.Focus();
             }
             NativeLog.Write("WebView dialog content ready type=" + DialogType);
@@ -294,8 +288,7 @@ namespace DeskFlow.Native
 
         private void HideSurface()
         {
-            // Remove the top-level surface before React clears its contents or
-            // WebView2 is disposed. Keep JS alive for the pending upload RPC.
+            // 在 React 清空内容或销毁 WebView2 前先隐藏顶层表面，同时保持 JS 存活以完成在途上传 RPC。
             bool wasVisible = Visible;
             Hide();
             if (screenshotPreview != null) screenshotPreview.Detach();
@@ -306,8 +299,7 @@ namespace DeskFlow.Native
         internal void ShowAndActivate()
         {
             if (closing || IsDisposed || backgroundWork) return;
-            // Keep workflow windows independent in the normal Z-order. Show()
-            // does not clear ownership left by an earlier Show(owner) call.
+            // 保证工作流窗口在正常 Z 序中独立存在；单独调用 Show() 不会清除此前 Show(owner) 遗留的宿主归属关系，需显式置空 Owner。
             Owner = null;
             TopMost = IsClipboardWindow || IsScreenshotWindow;
             if (IsClipboardWindow) Bounds = owner.GetClipboardWindowBounds();
@@ -379,9 +371,7 @@ namespace DeskFlow.Native
         internal void CloseFromHost()
         {
             if (closing || IsDisposed) return;
-            // Hide immediately so a dialog close never blocks the caller on
-            // WebView2 disposal; release the native surface on the next UI
-            // turn after the compositor has removed it from view.
+            // 立即隐藏表面避免阻塞调用方等待 WebView2 释放；待合成器移出画面后在下一轮 UI 消息中执行 Close。
             closing = true;
             HideSurface();
             try
@@ -404,8 +394,7 @@ namespace DeskFlow.Native
             if (!IsHandleCreated || closing || IsDisposed) return;
             if (IsScreenshotWindow)
             {
-                // This window replaces an already captured desktop. A native
-                // show/activation fade would expose intermediate surfaces.
+                // 截图窗口用于无缝接管已捕获的桌面画面，禁用系统显隐淡入淡出动画以防暴露中间层表面。
                 try
                 {
                     int disabled = 1;
@@ -419,8 +408,7 @@ namespace DeskFlow.Native
             if(SystemInformation.HighContrast){nativeBackdropActive=false;backdrop.Disable(Handle);BackColor=SystemColors.Window;browser.DefaultBackgroundColor=BackColor;return;}
             try
             {
-                // Prepare the backdrop while the HWND is still cloaked. Its
-                // state survives hide/show, CSS theme changes and activation.
+                // 在句柄仍被 DWM Cloaking 遮罩时完成背景材质初始化；其状态可跨隐藏/显示、CSS 主题切换与激活保留。
                 if (UsesNativeBackdrop)
                 {
                     if (owner.UsesOpaqueTheme)

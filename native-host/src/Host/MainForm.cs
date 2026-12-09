@@ -18,6 +18,10 @@ using Microsoft.Win32;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// DeskFlow 原生主窗体：负责托管主 WebView2 与注入 JS 桥、无边框窗口缩放与 Acrylic 材质、
+    /// 全局热键/托盘/剪贴板监听、Aether 独立 WebView、独立弹窗生命周期以及跨服务通知协调。
+    /// </summary>
     internal sealed class MainForm : Form
     {
         private const int HotkeyMain = 100;
@@ -35,10 +39,9 @@ namespace DeskFlow.Native
         private const int PowerResumeAutomatic = 0x0012;
         private const int WmSysCommand = 0x0112;
         private const int ScMinimize = 0xF020;
-        private const int DeviceMeshPreferredViewportWidth = 1280;
-        private const string DeviceMeshUrl = "http://192.168.2.85/#jobs";
-        // Submissions carry the defect frame to the server, so the local
-        // snapshots kept for the system viewer are removed once accepted.
+        private const int AetherPreferredViewportWidth = 1280;
+        private const string AetherUrl = "http://192.168.2.85/#jobs";
+        // 提单请求已将缺陷帧上传至服务端；一旦请求被受理，供系统查看器使用的本地快照即可删除。
         private static readonly HashSet<string> SubmissionMethods = new HashSet<string>(StringComparer.Ordinal)
         {
             "submit_android_monitor_ai_analysis",
@@ -61,7 +64,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         private readonly JavaScriptSerializer serializer = JsonUtil.CreateSerializer();
         private readonly WebView2 browser;
-        private WebView2 deviceMeshBrowser;
+        private WebView2 aetherBrowser;
         private CoreWebView2Environment webViewEnvironment;
         private string frontendDirectory;
         private readonly Dictionary<string, WebViewDialogForm> webViewDialogs =
@@ -84,7 +87,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
         private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
-        private readonly System.Windows.Forms.Timer deviceMeshDisposeTimer;
+        private readonly System.Windows.Forms.Timer aetherDisposeTimer;
         private readonly bool showOnReady;
         private readonly bool selfTest;
         private readonly bool packagedApplication;
@@ -189,8 +192,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             catch { }
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            // Keep outer Size as the geometry source before HWND creation;
-            // custom non-client calculation makes it equal to ClientSize.
+            // 在创建句柄前以外部 Size 作为几何尺寸基准；自定义非客户区计算会使其与 ClientSize 保持一致。
             Size = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
             MinimumSize = MainWindowGeometry.MinimumFor(Screen.PrimaryScreen.WorkingArea);
             BackColor = Color.FromArgb(20, 23, 34);
@@ -213,13 +215,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (deviceConnectionNotifications != null) deviceConnectionNotifications.Tick();
             };
 
-            deviceMeshDisposeTimer = new System.Windows.Forms.Timer();
-            deviceMeshDisposeTimer.Interval = 30000;
-            deviceMeshDisposeTimer.Tick += delegate
+            aetherDisposeTimer = new System.Windows.Forms.Timer();
+            aetherDisposeTimer.Interval = 30000;
+            aetherDisposeTimer.Tick += delegate
             {
-                deviceMeshDisposeTimer.Stop();
-                if (quitting || String.Equals(activeView, "devicemesh", StringComparison.Ordinal)) return;
-                DisposeDeviceMeshBrowser();
+                aetherDisposeTimer.Stop();
+                if (quitting || String.Equals(activeView, "aether", StringComparison.Ordinal)) return;
+                DisposeAetherBrowser();
             };
 
             Shown += async delegate { await InitializeWebViewAsync(); };
@@ -316,16 +318,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             base.OnHandleCreated(e);
             try { clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle); }
             catch { clipboardListenerRegistered = false; }
-            // Register global hotkeys as soon as the native window exists. WebView2
-            // can take a while to initialize, and a first-launch activation must
-            // not be lost while the page is still loading.
+            // 原生窗口创建后立即注册全局热键；WebView2 初始化耗时较长，避免冷启动加载期间丢失首次快捷键唤醒。
             ReloadHotkeys();
             ApplyCurrentBackdrop();
             if (WindowsAcrylicBackdrop.WindowsBuild >= 22000)
             {
-                // The main page supplies its own rounded surface. Suppress
-                // the remaining one-pixel DWM outline on Windows 11 as well.
-                int noBorder = -2; // DWMWA_COLOR_NONE
+                // 主页面自行提供圆角表面；同步抑制 Windows 11 残留的 1 像素 DWM 默认边框。
+                int noBorder = -2; // 对应 DWMWA_COLOR_NONE
                 NativeMethods.DwmSetWindowAttribute(Handle, 34, ref noBorder, sizeof(int));
             }
         }
@@ -354,8 +353,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (browser == null || browser.IsDisposed || browser.Disposing || IsDisposed || Disposing ||
                 WindowState == FormWindowState.Minimized) return;
-            // Custom chrome changes the client area without a native maximize
-            // layout pass. Size the child before returning the fullscreen RPC.
+            // 无边框自绘窗口改变客户区时不会触发原生最大化布局过程；全屏 RPC 返回前先手动同步子控件边界。
             if (browser.Bounds != ClientRectangle) browser.Bounds = ClientRectangle;
         }
 
@@ -364,12 +362,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             get
             {
                 CreateParams value = base.CreateParams;
-                // Keep the custom title bar while allowing Explorer to minimize
-                // and restore this main window through its taskbar button.
+                // 保留自定义标题栏的同时，允许资源管理器通过任务栏按钮最小化和恢复主窗口。
                 const int WsSysMenu = 0x00080000;
                 const int WsMinimizeBox = 0x00020000;
-                // WS_THICKFRAME paints a seven-pixel DWM rim over Acrylic even
-                // with WM_NCCALCSIZE handled. Resize the custom edges below.
+                // 即使处理了 WM_NCCALCSIZE，WS_THICKFRAME 仍会在 Acrylic 上绘制 7px DWM 边框；改由下方自定义边缘命中完成缩放。
                 value.Style |= WsSysMenu | WsMinimizeBox;
                 return value;
             }
@@ -377,7 +373,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         protected override void WndProc(ref Message message)
         {
-            if(message.Msg==0x001A && ready && !quitting) // WM_SETTINGCHANGE: accessibility preferences.
+            if(message.Msg==0x001A && ready && !quitting) // WM_SETTINGCHANGE：监听系统无障碍/对比度偏好变化
             {
                 BeginInvoke(new Action(delegate {
                     if(quitting)return;
@@ -560,8 +556,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         private void FinishMainWindowRestore(Rectangle expected)
         {
             if (WindowState != FormWindowState.Normal || expected.IsEmpty) return;
-            // WinForms compensates for the invisible resize frame on restore.
-            // Keep the pre-minimize bounds until the native restore has ended.
+            // WinForms 恢复窗口时会补偿不可见的缩放边框；保留最小化前边界直至原生恢复过程完成。
             Bounds = fullScreen ? expected : NormalizeWindowBounds(expected);
             minimizedMainBounds = Rectangle.Empty;
             if (!fullScreen) windowedBounds = Bounds;
@@ -572,9 +567,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (nativeWindowMoveActive == moving) return;
             nativeWindowMoveActive = moving;
             backdrop.SetMoving(Handle, moving);
-            // The page-level blurred accent layer is also expensive on the
-            // Windows 10 transparent WebView surface. Keep layout and colors
-            // intact while removing only that large filtered layer.
+            // 页面级模糊强调层在 Windows 10 透明 WebView 表面开销较高；拖动期间仅移除该大面积滤镜层，保持布局与颜色不变。
             if (WindowsAcrylicBackdrop.WindowsBuild < 22000 &&
                 browser.CoreWebView2 != null)
             {
@@ -595,11 +588,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 NativeLog.Write("initializing WebView2");
                 string userData = platform.Paths.WebViewDataDirectory;
                 Directory.CreateDirectory(userData);
-                // Edge 157 enables Fluent Overlay Scrollbars by default. Its
-                // native arrow buttons are painted outside the page and cannot
-                // be removed with ::-webkit-scrollbar-button CSS. Use the
-                // classic WebView2 scrollbar implementation so the page-level
-                // scrollbar rules apply consistently to every scroll surface.
+                // Edge 157 默认启用 Fluent 叠加滚动条，其原生箭头绘于页面外且无法通过 ::-webkit-scrollbar-button 隐藏；
+                // 改用经典 WebView2 滚动条实现，使页面级滚动条样式在所有滚动区域一致生效。
                 CoreWebView2EnvironmentOptions environmentOptions = new CoreWebView2EnvironmentOptions();
                 List<string> browserArguments = new List<string>
                 {
@@ -732,10 +722,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
 
         private void RestoreStartupWindow()
         {
-            // Decide which surface to reveal from the saved native config. React
-            // restores this setting asynchronously, after navigation completes;
-            // showing the main window first would flash it before separate mode
-            // hides it again. Explicit hotkey/second-instance requests still win.
+            // 根据已保存的原生配置决定启动时显露哪类窗口：React 异步恢复设置较晚，先显示主窗口再切分离模式会导致闪烁；显式热键/二次唤醒仍优先。
             bool activateMain = externalActivationRequested || startupActivationRequested;
             externalActivationRequested = false;
             startupActivationRequested = false;
@@ -774,8 +761,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 NativeMethods.ReleaseCapture();
                 IntPtr caption = new IntPtr(NativeMethods.HTCAPTION);
-                // Do not block the WebView2 callback during the modal Windows
-                // move loop. Keep a synchronous fallback for rare failures.
+                // 使用异步 PostMessage 避免 Windows 模态拖动循环阻塞 WebView2 消息回调，失败时再同步 SendMessage 兜底。
                 if (!NativeMethods.PostMessage(dragOwner.Handle, NativeMethods.WM_NCLBUTTONDOWN,
                     caption, IntPtr.Zero))
                 {
@@ -829,10 +815,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 if (!String.IsNullOrWhiteSpace(dialogId)) return;
                 activeView = JsonUtil.StringValue(Get(request, "view"), "settings");
-                if (string.Equals(activeView, "devicemesh", StringComparison.Ordinal))
-                    ShowDeviceMeshAsync(ReadViewBounds(Get(request, "bounds")),
+                if (string.Equals(activeView, "aether", StringComparison.Ordinal))
+                    ShowAetherAsync(ReadViewBounds(Get(request, "bounds")),
                         Math.Max(0, (int)Math.Ceiling(JsonUtil.DoubleValue(Get(request, "cornerRadius"), 0))));
-                else HideDeviceMesh();
+                else HideAether();
                 return;
             }
             if (kind == "device-screen-control")
@@ -964,12 +950,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 }
                 else
                 {
-                    // A monitor dialog owns its context for the lifetime of
-                    // the WebView. Re-showing an existing report window here
-                    // would leave React reading the previous session, which
-                    // makes the video/frame preview spin against stale paths.
-                    // Close the old surface first and create a fresh dialog
-                    // with the context supplied by the current operation.
+                    // 监听报告弹窗在 WebView 生命周期内绑定当前会话上下文；直接重显旧窗口会让 React 读到过期路径导致预览转圈，须先关闭再重建新窗口。
                     CloseWebViewDialog(existingId, new Dictionary<string, object>
                     {
                         { "action", "replaced" }
@@ -998,9 +979,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             webViewDialogContexts[id] = safeContext;
             webViewDialogParents[id] = parentId;
             webViewDialogResultSent.Remove(id);
-            // The parent ID routes results and closes child dialogs; it must
-            // not establish Win32 ownership, which pins dialogs above the main
-            // window even when the user activates that window.
+            // parentId 仅用于结果回传与级联关闭子窗口，不建立 Win32 Owner 关系，以免子窗口始终压在被激活的主窗口之上。
             return dialog;
         }
 
@@ -1078,8 +1057,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 CloseWebViewDialog(child.DialogId, new Dictionary<string, object> { { "action", "parent-closed" } });
             }
-            // Hide synchronously; waiting for another UI message lets a React
-            // unmount expose the native dark background in the meantime.
+            // 同步隐藏弹窗表面；若等待下一条 UI 消息再隐藏，React 卸载内容时会暴露原生深色底。
             dialog.HideForBackgroundWork();
             PostWebViewDialogResult(dialog, result ?? new Dictionary<string, object>());
             try
@@ -1193,9 +1171,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!ready)
             {
-                // The global hotkey can fire while WebView2 is still starting.
-                // Keep the request until navigation has completed instead of
-                // silently dropping the first activation after a cold start.
+                // WebView2 启动期间可能提前收到全局热键；暂存激活请求待导航完成后兑现，避免冷启动首次唤醒被丢弃。
                 externalActivationRequested = true;
                 startupActivationRequested = true;
                 NativeLog.Write("main window activation deferred; WebView2 not ready");
@@ -1214,8 +1190,8 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (deviceToolsActivationRequested)
             {
                 deviceToolsActivationRequested = false;
-                HideDeviceMesh();
-                // Toast activation can precede React mounting on a cold start.
+                HideAether();
+                // 冷启动点击通知激活时，React 可能尚未完成挂载，轮询等待 window.focusSearch 就绪。
                 focusScript = "(function(){var attempts=0;function open(){" +
                     "if(typeof window.focusSearch==='function'){window.focusSearch(" +
                     (reconnectDevice ? "true" : "false") + ",'device');return;}" +
@@ -1286,8 +1262,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 catch (InvalidOperationException) { }
                 return;
             }
-            // A notification queued during capture finalization must never be
-            // shown after a newer connection state has already arrived.
+            // 录屏封尾期间排队的旧连接状态通知，绝不能在更新的连接状态已到达后才弹出。
             if (snapshot.Revision < devices.CurrentDeviceSnapshot.Revision) return;
             if (deviceConnectionNotifications == null)
             {
@@ -1374,7 +1349,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 CloseScreenshot(false);
                 Execute("window.restoreMain&&window.restoreMain();");
             }
-            HideDeviceMesh();
+            HideAether();
             ShowMainWindow();
             Execute("(function(){var attempts=0;function open(){if(typeof window.openSubmissionFeedback==='function'){" +
                 "window.openSubmissionFeedback(" + serializer.Serialize(submissionId) + "," +
@@ -1386,9 +1361,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!ready || screenshotActive) return;
             NativeLog.Write("show AI submission window");
             HideClipboardWindows();
-            // The report window is intentionally independent from the hidden
-            // main WebView. Reusing it keeps an unfinished submission intact
-            // when the AI hotkey is pressed again.
+            // 提单报告窗口刻意与隐藏的主 WebView 解耦；再次按下 AI 提单热键时优先复用已有弹窗，保留未完成草稿。
             foreach (string dialogType in new[] { "monitor-frame-editor", "monitor-report", "monitor-confirm" })
             {
                 WebViewDialogForm existing = webViewDialogs.Values.FirstOrDefault(item =>
@@ -1397,75 +1370,74 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 existing.ShowAndActivate();
                 return;
             }
-            // The confirmation dialog is a separate top-level WebView2 window.
-            // Keep the main window's current visibility instead of restoring it
-            // when the hotkey is pressed from separate/hidden mode.
+            // 确认弹窗是独立顶层 WebView2 窗口；在分离或隐藏模式下按下热键时保持主窗口当前可见状态，不强行拉起主窗口。
             Execute("window.openAiSubmission&&window.openAiSubmission()");
         }
 
-        private async void ShowDeviceMeshAsync(Rectangle bounds, int cornerRadius)
+        /// <summary>按前端上报的 Aether 视口坐标与主题圆角创建/定位独立 WebView2，并应用原生圆角 Region。</summary>
+        private async void ShowAetherAsync(Rectangle bounds, int cornerRadius)
         {
             if (webViewEnvironment == null || quitting) return;
             try
             {
-                deviceMeshDisposeTimer.Stop();
-                if (deviceMeshBrowser == null)
+                aetherDisposeTimer.Stop();
+                if (aetherBrowser == null)
                 {
-                    deviceMeshBrowser = new WebView2
+                    aetherBrowser = new WebView2
                     {
                         Visible = false,
                         DefaultBackgroundColor = Color.FromArgb(255, 16, 19, 30)
                     };
-                    Controls.Add(deviceMeshBrowser);
-                    await deviceMeshBrowser.EnsureCoreWebView2Async(webViewEnvironment);
-                    deviceMeshBrowser.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                    deviceMeshBrowser.CoreWebView2.Settings.IsZoomControlEnabled = false;
-                    deviceMeshBrowser.CoreWebView2.Settings.AreDevToolsEnabled = ConfigBool("dev_mode", false);
-                    deviceMeshBrowser.CoreWebView2.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs args)
+                    Controls.Add(aetherBrowser);
+                    await aetherBrowser.EnsureCoreWebView2Async(webViewEnvironment);
+                    aetherBrowser.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                    aetherBrowser.CoreWebView2.Settings.IsZoomControlEnabled = false;
+                    aetherBrowser.CoreWebView2.Settings.AreDevToolsEnabled = ConfigBool("dev_mode", false);
+                    aetherBrowser.CoreWebView2.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs args)
                     {
-                        NativeLog.Write("DeviceMesh navigation completed success=" + args.IsSuccess +
+                        NativeLog.Write("Aether navigation completed success=" + args.IsSuccess +
                             " status=" + args.WebErrorStatus);
                     };
-                    deviceMeshBrowser.Source = new Uri(DeviceMeshUrl);
+                    aetherBrowser.Source = new Uri(AetherUrl);
                 }
 
-                Rectangle normalizedBounds = NormalizeDeviceMeshBounds(bounds);
+                Rectangle normalizedBounds = NormalizeAetherBounds(bounds);
                 double zoom = Math.Max(0.8, Math.Min(
                     1.0,
-                    normalizedBounds.Width / (double)DeviceMeshPreferredViewportWidth));
-                deviceMeshBrowser.Bounds = normalizedBounds;
-                ApplyDeviceMeshClip(deviceMeshBrowser, cornerRadius);
-                deviceMeshBrowser.ZoomFactor = zoom;
-                if (!string.Equals(activeView, "devicemesh", StringComparison.Ordinal))
+                    normalizedBounds.Width / (double)AetherPreferredViewportWidth));
+                aetherBrowser.Bounds = normalizedBounds;
+                ApplyAetherClip(aetherBrowser, cornerRadius);
+                aetherBrowser.ZoomFactor = zoom;
+                if (!string.Equals(activeView, "aether", StringComparison.Ordinal))
                 {
-                    HideDeviceMesh();
+                    HideAether();
                     return;
                 }
-                deviceMeshBrowser.Visible = true;
-                deviceMeshBrowser.BringToFront();
-                deviceMeshBrowser.Focus();
-                NativeLog.Write("DeviceMesh viewport bounds=" + normalizedBounds.Width + "x" +
+                aetherBrowser.Visible = true;
+                aetherBrowser.BringToFront();
+                aetherBrowser.Focus();
+                NativeLog.Write("Aether viewport bounds=" + normalizedBounds.Width + "x" +
                     normalizedBounds.Height + " zoom=" + zoom.ToString("0.###"));
             }
             catch (Exception exception)
             {
-                NativeLog.Write("DeviceMesh WebView2 failed: " + exception);
-                HideDeviceMesh();
+                NativeLog.Write("Aether WebView2 failed: " + exception);
+                HideAether();
             }
         }
 
-        private void HideDeviceMesh()
+        private void HideAether()
         {
-            if (deviceMeshBrowser == null) return;
-            if (deviceMeshBrowser.Visible)
+            if (aetherBrowser == null) return;
+            if (aetherBrowser.Visible)
             {
-                deviceMeshBrowser.Visible = false;
+                aetherBrowser.Visible = false;
                 browser.BringToFront();
             }
-            if (!quitting) deviceMeshDisposeTimer.Start();
+            if (!quitting) aetherDisposeTimer.Start();
         }
 
-        internal static void ApplyDeviceMeshClip(Control viewport, int radius)
+        internal static void ApplyAetherClip(Control viewport, int radius)
         {
             Region previous = viewport.Region;
             int diameter = Math.Min(Math.Max(0, radius) * 2,
@@ -1487,15 +1459,15 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (previous != null) previous.Dispose();
         }
 
-        private void DisposeDeviceMeshBrowser()
+        private void DisposeAetherBrowser()
         {
-            deviceMeshDisposeTimer.Stop();
-            WebView2 browserToDispose = deviceMeshBrowser;
-            deviceMeshBrowser = null;
+            aetherDisposeTimer.Stop();
+            WebView2 browserToDispose = aetherBrowser;
+            aetherBrowser = null;
             if (browserToDispose == null) return;
             try { Controls.Remove(browserToDispose); } catch { }
             try { browserToDispose.Dispose(); } catch { }
-            NativeLog.Write("DeviceMesh WebView2 disposed after inactivity");
+            NativeLog.Write("Aether WebView2 disposed after inactivity");
         }
 
         private Rectangle ReadViewBounds(object raw)
@@ -1509,7 +1481,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 JsonUtil.IntValue(Get(value, "height"), ClientSize.Height));
         }
 
-        private Rectangle NormalizeDeviceMeshBounds(Rectangle bounds)
+        private Rectangle NormalizeAetherBounds(Rectangle bounds)
         {
             int x = Math.Max(0, Math.Min(ClientSize.Width, bounds.X));
             int y = Math.Max(0, Math.Min(ClientSize.Height, bounds.Y));
@@ -1523,9 +1495,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!ready || screenshotActive) return;
             NativeLog.Write("show clipboard window");
             StopAndroidScreenMirror("");
-            // Clipboard history has its own native WebView2 surface. Hide the
-            // main surface while it is open, but keep the main window bounds
-            // untouched so the foreground hotkey can restore it independently.
+            // 剪贴板历史使用独立 WebView2 窗口；打开时隐藏主窗口但不改动主窗口 Bounds，确保主窗口热键可独立还原位置。
             if (Visible) Hide();
             OpenWebViewDialog("clipboard", new Dictionary<string, object>());
         }
@@ -1554,8 +1524,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             ApplyCurrentBackdrop();
             if (!Visible) Show();
             Execute(script);
-            // The static surface is ready immediately; no delayed activation may
-            // take focus back from an editor opened after this request.
+            // 静态页面立即就绪，不触发延迟激活，以免抢走用户随后打开的编辑器焦点。
             if (activate) ActivateWindow(keepTopMost);
         }
 
@@ -1570,8 +1539,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 screenshotActive = true;
                 HideClipboardWindows();
                 Hide();
-                // Wait for the desktop compositor to remove hidden surfaces,
-                // without a fixed sleep or changing the main window's alpha.
+                // 等待桌面合成器移除隐藏窗口表面后再截屏，无需固定 sleep 或改动主窗口透明度。
                 NativeMethods.DwmFlush();
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -1585,12 +1553,10 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     "screenshot", new Dictionary<string, object>());
                 if (!JsonUtil.BoolValue(Get(dialog, "ok"), false))
                     throw new InvalidOperationException(JsonUtil.StringValue(Get(dialog, "message"), "无法打开截图窗口"));
-                // The native bitmap is already painted and visible. Encoding
-                // starts only now; the renderer awaits it without blocking UI.
+                // 原生位图此时已绘制并可见；现在再启动后台 PNG 编码，由截图渲染器异步等待而完全不阻塞首帧显示。
                 pendingScreenshotEncoding = pendingScreenshotCapture.EncodePngAsync();
                 NativeLog.Write("screenshot PNG encoding started elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
-                // The screenshot WebView fetches the image once. Sending the
-                // same multi-megabyte payload to the main WebView wastes time.
+                // 截图 WebView 仅拉取一次原图数据，避免向主 WebView 重复发送数 MB 载荷。
                 return new Dictionary<string, object> { { "ok", true }, { "dialog_id", Get(dialog, "dialog_id") } };
             }
             catch (Exception exception)
@@ -1755,8 +1721,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             Hide();
             if (separateScreenMode)
             {
-                // The separate window uses external scrcpy. Keep this close action
-                // responsive and clean up any stale embedded mirror off the UI thread.
+                // 分离模式使用外置 scrcpy；保持关闭动作即时响应，并在后台线程清理残留的内嵌投屏会话。
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
                     try { devices.StopMirror(""); }
@@ -1782,9 +1747,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if (!ready || quitting || screenshotActive) return;
             if (separateScreenMode)
             {
-                // Device status and recovery are delivered through Windows Toasts.
-                // The tray therefore opens the details window instead of reviving
-                // the old custom floating status surface.
+                // 设备等待与录制恢复状态均通过 Windows Toast 提示；托盘点击直接打开主详情窗口，而非恢复旧浮动状态窗。
                 ShowMainWindow();
                 return;
             }
@@ -1800,10 +1763,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     (serial ?? ""));
                 return;
             }
-            // Closing the external scrcpy window is not a request to leave
-            // separate mode. Keep DeskFlow hidden and preserve the setting so
-            // the user can bring the main window back with the foreground hotkey
-            // or explicitly disable separate mode from Settings.
+            // 关闭外置 scrcpy 窗口并不意味着退出分离模式；保持主窗口隐藏与设置不变，便于用户后续用热键呼出或在设置关闭。
             NativeLog.Write("external scrcpy closed; keeping separate mode and main window hidden serial=" +
                 (serial ?? ""));
             NotifyExternalScreenClosed(serial, connectionRevision);
@@ -1863,7 +1823,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 target = NormalizeWindowBounds(Bounds);
                 separateScreenMode = true;
-                // Windows Toast owns device waiting and recording recovery.
+                // 由 Windows Toast 统一接管设备等待与录制恢复通知。
                 QueueInitialDeviceNotification();
             }
             else
@@ -2017,8 +1977,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             MemoryStream image = new MemoryStream();
             try
             {
-                // React has committed its layout. Ask the renderer for a real
-                // frame as well; DOM dimensions alone do not prove it painted.
+                // 即使 React 已提交 DOM 布局，仍通过真实帧截图确认渲染器已完成绘制，DOM 尺寸本身不足以证明首帧上屏。
                 Task capture = browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, image);
                 if (await Task.WhenAny(capture, Task.Delay(1500)) != capture)
                 {
@@ -2405,9 +2364,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 return;
             }
             BackColor = ThemeWindowColor;
-            // Keep the native rounded window as the single outer corner. The
-            // page root fills that clipped surface instead of drawing a second,
-            // differently-sized corner inside it.
+            // 仅由原生圆角窗口承担唯一外圆角；页面根容器填满该裁剪区域，避免内部再绘制一层不同半径的圆角。
             nativeBackdropActive = backdrop.Apply(Handle, !fullScreen, ThemeAcrylicTint, ThemeDarkMode);
         }
 
@@ -2560,8 +2517,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             int percent = Math.Max(60, Math.Min(100, JsonUtil.IntValue(ConfigValue("clipboard_history_width"), 100)));
             int width = Math.Min(area.Width, Math.Max(720, area.Width * percent / 100));
             int height = Math.Min(area.Height, Math.Max(260, area.Height / 4));
-            // Use the physical monitor bottom so the popup is flush with the
-            // screen edge instead of stopping at the taskbar working area.
+            // 使用显示器物理底边定位，使剪贴板弹窗紧贴屏幕底缘而非停在任务栏工作区上方。
             int bottom = screenBounds.Bottom;
             Rectangle bounds = new Rectangle(area.Left + (area.Width - width) / 2, bottom - height, width, height);
             NativeLog.Write("clipboard bounds=" + bounds + " workArea=" + area);
@@ -2591,19 +2547,14 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             bool activated;
             try
             {
-                // A toast activation can arrive while Explorer or another app owns
-                // the foreground input queue. Connecting the queues for this short
-                // activation lets Windows accept the foreground request instead of
-                // only flashing DeskFlow's taskbar button.
+                // 点击通知激活时，前台输入队列可能属于资源管理器或其他应用；短时附加输入线程以允许 Windows 接受置前请求，避免仅闪烁任务栏图标。
                 NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
                 NativeMethods.BringWindowToTop(Handle);
                 NativeMethods.SetActiveWindow(Handle);
                 activated = NativeMethods.SetForegroundWindow(Handle);
                 if (!activated && !keepTopMost)
                 {
-                    // Some Windows builds still reject the first request after a
-                    // toast activation. A single topmost pulse gives the window a
-                    // valid Z-order transition; it is cleared immediately below.
+                    // 部分 Windows 构建版本仍会拒绝通知激活后的首次置前请求；通过一次瞬时 TopMost 脉冲建立合法 Z 序切换，随后立即恢复。
                     TopMost = true;
                     NativeMethods.BringWindowToTop(Handle);
                     activated = NativeMethods.SetForegroundWindow(Handle);
@@ -2814,7 +2765,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             clipboardTimer.Stop();
             deviceNotificationTimer.Stop();
             deviceNotificationTimer.Dispose();
-            deviceMeshDisposeTimer.Stop();
+            aetherDisposeTimer.Stop();
             ShowInTaskbar = false;
             Hide();
             try { releases.Dispose(); } catch { }
@@ -2837,7 +2788,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 trayIcon.Dispose();
                 trayIcon = null;
             }
-            DisposeDeviceMeshBrowser();
+            DisposeAetherBrowser();
             foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
             {
                 try { dialog.CloseFromHost(); } catch { }

@@ -1,3 +1,4 @@
+/** AI 分析结果二次确认弹窗：支持移动端提单编辑与 PC 端草稿持久化、禅道用户指派及产品核对。 */
 import {Button} from '../controls/Button'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -26,7 +27,9 @@ export function SubmissionDecisionDialog({model}:{model:SubmissionDecisionDialog
   const [pcUsersError,setPcUsersError] = useState('')
   const [pcUsersLoading,setPcUsersLoading] = useState(isPcSubmission)
   const [pcDraftError,setPcDraftError] = useState('')
+  // PC 端提单需要拉取禅道用户列表，并按 AI 建议自动预选指派账号。
   useEffect(()=>{setPcDraft(loadPcDecisionDraft(response));setPcDraftError('')},[draftRevision])
+  // PC 端提单需要拉取禅道用户列表，并按 AI 建议自动预选指派账号。
   useEffect(()=>{
     if(!isPcSubmission) return
     let active=true

@@ -7,10 +7,16 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 管理应用当前版本号的读取，以及调试模式下的本地版本覆盖。
+    /// </summary>
     internal static class ApplicationVersion
     {
         private const string FallbackVersion = "0.0.0";
 
+        /// <summary>
+        /// 获取当前运行目录 version.json 中记录的版本号；若文件缺失或解析失败则回退到默认版本。
+        /// </summary>
         internal static string Current
         {
             get
@@ -23,6 +29,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 判断当前程序集是否包含允许调试修改版本号的元数据标记。
+        /// </summary>
         internal static bool DebugVersionEditable
         {
             get
@@ -35,11 +44,17 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 在调试模式下设置版本号（默认需程序集开启调试可编辑标记）。
+        /// </summary>
         internal static string SetDebugVersion(string requestedVersion)
         {
             return SetDebugVersion(requestedVersion, false);
         }
 
+        /// <summary>
+        /// 在程序集标记允许或用户显式解锁调试模式时，校验并覆盖写入本地版本号。
+        /// </summary>
         internal static string SetDebugVersion(string requestedVersion, bool userUnlocked)
         {
             Dictionary<string, object> value = Read();
@@ -51,6 +66,9 @@ namespace DeskFlow.Native
             return version;
         }
 
+        /// <summary>
+        /// 校验版本号长度、字符集与语义核心段格式，防止写入非法版本导致更新比对异常。
+        /// </summary>
         private static string Normalize(string value)
         {
             string version = (value ?? "").Trim();
@@ -81,6 +99,9 @@ namespace DeskFlow.Native
             catch { return new Dictionary<string, object>(); }
         }
 
+        /// <summary>
+        /// 通过先写临时文件再替换的方式原子更新 version.json，避免写入中断损坏版本文件。
+        /// </summary>
         private static void Write(Dictionary<string, object> value)
         {
             string content = new JavaScriptSerializer().Serialize(value);

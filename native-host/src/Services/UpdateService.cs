@@ -12,6 +12,9 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 应用在线自动更新服务：负责版本清单检查、更新包下载与 SHA-256 校验、解压暂存及拉起 DeskFlow.Updater 助手。
+    /// </summary>
     internal sealed class UpdateService
     {
         private const long MaximumPackageBytes = 512L * 1024L * 1024L;
@@ -58,6 +61,7 @@ namespace DeskFlow.Native
             get { lock (sync) return status == "scheduled"; }
         }
 
+        /// <summary>向更新接口拉取版本清单并校验必要字段（更新包 URL、SHA-256、大小）与版本号大小关系。</summary>
         internal Dictionary<string, object> CheckForUpdate()
         {
             string endpoint = UpdateEndpoint();
@@ -192,6 +196,7 @@ namespace DeskFlow.Native
             return GetState();
         }
 
+        /// <summary>启动后台更新助手进程，待当前宿主退出后切换版本指针并重启。</summary>
         internal Dictionary<string, object> BeginApply(int processId)
         {
             NativeLog.Write("update.apply.requested pid=" + processId);
@@ -243,6 +248,7 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>将更新版本指针写入 current.json，安排在下次启动时自动生效。</summary>
         internal Dictionary<string, object> ScheduleApply()
         {
             NativeLog.Write("update.schedule.requested");
@@ -417,6 +423,7 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>安全解压更新 ZIP 到独立版本目录，校验防目录穿越、核心文件存在性与 version.json 一致性。</summary>
         private string ExtractPackage(string archivePath, string safeVersion, string hashPrefix)
         {
             string applications = Path.Combine(paths.ApplicationInstallDirectory, "App");
@@ -662,6 +669,7 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>对比语义化版本号（支持预发布后缀比较）。</summary>
         internal static int CompareVersions(string left, string right)
         {
             Version leftVersion;

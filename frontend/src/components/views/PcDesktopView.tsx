@@ -1,3 +1,4 @@
+/** 桌面工具页面：检测本地支持软件的日志目录与应用详情，定位时间窗口片段并发起 PC 端 AI 提单。 */
 import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, LoaderCircle, RefreshCw, Sparkles } from '../../themes/icons'
@@ -35,6 +36,7 @@ export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSub
   const locateRequestRef = useRef(0)
   const previewLinesRef = useRef<HTMLDivElement>(null)
 
+  /** 刷新当前选中软件的安装状态、详情与日志文件列表（通过 requestId 丢弃过期响应）。 */
   const refresh = async () => {
     const requestId = ++refreshRequestRef.current
     locateRequestRef.current += 1
@@ -87,6 +89,7 @@ export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSub
   const currentPage = Math.min(previewPage, pageCount - 1)
   const pageLines = displayedLines.slice(currentPage * pcPreviewPageSize, (currentPage + 1) * pcPreviewPageSize)
   useEffect(() => { if (previewLinesRef.current) previewLinesRef.current.scrollTop = 0 }, [currentPage, effectivePreviewMode, preview])
+  /** 按发生时间、前后窗口与关键词定位日志片段，并生成只读快照用于后续提单。 */
   const locate = async (event:FormEvent) => {
     event.preventDefault()
     if (!selected || !occurredAt || locating) return

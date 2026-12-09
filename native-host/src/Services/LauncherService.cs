@@ -5,6 +5,9 @@ using System.Linq;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 快捷启动检索与执行服务，负责搜索本地常用路径、可执行程序及网页目标并交由桌面集成层打开。
+    /// </summary>
     internal sealed class LauncherService
     {
         private readonly string[] roots;
@@ -23,6 +26,9 @@ namespace DeskFlow.Native
             roots = paths.LauncherRoots.ToArray();
         }
 
+        /// <summary>
+        /// 根据关键词检索网页直达项与本地目录文件；关键词为空时返回预设常用项。
+        /// </summary>
         internal object Search(string query)
         {
             query = (query ?? "").Trim();
@@ -44,11 +50,15 @@ namespace DeskFlow.Native
             return result.Take(40).ToArray();
         }
 
+        /// <summary>
+        /// 校验并打开指定的本地路径、快捷方式或网页地址。
+        /// </summary>
         internal Dictionary<string, object> Launch(string target)
         {
             if (String.IsNullOrWhiteSpace(target)) return Result(false, "目标为空");
             try
             {
+                // 仅放行 HTTP/HTTPS 地址或实际存在的本地文件/目录/快捷方式，避免传递无效目标触发异常启动。
                 if (!target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                     !target.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
                     !File.Exists(target) && !Directory.Exists(target) &&
@@ -61,6 +71,9 @@ namespace DeskFlow.Native
             catch (Exception exception) { return Result(false, exception.Message); }
         }
 
+        /// <summary>
+        /// 递归检索本地启动根目录（限制深度不超过 2 层、总数不超过 40 项以保证响应速度）。
+        /// </summary>
         private void SearchDirectory(string root, string current, string query, List<Dictionary<string, object>> result, int depth)
         {
             if (depth > 2 || result.Count >= 40) return;

@@ -1,3 +1,4 @@
+/** 提单记录/设备日志行内的手动状态刷新按钮组件（点击时阻止冒泡触发行打开）。 */
 import {Button} from '../controls/Button'
 import {LoaderCircle,RefreshCw} from '../../themes/icons'
 import './submissionWait.css'

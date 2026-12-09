@@ -1,4 +1,4 @@
-// ZIP STORE: no dependency, lossless text and binary package export.
+// 无外部依赖的 STORE 模式 ZIP 打包工具，用于无损导出文本与二进制主题资源包。
 export function themeZip(files:Record<string,Uint8Array>):Blob{
  const encoder=new TextEncoder(),chunks:Uint8Array[]=[],central:Uint8Array[]=[]
  let offset=0

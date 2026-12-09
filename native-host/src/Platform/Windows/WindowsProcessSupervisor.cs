@@ -5,6 +5,9 @@ using System.Runtime.InteropServices;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 基于 Windows Job Object（JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE）的子进程托管器，确保宿主意外退出时同步清理受控子进程。
+    /// </summary>
     internal sealed class WindowsProcessSupervisor : IProcessSupervisor
     {
         private const uint JobObjectLimitKillOnJobClose = 0x00002000;

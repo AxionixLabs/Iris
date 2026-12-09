@@ -15,6 +15,9 @@ using System.Threading.Tasks;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// PC 桌面软件日志扫描、时间窗口定位、敏感信息脱敏快照生成及 AI 分析提单服务。
+    /// </summary>
     internal sealed class PcLogService
     {
         private const string NccId = "neewer-control-center";
@@ -64,6 +67,7 @@ namespace DeskFlow.Native
             imageDirectory = Path.GetFullPath(stagedImageDirectory);
         }
 
+        /// <summary>检查目标桌面软件安装状态及日志目录安全性（拒绝符号链接/重解析点）。</summary>
         internal Dictionary<string, object> GetAppStatus(string appId)
         {
             string appName;
@@ -100,6 +104,7 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>枚举目标软件日志目录下的日志文件列表（最多保留最近 365 份）。</summary>
         internal Dictionary<string, object> GetLogFiles(string appId)
         {
             Dictionary<string, object> status = GetAppStatus(appId);
@@ -142,6 +147,7 @@ namespace DeskFlow.Native
             catch (IOException) { return Files(false, new object[0], "日志目录读取失败，请刷新重试"); }
         }
 
+        /// <summary>按发生时间前后窗口及关键词扫描日志（支持跨日），脱敏并生成只读快照文件供预览与提单。</summary>
         internal Dictionary<string, object> Preview(string appId, string fileId, string occurredAt,
             int beforeSeconds, int afterSeconds, string keyword)
         {
@@ -275,6 +281,7 @@ namespace DeskFlow.Native
             catch (IOException) { return PreviewError("日志文件读取失败，请刷新重试"); }
         }
 
+        /// <summary>校验快照与补充截图后向服务端提交 PC 日志 AI 分析请求（强制要求开启回显）。</summary>
         internal Dictionary<string, object> SubmitAnalysis(string appId, string fileId, string snapshotId,
             string projectName, string systemPrompt, string additionalContext,
             IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken,
@@ -391,6 +398,7 @@ namespace DeskFlow.Native
             catch (Exception exception) { return Result(false, "读取日志分析状态失败：" + exception.Message); }
         }
 
+        /// <summary>校验二次确认提单参数，当前仅允许使用与 AI 建议姓名唯一匹配的禅道账号。</summary>
         internal static string ValidateConfirmation(Dictionary<string, object> task,
             IEnumerable<Dictionary<string, object>> users, int productId, string selectedAccount, int revision)
         {
@@ -538,6 +546,7 @@ namespace DeskFlow.Native
             return match.Success ? match.Value : "Info";
         }
 
+        /// <summary>对密钥、邮箱、MAC、IP、手机号、用户目录名与超长十六进制串执行脱敏替换。</summary>
         private static string Redact(string message)
         {
             string value = SensitiveValue.Replace(message, match =>
@@ -618,6 +627,7 @@ namespace DeskFlow.Native
             { Time = time; Level = level; Message = message; }
         }
 
+        // 限制读取字节不超过初始文件长度，防止正在持续写入的日志文件导致扫描无限延长。
         private sealed class BoundedReadStream : Stream
         {
             private readonly FileStream source;

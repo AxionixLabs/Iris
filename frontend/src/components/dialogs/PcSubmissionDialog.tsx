@@ -1,3 +1,4 @@
+/** PC 桌面日志 AI 提单弹窗：选择禅道产品、提示词模板及补充预期/实际结果截图后提交分析。 */
 import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -28,6 +29,7 @@ const discardStagedImage = async (path:string) => {
   } catch { }
 }
 
+/** 渲染 PC 端 AI 提单确认弹窗，关闭时自动清理未提交的本地暂存图片。 */
 export function PcSubmissionDialog({software,file,preview,templates,description,activeTheme,accent,styleVariables,onClose,onSubmit}:Props) {
   const dialogRef = useRef<HTMLElement>(null)
   const pcTemplates = includePcAiPromptTemplate(templates)
@@ -55,6 +57,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
   const actualInputRef = useRef<HTMLInputElement>(null)
   const expandedImageRef = useRef<HTMLDivElement>(null)
 
+  // 关闭弹窗时释放尚未提交的本地临时图片文件。
   useEffect(() => {
     disposedRef.current = false
     return () => {
@@ -62,6 +65,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
       if (!submitBusyRef.current) imagesRef.current.forEach(item => { void discardStagedImage(item.staged.path) })
     }
   }, [])
+  // 关闭弹窗时释放尚未提交的本地临时图片文件。
   useEffect(() => { if (expandedImageId) expandedImageRef.current?.scrollIntoView({block:'nearest'}) }, [expandedImageId])
 
   const addImages = async (files:File[], role:ImageRole) => {
@@ -121,6 +125,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     setImageError('')
   }
 
+  // 关闭弹窗时释放尚未提交的本地临时图片文件。
   useEffect(() => {
     let active = true
     setTargets([])
@@ -165,6 +170,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     finally { submitBusyRef.current = false; if (!disposedRef.current) setSubmitBusy(false) }
   }
 
+  // 关闭弹窗时释放尚未提交的本地临时图片文件。
   useEffect(() => {
     const closeOnEscape = (event:globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -176,6 +182,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     return () => window.removeEventListener('keydown',closeOnEscape)
   }, [expandedImageId,imageBusy,submitBusy,onClose])
 
+  // 在弹窗内锁定 Tab 焦点循环，防止焦点移出模态层。
   const handleKeyDown = (event:KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab') return
     const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),select:not(:disabled),textarea:not(:disabled)') || [])

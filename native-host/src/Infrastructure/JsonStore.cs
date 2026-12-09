@@ -5,8 +5,14 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// JSON 序列化与弱类型字典读取辅助工具，统一放宽长度与递归限制以承载截图等大体积配置数据。
+    /// </summary>
     internal static class JsonUtil
     {
+        /// <summary>
+        /// 创建支持大体积 JSON（MaxJsonLength = Int32.MaxValue）的 JavaScriptSerializer 实例。
+        /// </summary>
         internal static JavaScriptSerializer CreateSerializer()
         {
             JavaScriptSerializer serializer = new JavaScriptSerializer();
@@ -15,6 +21,9 @@ namespace DeskFlow.Native
             return serializer;
         }
 
+        /// <summary>
+        /// 安全提取字符串字典；若输入为空或类型不匹配则返回空字典。
+        /// </summary>
         internal static Dictionary<string, object> AsDictionary(object value)
         {
             Dictionary<string, object> dictionary = value as Dictionary<string, object>;
@@ -46,6 +55,9 @@ namespace DeskFlow.Native
         }
     }
 
+    /// <summary>
+    /// 线程安全的 JSON 配置存储：以默认配置为基底合并用户配置，支持局部更新与键删除。
+    /// </summary>
     internal sealed class ConfigStore
     {
         private readonly object gate = new object();
@@ -71,6 +83,9 @@ namespace DeskFlow.Native
             get { return Path.GetDirectoryName(userPath); }
         }
 
+        /// <summary>
+        /// 读取合并后的完整配置（用户配置覆盖默认配置）。
+        /// </summary>
         internal Dictionary<string, object> Get()
         {
             lock (gate)
@@ -82,6 +97,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 将补丁键值对合并写入用户配置文件并返回更新后的完整配置。
+        /// </summary>
         internal Dictionary<string, object> Update(Dictionary<string, object> patch)
         {
             lock (gate)
@@ -94,6 +112,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 从用户配置中移除指定键；仅在配置实际发生变更时回写磁盘。
+        /// </summary>
         internal void RemoveKeys(params string[] keys)
         {
             if (keys == null || keys.Length == 0) return;

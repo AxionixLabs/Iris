@@ -10,6 +10,10 @@ using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 原生宿主 RPC 路由中心，负责将前端 bridge 调用分发到各原生服务与窗口操作，
+    /// 并统一承担参数校验、配置归一化以及跨服务协作逻辑。
+    /// </summary>
     internal sealed class ApiRouter
     {
         private const string DefaultAiPromptTemplateId = "default-mobile-bug";
@@ -73,6 +77,7 @@ namespace DeskFlow.Native
             releases = releaseService;
             desktop = desktopIntegration;
             zentao = new ZentaoConfigService(configStore.UserDirectory);
+            // 调试解锁状态仅限当前会话有效，每次启动均清理旧持久化键并强制恢复标准视觉模式。
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
             config.RemoveKeys("debug_mode_unlocked");
             Dictionary<string, object> savedConfig = config.Get();
@@ -80,12 +85,14 @@ namespace DeskFlow.Native
                 config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
             Dictionary<string, object> currentConfig = config.Get();
             object rawStartTab;
+            // 默认启动页为 PC 桌面时延迟开启手机监听，避免未使用移动端功能时提前拉起 ADB/录屏监控。
             phoneMonitoringEnabled = !String.Equals(
                 JsonUtil.StringValue(currentConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
                 "pc-desktop", StringComparison.OrdinalIgnoreCase);
             if (phoneMonitoringEnabled) ConfigureAutomaticMonitor(currentConfig);
         }
 
+        // requestOwner 用于将文件选择器等模态框挂载到发起调用的独立子窗口上，避免被主窗口遮挡。
         internal object Invoke(string method, object[] args, Form requestOwner = null)
         {
             args = args ?? new object[0];
@@ -279,6 +286,7 @@ namespace DeskFlow.Native
             return DecorateConfig(value);
         }
 
+        // 仅接受白名单内的配置键并做范围收敛与规范化，再按变更字段按需刷新宿主外观、快捷键或监控策略。
         private Dictionary<string, object> SaveConfig(Dictionary<string, object> patch)
         {
             Dictionary<string, object> safe = patch
@@ -356,7 +364,7 @@ namespace DeskFlow.Native
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
             value.Remove("theme_accent");
-            value["visual_mode"] = "normal"; // Legacy configuration compatibility.
+            value["visual_mode"] = "normal"; // 兼容旧版配置字段。
             value["scene_theme"] = form.NormalizeThemeSelection(JsonUtil.StringValue(value.ContainsKey("scene_theme") ? value["scene_theme"] : null, "none"));
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
@@ -447,6 +455,7 @@ namespace DeskFlow.Native
                 .Select(item => JsonUtil.StringValue(item["package"], "")));
         }
 
+        // 若启动时因默认停留在 PC 页而未启用手机监听，则在首次查询设备时懒启动跟踪与监控工具。
         private object GetAndroidDevices(string serial, bool forceDetails)
         {
             lock (phoneMonitoringGate)
@@ -462,6 +471,7 @@ namespace DeskFlow.Native
             return devices.GetDevices(serial, forceDetails);
         }
 
+        // 优先保留用户已配置的应用显示名，同时将设备新解析出的应用名回写缓存以减少重复识别。
         private Dictionary<string, object> GetAndroidLogApps(string serial)
         {
             Dictionary<string, object> current = config.Get();
@@ -541,6 +551,7 @@ namespace DeskFlow.Native
             return applications;
         }
 
+        // 校验并裁剪自定义提示词模板，同时将仍保留旧版默认文案的模板平滑升级为新版默认配置。
         private static List<Dictionary<string, object>> NormalizeAiPromptTemplates(object raw)
         {
             List<Dictionary<string, object>> templates = new List<Dictionary<string, object>>();
@@ -599,6 +610,7 @@ namespace DeskFlow.Native
             object succeeded;
             if (!result.TryGetValue("ok", out succeeded) || !JsonUtil.BoolValue(succeeded, false)) return result;
 
+            // 若前端尚未持有历史记录 ID，先为当前待处理截图补建历史条目再记录复制状态。
             if (String.IsNullOrWhiteSpace(historyId))
             {
                 Dictionary<string, object> pending = form.GetPendingScreenshot();
@@ -705,7 +717,7 @@ namespace DeskFlow.Native
             }
         }
 
-        // The frame viewer opens a real file, so keep only the most recent snapshots.
+        // 系统图片查看器需要打开磁盘上的真实文件，因此只保留最近几张快照避免目录膨胀。
         private static void PruneMonitorFrames(string directory)
         {
             try
@@ -721,6 +733,7 @@ namespace DeskFlow.Native
             catch { }
         }
 
+        // 提交前重新向服务端校验任务状态、修订号与禅道用户列表，防止前端缓存过期导致误提单。
         private Dictionary<string, object> ConfirmPcLogAnalysis(object[] args)
         {
             string submissionId = StringArg(args, 0);
@@ -753,8 +766,7 @@ namespace DeskFlow.Native
             return Path.Combine(config.UserDirectory, "monitor_frames");
         }
 
-        // Frame snapshots only exist so the system viewer can display the current
-        // frame. Once a submission is accepted they are no longer needed.
+        // 帧快照仅用于让系统图片查看器展示当前帧，提单确认完成后即可清理。
         internal void ClearMonitorFrames()
         {
             try

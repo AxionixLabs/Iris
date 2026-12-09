@@ -1,3 +1,4 @@
+/** 字号数字输入控件：支持失焦或回车提交、Escape 还原，并限制在 [8, 48] 范围内。 */
 import {useEffect,useRef,useState} from 'react'
 
 export function FontSizeField({label,value,onCommit}:{label:string;value:number;onCommit:(value:number)=>void}) {

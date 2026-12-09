@@ -1,3 +1,4 @@
+/** 将主题包 manifest 的色调、区域材质、排版、交互强调色与控件参数汇总为根节点 CSS 变量表。 */
 import type {CSSProperties} from 'react'
 import type {ThemeManifest,ThemeTone} from './types.ts'
 import {resolveControlVariables} from './controlTokens.ts'

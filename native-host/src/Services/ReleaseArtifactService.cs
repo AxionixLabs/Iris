@@ -11,7 +11,7 @@ using System.Threading;
 
 namespace DeskFlow.Native
 {
-    // The release token stays in the host. The WebView only receives metadata and progress.
+    // 测试包读取令牌仅保存在原生宿主本地加密存储中；WebView 仅接收制品元数据与下载/安装进度。
     internal sealed class ReleaseArtifactService : IDisposable
     {
         private static readonly string[] Projects = { "neewer-home", "neewer-studio", "neewer-flash", "neewer-teleprompter", "neewer-mic" };
@@ -202,7 +202,7 @@ namespace DeskFlow.Native
                 string directory = Path.Combine(paths.LocalDataDirectory, "ReleasePackages", id);
                 Directory.CreateDirectory(directory);
                 string cachedPath = Path.Combine(directory, fileName);
-                // Only reuse a cache entry when the server supplied a hash to verify it.
+                // 仅当服务端提供了 SHA-256 且本地缓存文件大小与哈希均匹配时才复用缓存。
                 bool cached = expectedHash.Length > 0 && File.Exists(cachedPath) &&
                     (expectedSize <= 0 || new FileInfo(cachedPath).Length == expectedSize) &&
                     String.Equals(HashFile(cachedPath), expectedHash, StringComparison.OrdinalIgnoreCase);
@@ -221,7 +221,7 @@ namespace DeskFlow.Native
                 ThrowIfDisposed();
                 if (operation == "download")
                 {
-                    // Separate artifact directories prevent same-name historical builds from overwriting each other.
+                    // 按制品 ID 分目录存放，防止同名历史构建互相覆盖。
                     string destinationDirectory = Path.Combine(DownloadDirectory, id);
                     Directory.CreateDirectory(destinationDirectory);
                     string destination = Path.Combine(destinationDirectory, fileName);
@@ -333,7 +333,7 @@ namespace DeskFlow.Native
 
         private static string Filter(string project, string channel)
         {
-            // Always scope the UI request to a project and channel.
+            // 前端请求必须始终限定在合法的测试项目与发布渠道白名单内。
             if (!Projects.Contains(project) || !Channels.Contains(channel))
                 throw new ArgumentException("请选择有效的测试项目和发布渠道");
             return "?project=" + Uri.EscapeDataString(project) + "&channel=" + Uri.EscapeDataString(channel);

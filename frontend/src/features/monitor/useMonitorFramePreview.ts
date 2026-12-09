@@ -1,3 +1,7 @@
+/**
+ * 监听录屏缺陷时间点预览 Hook。
+ * 在拖动/微调时间点时对齐分段并执行节流 seek，确认节点且画面静止后抓取该帧快照供预览与提单复用。
+ */
 import {useEffect,useRef,useState,type RefObject} from 'react'
 import type {MonitorPreviewSegment} from '../../domain/types'
 import {captureFrameSnapshot,releaseFrameSnapshot,type MonitorFrameSnapshot} from './frameSnapshot'
@@ -73,9 +77,7 @@ export function useMonitorFramePreview(options:PreviewOptions) {
       const id=video.requestVideoFrameCallback((_now,metadata)=>capture(metadata.mediaTime))
       frameCallback.current={video,id}
     }
-    // A paused video may already have presented its frame before we register a
-    // callback. Let two render frames pass rather than waiting for another video
-    // frame that will never arrive. Both paths still validate the seek request.
+    // 暂停状态的视频可能在注册回调前就已呈现目标帧，因此同时等待两个渲染帧兜底，两条路径都会校验 seek 状态。
     captureAnimation.current=window.requestAnimationFrame(()=>{
       captureAnimation.current=window.requestAnimationFrame(()=>capture())
     })
@@ -110,8 +112,7 @@ export function useMonitorFramePreview(options:PreviewOptions) {
     if(video!==latest.current.videoRef.current||!latest.current.enabled)return
     const request=applied.current
     if(request?.video===video){
-      // Keep the request position independently of the displayed timestamp:
-      // variable-frame-rate recordings need not contain a frame at that instant.
+      // 独立保留请求时间点而非直接覆盖为实际展示时间戳：可变帧率录屏在该瞬间未必存在关键帧。
       decoded.current={...request,mediaTime:video.currentTime}
       setState('ready')
       scheduleSnapshot(video)

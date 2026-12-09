@@ -4,8 +4,8 @@ using System.Threading;
 
 namespace DeskFlow.Native
 {
-    // Producers only enqueue signals, including when they own device locks.
-    // Snapshot collection and subscriber delivery run on a background worker.
+    // 生产者仅负责投递状态变更信号（包括在持有设备锁期间），避免阻塞关键业务路径。
+    // 实际的完整状态快照采集与订阅者广播统一在线程池后台异步执行并合并高频信号。
     internal sealed class DeviceTaskStatePublisher : IDisposable
     {
         private readonly object gate = new object();
@@ -33,6 +33,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 请求发布一次设备任务状态更新；若后台工作项已在运行则仅递增信号计数，待当前轮次结束后自动合并消费。
+        /// </summary>
         internal void Request()
         {
             Interlocked.Increment(ref signals);
@@ -58,11 +61,13 @@ namespace DeskFlow.Native
                 finally
                 {
                     Interlocked.Exchange(ref queued, 0);
+                    // 若执行期间又有新信号到达，需补触发一次调度，防止最后一次状态变更被遗漏。
                     if (observed != Interlocked.Read(ref signals) && Volatile.Read(ref disposed) == 0) Request();
                 }
             });
         }
 
+        // 计算状态指纹时剔除单调递增的 revision 与持续变化的耗时字段，避免无实质业务变化时重复推送。
         private static string Fingerprint(Dictionary<string, object> state)
         {
             Dictionary<string, object> stable = new Dictionary<string, object>(state);

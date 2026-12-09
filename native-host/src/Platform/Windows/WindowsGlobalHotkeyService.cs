@@ -3,6 +3,9 @@ using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Windows 全局快捷键服务：解析快捷键表达式（如 ctrl+shift+space）并通过 Win32 RegisterHotKey 注册/注销。
+    /// </summary>
     internal sealed class WindowsGlobalHotkeyService : IGlobalHotkeyService
     {
         public bool Register(IntPtr windowHandle, int id, string expression)

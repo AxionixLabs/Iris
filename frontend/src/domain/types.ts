@@ -1,25 +1,34 @@
+/** 前端业务领域类型定义：剪贴板、截图、Android 设备、监听任务、提单流水线与 PC 日志等。 */
+
+/** 剪贴板历史条目 */
 export type Clip = { id:string; type?:'text'|'image'; text:string; time:string; image_data?:string; image_url?:string; width?:number; height?:number }
 export type Point = { x:number; y:number }
 export type Selection = { x:number; y:number; w:number; h:number }
+/** 截图画布上的标注图形 */
 export type Annotation = { type:'pen'|'arrow'|'rect'|'text'; x:number; y:number; w:number; h:number; color:string; width?:number; fontSize?:number; text?:string; points?:Point[] }
 export type ScreenshotHistoryItem = { id:string; time:string; width:number; height:number; copied?:boolean; saved?:boolean; original_preview_data?:string; annotated_preview_data?:string }
+/** Android 设备连接状态 */
 export type AndroidDeviceState = 'disconnected'|'unauthorized'|'connecting'|'device'|'offline'|'error'
 export type AndroidDevice = { serial:string; state:AndroidDeviceState; adb_state?:string; state_message?:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
+/** 手机监听录屏分段预览元信息 */
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
 export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; log_error?:string; preview_segments?:MonitorPreviewSegment[] }
 export type DeviceToolState = { revision?:number; external_scrcpy?:import('./externalScrcpy').ExternalScrcpyState; adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
+/** 手机工具区操作与提单状态记录 */
 export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; statusLabel?:string; analysisEndpoint?:string; status:'success'|'error'|'info'|'warning' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
 export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
 export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
+/** 禅道会话连接状态 */
 export type ZentaoConnection = { visible:boolean; status:'online'|'expired'|'reconnecting'; username:string; message:string }
 export type AiPromptTemplate = { id:string; name:string; prompt:string }
 export type SupplementalImageRole = 'defect_screenshot'|'expected_screenshot'
 export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
 export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
 export type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
+/** 测试包所属项目与分发渠道 */
 export type ReleaseProject = 'neewer-home'|'neewer-studio'|'neewer-flash'|'neewer-teleprompter'|'neewer-mic'
 export type ReleaseChannel = 'android'|'ios-test'|'ios-release'
 export type ReleaseArtifact = {
@@ -39,6 +48,7 @@ export type UpdateState = {
   ok:boolean; status:UpdateStatus; message:string; current_version:string; available_version:string
   release_notes:string[]; mandatory:boolean; bytes_received:number; total_bytes:number; progress:number; update_endpoint:string
 }
+/** AI 缺陷提单流水线状态及服务端分析/路由结果 */
 export type SubmissionStatus = 'queued'|'analyzing'|'reanalyzing'|'creating_bug'|'awaiting_confirmation'|'analyzed'|'expired'|'failed'
 export type SubmissionOutcome =
   | { action:'create_bug'; title:string; bugId:number; bugUrl:string; attachments?:Array<{attached:true;fileName:string;fileId?:number}>; richText?:{embedded:boolean;screenshotFileIds:number[]} }
@@ -80,6 +90,7 @@ export type SubmissionDraft = {
 export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }
 export type HotkeyFieldKey = 'hotkey'|'ai_submission_hotkey'|'screenshot_hotkey'|'clipboard_hotkey'
+/** 桌面端日志分析与提单相关类型 */
 export type PcAppStatus = {ok:boolean; state:'found'|'not_installed'|'log_missing'|'unavailable'; name:string; install_dir:string; log_dir:string; message:string}
 export type PcAppDetails = {ok:boolean; state:'found'|'not_installed'|'unavailable'; app_id:string; name:string; install_dir:string; executable_path:string; process_id:number; process_state:'running'|'not_running'|'unknown'; product_name:string; display_version:string; file_version:string; product_version:string; windows_version:string; windows_build:string; architecture:string; message:string}
 export type PcSoftware = {id:string; name:string; target_name:string; prompt_template_id?:string}
@@ -89,7 +100,8 @@ export type PcLogFile = {id:string; name:string; date:string; size_bytes:number;
 export type PcLogPreviewLine = {time:string; level:string; message:string}
 export type PcLogPreview = {ok:boolean; message:string; snapshot_id:string; from:string; to:string; source_bytes:number; excerpt_bytes:number; record_count:number; collapsed_count:number; lines:PcLogPreviewLine[]}
 export type PcSubmissionOptions = {app_id:string; file_id:string; snapshot_id:string; product_id:string; project_name:string; system_prompt:string; additional_context:string; supplemental_images:Array<{path:string;role:SupplementalImageRole}>}
-export type MainTab = 'settings'|'device'|'devicemesh'|'pc-desktop'
+/** 主窗口一级导航与设置分区 */
+export type MainTab = 'settings'|'device'|'aether'|'pc-desktop'
 export type AppTab = MainTab|'clipboard'|'screenshot'
 export type SettingsSection = 'appearance'|'hotkeys'|'zentao'|'system'
 export type MainViewState = { tab:MainTab; settingsSection:SettingsSection }

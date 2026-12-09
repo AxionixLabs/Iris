@@ -10,8 +10,7 @@ using System.Text.RegularExpressions;
 
 namespace DeskFlow.Native
 {
-    // A ZIP is a delivery container, not a script sandbox. Only application
-    // bundles or packages explicitly imported in developer mode are executable.
+    // ZIP 仅作为传输容器而非脚本沙箱；只有随应用打包或开发者模式下显式导入的主题包允许执行场景脚本。
     internal sealed class ThemeBundleStore
     {
         private readonly string bundledDirectory, userDirectory;
@@ -112,7 +111,7 @@ namespace DeskFlow.Native
                 if (stylePaths == null) throw new InvalidDataException("主题样式清单无效");
                 foreach (object style in stylePaths) { string path = style as string; if (!Safe(path) || !path.StartsWith("runtime/",StringComparison.Ordinal) || !path.EndsWith(".css",StringComparison.Ordinal) || !entries.ContainsKey(path)) throw new InvalidDataException("主题样式缺失"); styles.Add(path); }
                 string relative = archiveHash, directory = Path.Combine(CacheRoot, archiveHash);
-                // Re-check cached contents too. A hash-named folder is not trust.
+                // 读取缓存目录时仍复核内容哈希，不把以哈希命名的目录直接视作可信。
                 foreach (var pair in entries.Where(pair=>pair.Key.StartsWith("runtime/",StringComparison.Ordinal)||pair.Key=="compiled/theme.json"))
                 {
                     string target = Path.Combine(directory, pair.Key.Replace('/', Path.DirectorySeparatorChar));

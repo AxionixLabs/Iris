@@ -1,4 +1,4 @@
-// JSON.parse accepts duplicate keys. Author files reject them before composition.
+// 原生 JSON.parse 会静默覆盖重复键；主题作者配置文件在合成前必须拒绝重复键。
 export function parseThemeJson(text:string,file='JSON'):unknown{
  const value:unknown=JSON.parse(text),stack:(Set<string>|null)[]=[]
  for(const match of text.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]]/g)){

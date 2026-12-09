@@ -1,13 +1,12 @@
+/** 海岛（Coast）主题场景与入场雨水/涨潮前奏 React 组件，读取页面语义区域标记驱动地形与避让。 */
 import {useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
 import {coastalPalettes} from './palette'
 import {coastalRainDuration,coastalRainLead,createCoastalRenderer,type CoastRect} from './renderer'
 
 import type {ThemeEntranceProps,ThemeSceneProps,ThemeSceneRegion} from '../types'
-// Package CSS remains inactive during the prelude. Mount the scene-owned
-// positioning and rain styles with the component, including in .dftheme builds.
+// 入场前奏期间主题包 CSS 尚未激活，因此随组件直接内联挂载场景定位与雨滴样式（兼顾 .dftheme 单文件构建）。
 const sceneStyles=`
-/* The entrance replaces the background beneath the live page. Keep chrome
-   and controls above both the incoming water and the outgoing scene. */
+/* 入场层替换实时页面下方背景；保持标题栏、侧栏和底栏位于涨潮水体与旧场景之上。 */
 .app-shell:not(.dialog-shell):has(>.coastal-scene-host .coastal-entry-rain) {
   position:relative;
   isolation:isolate;
@@ -16,9 +15,7 @@ const sceneStyles=`
   position:relative;
   z-index:1;
 }
-/* Native layout tints would veil the incoming sea. These scoped important
-   rules override appearance.css's important chrome backgrounds only while
-   this package enters; cards, buttons and fields retain their own materials. */
+/* 原生布局背景色会遮挡涨潮海面；仅在当前包入场期间通过局部 !important 临时透明化外壳背景，卡片/按钮/输入框保留自身材质。 */
 html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.coastal-scene-host .coastal-entry-rain) :is(.topbar,.body,.sidebar,.main,.app-footer) {
   background:transparent !important;
 }
@@ -71,8 +68,7 @@ const palmContent=`main :is(button,input,select,textarea,a,[role="button"],[role
 const observedGeometry=`${regions},${palmContent},main :is(b,span,p,small,label,h1,h2,h3,h4,summary)`
 const terrainKinds=new Set<ThemeSceneRegion>(['panel','media'])
 
-// Prelude and scene intentionally use this same keyed component and canvas.
-// Applying the package changes its phase without resetting WebGL or water time.
+// 前奏与正式海岛场景刻意共用同一 key 的组件与 Canvas；切换阶段时不重置 WebGL 上下文或水面时间。
 export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
   const scene='layoutKey' in props?props:null
   const mode:'scene'|'flood'=scene?'scene':'flood'
@@ -126,7 +122,7 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
       if(!bounds.width||!bounds.height)return
       const scaleX=canvas.clientWidth/bounds.width,scaleY=canvas.clientHeight/bounds.height
       if(decorationSeed.current?.key!==latest.current.sceneKey)decorationSeed.current={key:latest.current.sceneKey,value:Math.random()}
-      // Only layout geometry is read here; business state arrives through props.
+      // 此处仅读取元素布局几何信息，不读取任何业务状态（业务状态通过 props 传入）。
       const main=root.querySelector('main'),viewport=main?.getBoundingClientRect()
       const visible=(element:HTMLElement,rect:DOMRect)=>rect.width>0&&rect.height>0&&rect.bottom>bounds.top&&rect.top<bounds.bottom&&rect.right>bounds.left&&rect.left<bounds.right&&
         getComputedStyle(element).visibility!=='hidden'&&(!element.closest('main')||!viewport||rect.bottom>viewport.top&&rect.top<viewport.bottom&&rect.right>viewport.left&&rect.left<viewport.right)
@@ -148,8 +144,7 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
       canvas.dataset.sceneRegions=JSON.stringify(landRects)
       const textRects:CoastRect[]=[]
       if(main){
-        // Protect rendered glyph geometry, not the full width of text containers.
-        // This does not read domain values or use text as a source of business state.
+        // 保护实际渲染的字形矩形而非整段文本容器宽度，且不读取文本内容或将其作为业务状态。
         const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT)
         const range=document.createRange()
         for(let node=walker.nextNode();node;node=walker.nextNode()){
@@ -245,8 +240,7 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
         renderer.startEntrance(0)
       }else{renderer.onEntranceComplete(null);renderer.finishEntrance();entrance?.complete();if(!animated)setRaining(false)}
     }
-    // Parent theme variables are applied in the same commit. Read the final
-    // geometry before paint, while the existing canvas keeps its water frame.
+    // 父级主题变量在同一提交中生效；在正式绘制前用微任务读取最终几何尺寸，同时旧画布保持水面帧连续。
     queueMicrotask(()=>{if(rendererRef.current===renderer){measureRef.current();motionRef.current()}})
     return()=>{
       window.clearTimeout(watchdog);window.clearTimeout(rainTimer);renderer.onEntranceComplete(null)

@@ -1,3 +1,4 @@
+/** 主题管理器 React Hook：负责启动挂载、按需加载主题包、入场前奏衔接、失败回退及跨窗口同步。 */
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type Dispatch,type SetStateAction} from 'react'
 import {flushSync} from 'react-dom'
 import {themePackages,resolveThemeVariables,sceneThemeValue} from './themePackages'
@@ -44,8 +45,7 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
       await new Promise<void>(resolve=>{
         const complete=(skip=false)=>{
           skipReveal=skip
-          // Keep the keyed visual mounted until the new package is committed.
-          // Clearing it here would tear down the canvas between await steps.
+          // 保持带 key 的入场视觉组件挂载，直至新主题包正式提交；提前清空会导致 await 间隙画布销毁。
           if(finishPrelude.current===complete)finishPrelude.current=null
           resolve()
         }

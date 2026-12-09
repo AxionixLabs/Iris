@@ -1,3 +1,4 @@
+/** 手机工具页面骨架：根据投屏画面分辨率计算纵横比变量，并在普通模式与分离模式之间切换布局。 */
 import {type CSSProperties, type ReactNode} from 'react'
 
 type Props = {

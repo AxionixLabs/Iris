@@ -1,3 +1,7 @@
+/**
+ * 启动期主题引导组件：先读取配置并按需加载选中的主题包（含可选场景脚本），就绪后再挂载主应用。
+ * 这样首帧渲染与握手前即可拿到完整的主题变量与字体。
+ */
 import {createContext,useContext,useEffect,useState,type ReactNode} from 'react'
 import {waitForApi} from '../platform/nativeApi'
 import {themePackageLoader,refreshThemeCatalog} from './themePackageRegistry'
@@ -49,7 +53,7 @@ function loadInitialTheme():Promise<InitialTheme>{
   return initial
 }
 
-// Mount App after its selected package, before startup effects/first-frame handshakes.
+// 在选中的主题包就绪后再挂载 App，确保启动副作用与首帧握手前样式已经到位。
 export function ThemeBootstrap({children}:{children:ReactNode}){
   const [value,setValue]=useState<InitialTheme|null>(null)
   const [error,setError]=useState('')
@@ -63,6 +67,7 @@ export function ThemeBootstrap({children}:{children:ReactNode}){
   return error?<div role="alert">{error}<button type="button" onClick={()=>{setError('');setAttempt(value=>value+1)}}>重新加载</button></div>:null
 }
 
+/** 获取启动阶段已解析并挂载的初始主题上下文。 */
 export function useInitialTheme(){
   const value=useContext(InitialThemeContext)
   if(!value)throw new Error('缺少启动主题')

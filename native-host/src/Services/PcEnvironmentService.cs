@@ -6,6 +6,9 @@ using Microsoft.Win32;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// PC 端目标软件及运行环境检测服务，用于采集安装状态、进程状态、文件版本与 Windows 系统信息。
+    /// </summary>
     internal sealed class PcEnvironmentService
     {
         private const string NccId = "neewer-control-center";
@@ -20,6 +23,9 @@ namespace DeskFlow.Native
             locator = appLocator;
         }
 
+        /// <summary>
+        /// 获取指定 PC 应用的安装信息、运行进程状态、文件版本及当前操作系统环境摘要。
+        /// </summary>
         internal Dictionary<string, object> GetAppDetails(string appId)
         {
             string appName;
@@ -93,6 +99,9 @@ namespace DeskFlow.Native
             };
         }
 
+        /// <summary>
+        /// 在安装目录顶层定位主程序可执行文件，并跳过重解析点（符号链接/联接点）以防范路径劫持。
+        /// </summary>
         private static string FindInstalledExecutable(string installDirectory, string appName)
         {
             string directory = NormalizeDirectory(installDirectory);
@@ -122,6 +131,9 @@ namespace DeskFlow.Native
             return "";
         }
 
+        /// <summary>
+        /// 按规范化后的主模块路径查找正在运行的目标进程，跳过无权访问或已退出的进程。
+        /// </summary>
         private static Process FindRunningProcess(string executablePath)
         {
             try
@@ -155,6 +167,9 @@ namespace DeskFlow.Native
             return !String.IsNullOrWhiteSpace(first) ? first : (second ?? "");
         }
 
+        /// <summary>
+        /// 从注册表读取 Windows 产品名称与内部版本号，并对 Build 22000 及以上系统修正 Windows 11 显示名称。
+        /// </summary>
         private static void AddWindowsVersion(Dictionary<string, object> result)
         {
             string version = Environment.OSVersion.VersionString;

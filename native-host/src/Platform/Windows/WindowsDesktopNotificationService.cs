@@ -13,8 +13,7 @@ using Windows.UI.Notifications;
 
 namespace DeskFlow.Native
 {
-    // Each toast owns its activation callback, so clicking an older notification
-    // cannot accidentally open the most recently completed submission.
+    // 每条 Toast 通知独立持有自己的激活回调，避免点击较早的通知时误打开最近完成的那次提单结果。
     internal sealed class WindowsDesktopNotificationService : IDesktopNotificationService
     {
         private const string AppId = "DeskFlow.Native.Feedback";
@@ -137,8 +136,7 @@ namespace DeskFlow.Native
 
         public void Dispose()
         {
-            // These callbacks belong to the running host, not a COM background
-            // activator. Remove outstanding toasts when that host exits.
+            // 这些回调绑定到当前运行中的宿主进程而非后台 COM 激活器，因此退出时清理尚未关闭的通知。
             if (notifier != null)
             {
                 foreach (ToastNotification notification in notifications.Values)
@@ -151,8 +149,7 @@ namespace DeskFlow.Native
 
         private void RegisterShortcut()
         {
-            // Explicit identity also makes a portable Win32 host visible in
-            // Windows notification settings before Explorer indexes its shortcut.
+            // 显式注册 AppUserModelId，确保便携版 Win32 宿主在资源管理器索引快捷方式前即可在 Windows 通知设置中正常显示。
             using (RegistryKey registration = Registry.CurrentUser.CreateSubKey(
                 @"Software\Classes\AppUserModelId\" + AppId))
             {

@@ -1,3 +1,4 @@
+/** 墨隐（Ink）主题山水布局、有向距离场（SDF）生成、松树/舟船避让规划与过渡插值模块。 */
 export type InkRect={x:number;y:number;width:number;height:number;key?:string;protection?:'media'|'text'}
 export type InkMountain={x:number;y:number;width:number;height:number;depth:number;phase:number;direction:number;bounds:InkRect}
 export type InkRiver={center:number;bend:number;horizon:number;width:number}
@@ -7,8 +8,7 @@ export type InkPineSlot={scale:number;offset:number;level:number}
 export type InkPineSample={u:number;v:number;weight:number}
 export type InkPineSilhouettes=Record<InkPineKind,InkPineSample[]>
 export type InkLandscapePlan={seed:number;mountainVariant:number;mountains:InkMountain[];pineMask:number;pineKinds:InkPineKind[];pineSlots:InkPineSlot[];river:InkRiver;boats:InkBoat[]}
-// Isolated silhouettes from the supplied reference, packed on a 1024x1600
-// transparent atlas. Each scene adds one wash without neighboring fragments.
+// 提取自参考画作的独立山体剪影，打包于 1024x1600 透明图集中，每个场景选取一处墨韵而不混入邻近切片。
 export const inkMountainSceneSlices=[
   [8,32,1008,256],
   [286,425,451,109],
@@ -20,8 +20,7 @@ export function inkMountainSceneBounds(plan:InkLandscapePlan,width:number,height
   const [x,y,w,h]=inkMountainSceneSlices[plan.mountainVariant]
   const brushWidth=Math.min(width*.82,height*.27*w/h),brushHeight=brushWidth*h/w
   const side=plan.mountains[2]?.direction??1
-  // The last cutout ends in a cropped foreground cliff. Let it continue off
-  // the right edge so its heavy rock face never floats in the open river.
+  // 最后一个切片末端为前景断崖，令其顺延出画布右缘，避免厚重山石悬空漂浮在江面中央。
   const left=plan.mountainVariant===inkMountainSceneSlices.length-1?
     Math.max(width*.52,width-brushWidth*.8):(width-brushWidth)/2+side*width*.07
   return {
@@ -40,16 +39,14 @@ export const inkGeometryKey=(w:number,h:number,panels:InkRect[],guards:InkRect[]
   JSON.stringify([w,h,seed,...[panels,guards].map(list=>ordered(list).map(r=>[...[r.x,r.y,r.width,r.height].map(Math.round),r.protection??'']))])
 const smoothUnion=(a:number,b:number)=>{const h=Math.max(30-Math.abs(a-b),0)/30;return Math.min(a,b)-h*h*7.5}
 
-// Same geometry-to-distance-field pipeline as the coast. Union is evaluated
-// globally, so adjoining cloud banks merge without tile borders or scallops.
+// 与海岛主题采用相同的几何转距离场管线：全局求平滑并集，使相邻云霭自然融合而无接缝或扇贝边。
 export function buildInkField(width:number,height:number,panels:InkRect[],guards:InkRect[]){
   const columns=Math.ceil(width/8)+1,rows=Math.ceil(height/8)+1,pixels=new Uint8Array(columns*rows*3)
   const sorted=ordered(panels)
   for(let row=0;row<rows;row++)for(let column=0;column<columns;column++){
     const x=column/(columns-1)*width,y=row/(rows-1)*height
     let cloud=160,guard=160,clear=160
-    // Keep a small shared overlap so adjacent clouds fuse without a seam;
-    // the shader controls the visible wash radius separately.
+    // 保留少量公共重叠使相邻云气平滑融合；实际可见晕染半径由着色器单独控制。
     for(const rect of sorted)cloud=smoothUnion(cloud,inkRectDistance(x,y,rect)-7)
     for(const rect of guards){
       const distance=inkRectDistance(x,y,rect)
@@ -65,8 +62,7 @@ export function buildInkField(width:number,height:number,panels:InkRect[],guards
 }
 
 export type InkField=ReturnType<typeof buildInkField>
-// If layout changes during a transition, start at the field actually on screen.
-// Resample at new sizes so interruption never jumps to a previous target field.
+// 若过渡期间布局再次变化，从当前屏幕上实际显示的距离场起步并按新尺寸重采样，避免中断时跳回旧目标场。
 export function blendInkFields(from:InkField,to:InkField,amount:number):InkField{
   const pixels=new Uint8Array(to.pixels.length),t=clamp(amount,0,1)
   const read=(x:number,y:number,channel:number)=>{
@@ -83,8 +79,7 @@ export function blendInkFields(from:InkField,to:InkField,amount:number):InkField
   return {columns:to.columns,rows:to.rows,pixels}
 }
 
-// Compose one landscape from actual occupied areas, with a broad river through
-// the empty space. Stable slots let the renderer morph layouts without a reset.
+// 基于页面实际占用区域构图：留白处展开宽阔江面，并使用稳定槽位使页面切换时平滑变形而无需重置场景。
 export function planInkLandscape(width:number,height:number,panels:InkRect[],guards:InkRect[],seed:number,silhouettes?:InkPineSilhouettes):InkLandscapePlan{
   const empty={seed,mountainVariant:0,mountains:[],pineMask:0,pineKinds:[],pineSlots:[],river:{center:.52,bend:0,horizon:.61,width:.43},boats:[]}
   if(width<100||height<80)return empty
@@ -112,8 +107,7 @@ export function planInkLandscape(width:number,height:number,panels:InkRect[],gua
   const river={center:clamp(.51+bias*.6+(bank?-.035:.035),.4,.62),bend:(bank?-.07:.07)+bias*.4,horizon:.61+(1-(left+right)/2)*.035,width:.43}
   const primary:InkPineKind=random()<.5?'leaning':'upright'
   const pineKinds:InkPineKind[]=[primary,primary==='leaning'?'upright':'leaning']
-  // Two ledges belong to this rock. Neither root nor scale is searched again
-  // when a page changes; the small companion simply waits behind the mist.
+  // 同一山石预设主松与伴生小松两处崖台；切换页面时不重新搜索根位与比例，伴生松仅随云雾显隐。
   const pineSlots=[{scale:1,offset:-.18,level:0},{scale:primary==='leaning'?.62:.5,offset:primary==='leaning'?-.08:-.34,level:0}]
   const mountainVariant=Math.floor(random()*inkMountainSceneSlices.length)
   const plan=placeInkBasePine({seed,mountainVariant,mountains,pineMask:1,pineKinds,pineSlots,river,boats:[]},guards,width,height,silhouettes)
@@ -123,8 +117,7 @@ export function planInkLandscape(width:number,height:number,panels:InkRect[],gua
 export function inkBoatPosition(boat:InkBoat,time:number){
   return {x:boat.x+Math.sin(time*.045+boat.phase)*boat.width*.24*boat.direction,y:boat.y+Math.sin(time*.31+boat.phase)*1.2}
 }
-// The whole drifting silhouette and its reflection are reserved, so a sail
-// cannot drift into a field just because its hull happened to fit initially.
+// 为行船的完整漂移范围及倒影保留空间，防止船帆在初始拟合通过后漂移撞入受保护区域。
 export function inkBoatFootprint(boat:InkBoat):InkRect{
   const h=boat.width*.6875,top=boat.kind==='sail'?.945:.66
   return {x:boat.x-boat.width*.75-5,y:boat.y-h*top-4,width:boat.width*1.5+10,height:h*top*1.7+20}
@@ -176,8 +169,7 @@ export function planInkBoats(width:number,height:number,river:InkRiver,guards:In
   return boats
 }
 
-// This ledge profile is shared with the shader, so roots sit on the actual
-// stone rim rather than an approximation of its rectangular bounds.
+// 此崖缘轮廓曲线与着色器保持一致，使松树根部稳落于真实石缘而非矩形近似边界。
 export function inkCliffRim(x:number,phase:number){
   return .1+Math.sin(x*14+phase)*.025+Math.sin(x*39+phase*1.7)*.012-.025*Math.exp(-(((x-.38)/.08)**2))
 }
@@ -193,8 +185,7 @@ export function inkPineFootprint(plan:InkLandscapePlan,index:number):InkRect{
   const p=inkPineGeometry(plan,index)
   return {x:p.rootX-(p.direction>0?p.originX:1-p.originX)*p.width,y:p.rootY-p.originY*p.height,width:p.width,height:p.height}
 }
-// A small analytical fallback supports authoring/tests before brush images are
-// ready. Runtime decisions use samples of the actual transparent artwork.
+// 提供轻量解析轮廓兜底，以便在笔触贴图尚未就绪时支持单测与工作台；运行时则采用真实透明贴图采样。
 const fallbackPines:InkPineSilhouettes={leaning:[],upright:[]}
 for(const kind of ['leaning','upright'] as const)for(let y=0;y<30;y++)for(let x=0;x<32;x++){
   const u=(x+.5)/32,v=(y+.5)/30
@@ -223,7 +214,7 @@ export function inkPineFits(plan:InkLandscapePlan,index:number,guards:InkRect[],
 }
 export function placeInkBasePine(plan:InkLandscapePlan,guards:InkRect[],width:number,height:number,silhouettes?:InkPineSilhouettes):InkLandscapePlan{
   const bank=plan.mountains[2]
-  // The main pine and its companion ledge are chosen once, before navigation.
+  // 主松及其伴生崖台在首次布局（导航切换前）一次性确定方位与镜像。
   for(const scale of [1,.8,.62])for(const mirrored of [false,true])for(const dy of [0,height*.12,-height*.1]){
     const near={...bank,x:mirrored?width-bank.x:bank.x,y:bank.y+dy,direction:mirrored?-bank.direction:bank.direction}
     const slots=plan.pineSlots.map(slot=>({...slot,scale:slot.scale*scale}))
@@ -231,8 +222,7 @@ export function placeInkBasePine(plan:InkLandscapePlan,guards:InkRect[],width:nu
       river:mirrored?{...plan.river,center:1-plan.river.center,bend:-plan.river.bend}:plan.river}
     if(inkPineFits(candidate,0,guards,width,height,silhouettes))return candidate
   }
-  // A full media/overlay guard may cover the entire paper. Keep the baseline
-  // in the plan; the protection field still prevents drawing over its content.
+  // 全屏媒体或遮罩可能覆盖整张画纸；仍保留基线方案，由保护距离场防止墨迹覆盖其内容。
   return {...plan,pineMask:1}
 }
 export function continueInkLandscape(current:InkLandscapePlan,candidate:InkLandscapePlan,width:number,height:number,guards:InkRect[],settled:boolean,revealReady:boolean,silhouettes?:InkPineSilhouettes){
@@ -264,8 +254,7 @@ export function blendInkLandscape(from:InkLandscapePlan,to:InkLandscapePlan,amou
   return {
     seed:to.seed,
     mountainVariant:to.mountainVariant,
-    // Mountains are painted at their destination. The renderer preserves and
-    // erases the visible old strokes; geometry never slides across the river.
+    // 山峦在目标位置原地落墨；渲染器会保留并渐擦旧笔触，几何位置绝不横跨江面滑动。
     mountains:to.mountains,
     pineMask:to.pineMask,
     pineKinds:to.pineKinds,

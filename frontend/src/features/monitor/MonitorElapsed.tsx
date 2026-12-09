@@ -1,3 +1,4 @@
+/** 监听计时组件：在页面可见且任务运行期间每秒刷新已持续时长显示。 */
 import {useEffect,useMemo,useState} from 'react'
 import type {MonitorTask} from '../../domain/types'
 import {formatElapsed} from '../../shared/format'

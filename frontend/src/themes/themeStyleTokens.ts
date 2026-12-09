@@ -1,3 +1,4 @@
+/** 主题样式树路径到 CSS 自定义属性名与作用域 CSS 的编译期渲染工具。 */
 export type ThemeStyleTree = {readonly [key:string]:string|ThemeStyleTree}
 export type ThemeStyleBinding = {
   path:readonly string[];selector:string;property:string
@@ -33,8 +34,7 @@ function splitSelectors(selector:string):string[] {
   return parts
 }
 
-// Build-time only: variables bind on the same element/pseudo-element as the
-// original declaration. Region and state aliases must resolve at that location.
+// 仅在构建期使用：将样式变量绑定到原声明所在的同一元素或伪元素上，使区域与状态别名在局部位置正确求值。
 export function renderThemeStyleCss(id:string,styles:ThemeStyleTree,bindings:readonly ThemeStyleBinding[]):string {
   if(!/^[a-z][a-z0-9-]*$/.test(id))throw new Error('主题标识无效：'+id)
   const gate=':where([data-theme-package="'+id+'"])'

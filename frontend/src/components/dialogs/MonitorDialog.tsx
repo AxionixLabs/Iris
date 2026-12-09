@@ -1,3 +1,4 @@
+/** 手机监听确认弹窗与 AI 一键提单表单弹窗（支持录屏时间轴抽帧与补充截图）。 */
 import {Button} from '../controls/Button'
 import { Bug, Check, ChevronDown, CircleAlert, Image as ImageIcon, LoaderCircle, Plus, RotateCcw, Save, Sparkles, Video, X } from '../../themes/icons'
 import { MonitorSnapshotCanvas } from '../../features/monitor/MonitorSnapshotCanvas'

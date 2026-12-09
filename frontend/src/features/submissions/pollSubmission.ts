@@ -1,3 +1,4 @@
+/** AI 提单状态轮询与单次查询超时封装。 */
 import type {SubmissionTask} from '../../domain/types'
 import {submissionPollDelay,submissionWaitView} from '../../domain/submissionWait.ts'
 
@@ -10,6 +11,7 @@ type PollDependencies = {
   now?:()=>number
 }
 
+/** 为单次提单状态查询添加 10 秒超时保护。 */
 export const withSubmissionQueryTimeout = async <T>(query:()=>Promise<T>,timeoutMs=10_000):Promise<T> => {
   let timer:ReturnType<typeof setTimeout>|undefined
   try {
@@ -21,8 +23,7 @@ export const withSubmissionQueryTimeout = async <T>(query:()=>Promise<T>,timeout
   }
 }
 
-// Query once before checking the deadline: an old task may already have finished
-// on the server. Subsequent queries are bounded by persisted phase deadlines.
+// 检查截止时间前先查询一次：旧任务可能已在服务端完成，后续轮询受本地持久化的阶段截止时间约束。
 export const runSubmissionPolling = async (dependencies:PollDependencies) => {
   const now = dependencies.now||Date.now
   while (dependencies.current()) {

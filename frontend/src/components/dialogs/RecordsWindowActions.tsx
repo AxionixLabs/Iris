@@ -1,3 +1,4 @@
+/** 独立宿主页弹窗（记录/审核窗口）右上角的最小化与关闭按钮组。 */
 import {Button} from '../controls/Button'
 import {Minus,X} from '../../themes/icons'
 

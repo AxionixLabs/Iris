@@ -1,3 +1,4 @@
+/** 提单历史记录列表弹窗：按时间倒序展示设备/桌面/截图提单进度、刷新按钮及禅道 Bug 跳转。 */
 import {Button} from '../controls/Button'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, FileText, X } from '../../themes/icons'
@@ -8,6 +9,7 @@ import {RecordsWindowActions} from './RecordsWindowActions'
 
 type SubmissionRecordsDialogModel = Record<string, any>
 
+/** 提取提单记录用于排序和展示的时间戳（优先采用服务端接收/开始/完成时间）。 */
 const submissionRecordTimestamp = (task:any) => {
   const response=task?.response||{}
   const source=response.receivedAt||response.startedAt||response.completedAt

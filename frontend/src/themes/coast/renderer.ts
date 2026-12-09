@@ -1,3 +1,4 @@
+/** 海岛（Coast）主题 WebGL2 渲染器：基于有向距离场（SDF）生成海岸、浪花、沙滩及涨潮入场过渡。 */
 import type {CoastalPalette} from './palette'
 import {createCoastalDecorations,planCoastalDecorations,type CoastDecoration,type CoastDecorationPlan,type CoastPalmPlacement} from './decorations'
 
@@ -35,8 +36,7 @@ void main(){
   vec2 uv=vec2(gl_FragCoord.x/resolution.x,1.-gl_FragCoord.y/resolution.y);
   vec2 p=uv*size;
   if(floodOnly){
-    // Transparent above the tide: keep the live outgoing theme visible until
-    // water reaches it, without an intermediate paper/land-colour backdrop.
+    // 潮线以上保持透明：在海浪淹没前保留旧主题实时画面，避免出现中间过渡底色遮挡。
     float tide=entrance*entrance*(3.-2.*entrance);
     float crest=mix(1.10,-.10,tide)+sin(p.x*.012+time*.8)*.018*sin(tide*3.14159);
     float filled=smoothstep(crest-.025,crest+.025,uv.y)*smoothstep(0.,.12,entrance);
@@ -45,8 +45,7 @@ void main(){
     return;
   }
   float rise=1.-pow(1.-entrance,2.);
-  // Lift the existing distance contours through the surface. The same island
-  // grows outwards instead of dissolving an entire finished picture at once.
+  // 将既有距离场等高线托出水面，让同一座岛屿由内向外生长，而不是整体一次性淡入。
   float d=(mix(texture(previousField,uv).r,texture(field,uv).r,fieldBlend)-.5)*360.+(1.-rise)*200.;
   float drift=sin(p.x*.009+p.y*.004-time*.3)*2.+sin(p.y*.018-time*.4);
   float waterDepth=smoothstep(18.,170.,d);
@@ -67,7 +66,7 @@ void main(){
   vec3 result=mix(beach,sea,smoothstep(4.,15.,d+drift*.45));
   float grain=(hash(floor(p*.9))-.5)*.018;
   result+=grain*rise;
-  // A broad, quiet light patch gives the open water depth without extra layers.
+  // 柔和的大范围微弱高光，无需额外图层即可为深海区域增加层次感。
   result+=vec3(.014,.021,.018)*exp(-dot((uv-vec2(.73,.78))*vec2(1.2,1.8),(uv-vec2(.73,.78))*vec2(1.2,1.8))*3.)*rise;
   color=vec4(result,1.);
 }`
@@ -169,9 +168,8 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
       gl.uniform3f(gl.getUniformLocation(program,`${key}Color`),parseInt(hex.slice(0,2),16)/255,parseInt(hex.slice(2,4),16)/255,parseInt(hex.slice(4,6),16)/255)
     }
   }catch(error){release();throw error}
-  // Prepare sprites before the handoff so surfacing does not compile or build
-  // another renderer/atlas in the middle of the animation.
-  try{decorations=createCoastalDecorations(gl,palette)}catch{/* The coast remains available if optional sprites cannot initialize. */}
+  // 切入场景前预先创建好装饰精灵图集，避免在入场动画中途触发着色器编译或纹理构建卡顿。
+  try{decorations=createCoastalDecorations(gl,palette)}catch{/* 可选点缀初始化失败时仍保留海面与陆地主场景。 */}
   const resolutionLocation=gl.getUniformLocation(program!,'resolution')
   const sizeLocation=gl.getUniformLocation(program!,'size')
   const timeLocation=gl.getUniformLocation(program!,'time')
@@ -243,8 +241,7 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
       }))
       lastSeed=palms.seed
       canvas.dataset.sceneDecorations=JSON.stringify(decorationPlan.items)
-      // Only land and offshore islands affect the distance field. Changes to
-      // protected content, panel order or sprite metadata must not rebuild it.
+      // 仅陆地与离岸小岛的几何变化会影响距离场；保护内容、面板顺序或点缀元数据变化不重建纹理。
       const normalized=(list:CoastRect[])=>list.map(rect=>[rect.x,rect.y,rect.width,rect.height].map(Math.round)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[2]-b[2]||a[3]-b[3])
       const nextFieldGeometry=JSON.stringify([width,height,ratio,normalized(rects),normalized(decorationPlan.islands)])
       if(fieldReady&&nextFieldGeometry===fieldGeometry){draw();return}

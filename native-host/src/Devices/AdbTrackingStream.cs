@@ -3,9 +3,9 @@ using System.IO;
 
 namespace DeskFlow.Native
 {
-    // Windows adb CLI writes its framed server response through text stdout:
-    // LF becomes CRLF without changing the length prefix. Restore bytes before
-    // decoding either headers or payloads, including multi-device snapshots.
+    // Windows 版 adb CLI 通过文本模式的 stdout 输出带长度前缀的响应帧：
+    // 其中的 LF 会被自动转换为 CRLF，但协议头的长度前缀保持原字节数不变。
+    // 因此必须在解码帧头和载荷（包括多设备快照）之前将 CRLF 还原为 LF，否则长度与内容会错位。
     internal sealed class AdbTrackingStream : Stream
     {
         private readonly Stream source;
@@ -13,6 +13,9 @@ namespace DeskFlow.Native
 
         internal AdbTrackingStream(Stream source) { this.source = source; }
 
+        /// <summary>
+        /// 逐字节读取并还原换行符；若遇到 <c>\r</c> 但下一字节并非 <c>\n</c>，则通过 <c>pending</c> 暂存预读字节以防数据丢失。
+        /// </summary>
         public override int ReadByte()
         {
             int value = pending;

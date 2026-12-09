@@ -1,3 +1,4 @@
+/** 剪贴板历史视图：支持文本与图片搜索、点击一键复制及清空历史入口。 */
 import {Button} from '../controls/Button'
 import { Clipboard, Copy, Image as ImageIcon, Search, Trash2, X } from '../../themes/icons'
 

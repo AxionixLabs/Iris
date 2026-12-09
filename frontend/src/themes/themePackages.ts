@@ -1,7 +1,8 @@
+/** 主题包目录索引与命名归一化工具（公共层仅同步暴露摘要与预览色，具体包代码延迟加载）。 */
 import type {CSSProperties} from 'react'
 import {themeCatalog} from './themePackageRegistry'
 
-// Only summaries/previews are synchronous. Package code stays behind its entry.
+// 仅同步导出摘要与预览色；主题包运行时与场景代码保持在各自入口后按需加载。
 export const themePackages=themeCatalog
 export type ThemePackageId=string
 export type ThemePackageTone='dark'|'light'

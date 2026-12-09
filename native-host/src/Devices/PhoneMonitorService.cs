@@ -22,6 +22,10 @@ using Windows.Storage.Streams;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 手机常驻监听与 AI 缺陷提单核心服务：
+    /// 负责同步采集 logcat、进程映射、分段 scrcpy 录屏，以及提单时的日志脱敏压缩、视频裁剪、抽帧与禅道分析接口交互。
+    /// </summary>
     internal sealed class PhoneMonitorService : IDisposable
     {
         private const int SegmentSeconds = 300;
@@ -220,9 +224,7 @@ namespace DeskFlow.Native
             {
                 if (active || stopping)
                     return Result(false, "手机监听正在运行，请先停止后再清空缓存");
-                // A stopped session can remain pending while the user decides
-                // whether it contains a bug. Clearing the cache also clears
-                // that in-memory reference before removing its files.
+                // 已停止的会话可能仍保留在内存中等待用户确认是否发现 Bug；清空缓存前须一并清除该内存引用。
                 pendingSessions.Clear();
                 NotifyStateChanged();
             }
@@ -248,8 +250,7 @@ namespace DeskFlow.Native
                     }
                     catch (SynchronizationLockException) { return Result(false, "手机监听状态切换失败，请稍后重试"); }
                 }
-                // Frozen submission sessions own their paths independently of
-                // the live recorder, so reporting never pauses background capture.
+                // 已冻结的提单会话拥有独立目录路径，与实时采集解耦，因此提单过程不会中断后台监控。
                 if (active) return Result(false, "手机监听已在运行");
 
                 serial = targetSerial;
@@ -440,10 +441,7 @@ namespace DeskFlow.Native
                 try { if (mapper != null && mapper != Thread.CurrentThread) mapper.Join(5000); } catch { }
                 CleanupLogProcess();
                 ConsolidateMonitorLog();
-                // The recorder can finish and flush its MP4 after the in-memory segment
-                // state has already been removed during a short startup/stop race.
-                // Rescan the session directory so the completed file is still offered
-                // to the submission flow.
+                // 在短时间启停竞态下，录屏进程可能在内存分段状态被移除后才完成 MP4 封尾写入；重扫会话目录以确保完整分段仍可提单。
                 List<VideoSegment> finalizedSegments = HistoricalVideos(stoppedSessionDirectory, stoppedSessionStartedAt);
 
                 lock (gate)
@@ -495,7 +493,7 @@ namespace DeskFlow.Native
             Dictionary<string, object> stopped = Stop();
             if (!JsonUtil.BoolValue(stopped["ok"], false)) return stopped;
             string stoppedSessionId = Convert.ToString(stopped["session_id"]);
-            // Archive only this automatic stop. Other frozen reports stay usable.
+            // 仅归档本次断连自动停止的会话，其余已冻结待提单报告保持可用。
             Dictionary<string, object> kept = Keep(stoppedSessionId);
             NativeLog.Write("phone monitor disconnect archive session=" + stoppedSessionId +
                 " ok=" + JsonUtil.BoolValue(kept["ok"], false));
@@ -712,6 +710,7 @@ namespace DeskFlow.Native
             return String.IsNullOrWhiteSpace(additionalContext) ? "ai_one_click" : "manual_review";
         }
 
+        /// <summary>执行提单核心流水线：按缺陷时间点过滤与精简日志、裁剪前后视频片段、抽帧或携带用户截图并发起 AI 分析。</summary>
         private Dictionary<string, object> SubmitAnalysisCore(string submissionId, string requestedSessionId,
             string sessionPath, string sourceLog, string processMap, string outputDirectory,
             DateTime sessionStart, DateTime sessionEnd, string sourceDeviceName, List<VideoSegment> sourceVideos,
@@ -1761,8 +1760,7 @@ namespace DeskFlow.Native
             string ffmpeg = FindFfmpeg();
             if (ffmpeg.Length == 0) return false;
             CommandResult frame = Run(ffmpeg,
-                // Seek before opening the input so sparse recordings do not decode
-                // the entire segment from time zero for every defect frame.
+                // 将 -ss 放在 -i 之前执行输入端关键帧预定位，避免稀疏录屏每次抽取缺陷帧都从零秒重解码整段视频。
                 "-hide_banner -loglevel error -y -ss " + Number(offset) + " -i " + Quote(sourcePath) +
                 " -map 0:v:0 -frames:v 1 " + Quote(destination), 60000);
             if (frame.ExitCode == 0 && File.Exists(destination) && new FileInfo(destination).Length > 128)
@@ -2311,8 +2309,7 @@ namespace DeskFlow.Native
                         string body = response.Content == null ? "" : response.Content.ReadAsStringAsync()
                             .GetAwaiter().GetResult();
                         Dictionary<string, object> result = SubmissionResponse(response.StatusCode, body, submissionId);
-                        // Keep the submitted mode even if the server omits it in
-                        // later responses; the client persists it with this task.
+                        // 即使服务端后续响应省略了 echo 字段，也保留提交时选择的回显模式，由客户端随任务一并持久化。
                         result["echo"] = echo;
                         result["analysis_endpoint"] = endpoint;
                         return result;
@@ -2751,9 +2748,7 @@ namespace DeskFlow.Native
                 return previewPath;
 
             Size previewSize = ProbePreviewSize(sourceFullPath);
-            // Without a reliable target size, keep the original recording.
-            // FFmpeg's implicit autoscale would stretch later rotated frames
-            // to the first frame's dimensions.
+            // 若未能探测到可靠目标尺寸则保留原视频：FFmpeg 隐式自动缩放会把后续旋转屏幕的帧拉伸到首帧尺寸。
             if (previewSize.IsEmpty) return sourcePath;
             string width = previewSize.Width.ToString(CultureInfo.InvariantCulture);
             string height = previewSize.Height.ToString(CultureInfo.InvariantCulture);
@@ -2902,11 +2897,7 @@ namespace DeskFlow.Native
 
         private static string ScrcpyRecordingArgs(string targetSerial, string localPath)
         {
-            // Screen recordings are variable frame rate and scrcpy emits very few
-            // keyframes by default, so seeking to a defect node had to decode from
-            // the start of the segment and the preview spun for seconds. Forcing a
-            // keyframe every second keeps seek latency low at the cost of slightly
-            // larger I-frames on otherwise static screens.
+            // 录屏采用可变帧率且 scrcpy 默认关键帧极少，拖动到缺陷节点会触发从段首解码并转圈数秒；强制每秒输出一个关键帧以大幅降低定位延迟。
             return "--serial=" + Quote(targetSerial) +
                 " --no-audio --no-control --no-playback --window-title=" +
                 Quote("DeskFlow Monitor Recording") +
@@ -2940,9 +2931,7 @@ namespace DeskFlow.Native
             {
                 FileInfo file = new FileInfo(path);
                 if (file.Length < 1024) return false;
-                // scrcpy writes the MP4 index (moov) only after the recorder
-                // exits. A size-only check lets half-written files reach the
-                // WebView and produces a misleading decoder error.
+                // scrcpy 仅在录制进程退出后才写入 MP4 索引原子（moov）；仅检查文件大小会让未封尾的半成品进入 WebView 并引发解码误报。
                 using (FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     if (!ContainsAscii(stream, "ftyp", 0, Math.Min(stream.Length, 128))) return false;

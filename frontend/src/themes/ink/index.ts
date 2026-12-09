@@ -1,11 +1,11 @@
+/** 墨隐（Ink）主题包入口：注入动态水墨选中印迹/关闭图标变量、监听语义控件选中变更并懒加载场景。 */
 import type {ThemeManifest,ThemePackageDefinition} from '../types'
 import manifest from './theme.json?theme-config'
 import './theme.json?theme-styles.css'
 import './styles.css'
 const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',query:'?url'})
 const inkDrops=['burst','speckle','stroke','splash','pool','trail'] as const
-// The workbench injects package CSS as text. Resolve this artwork through the
-// package entry as well, so its URL stays correct in previews and native builds.
+// 主题工作台会以纯文本形式注入包内 CSS；通过包入口统一解析资产 URL，保证预览与原生打包路径均正确。
 function activate(){
  if(typeof document==='undefined')return
   const artwork=document.querySelector<HTMLStyleElement>('style[data-ink-art]')??document.createElement('style')
@@ -14,8 +14,7 @@ function activate(){
   artwork.textContent=`html[data-theme-package="ink"]{--ink-close-sun-art:url(${JSON.stringify(assets['./assets/close-sun.png'])});--ink-close-moon-art:url(${JSON.stringify(assets['./assets/close-moon.png'])});--ink-close-cloud-art:url(${JSON.stringify(assets['./assets/close-cloud.png'])});--ink-close-cloud-moon-art:url(${JSON.stringify(assets['./assets/close-cloud-moon.png'])});${drops};--ink-selection-art:var(--ink-selection-burst-art)}`
   if(!artwork.isConnected)document.head.appendChild(artwork)
 
-  // Selection belongs to semantic controls. Pick on entering selection (or
-  // choosing the current item again), never on hover, repaint or tone changes.
+  // 水墨选中印迹仅响应语义控件进入选中状态（或再次点击已选中项），绝不在悬停、重绘或亮暗切换时重抽。
   const controls='[data-control="button"],[data-control="listItem"],[data-control="dropdownOption"],[data-control="card"]:is(button,[role="button"],.clickable,[aria-selected])'
   const selected='.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]'
   const surfaces='.app-shell,.themed-dialog-root,.screenshot-overlay'

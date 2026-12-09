@@ -5,14 +5,18 @@ using System.Threading;
 
 namespace DeskFlow.Native
 {
-    // scrcpy clients share /data/local/tmp/scrcpy-server.jar. Their upload and
-    // cleanup phases must not overlap while another client is loading that jar.
+    // 同一台设备上的多个 scrcpy 客户端会共享 /data/local/tmp/scrcpy-server.jar。
+    // 当另一个客户端正在加载该 jar 时，上传与清理阶段绝不能并发重叠，否则会导致启动失败。
     internal static class ScrcpyProcessStarter
     {
         private static readonly object gate = new object();
         private static readonly Dictionary<string, object> deviceGates =
             new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// 按设备序列号串行启动外部 scrcpy 进程，并等待输出就绪标识（或进程提前退出/超时）后才释放设备级启动锁；
+        /// 若启动过程异常或超时则立即强杀进程，避免残留损坏进程影响后续会话。
+        /// </summary>
         internal static void Start(Process process, string serial, Action<Process> trackProcess)
         {
             object deviceGate;

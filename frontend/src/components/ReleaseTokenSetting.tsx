@@ -1,3 +1,4 @@
+/** 调试模式下的测试包读取令牌（RELEASE_READ_TOKEN）加密配置行组件。 */
 import {Button} from './controls/Button'
 import {useEffect, useRef, useState} from 'react'
 import {Eye, EyeOff, LoaderCircle, Save, Trash2} from '../themes/icons'

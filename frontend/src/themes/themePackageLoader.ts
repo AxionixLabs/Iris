@@ -1,10 +1,11 @@
+/** 主题包按需加载器与字体预加载缓存管理器。 */
 import type {LoadedThemePackage,ThemePackageDefinition} from './types'
 import {validateControlCss} from './controlTokens.ts'
 import {themeFontFamilyName} from './themeVariables.ts'
 
 type PackageEntry=()=>Promise<{default:ThemePackageDefinition}>
 
-// Owns transport/cache only. All concrete dependencies are declared by each package.
+// 仅负责资源传输、契约校验与缓存；具体依赖与绘制实现均由各主题包自行声明。
 export class ThemePackageLoader {
   private entries:Record<string,PackageEntry>
   private definitions=new Map<string,Promise<ThemePackageDefinition>>()
@@ -18,8 +19,7 @@ export class ThemePackageLoader {
   private async importWithStyles<T>(id:string,load:()=>Promise<T>):Promise<T>{
     const failed=this.failedStyles.get(id)
     if(failed&&typeof document!=='undefined'){
-      // Vite remembers a failed CSS preload. Repair the observed stylesheet
-      // before retrying its module, so a retry cannot apply an unstyled theme.
+      // Vite 会记住失败的 CSS 预加载；重试模块前先重新注入并等待失败样式表就绪，防止应用出无样式的主题。
       await Promise.all(failed.map(template=>new Promise<void>((resolve,reject)=>{
         const link=template.cloneNode(false) as HTMLLinkElement
         link.onload=()=>resolve()

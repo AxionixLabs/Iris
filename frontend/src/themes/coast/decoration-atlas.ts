@@ -1,3 +1,4 @@
+/** 海岛（Coast）主题装饰精灵图集生成器：在离屏 Canvas 预先绘制帆船、椰树与飞鸟序列帧。 */
 import type {CoastalPalette} from './palette'
 
 export function createDecorationAtlas(palette:CoastalPalette){
@@ -9,7 +10,7 @@ export function createDecorationAtlas(palette:CoastalPalette){
     context.save();context.translate(index%4*96,Math.floor(index/4)*96);paint(context);context.restore()
   }
   tile(0,ctx=>{
-    // Bake the hull, sails and soft wake once. The whole boat then drifts as a quad.
+    // 预先将船体、船帆与尾迹烘焙到图集格子中，运行时整艘帆船作为单个四边形漂移绘制。
     ctx.fillStyle=palette.decorationShadow;ctx.beginPath();ctx.ellipse(48,59,15,29,0,0,Math.PI*2);ctx.fill()
     ctx.strokeStyle=palette.foam;ctx.lineWidth=1.2;ctx.globalAlpha=.32
     for(const offset of [-1,1]){ctx.beginPath();ctx.moveTo(48+offset*13,48);ctx.quadraticCurveTo(48+offset*16,69,48+offset*22,85);ctx.stroke()}

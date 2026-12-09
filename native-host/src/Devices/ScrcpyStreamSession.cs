@@ -11,6 +11,9 @@ using System.Threading;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 表示从 scrcpy 视频通道解析出的单帧 H.264 数据包（配置帧或媒体帧）。
+    /// </summary>
     internal sealed class ScrcpyVideoPacket
     {
         internal byte[] Data;
@@ -22,6 +25,9 @@ namespace DeskFlow.Native
         internal string Codec;
     }
 
+    /// <summary>
+    /// 表示内嵌 scrcpy 实时投屏流会话的当前连接与分辨率状态快照。
+    /// </summary>
     internal sealed class ScrcpyStreamState
     {
         internal bool Active;
@@ -66,15 +72,21 @@ namespace DeskFlow.Native
         }
     }
 
+    /// <summary>
+    /// 管理内嵌实时投屏的 scrcpy-server 生命周期、ADB 端口转发、视频/控制双通道 TCP 流解析以及设备触控按键指令下发。
+    /// </summary>
     internal sealed class ScrcpyStreamSession : IDisposable
     {
+        // 旧版 scrcpy 视频包头标志位与 PTS 掩码（高 2 位分别表示 Config 帧和关键帧）。
         private const ulong LegacyPacketFlagConfig = 1UL << 63;
         private const ulong LegacyPacketFlagKeyFrame = 1UL << 62;
         private const ulong LegacyPacketPtsMask = (1UL << 62) - 1;
+        // 新版会话协议视频包头标志位：最高位标识分辨率变更会话包，其余标志位依次后移。
         private const ulong SessionPacketFlag = 1UL << 63;
         private const ulong SessionProtocolPacketFlagConfig = 1UL << 62;
         private const ulong SessionProtocolPacketFlagKeyFrame = 1UL << 61;
         private const ulong SessionProtocolPacketPtsMask = (1UL << 61) - 1;
+        // 防御性上限，防止协议失步或异常数据时分配超大缓冲区或解析出非法宽高。
         private const int MaxPacketSize = 16 * 1024 * 1024;
         private const int MaxVideoDimension = 16384;
         private const int ProtocolAttemptCount = 2;
@@ -138,6 +150,9 @@ namespace DeskFlow.Native
             PublishState();
         }
 
+        /// <summary>
+        /// 构造并发送 scrcpy 触控注入控制消息（32 字节大端序），坐标与压力值按协议要求钳位并缩放。
+        /// </summary>
         internal bool SendTouch(int action, ulong pointerId, int x, int y, int screenWidth,
             int screenHeight, double pressure, int buttons)
         {
@@ -197,6 +212,9 @@ namespace DeskFlow.Native
             Stop();
         }
 
+        /// <summary>
+        /// 快速关闭投屏通道与服务端进程但不等待后台线程退出，适用于需要立即释放或切换设备的非阻塞清理场景。
+        /// </summary>
         internal void Shutdown()
         {
             stopping = true;
@@ -213,6 +231,9 @@ namespace DeskFlow.Native
             try { if (process != null && !process.HasExited) process.Kill(); } catch { }
         }
 
+        /// <summary>
+        /// 停止投屏会话、终止服务端进程并等待后台读取线程退出，随后发布最终的非活跃状态。
+        /// </summary>
         internal void Stop()
         {
             stopping = true;
@@ -243,6 +264,7 @@ namespace DeskFlow.Native
             PublishState();
         }
 
+        // 后台流会话主循环：遇到可重试的协议/流异常时自动清理重连一次，以提高瞬时连接抖动下的恢复能力。
         private void Run()
         {
             Exception failure = null;
@@ -303,6 +325,7 @@ namespace DeskFlow.Native
 
             NativeLog.Write("scrcpy stream starting serial=" + serial + " version=" + version +
                 " attempt=" + attempt + "/" + ProtocolAttemptCount);
+            // 推送至独立的设备端路径，避免与外部桌面 scrcpy 窗口默认的 scrcpy-server.jar 相互覆盖或清理冲突。
             RunChecked(adbPath, DeviceArgs("push " + Quote(serverPath) + " /data/local/tmp/deskflow-scrcpy-server.jar"), 15000,
                 "无法上传 scrcpy-server");
             ThrowIfStopping();
@@ -404,6 +427,7 @@ namespace DeskFlow.Native
             }
         }
 
+        // 根据初始元数据首字段最高位判断是否启用了新版会话协议（支持流中途下发分辨率变更包），兼容不同版本 scrcpy-server。
         private static VideoProtocolMetadata ReadInitialVideoMetadata(Stream video)
         {
             byte[] firstField = ReadExact(video, 4);
@@ -443,6 +467,7 @@ namespace DeskFlow.Native
             return exception is InvalidDataException || exception is EndOfStreamException || exception is OverflowException;
         }
 
+        // 通过独立的控制通道锁串行写入控制包，避免并发发送触控/按键消息时在同一个 TCP 流上发生字节交错。
         private bool SendControl(byte[] message)
         {
             lock (controlGate)
@@ -542,6 +567,7 @@ namespace DeskFlow.Native
             throw new IOException("连接 scrcpy 通道超时", last);
         }
 
+        // adb forward 在服务端尚未 accept 前也可能先完成本地 TCP 连接，因此需试读服务端发出的 1 字节哑字节确认视频通道已真正就绪。
         private static TcpClient ConnectVideoWithHandshake(int port, int timeoutMs)
         {
             Stopwatch watch = Stopwatch.StartNew();
@@ -605,6 +631,7 @@ namespace DeskFlow.Native
             return value;
         }
 
+        // 扫描 H.264 Annex-B 码流中的 SPS NAL（类型 7），提取 profile/level 生成供前端解码器初始化的 avc1.xxxxxx 字符串。
         private static string DetectAvcCodec(byte[] data)
         {
             if (data == null) return "";

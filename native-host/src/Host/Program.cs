@@ -5,6 +5,9 @@ using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 原生宿主程序入口：负责单实例互斥、重复启动时唤醒已有主窗口、DPI 感知及全局异常记录。
+    /// </summary>
     internal static class Program
     {
         private const string SingleInstanceMutexName = "Local\\DeskFlow.Native.SingleInstance";

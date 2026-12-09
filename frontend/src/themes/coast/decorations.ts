@@ -1,3 +1,4 @@
+/** 海岛（Coast）主题装饰规划与 WebGL2 实例化绘制器（椰树、帆船、飞鸟避让规划与动画）。 */
 import {createDecorationAtlas} from './decoration-atlas.ts'
 import type {CoastalPalette} from './palette'
 import type {CoastRect} from './renderer'
@@ -12,8 +13,7 @@ const decorationRanges={bird:[3,5],boat:[1,2],palm:[3,6]} as const
 const maxDecorations=Object.values(decorationRanges).reduce((total,[,max])=>total+max,0)
 const minPanelPalms=2,maxIslandPalms=2,maxPalmsPerPanel=2
 
-// Reserve the complete motion envelope, not just the sprite's initial position.
-// Planning only runs after layout changes; there is no per-frame DOM or field read.
+// 预留点缀的完整运动包络范围而非仅初始位置；规划仅在布局变化后执行，不在逐帧循环中读取 DOM 或距离场。
 export function planCoastalDecorations(width:number,height:number,excluded:CoastRect[],distance:(x:number,y:number)=>number,palms?:CoastPalmPlacement,previous?:CoastDecorationPlan):CoastDecorationPlan {
   const items:CoastDecoration[]=[],islands:CoastRect[]=[]
   const seed=palms?.seed||0
@@ -43,7 +43,7 @@ export function planCoastalDecorations(width:number,height:number,excluded:Coast
     }
     return false
   }
-  // Text changing elsewhere must not move a tree that still has a safe spot.
+  // 其他区域文字变化时，尽量保留仍在安全边缘位置的已有椰树，避免无谓跳动。
   for(const old of previous?.items||[]){
     if(items.length>=targets.palm)break
     if(!old.anchor||old.anchorIndex===undefined||!palms)continue
@@ -58,7 +58,7 @@ export function planCoastalDecorations(width:number,height:number,excluded:Coast
     if(!fits(bounds,palms.guards,4)||bounds.x<panel.x||bounds.y<panel.y||bounds.x+bounds.width>panel.x+panel.width||bounds.y+bounds.height>panel.y+panel.height)continue
     items.push({...old,x:bounds.x+29,y:bounds.y+30,bounds,anchor:panel,anchorIndex:panelIndex})
   }
-  // Reserve at least two safe control edges before considering offshore islands.
+  // 先在安全控件边缘预留至少两棵椰树，再考虑在近海生成独立小岛。
   while(items.length<Math.max(minPanelPalms,targets.palm-maxIslandPalms)&&placePanelPalm()){}
   for(const point of [...points].sort((a,b)=>Math.abs(a.d-75)+a.rank*35-Math.abs(b.d-75)-b.rank*35)){
     if(islands.length>=maxIslandPalms||items.length>=targets.palm)break

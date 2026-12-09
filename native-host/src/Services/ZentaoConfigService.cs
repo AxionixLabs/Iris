@@ -9,6 +9,9 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 禅道配置与会话凭证服务：使用 Windows DPAPI 加密保存密码与 Token，支持 v2/v1 登录校验、自动重连及产品/用户查询。
+    /// </summary>
     internal sealed class ZentaoConfigService
     {
         private const int RequestTimeoutMilliseconds = 10000;
@@ -218,6 +221,7 @@ namespace DeskFlow.Native
             return new Dictionary<string, object> { { "ok", ok }, { "message", message }, { "products", products } };
         }
 
+        /// <summary>保存禅道地址、用户名及 DPAPI 加密后的密码；若地址与用户名未变则保留已有会话 Token。</summary>
         internal Dictionary<string, object> Save(string address, string username, string password)
         {
             string normalized;
@@ -252,6 +256,7 @@ namespace DeskFlow.Native
             return RequestUser(stored.Address, stored.Token, stored.Username);
         }
 
+        /// <summary>使用已保存凭据重新登录（优先 API v2，不支持时回退 API v1）并刷新本地加密 Token。</summary>
         internal Dictionary<string, object> ReconnectSession()
         {
             StoredSession stored = LoadStoredSession();

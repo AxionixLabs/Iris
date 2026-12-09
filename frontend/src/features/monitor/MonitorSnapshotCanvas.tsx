@@ -1,3 +1,4 @@
+/** 将捕获的录屏缺陷帧快照绘制到展示画布（支持缩略图模式）。 */
 import {useLayoutEffect,useRef} from 'react'
 import {drawFrameSnapshot,type MonitorFrameSnapshot} from './frameSnapshot'
 

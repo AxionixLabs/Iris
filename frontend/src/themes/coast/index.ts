@@ -1,3 +1,4 @@
+/** 海岛（Coast）主题包入口：解析配置与资源并提供异步加载的 CoastalScene 场景组件。 */
 import type {ThemeManifest,ThemePackageDefinition} from '../types'
 import manifest from './theme.json?theme-config'
 import './theme.json?theme-styles.css'

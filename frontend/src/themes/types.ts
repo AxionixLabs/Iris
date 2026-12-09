@@ -1,3 +1,4 @@
+/** 主题包 v5 契约的核心 TypeScript 类型定义（manifest、运行时导出、场景组件与摘要信息）。 */
 import type {ComponentType} from 'react'
 import type {LucideIcon} from 'lucide-react'
 import type icons from './classic/icons.json'

@@ -1,3 +1,6 @@
+/**
+ * 订阅原生宿主推送的设备任务状态与窗口可见性变化，仅在页面可见且启用时保持状态同步。
+ */
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {DeviceToolState} from '../../domain/types'
 import {hasApiMethod,waitForApi,type DeviceTasksChangedMessage,type HostVisibilityState} from '../../platform/nativeApi'
@@ -22,6 +25,7 @@ export function useDeviceToolStateSync(options:{enabled:boolean;read:()=>Promise
     }
     const applyVisibility=(state:HostVisibilityState)=>{
       const revision=Number(state.revision)
+      // 仅接收不回退的可见性版本号，避免异步初始化响应覆盖最新状态。
       if(Number.isFinite(revision)){
         if(revision<visibilityRevision)return
         visibilityRevision=revision

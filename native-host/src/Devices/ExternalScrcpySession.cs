@@ -5,6 +5,9 @@ using System.Threading;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 管理独立弹出的外部 scrcpy 桌面窗口会话（分离画面模式），负责进程启动、状态查询、退出通知与资源清理。
+    /// </summary>
     internal sealed class ExternalScrcpySession : IDisposable
     {
         private readonly object gate = new object();
@@ -59,6 +62,7 @@ namespace DeskFlow.Native
                     started.Exited += OnExited;
                     process = started;
                     error = "";
+                    // 通过统一启动器串行化同设备的 scrcpy 初始化过程，防止共享 jar 冲突。
                     ScrcpyProcessStarter.Start(started, serial, trackProcess);
                     if (HasExited(started)) throw new InvalidOperationException("scrcpy 服务连接失败");
                     NativeLog.Write("external scrcpy started serial=" + serial + " pid=" + started.Id);
@@ -106,8 +110,8 @@ namespace DeskFlow.Native
             Process exited = sender as Process;
             int exitCode = -1;
             try { exitCode = exited == null ? -1 : exited.ExitCode; } catch { }
-            // Process raises Exited from its own completion synchronization.
-            // Do not wait there for Start's session lock or dispose the process.
+            // Process 在其内部完成同步上下文中触发 Exited 事件。
+            // 不可在此回调线程中直接等待 Start 持有的会话锁或释放进程，以免发生死锁，故投递到线程池异步处理。
             ThreadPool.QueueUserWorkItem(delegate
             {
                 bool notify;
@@ -135,6 +139,9 @@ namespace DeskFlow.Native
                 NativeLog.Write("external scrcpy [" + serial + "]: " + args.Data);
         }
 
+        /// <summary>
+        /// 关闭外部 scrcpy 会话：先在锁内摘除进程引用，再于锁外终止进程并释放资源，避免等待退出时阻塞状态读取。
+        /// </summary>
         public void Dispose()
         {
             Process current;

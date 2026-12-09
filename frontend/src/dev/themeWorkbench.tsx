@@ -1,3 +1,4 @@
+/** 开发期主题作者工作台：提供参数索引检索、JSON 实时校验编译、单文件 .dftheme 打包及页面实时定位预览。 */
 import {useEffect,useRef,useState,type CSSProperties} from 'react'
 import {createRoot} from 'react-dom/client'
 import {themeIconRegistry} from '../themes/icons'
@@ -13,6 +14,7 @@ const read=(o:Json,path:string[]):any=>path.reduce((v,k)=>v?.[k],o)
 const set=(o:Json,path:string[],value:unknown)=>{let t=o;for(const k of path.slice(0,-1))t=t[k]??={};t[path[path.length-1]]=value}
 const fetchJson=async(url:string,options?:RequestInit)=>{const r=await fetch('/__theme-kit'+url,options),v=await r.json();if(!r.ok)throw Error(v.error);return v}
 const encode=new TextEncoder()
+/** 主题工作台主组件，仅在开发模式下挂载渲染。 */
 function Workbench(){
  const [catalog,setCatalog]=useState<Catalog|null>(null),[id,setId]=useState('starter'),[tone,setTone]=useState<'dark'|'light'>('dark'),[page,setPage]=useState('global'),[query,setQuery]=useState('')
  const [files,setFiles]=useState<Json>({}),[extras,setExtras]=useState<Record<string,string>>({}),[selected,setSelected]=useState<Field|null>(null),[value,setValue]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[compiled,setCompiled]=useState<PreviewPayload|null>(null),[revision,setRevision]=useState(0),[located,setLocated]=useState(''),[width,setWidth]=useState('wide')

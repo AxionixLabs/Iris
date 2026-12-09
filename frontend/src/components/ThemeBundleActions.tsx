@@ -1,3 +1,4 @@
+/** 主题包导入与导出操作行组件，导入后同步刷新运行时主题目录。 */
 import {useState} from 'react'
 import {api} from '../platform/nativeApi'
 import {refreshThemeCatalog} from '../themes/themePackageRegistry'

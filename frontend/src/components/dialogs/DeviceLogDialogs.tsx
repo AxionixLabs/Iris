@@ -1,3 +1,4 @@
+/** 设备日志记录弹窗及“未自动提单原因”详情弹窗（支持主窗口内嵌与独立宿主页窗口两种模式）。 */
 import {Button} from '../controls/Button'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, Bug, Check, FileText, LoaderCircle, Sparkles, Trash2, Video, X, ChevronRight } from '../../themes/icons'

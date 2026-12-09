@@ -1,12 +1,24 @@
+/**
+ * 提单任务领域规则模块：包含状态归一化、响应版本合并、PC/移动端人工确认校验、
+ * 本地草稿与任务持久化以及状态文案映射。
+ */
 import type { PcZentaoUser, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
 import {reconcileSubmissionWait} from './submissionWait.ts'
 
+/** 仍处于进行中、需要前端持续轮询的任务状态集合。 */
 export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','reanalyzing','creating_bug'])
+/** 提单编辑草稿在 localStorage 中的存储键名。 */
 export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
+/** 提单任务列表在 localStorage 中的存储键名。 */
 export const submissionTaskStorageKey = 'deskflow.submission-tasks.v1'
 const pcDecisionDraftStorageKey = 'deskflow.pc-decision-drafts.v1'
+/** PC 端人工确认提单时本地可编辑的草稿结构。 */
 export type PcDecisionDraft = {steps:string[];expectedResult:string;actualResult:string;assigneeAccount:string;assigneeReviewed?:boolean}
 
+/**
+ * 按姓名或账号精确匹配 PC 禅道用户（忽略大小写与首尾空白）；
+ * 仅在存在唯一匹配时返回该用户，避免重名误指派。
+ */
 export const matchPcSuggestedAssignee = (suggestion:string|undefined,users:PcZentaoUser[]):PcZentaoUser|null => {
   const value = (suggestion||'').trim().toLocaleLowerCase('zh-CN')
   if (!value) return null
@@ -15,12 +27,17 @@ export const matchPcSuggestedAssignee = (suggestion:string|undefined,users:PcZen
   return matches.length===1 ? matches[0] : null
 }
 
+/** 在用户尚未人工核对指派人时，尝试按 AI 建议自动预选唯一匹配的禅道账号。 */
 export const preselectPcAssignee = (draft:PcDecisionDraft,suggestion:string|undefined,users:PcZentaoUser[]):PcDecisionDraft => {
   if (draft.assigneeAccount || draft.assigneeReviewed) return draft
   const matched = matchPcSuggestedAssignee(suggestion,users)
   return matched ? {...draft,assigneeAccount:matched.account} : draft
 }
 
+/**
+ * 提交 PC 端确认提单前的前置核验：检查版本有效性、过期时间、产品一致性、
+ * 指派人约束以及步骤和结果的字数限制，并返回相对原始分析的变更字段。
+ */
 export const preparePcConfirmationReview = (response:SubmissionResponse,draft:PcDecisionDraft,users:PcZentaoUser[]) => {
   const invalid = (reason:string) => ({ok:false as const,reason})
   if (!requiresSubmissionConfirmation(response) || !response.submissionId || !(Number(response.analysisRevision)>0))
@@ -49,17 +66,18 @@ export const preparePcConfirmationReview = (response:SubmissionResponse,draft:Pc
     editedActualResult:stepsChanged||draft.actualResult!==String(response.analysis?.actualResult||'')?draft.actualResult:null}
 }
 
+/** 判断提单响应当前是否处于需要人工确认的状态。 */
 export const requiresSubmissionConfirmation = (response:SubmissionResponse):boolean =>
   response.echo!==false && (response.status==='analyzed'||response.status==='awaiting_confirmation') &&
   (response.submissionSource!=='pc_log' ||
     (response.decisionStatus!=='created' && response.decisionStatus!=='expired')) &&
   (response.status==='awaiting_confirmation'||response.decisionStatus==='awaiting_confirmation')
 
+/** 移动端提单确认弹窗的可编辑草稿字段。 */
 export type SubmissionConfirmationDraft = {steps:string[]; expectedResult:string; actualResult:string}
 
-// Validate the current editable draft, while keeping server-owned fields such
-// as the title and assignee mandatory. Reanalysis must remain available even
-// when the analysis is not complete enough to create a BUG.
+// 校验当前可编辑草稿，同时确保标题、指派人等服务端字段非空；
+// 即使分析结果尚不足以提单，也必须允许用户发起重新分析。
 export const submissionConfirmationErrors = (response:SubmissionResponse, draft:SubmissionConfirmationDraft):string[] => {
   const errors:string[] = []
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(response.submissionId||''))
@@ -85,6 +103,7 @@ export const submissionConfirmationErrors = (response:SubmissionResponse, draft:
   return errors
 }
 
+/** 汇总 PC 提单附件中日志与预期/实际截图的数量分布。 */
 export const pcSubmissionAttachmentSummary = (attachments:SubmissionResponse['attachments']) => {
   if (!Array.isArray(attachments)) return null
   const logs = attachments.filter(item => item?.category === 'log').length
@@ -93,6 +112,7 @@ export const pcSubmissionAttachmentSummary = (attachments:SubmissionResponse['at
   return {total:attachments.length,logs,expected,actual,other:attachments.length-logs-expected-actual}
 }
 
+/** 提取提单失败的可读错误提示，对 AI 输出结构校验失败补充字段定位说明。 */
 export const submissionFailureMessage = (response:SubmissionResponse):string => {
   if (response.failure?.code === 'ai_output_schema_invalid') {
     const detail = response.failure.message || response.error || ''
@@ -102,8 +122,8 @@ export const submissionFailureMessage = (response:SubmissionResponse):string => 
   return response.failure?.message || response.error || response.message || '日志分析失败'
 }
 
-// A ready analysis and a subsequently created BUG are separate feedback events.
-// Pending responses may retain an older analysis; they must not notify again.
+// 分析就绪与后续创建缺陷属于两个独立的反馈事件；
+// 等待态响应可能保留旧分析结果，不应重复触发通知。
 export const submissionFeedbackKey = (response:SubmissionResponse):string => {
   if (response.echo===false || !['analyzed','awaiting_confirmation'].includes(response.status) ||
     !response.analysis || !response.submissionId) return ''
@@ -112,6 +132,7 @@ export const submissionFeedbackKey = (response:SubmissionResponse):string => {
     response.outcome?.action==='create_bug'?response.outcome.bugId:'',response.analysis.title])
 }
 
+/** 将服务端或宿主返回的原始提单响应字段（含蛇形/驼峰兼容）归一化为标准结构。 */
 export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
   let status = String(raw?.analysis_status || raw?.status || 'queued').trim().toLowerCase() as SubmissionStatus
   if (status!=='failed' && status!=='expired' && status!=='awaiting_confirmation') {
@@ -129,10 +150,13 @@ export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
   }
 }
 
+/**
+ * 计算提单任务在列表排序与展示中使用的活跃时间戳；
+ * 仅当核心业务状态发生变化时才推进时间，避免纯轮询刷新打乱排序。
+ */
 export const submissionActivityTime = (previous:SubmissionTask|undefined, response:SubmissionResponse,
   feature:string, sessionPath:string, now=Date.now()):number => {
-  // A restored queued task retains the time the server accepted it, even if an
-  // older client had overwritten updatedAt on every status poll.
+  // 从本地恢复的排队任务保留服务端接收时间，避免旧版客户端在每次状态轮询时覆盖 updatedAt。
   const receivedAt = Date.parse(response.receivedAt||'')
   if (response.status==='queued' && !previous?.pendingDecision && Number.isFinite(receivedAt)) return receivedAt
   const activity = (value:SubmissionResponse) => JSON.stringify([
@@ -148,6 +172,10 @@ export const submissionActivityTime = (previous:SubmissionTask|undefined, respon
   return now
 }
 
+/**
+ * 协调新旧提单响应与本地待决操作：
+ * 丢弃版本号或修订号倒退的乱序响应，并在重新分析/创建缺陷完成前维持前端过渡状态。
+ */
 export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefined,raw:any,
   pendingDecision?:PendingSubmissionDecision) => {
   const incoming = normalizeSubmissionResponse(raw)
@@ -159,7 +187,7 @@ export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefine
   const status = raw?.analysis_status||raw?.status ? incoming.status : previous?.status||incoming.status
   const response = normalizeSubmissionResponse({...previous,...raw,
     submissionId:incoming.submissionId||previous?.submissionId||'',status,analysis_status:status,
-    // A setting change only affects new submissions, never an existing task.
+    // 回显设置变更仅作用于新提单，不影响已存在的历史任务。
     echo:previous?.echo ?? raw?.echo})
   if (!pendingDecision) return {response,pendingDecision:undefined,stale:false}
   const finished = response.status==='failed' || response.status==='expired' || response.decisionStatus==='expired' ||
@@ -182,6 +210,7 @@ const loadRecord = <T>(key:string):Record<string,T> => {
 const pcDecisionDraftKey = (response:SubmissionResponse) =>
   `${response.submissionId}:${Math.max(0,Number(response.analysisRevision)||0)}`
 
+/** 按提单 ID 与分析修订号加载 PC 端人工确认草稿，缺失项回退到服务端编辑值或原始分析结果。 */
 export const loadPcDecisionDraft = (response:SubmissionResponse):PcDecisionDraft => {
   const fallback = {
     steps:Array.isArray(response.editedSteps) ? response.editedSteps : response.analysis?.steps || [],
@@ -200,6 +229,7 @@ export const loadPcDecisionDraft = (response:SubmissionResponse):PcDecisionDraft
   }
 }
 
+/** 保存 PC 端人工确认草稿到 localStorage，按最近更新时间保留最多 40 条记录。 */
 export const persistPcDecisionDraft = (response:SubmissionResponse,draft:PcDecisionDraft) => {
   if (!response.submissionId) return
   const entries = Object.entries({...loadRecord<PcDecisionDraft & {updatedAt:number}>(pcDecisionDraftStorageKey),
@@ -208,6 +238,7 @@ export const persistPcDecisionDraft = (response:SubmissionResponse,draft:PcDecis
   window.localStorage.setItem(pcDecisionDraftStorageKey,JSON.stringify(Object.fromEntries(entries)))
 }
 
+/** 从 localStorage 恢复提单任务列表，并重算每个待处理任务的等待元数据。 */
 export const loadSubmissionTasks = () => Object.fromEntries(Object.entries(loadRecord<SubmissionTask>(submissionTaskStorageKey))
   .filter(([,task])=>!!task?.response?.submissionId)
   .map(([id,task])=>{
@@ -215,12 +246,19 @@ export const loadSubmissionTasks = () => Object.fromEntries(Object.entries(loadR
     const restored = {...task,response,pendingDecision}
     return [id,{...restored,clientWait:reconcileSubmissionWait(task,restored)}]
   })) as Record<string,SubmissionTask>
+
+/** 从 localStorage 加载提单补充信息草稿表。 */
 export const loadSubmissionDrafts = () => loadRecord<SubmissionDraft>(submissionDraftStorageKey)
+
+/** 规范化文件路径格式（统一反斜杠、去除末尾斜杠并转小写）以便作为跨平台去重键。 */
 export const normalizedFilePath = (value:string) => String(value||'').replace(/\//g,'\\').replace(/\\+$/,'').toLocaleLowerCase('en-US')
+
+/** 根据记录 ID 或会话路径生成提单草稿的唯一索引键。 */
 export const submissionDraftKey = (recordId:string,sessionPath:string) => recordId
   ? `record:${recordId}`
   : `path:${normalizedFilePath(sessionPath)}`
 
+/** 规范化单张补充图片对象，缺省路径时返回 null。 */
 export const normalizeSupplementalImage = (item:any,fallbackRole:SupplementalImageRole='expected_screenshot'):SupplementalImage|null => {
   const path = String(item?.path || '').trim()
   if (!path) return null
@@ -237,6 +275,7 @@ export const normalizeSupplementalImage = (item:any,fallbackRole:SupplementalIma
   }
 }
 
+/** 将提单响应状态与结果动作映射为界面展示的中文状态标签。 */
 export const submissionStatusLabel = (response:SubmissionResponse) => {
   if (response.status==='failed') return ({QUEUE_TIMEOUT:'排队超时',ANALYSIS_TIMEOUT:'分析超时',
     BUG_CREATE_RESULT_UNKNOWN:'结果待核实'} as Record<string,string>)[response.failure?.code||'']||'失败'
@@ -252,7 +291,10 @@ export const submissionStatusLabel = (response:SubmissionResponse) => {
   return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
 }
 
+/** 持久化提单任务映射表到 localStorage。 */
 export const persistSubmissionTasks = (value:Record<string,SubmissionTask>) =>
   window.localStorage.setItem(submissionTaskStorageKey,JSON.stringify(value))
+
+/** 持久化提单草稿映射表到 localStorage。 */
 export const persistSubmissionDrafts = (value:Record<string,SubmissionDraft>) =>
   window.localStorage.setItem(submissionDraftStorageKey,JSON.stringify(value))

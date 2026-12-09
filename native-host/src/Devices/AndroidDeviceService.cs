@@ -11,6 +11,9 @@ using System.Threading.Tasks;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// Android 设备统一协调服务：聚合 ADB 设备发现、属性抓取、内嵌投屏、外置 scrcpy、日志录制与手机监听调度。
+    /// </summary>
     internal sealed class AndroidDeviceService : IDisposable
     {
         private const int ExternalScrcpyRetryLimit = 3;
@@ -184,8 +187,7 @@ namespace DeskFlow.Native
                     else QueueDeviceDetails(executable, device);
                 }
             }
-            // Detail collection can take several seconds. Preserve the latest
-            // connection state if the phone was unplugged while getprop ran.
+            // 详情采集可能耗时数秒；若 getprop 运行期间手机被拔出，需保留最新的连接快照状态。
             AdbDeviceSnapshot latest = deviceManager.Current;
             Dictionary<string, object> response = DeviceSnapshotPayload(latest);
             return response;
@@ -227,15 +229,13 @@ namespace DeskFlow.Native
         private void OnDeviceSnapshotChanged(AdbDeviceSnapshot snapshot)
         {
             if (Volatile.Read(ref disposed) != 0) return;
-            // Notify the host before acquiring any task/detail locks. USB removal
-            // must not wait for MP4 finalization or a getprop command to finish.
+            // 在获取任何任务或详情锁前先通知宿主，避免 USB 拔出事件被 MP4 封尾或 getprop 命令阻塞。
             Action<AdbDeviceSnapshot> connectionHandler = DeviceConnectionChanged;
             if (connectionHandler != null)
                 try { connectionHandler(snapshot); }
                 catch (Exception exception) { NativeLog.Write("device connection notification failed: " + exception.Message); }
             QueueDeviceReconciliation();
-            // Device-detail and task locks may be held by a slow business RPC.
-            // Never block the tracker reader while delivering UI notifications.
+            // 设备详情锁与任务锁可能被慢速业务 RPC 持有；将 UI 通知投递到线程池，绝不阻塞 ADB 跟踪流读取线程。
             ThreadPool.QueueUserWorkItem(delegate
             {
                 if (Volatile.Read(ref disposed) != 0 || snapshot.Revision < deviceManager.Current.Revision) return;
@@ -276,10 +276,9 @@ namespace DeskFlow.Native
             });
         }
 
+        /// <summary>断连后在生命周期锁内停止失效任务（启动逻辑同锁，可同步清理启动途中拔出的任务）。</summary>
         private void StopUnavailableDeviceTasks()
         {
-            // The lifecycle lock also guards task startup. A disconnect arriving
-            // during startup therefore cleans up the newly created task as well.
             string mirrorSerial;
             string externalSerial;
             string currentLogSerial;
@@ -317,8 +316,7 @@ namespace DeskFlow.Native
                 {
                     lock (gate)
                     {
-                        // An adb screenrecord file is still on the phone. Stop the
-                        // local transport, retain its path, and allow saving on reconnect.
+                        // adb screenrecord 录制的视频文件仍在手机端；停止本地拉流传输并保留路径，待设备重连后支持保存。
                         try { if (recordingProcess != null && !HasExited(recordingProcess)) recordingProcess.Kill(); } catch { }
                     }
                     NotifyRecordingInterrupted(currentRecordingSerial, "录屏已中断",
@@ -705,8 +703,7 @@ namespace DeskFlow.Native
             lock (deviceLifecycleGate)
             {
                 Dictionary<string, object> stopped = phoneMonitor.Stop();
-                // The returned snapshot belongs to the report, while a fresh
-                // recorder continues independently on the connected phone.
+                // 返回的会话快照归本次提单报告独占，同时立即为已连接设备重启新一轮后台监听采集。
                 EnsureAutomaticMonitor();
                 return stopped;
             }
@@ -982,8 +979,7 @@ namespace DeskFlow.Native
                     ResetExternalScrcpyRetry();
                 return;
             }
-            // An exited session is classified by its own callback before it may
-            // be replaced. This preserves a normal user close (exit code 0).
+            // 先等待已退出会话完成自身退出码分类（保留用户主动关闭退出码 0），再决定是否重拉新会话。
             if (externalScrcpySession != null || externalScrcpyRetryAt > DateTime.UtcNow) return;
             StartExternalScrcpyCore(requestedExternalScrcpySerial, requestedExternalScrcpyName);
         }
@@ -1033,8 +1029,7 @@ namespace DeskFlow.Native
                 lock (deviceLifecycleGate)
                 {
                     if (Volatile.Read(ref disposed) != 0) return;
-                    // An old process can finish after a reconnect has already
-                    // started a new session for the same serial. Ignore it.
+                    // 重连后可能已为同一序列号启动了新会话，忽略迟到退出的旧进程回调。
                     lock (gate)
                     {
                         if (!ReferenceEquals(externalScrcpySession, exited)) return;
@@ -1061,6 +1056,7 @@ namespace DeskFlow.Native
             });
         }
 
+        /// <summary>向投屏设备发送触摸事件（按坐标缩放映射）。</summary>
         internal bool SendMirrorTouch(int action, ulong pointerId, int x, int y, int width, int height,
             double pressure, int buttons)
         {
@@ -1481,6 +1477,7 @@ namespace DeskFlow.Native
             catch (Exception exception) { return Result(false, exception.Message); }
         }
 
+        /// <summary>清空本机设备工具缓存目录，期间暂停自动监听并在结束后恢复。</summary>
         internal Dictionary<string, object> ClearDeviceToolCache()
         {
             lock (gate)

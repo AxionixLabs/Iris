@@ -1,6 +1,6 @@
+/** 墨隐（Ink）主题水墨笔触与舟船图集加载器，并从透明松树笔触中采样碰撞轮廓点。 */
 import type {InkPineSilhouettes} from './decorations'
-// Local brush cutouts extracted from the user-supplied reference painting.
-// They supply pigment and needle detail, not a full-screen composition.
+// 本地笔触切片提取自参考水墨画，仅提供局部墨色与松针纹理，不直接作为整屏底图。
 const urls=[
   new URL('./assets/mountain-brush.png',import.meta.url).href,
   new URL('./assets/rock-brush.png',import.meta.url).href,

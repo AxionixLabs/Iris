@@ -1,3 +1,4 @@
+/** 测试包展示与下载/安装卡片组件：支持切换项目与渠道、查看历史版本及触发下载/ADB 安装。 */
 import {Button} from './controls/Button'
 import {ChevronDown, Download, FolderOpen, History, LoaderCircle, PackageOpen, RefreshCw, Smartphone} from '../themes/icons'
 import type {AndroidDevice, ReleaseArtifact, ReleaseChannel, ReleaseProject} from '../domain/types'
@@ -20,6 +21,7 @@ const channels:Array<{value:ReleaseChannel;label:string}> = [
   {value:'android',label:'Android APK'}, {value:'ios-test',label:'iOS 测试 IPA'},
   {value:'ios-release',label:'iOS 预发布 IPA'},
 ]
+/** 拼接制品展示标签（文件名 + 版本号 + 构建号）。 */
 const labelForArtifact = (artifact:ReleaseArtifact) => [artifact.fileName||'测试包',
   artifact.version&&`v${artifact.version}`,artifact.build&&`#${artifact.build}`].filter(Boolean).join(' · ')
 const formatUploadTime = (value?:string) => {
@@ -28,6 +30,7 @@ const formatUploadTime = (value?:string) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN',{hour12:false})
 }
 
+/** 渲染测试包操作卡片。 */
 export function ReleasePackageCard({model,selectedDevice,deviceReady}:Props) {
   const {project,channel,latest,selected,history,historyOpen,loading,historyLoading,detailLoading,error,downloadState,busy,
     setProject,setChannel,setHistoryOpen,refresh,loadHistory,selectArtifact,download,install,openDownloadDirectory}=model

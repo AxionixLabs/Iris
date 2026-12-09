@@ -1,3 +1,4 @@
+/** 系统级确认与状态弹窗集合：清空设备缓存、清空剪贴板、环境依赖检测及应用更新弹窗。 */
 import {Button} from '../controls/Button'
 import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from '../../themes/icons'
 

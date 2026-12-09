@@ -1,3 +1,4 @@
+/** 统一主题按钮控件：通过 data-control/data-variant 将主题控件样式绑定到标准按钮。 */
 import type {ButtonHTMLAttributes} from 'react'
 import type {ButtonVariant} from '../../themes/controlTokens'
 

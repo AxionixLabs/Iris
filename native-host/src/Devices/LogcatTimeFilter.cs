@@ -4,17 +4,24 @@ using System.Text.RegularExpressions;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 提供 logcat 日志时间过滤相关的命令构造与时间戳解析能力，确保仅采集任务开始后的日志。
+    /// </summary>
     internal static class LogcatTimeFilter
     {
         private static readonly Regex TimestampPattern = new Regex(
             @"^(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s+",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+        // 将时间截断至毫秒精度，以匹配 logcat threadtime 输出格式，避免亚毫秒尾数导致边界比较误判。
         internal static DateTime Normalize(DateTime value)
         {
             return new DateTime(value.Ticks - value.Ticks % TimeSpan.TicksPerMillisecond, value.Kind);
         }
 
+        /// <summary>
+        /// 构造带 <c>-T</c> 起始时间过滤及可选 <c>--pid</c> 过滤的 logcat 命令，由设备端先做一轮过滤以减少无效历史日志传输。
+        /// </summary>
         internal static string BuildCommand(DateTime startedAt, string processId)
         {
             string command = "logcat";
@@ -29,6 +36,10 @@ namespace DeskFlow.Native
             return TryParse(line, startedAt, out timestamp) && timestamp >= Normalize(startedAt);
         }
 
+        /// <summary>
+        /// 解析 logcat threadtime 行首时间戳（MM-dd HH:mm:ss.fff）；
+        /// 由于日志行不含年份，需以参考时间的年份为基准并在时间差超过半年时自动修正跨年边界。
+        /// </summary>
         internal static bool TryParse(string line, DateTime reference, out DateTime timestamp)
         {
             timestamp = DateTime.MinValue;

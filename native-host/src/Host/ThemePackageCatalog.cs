@@ -6,8 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace DeskFlow.Native
 {
-    // Runtime bundles supply native chrome too. Legacy generated metadata is
-    // retained as a read-only compatibility input, never a theme install route.
+    // 运行时主题包同时提供原生窗口材质与底色配置；保留历史清单作为只读兼容回退输入，不作为主题安装入口。
     internal sealed class ThemePackageCatalog
     {
         private readonly string directory;
@@ -63,7 +62,7 @@ namespace DeskFlow.Native
                 if(Regex.IsMatch(color,"^#[0-9a-fA-F]{8}$"))
                 {
                     uint rgba=Convert.ToUInt32(color.Substring(1),16);
-                    // CSS #RRGGBBAA to Windows AccentPolicy #AABBGGRR.
+                    // 将 CSS #RRGGBBAA 字节序转换为 Windows AccentPolicy 使用的 #AABBGGRR。
                     return ((rgba&255)<<24)|((rgba>>8&255)<<16)|((rgba>>16&255)<<8)|(rgba>>24);
                 }
             }

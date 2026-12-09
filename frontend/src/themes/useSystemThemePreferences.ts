@@ -1,3 +1,4 @@
+/** 监听操作系统减少动画（prefers-reduced-motion）与强制对比度（forced-colors）媒体查询偏好。 */
 import {useEffect,useState} from 'react'
 
 export function useSystemThemePreferences(){

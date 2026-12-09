@@ -12,6 +12,9 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 剪贴板历史监控、检索、持久化与回写服务，支持文本与图片条目。
+    /// </summary>
     internal sealed class ClipboardService
     {
         private readonly object gate = new object();
@@ -35,6 +38,9 @@ namespace DeskFlow.Native
             lastSequence = NativeMethods.GetClipboardSequenceNumber();
         }
 
+        /// <summary>
+        /// 获取保存剪贴板原图与预览图的本地目录路径。
+        /// </summary>
         internal string ImageDirectory { get { return imageDirectory; } }
 
         private int Limit
@@ -46,10 +52,14 @@ namespace DeskFlow.Native
                 int limit = settings.TryGetValue("clipboard_history_limit", out value)
                     ? JsonUtil.IntValue(value, 100)
                     : 100;
+                // 限制历史上限区间，防止配置异常导致磁盘与渲染开销失控。
                 return Math.Max(10, Math.Min(500, limit));
             }
         }
 
+        /// <summary>
+        /// 轮询系统剪贴板变化；仅当序列号变更时才读取内容，避免重复采集。
+        /// </summary>
         internal bool Poll()
         {
             uint sequence = NativeMethods.GetClipboardSequenceNumber();
@@ -73,6 +83,9 @@ namespace DeskFlow.Native
             return false;
         }
 
+        /// <summary>
+        /// 按关键词过滤剪贴板历史，并返回剥离本地敏感路径后的公开条目列表。
+        /// </summary>
         internal object Search(string query)
         {
             query = (query ?? "").Trim().ToLowerInvariant();
@@ -92,6 +105,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 将指定历史条目重新写入系统剪贴板。
+        /// </summary>
         internal Dictionary<string, object> Copy(string itemId)
         {
             Dictionary<string, object> item;
@@ -105,6 +121,7 @@ namespace DeskFlow.Native
                 {
                     using (Image image = Image.FromFile(Value(item, "image_path", "")))
                         Clipboard.SetImage(new Bitmap(image));
+                    // 同步最新序列号，防止自身回写被下一次 Poll() 再次识别为外部新复制内容。
                     lastSequence = NativeMethods.GetClipboardSequenceNumber();
                     return Result(true, "图片已复制到剪贴板");
                 }
@@ -118,6 +135,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 清空全部剪贴板历史记录并删除本地缓存的图片文件。
+        /// </summary>
         internal Dictionary<string, object> Clear()
         {
             lock (gate)
@@ -134,6 +154,7 @@ namespace DeskFlow.Native
         {
             text = text ?? "";
             if (String.IsNullOrWhiteSpace(text)) return false;
+            // 截断超长文本，避免单条记录过大拖慢 JSON 持久化与前端列表渲染。
             if (text.Length > 20000) text = text.Substring(0, 20000);
             lock (gate)
             {
@@ -150,6 +171,9 @@ namespace DeskFlow.Native
             return true;
         }
 
+        /// <summary>
+        /// 保存剪贴板图片及缩略预览，基于内容签名去重并在结束时释放传入位图。
+        /// </summary>
         private bool AddImage(Bitmap image)
         {
             bool added = false;
@@ -190,6 +214,9 @@ namespace DeskFlow.Native
             return added;
         }
 
+        /// <summary>
+        /// 剥离本地文件系统路径和图片哈希签名，仅向前端暴露虚拟主机映射后的预览地址。
+        /// </summary>
         private Dictionary<string, object> PublicItem(Dictionary<string, object> item)
         {
             Dictionary<string, object> result = new Dictionary<string, object>();
@@ -228,6 +255,9 @@ namespace DeskFlow.Native
             Save();
         }
 
+        /// <summary>
+        /// 合并触发后台持久化任务，避免高频剪贴板写入并发写文件。
+        /// </summary>
         private void Save()
         {
             lock (saveGate)
@@ -312,6 +342,9 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>
+        /// 按最大宽高约束等比生成缩略预览图。
+        /// </summary>
         internal static Bitmap MakePreview(Image image, int maxWidth, int maxHeight)
         {
             double scale = Math.Min(1.0, Math.Min((double)maxWidth / image.Width, (double)maxHeight / image.Height));

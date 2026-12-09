@@ -11,6 +11,9 @@ using System.Web.Script.Serialization;
 
 namespace DeskFlow.Native
 {
+    /// <summary>
+    /// 桌面全屏截屏、本地截图历史持久化（最多 60 条）、图片保存与剪贴板写入服务。
+    /// </summary>
     internal sealed class ScreenshotService
     {
         private readonly object gate = new object();
@@ -50,6 +53,7 @@ namespace DeskFlow.Native
             return normalized;
         }
 
+        /// <summary>截取当前跨屏虚拟桌面图像及屏幕边界信息。</summary>
         internal ScreenshotCapture CaptureDesktop()
         {
             Rectangle bounds = SystemInformation.VirtualScreen;
@@ -104,6 +108,7 @@ namespace DeskFlow.Native
             return Result(true, "截图历史已删除");
         }
 
+        /// <summary>为新截屏生成原图与缩略图并写入历史记录（幂等确保每条仅建一次）。</summary>
         internal string EnsureHistory(string itemId, string originalDataUrl)
         {
             lock (gate)
@@ -135,6 +140,7 @@ namespace DeskFlow.Native
             }
         }
 
+        /// <summary>在历史条目上记录已标注图片路径、矢量标注数据及框选区域。</summary>
         internal void MarkCopied(string itemId, string annotatedDataUrl, object annotations, object selection)
         {
             if (String.IsNullOrWhiteSpace(itemId)) return;

@@ -1,3 +1,4 @@
+/** 根据设备快照与选中设备状态生成可读的设备发现提示文案。 */
 import type {AndroidDevice} from '../../domain/types'
 
 export function deviceDiscoveryMessage(snapshot:{message?:string;tracking_error?:string;initialized?:boolean},selected?:AndroidDevice){
