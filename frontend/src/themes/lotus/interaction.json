@@ -1,0 +1,36 @@
+{
+  "dark": {
+    "accent": "#C98A98",
+    "foreground": "#ffffff",
+    "hover": "color-mix(in srgb,var(--df-accent) 84%,white)",
+    "pressed": "color-mix(in srgb,var(--df-accent) 82%,black)",
+    "soft": "color-mix(in srgb,var(--df-accent) 18%,transparent)",
+    "muted": "color-mix(in srgb,var(--df-accent) 38%,transparent)",
+    "border": "color-mix(in srgb,var(--df-accent) 62%,var(--df-ui-border))",
+    "background": "color-mix(in srgb,var(--df-accent) 11%,var(--df-ui-control))",
+    "icon": "#C98A98",
+    "hoverBackground": "color-mix(in srgb,var(--df-accent) 18%,var(--df-ui-control))",
+    "hoverBorder": "color-mix(in srgb,var(--df-accent) 62%,var(--df-ui-border))",
+    "disabledBackground": "color-mix(in srgb,var(--df-ui-control) 40%,transparent)",
+    "disabledText": "color-mix(in srgb,var(--df-color-muted) 40%,transparent)",
+    "focus": "#C98A98",
+    "captureDim": "rgba(10, 13, 22, .56)"
+  },
+  "light": {
+    "accent": "#8F4A57",
+    "foreground": "#ffffff",
+    "hover": "color-mix(in srgb,var(--df-accent) 84%,white)",
+    "pressed": "color-mix(in srgb,var(--df-accent) 82%,black)",
+    "soft": "color-mix(in srgb,var(--df-accent) 18%,transparent)",
+    "muted": "color-mix(in srgb,var(--df-accent) 38%,transparent)",
+    "border": "color-mix(in srgb,var(--df-accent) 62%,var(--df-ui-border))",
+    "background": "color-mix(in srgb,var(--df-accent) 11%,var(--df-ui-control))",
+    "icon": "#8F4A57",
+    "hoverBackground": "color-mix(in srgb,var(--df-accent) 18%,var(--df-ui-control))",
+    "hoverBorder": "color-mix(in srgb,var(--df-accent) 62%,var(--df-ui-border))",
+    "disabledBackground": "color-mix(in srgb,var(--df-ui-control) 40%,transparent)",
+    "disabledText": "color-mix(in srgb,var(--df-color-muted) 40%,transparent)",
+    "focus": "#8F4A57",
+    "captureDim": "rgba(10, 13, 22, .56)"
+  }
+}

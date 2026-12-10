@@ -1,0 +1,16 @@
+{
+  "dark": {
+    "states": {
+      "default": {
+        "background": "transparent"
+      }
+    }
+  },
+  "light": {
+    "states": {
+      "default": {
+        "background": "transparent"
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 5,
+  "id": "lotus",
+  "name": "莲",
+  "description": "莲影为底，墨青与藕粉的静色主题",
+  "version": "1.0.0",
+  "format": "iris-theme",
+  "assets": {
+    "logo": "./assets/logo.ico"
+  }
+}
