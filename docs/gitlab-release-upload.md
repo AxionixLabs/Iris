@@ -35,11 +35,11 @@ Version.json 仅包含以下字段，与程序目录中的运行时 version.json
 `v<version>` Release 及其资源链接。访问令牌不会写入发布配置，而是从 Git 已忽略的
 根目录 `.env` 读取。
 
-新包按 `DeskFlow-<version>-<hash6>.exe/.zip` 命名，`hash6` 为对应文件 SHA-256 后六位。
-正式包目录为 `dist/DeskFlow-<version>-<installer-hash6>/`，与安装器文件名同名。
+新包按 `Iris-<version>-<hash6>.exe/.zip` 命名，`hash6` 为对应文件 SHA-256 后六位。
+正式包目录为 `dist/Iris-<version>-<installer-hash6>/`，与安装器文件名同名。
 发布脚本兼容旧版本目录及旧顺序的哈希目录；同一版本存在多个目录时，必须将现有配置
 `artifactDirectory` 指向具体产物目录，避免误传另一套产物。
-上传脚本目前从 downloadUrl 读取更新 ZIP 文件名；安装器定位仍存在上述协议差异，并有旧 DeskFlow.exe 名称回退。最新安装器的稳定链接格式见文末，发布前仍需核对实际 Release 资源。
+上传脚本目前从 downloadUrl 读取更新 ZIP 文件名；安装器定位仍存在上述协议差异，并有旧 Iris.exe 名称回退。最新安装器的稳定链接格式见文末，发布前仍需核对实际 Release 资源。
 
 当前 GitLab 地址使用内网 HTTP，令牌会通过该网络连接传输。生产环境应将 GitLab
 配置为 HTTPS 后再使用长期有效令牌。
@@ -99,7 +99,7 @@ GITLAB_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
 .\scripts\publish-gitlab-release.ps1 -Build -Version 0.2.1 -ReleaseNotes "本次更新内容"
 ```
 
-版本覆盖仅写入本次二进制和相应 `dist/DeskFlow-<version>-<installer-hash6>/Version.json`，不会修改仓库根目录与前端包的源码版本。
+版本覆盖仅写入本次二进制和相应 `dist/Iris-<version>-<installer-hash6>/Version.json`，不会修改仓库根目录与前端包的源码版本。
 更新日志为必填项。打包时至少提供一条非空日志；上传时脚本会再次校验
 `Version.json.releaseNotes`，为空则拒绝发布。相同日志也会写入 GitLab Release 描述。
 
@@ -120,5 +120,5 @@ http://192.168.2.100:8000/toolbox/deskflow/-/releases/v<version>
 最新 Release 的稳定下载地址格式为：
 
 ```text
-http://192.168.2.100:8000/toolbox/deskflow/-/releases/permalink/latest/downloads/artifacts/DeskFlow.exe
+http://192.168.2.100:8000/toolbox/deskflow/-/releases/permalink/latest/downloads/artifacts/Iris.exe
 ```

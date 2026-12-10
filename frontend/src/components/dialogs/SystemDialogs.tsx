@@ -10,7 +10,7 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
     {cacheClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!cacheClearBusy)setCacheClearDialog(false)}}>
       <section className="cache-clear-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="cache-clear-dialog-title">
         <header><span className="cache-clear-dialog-icon"><Trash2 size={20}/></span><div><h2 id="cache-clear-dialog-title">清空设备缓存</h2><p>将删除本机设备工具目录中的日志、录屏和监听数据。</p></div><Button variant="icon" type="button" title="关闭" aria-label="关闭清空设备缓存" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}><X size={17}/></Button></header>
-        <div className="cache-clear-dialog-body"><b>删除位置</b><code>Documents\DeskFlow\DeviceTools</code><span>配置、截图历史、WebView 数据和应用文件不会受到影响。</span></div>
+        <div className="cache-clear-dialog-body"><b>删除位置</b><code>Documents\Iris\DeviceTools</code><span>配置、截图历史、WebView 数据和应用文件不会受到影响。</span></div>
         <footer><Button variant="cancel" type="button" className="tool" disabled={cacheClearBusy} onClick={()=>setCacheClearDialog(false)}>取消</Button><Button busy={!!(cacheClearBusy)} variant="deleteConfirm" type="button" className="tool" disabled={cacheClearBusy} onClick={()=>void clearDeviceCache()}>{cacheClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</Button></footer>
       </section>
     </div>}

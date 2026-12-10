@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 管理独立弹出的外部 scrcpy 桌面窗口会话（分离画面模式），负责进程启动、状态查询、退出通知与资源清理。
@@ -49,7 +49,7 @@ namespace DeskFlow.Native
                 try
                 {
                     ProcessStartInfo info = new ProcessStartInfo(executable,
-                        "--serial=" + Quote(serial) + " --no-audio --window-title=" + Quote("DeskFlow - " + title))
+                        "--serial=" + Quote(serial) + " --no-audio --window-title=" + Quote("Iris - " + title))
                     {
                         UseShellExecute = false,
                         CreateNoWindow = true,

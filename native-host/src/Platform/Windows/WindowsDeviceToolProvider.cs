@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Windows 平台设备工具（ADB、AAPT、scrcpy、FFmpeg）路径探测与 WinGet 安装启动器。

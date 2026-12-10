@@ -51,4 +51,4 @@
 | `npm.cmd run typecheck`、`npm.cmd run build`（`frontend/`） | 退出码 0，类型检查与生产构建通过。 |
 | `Run-DisplayModeSmoke.ps1 -SkipFrontend -SkipScreenCapture` | 退出码 0。真实隔离宿主启动后，监听确认、一键提单、剪贴板窗口的亮暗主题 × 两种强调色、毛玻璃、焦点、重开/重载及主题切换动画回归通过；本轮显式跳过实际桌面采集。 |
 | 截图检查 | `web-monitor-confirm-light.png`、`web-monitor-confirm-dark.png` 实际尺寸均为 520×168；查看对应原生截图，新文案完整显示，复选框、“否”“是”及关闭按钮未裁切。图片位于 `.tmp/display-mode/`。 |
-| 隔离构建及差异检查 | 运行中的 `native-host/bin/DeskFlow.Native.exe` 已知占用常规输出，未关闭用户实例；同一构建脚本仅将输出及路径校验替换为 `.runtime/monitor-confirm-size-build/`，宿主与前端复制完成，版本 0.2.4；`git diff --check` 退出码 0。退出后重新构建启动或重新打包安装生效。 |
+| 隔离构建及差异检查 | 运行中的 `native-host/bin/Iris.Native.exe` 已知占用常规输出，未关闭用户实例；同一构建脚本仅将输出及路径校验替换为 `.runtime/monitor-confirm-size-build/`，宿主与前端复制完成，版本 0.2.4；`git diff --check` 退出码 0。退出后重新构建启动或重新打包安装生效。 |

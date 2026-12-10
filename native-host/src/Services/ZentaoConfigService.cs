@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 禅道配置与会话凭证服务：使用 Windows DPAPI 加密保存密码与 Token，支持 v2/v1 登录校验、自动重连及产品/用户查询。
@@ -15,8 +15,8 @@ namespace DeskFlow.Native
     internal sealed class ZentaoConfigService
     {
         private const int RequestTimeoutMilliseconds = 10000;
-        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("DeskFlow.ZentaoConfig.v1");
-        private static readonly byte[] TokenEntropy = Encoding.UTF8.GetBytes("DeskFlow.ZentaoToken.v1");
+        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Iris.ZentaoConfig.v1");
+        private static readonly byte[] TokenEntropy = Encoding.UTF8.GetBytes("Iris.ZentaoToken.v1");
         private readonly object gate = new object();
         private readonly JavaScriptSerializer storageSerializer = JsonUtil.CreateSerializer();
         private readonly string path;
@@ -79,7 +79,7 @@ namespace DeskFlow.Native
                     "/api.php/v2/products?orderBy=id_asc&recPerPage=1000&pageID=1");
                 request.Method = "GET";
                 request.Accept = "application/json";
-                request.UserAgent = "DeskFlow/1.0";
+                request.UserAgent = "Iris/1.0";
                 request.Headers["Token"] = stored.Token;
                 request.Timeout = RequestTimeoutMilliseconds;
                 request.ReadWriteTimeout = RequestTimeoutMilliseconds;
@@ -118,7 +118,7 @@ namespace DeskFlow.Native
                     "/api.php/v2/users?orderBy=realname_asc&recPerPage=1000&pageID=1");
                 request.Method = "GET";
                 request.Accept = "application/json";
-                request.UserAgent = "DeskFlow/1.0";
+                request.UserAgent = "Iris/1.0";
                 request.Headers["Token"] = stored.Token;
                 request.Timeout = RequestTimeoutMilliseconds;
                 request.ReadWriteTimeout = RequestTimeoutMilliseconds;
@@ -306,7 +306,7 @@ namespace DeskFlow.Native
                 request.Method = "POST";
                 request.ContentType = "application/json; charset=utf-8";
                 request.Accept = "application/json";
-                request.UserAgent = "DeskFlow/1.0";
+                request.UserAgent = "Iris/1.0";
                 request.Timeout = RequestTimeoutMilliseconds;
                 request.ReadWriteTimeout = RequestTimeoutMilliseconds;
                 request.AllowAutoRedirect = true;
@@ -376,7 +376,7 @@ namespace DeskFlow.Native
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(endpoint);
                 request.Method = "GET";
                 request.Accept = "application/json";
-                request.UserAgent = "DeskFlow/1.0";
+                request.UserAgent = "Iris/1.0";
                 request.Headers["Token"] = token;
                 request.Timeout = RequestTimeoutMilliseconds;
                 request.ReadWriteTimeout = RequestTimeoutMilliseconds;

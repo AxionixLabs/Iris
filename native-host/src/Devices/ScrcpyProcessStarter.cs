@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 同一台设备上的多个 scrcpy 客户端会共享 /data/local/tmp/scrcpy-server.jar。
     // 当另一个客户端正在加载该 jar 时，上传与清理阶段绝不能并发重叠，否则会导致启动失败。

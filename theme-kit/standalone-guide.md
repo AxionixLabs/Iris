@@ -1,4 +1,4 @@
-# DeskFlow 主题开发指南
+# Iris 主题开发指南
 
 这是给模型和主题作者读取的精简入口。当前主题协议为 **v5**。主题只负责视觉表现：颜色、材质、间距、圆角、阴影、文字颜色、控件状态、图标和主题包自己的绘制效果。主题不能新增业务功能、改变页面结构、改变滚动归属、修改设备/提单逻辑或绕过应用的无障碍约束。
 
@@ -19,9 +19,9 @@ npm.cmd --prefix frontend run theme:preview
 常用交付命令：
 
 ```powershell
-npm.cmd --prefix frontend run theme:bundle -- pack my-theme --source D:\MyThemes\my-theme --out theme-bundles\my-theme.dftheme
-npm.cmd --prefix frontend run theme:bundle -- verify theme-bundles\my-theme.dftheme
-npm.cmd --prefix frontend run theme:bundle -- extract theme-bundles\my-theme.dftheme ..\.tmp\my-theme-unpacked
+npm.cmd --prefix frontend run theme:bundle -- pack my-theme --source D:\MyThemes\my-theme --out theme-bundles\my-theme.iristheme
+npm.cmd --prefix frontend run theme:bundle -- verify theme-bundles\my-theme.iristheme
+npm.cmd --prefix frontend run theme:bundle -- extract theme-bundles\my-theme.iristheme ..\.tmp\my-theme-unpacked
 ```
 
 完整的单 Markdown 模板交付文件是 `theme-kit/standalone-guide.md`。它包含所有模板和参数索引，适合离线交付和 `--from-guide` 提取；`guide.md` 只用于开发说明，不包含模板块。
@@ -651,7 +651,7 @@ git diff --check
 | 参数路径 | 界面位置 | 默认值 | 值说明 / 样例类型 |
 | --- | --- | --- | --- |
 | reveal.base.maskImage | 主窗口 → 窗口过渡 → reveal → 默认 → 遮罩图像 | "radial-gradient(circle at var(--df-theme-reveal-x) var(--df-theme-reveal-y),\n    transparent 0, transparent calc(var(--df-theme-reveal-radius) - 28px),\n    rgb(0 0 0 / .58) var(--df-theme-reveal-radius), #000 calc(var(--df-theme-reveal-radius) + 28px), #000 150vmax)" | CSS 遮罩图像值；允许语义变量，不允许额外声明或脚本。 / color |
-| reveal.base.animation | 主窗口 → 窗口过渡 → reveal → 默认 → 动画 | "deskflow-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both" | 动画声明；减少动态效果设置仍由应用统一处理。 / motion |
+| reveal.base.animation | 主窗口 → 窗口过渡 → reveal → 默认 → 动画 | "iris-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both" | 动画声明；减少动态效果设置仍由应用统一处理。 / motion |
 
 ### 手机工具
 
@@ -10108,7 +10108,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
   "reveal": {
     "base": {
       "maskImage": "radial-gradient(circle at var(--df-theme-reveal-x) var(--df-theme-reveal-y),\n    transparent 0, transparent calc(var(--df-theme-reveal-radius) - 28px),\n    rgb(0 0 0 / .58) var(--df-theme-reveal-radius), #000 calc(var(--df-theme-reveal-radius) + 28px), #000 150vmax)",
-      "animation": "deskflow-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both"
+      "animation": "iris-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both"
     }
   }
 }
@@ -10407,7 +10407,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
   "name": "我的主题",
   "description": "独立完整起步主题",
   "version": "1.0.0",
-  "format": "deskflow-theme",
+  "format": "iris-theme",
   "assets": {
     "logo": "./assets/logo.svg"
   }

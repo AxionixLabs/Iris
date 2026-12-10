@@ -4,10 +4,10 @@
 
 | 内容 | 位置 |
 | --- | --- |
-| 应用原生诊断、RPC、更新检测和下载 | `%LOCALAPPDATA%\DeskFlow\native.log` |
-| 独立更新助手 | `%LOCALAPPDATA%\DeskFlow\update.log` |
-| 滚动归档 | `%LOCALAPPDATA%\DeskFlow\Logs\native-*.log`、`update-*.log` |
-| 主目录无法写入时的回退日志 | `%TEMP%\DeskFlowLogs\diagnostic-<进程ID>.log` |
+| 应用原生诊断、RPC、更新检测和下载 | `%LOCALAPPDATA%\Iris\native.log` |
+| 独立更新助手 | `%LOCALAPPDATA%\Iris\update.log` |
+| 滚动归档 | `%LOCALAPPDATA%\Iris\Logs\native-*.log`、`update-*.log` |
+| 主目录无法写入时的回退日志 | `%TEMP%\IrisLogs\diagnostic-<进程ID>.log` |
 
 当前文件达到 10 MiB 后，以时间和唯一 ID 命名归档，随后继续写入当前日志。历史归档不自动删除，重启不清空日志，多进程通过命名互斥锁协调写入。移除了此前超过 1 MiB 就清空整个文件的行为；过去已经被清空的记录无法由本次改动恢复。
 
@@ -44,7 +44,7 @@
 | `native-host/tests/Run-LoggingSmoke.ps1`（首轮及文本/图片处理调整后复测） | 均退出码 0。覆盖嵌套 JSON、普通文本、URL 签名和编码参数、HTTP 头、命令行、XML、位置参数和剪贴板内容脱敏；验证诊断 JSON 可解析、超过原 1 MiB 后保留、10 MiB 归档、重新配置不清空，以及三进程和四线程的 350 条记录完整写入。 |
 | 上述脚本中的 `UpdateServiceSmoke` | 退出码 0。本地随机回环端口模拟 HTTP 200、503、无效 JSON、缺字段、无更新和更新 ZIP 下载；检查中文正文、状态码、请求版本、耗时及异常堆栈，确认密码/令牌/Cookie/签名 fixture 未落盘。校验、解压和下次启动更新均通过，不访问线上更新服务。 |
 | `native-host/tests/Run-AdbDeviceManagerSmoke.ps1` | 退出码 0。模拟设备发现、重试、断连恢复、录屏生命周期及通知回归通过。 |
-| `native-host/build.ps1 -SkipFrontend` | 失败：运行中的 `native-host/bin/DeskFlow.Native.exe` 被占用（CS0016）。未关闭用户应用。 |
+| `native-host/build.ps1 -SkipFrontend` | 失败：运行中的 `native-host/bin/Iris.Native.exe` 被占用（CS0016）。未关闭用户应用。 |
 | 隔离完整构建 | 使用相同 `build.ps1`，仅将宿主根路径固定、输出与对应路径校验指向 `.runtime/logging-build/`；前端 `tsc -b && vite build`、宿主和共享脱敏日志实现的更新助手编译均退出码 0，版本 0.2.4。未执行打包或上传。 |
 | `native-host/tests/Run-MainWindowVisibilitySmoke.ps1` | WinForms 状态及 standard/separate/cold-hotkey/cold-notification 四组真实隔离 WebView2 启动、托盘和窗口恢复检查通过；每组额外调用空地址的禅道本地验证 RPC，确认请求、结果、耗时已记录，账号和密码 fixture 未落盘；不发登录请求、不保存配置。 |
 | `git diff --check` | 退出码 0。 |

@@ -8,10 +8,10 @@ import {reconcileSubmissionWait} from './submissionWait.ts'
 /** 仍处于进行中、需要前端持续轮询的任务状态集合。 */
 export const pendingSubmissionStatuses = new Set<SubmissionStatus>(['queued','analyzing','reanalyzing','creating_bug'])
 /** 提单编辑草稿在 localStorage 中的存储键名。 */
-export const submissionDraftStorageKey = 'deskflow.submission-drafts.v1'
+export const submissionDraftStorageKey = 'iris.submission-drafts.v1'
 /** 提单任务列表在 localStorage 中的存储键名。 */
-export const submissionTaskStorageKey = 'deskflow.submission-tasks.v1'
-const pcDecisionDraftStorageKey = 'deskflow.pc-decision-drafts.v1'
+export const submissionTaskStorageKey = 'iris.submission-tasks.v1'
+const pcDecisionDraftStorageKey = 'iris.pc-decision-drafts.v1'
 /** PC 端人工确认提单时本地可编辑的草稿结构。 */
 export type PcDecisionDraft = {steps:string[];expectedResult:string;actualResult:string;assigneeAccount:string;assigneeReviewed?:boolean}
 

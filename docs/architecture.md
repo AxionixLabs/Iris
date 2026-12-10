@@ -1,6 +1,6 @@
-# DeskFlow 工程架构
+# Iris 工程架构
 
-DeskFlow 保留 React + TypeScript 与 WinForms + WebView2 的现有技术栈。当前优化重点是明确依赖方向、隔离平台代码，并让新增功能落在可定位的模块中，而不是更换框架。
+Iris 保留 React + TypeScript 与 WinForms + WebView2 的现有技术栈。当前优化重点是明确依赖方向、隔离平台代码，并让新增功能落在可定位的模块中，而不是更换框架。
 
 ## 总体边界
 
@@ -70,13 +70,13 @@ cd ..
 应用复用当前缺陷分析环境的 origin，通过
 `GET /deskflow/Version?currentVersion=<当前版本>` 检查更新，随后由
 `UpdateService` 执行下载、大小限制、SHA-256 校验和安全解压；运行中
-不覆盖当前版本。`DeskFlow.Updater.exe` 负责在宿主退出后原子更新
+不覆盖当前版本。`Iris.Updater.exe` 负责在宿主退出后原子更新
 用户选择的安装目录中的 `current.json` 并重启固定启动器。
 
 版本目录保留在用户选择的安装目录下的 `App` 子目录，用户数据继续使用
-`%APPDATA%\DeskFlow` 和 `%LOCALAPPDATA%\DeskFlow`，因此升级与回滚不会迁移配置。
-安装器还会释放 `DeskFlow.Uninstall.exe`，并在当前用户的 Windows 卸载注册表中登记；
-卸载时仅清理安装目录、DeskFlow 桌面快捷方式和开机启动项，用户数据默认保留。
+`%APPDATA%\Iris` 和 `%LOCALAPPDATA%\Iris`，因此升级与回滚不会迁移配置。
+安装器还会释放 `Iris.Uninstall.exe`，并在当前用户的 Windows 卸载注册表中登记；
+卸载时仅清理安装目录、Iris 桌面快捷方式和开机启动项，用户数据默认保留。
 
 依赖使用精确版本并由 `package-lock.json` 锁定。升级 React、Vite、TypeScript 或 WebView2 时，应单独提交并完成前端构建、原生构建和冒烟测试。
 

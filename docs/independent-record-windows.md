@@ -64,7 +64,7 @@
 | --- | --- |
 | `Run-DisplayModeSmoke.ps1 -SkipFrontend -RecordsOnly` | 退出码 0，复用现有专项探针，将两类记录窗口的布局检查尺寸调整到 630×544。亮暗主题 × 两种强调色、列表滚动和可达性、毛玻璃、单例、最小化、状态同步、确认提单、日志删除及提单跳转、重开/重载回归通过。 |
 | 图片检查 | 提单记录及日志记录的 WebView 截图实际尺寸均为 630×544；查看亮色提单记录与暗色日志记录的原生截图，字体和按钮保持原有尺寸，标题栏操作可达，长列表正常滚动。图片位于 `.tmp/display-mode/`。 |
-| 常规宿主构建 | `build.ps1 -SkipFrontend` 失败，CS0016：运行中的 `native-host/bin/DeskFlow.Native.exe` 占用输出文件；未关闭该实例。 |
+| 常规宿主构建 | `build.ps1 -SkipFrontend` 失败，CS0016：运行中的 `native-host/bin/Iris.Native.exe` 占用输出文件；未关闭该实例。 |
 | 隔离宿主构建 | 同一构建脚本仅替换输出及路径校验到 `.runtime/record-window-size-build/`，退出码 0，宿主、更新助手和前端复制完成，版本 0.2.4。当前运行实例仍使用原尺寸，退出后重新构建启动或重新打包安装生效。 |
 | `git diff --check` | 退出码 0。 |
 
@@ -104,7 +104,7 @@
 
 根据复核意见，四个回显输入框改为固定高度，不再随内容跨行增长：操作步骤固定 4 行，预期结果和实际结果固定 3 行，补充说明固定 2 行；超过行数后只保留 textarea 内部滚动。PC 日志的单步编辑同样固定 4 行。
 
-本轮 `frontend` typecheck、生产构建和 `git diff --check` 通过。`native-host/build.ps1 -SkipFrontend -Version 0.2.5` 因当前运行中的 `native-host/bin/DeskFlow.Native.exe` 占用输出文件失败，未关闭用户现有实例；退出该实例后可重新执行宿主构建。
+本轮 `frontend` typecheck、生产构建和 `git diff --check` 通过。`native-host/build.ps1 -SkipFrontend -Version 0.2.5` 因当前运行中的 `native-host/bin/Iris.Native.exe` 占用输出文件失败，未关闭用户现有实例；退出该实例后可重新执行宿主构建。
 
 ## 2026-12-04 提单记录异常信息布局
 

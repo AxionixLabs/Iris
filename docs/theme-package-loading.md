@@ -1,6 +1,6 @@
 # 主题包按需加载与验收
 
-当前生产加载已升级为 [单文件运行包](theme-bundle-migration.md)：构建独立生成 `.dftheme`，原生校验后映射按内容哈希隔离的缓存；公共 JS 只保留目录与 SDK，主窗口按需加载选中包和场景，独立窗口只加载基础包。调试模式可导入/导出，同 ID 新哈希成功准备后切换，已导入模块缓存继续保留。开发时源码目录与 `frontend/theme-bundles/` 均可发现。
+当前生产加载已升级为 [单文件运行包](theme-bundle-migration.md)：构建独立生成 `.iristheme`，原生校验后映射按内容哈希隔离的缓存；公共 JS 只保留目录与 SDK，主窗口按需加载选中包和场景，独立窗口只加载基础包。调试模式可导入/导出，同 ID 新哈希成功准备后切换，已导入模块缓存继续保留。开发时源码目录与 `frontend/theme-bundles/` 均可发现。
 
 以下为早期分块改造的历史记录，旧 dist/themes/<id>/theme.json 和 assets/<id>-*.js 的产物路径不再适用于生产包。当前作者接口已升级为 [v5 分文件格式](theme-packages.md)，完整模板与按页面参数见 [独立指南](../theme-kit/standalone-guide.md)。本文后续为对应阶段的实施记录；其中聚合 theme.json 路径不能用于当前源码编辑。
 
@@ -71,7 +71,7 @@ Run-DisplayModeSmoke.ps1 -SkipFrontend -ThemeSystemOnly 全 C# 编译与新隔�
 
 ## 复现
 
-浏览器脚本需已安装 Playwright；开发脚本用 DESKFLOW_UI_TEST_URL 指向本地 Vite，生产脚本直接读取当前 frontend/dist 并启动临时回环服务。所有业务数据为模拟，不调用真实设备或提单服务。
+浏览器脚本需已安装 Playwright；开发脚本用 IRIS_UI_TEST_URL 指向本地 Vite，生产脚本直接读取当前 frontend/dist 并启动临时回环服务。所有业务数据为模拟，不调用真实设备或提单服务。
 
 ```powershell
 node --test frontend/tests/*.test.mjs

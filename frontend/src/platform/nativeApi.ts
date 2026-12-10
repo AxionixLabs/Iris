@@ -1,6 +1,6 @@
 /**
  * 原生宿主 RPC 桥与全局窗口回调类型声明及等待封装。
- * 生产环境通过 window.deskflowNative.api 与 WinForms/WebView2 通信，开发模式回退到 browserMock。
+ * 生产环境通过 window.irisNative.api 与 WinForms/WebView2 通信，开发模式回退到 browserMock。
  */
 import { createBrowserMockApi } from './browserMock'
 import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
@@ -43,7 +43,7 @@ export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:impo
 
 declare global {
   interface Window {
-    deskflowNative?: { api:NativeApi }
+    irisNative?: { api:NativeApi }
     chrome?: { webview?: {
       postMessage:(message:unknown)=>void
       addEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
@@ -64,13 +64,13 @@ declare global {
 const browserMockApi = import.meta.env.DEV ? createBrowserMockApi() : undefined
 
 /** 获取当前可用的原生或 Mock API 实例。 */
-export const api = ():NativeApi|undefined => window.deskflowNative?.api ?? browserMockApi
+export const api = ():NativeApi|undefined => window.irisNative?.api ?? browserMockApi
 export const hasApiMethod = (candidate:NativeApi|null|undefined,name:string):candidate is NativeApi =>
   !!candidate && typeof candidate[name] === 'function'
 
-/** 等待原生宿主注入 deskflowNative 桥（监听 deskflowready 事件并轮询兜底）。 */
+/** 等待原生宿主注入 irisNative 桥（监听 irisready 事件并轮询兜底）。 */
 export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promise(resolve => {
-  if (!window.deskflowNative && !browserMockApi) {
+  if (!window.irisNative && !browserMockApi) {
     resolve(null)
     return
   }
@@ -83,27 +83,27 @@ export const waitForApi = (timeoutMs=3000):Promise<NativeApi|null> => new Promis
     if (hasApiMethod(candidate,'get_config')) {
       settled = true
       window.clearTimeout(timer)
-      window.removeEventListener('deskflowready',finish)
+      window.removeEventListener('irisready',finish)
       resolve(candidate)
       return
     }
     if (Date.now()-started>=timeoutMs) {
       settled = true
       window.clearTimeout(timer)
-      window.removeEventListener('deskflowready',finish)
+      window.removeEventListener('irisready',finish)
       resolve(null)
       return
     }
     timer = window.setTimeout(finish,25)
   }
-  window.addEventListener('deskflowready',finish,{once:false})
+  window.addEventListener('irisready',finish,{once:false})
   finish()
 })
 
 /** 调用测试包管理相关原生 RPC，若宿主版本过旧则抛出中文提示。 */
 export async function callReleaseApi<K extends keyof ReleaseNativeApi>(method:K,...args:Parameters<ReleaseNativeApi[K]>):Promise<Awaited<ReturnType<ReleaseNativeApi[K]>>> {
   const nativeApi = await waitForApi(3000)
-  if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持测试包功能，请重启更新后的 DeskFlow')
+  if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持测试包功能，请重启更新后的 Iris')
   const invoke = nativeApi[method] as (...values:Parameters<ReleaseNativeApi[K]>)=>ReturnType<ReleaseNativeApi[K]>
   return await invoke(...args) as Awaited<ReturnType<ReleaseNativeApi[K]>>
 }

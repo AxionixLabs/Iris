@@ -6,11 +6,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$executable = Join-Path $hostRoot 'bin\DeskFlow.Native.exe'
+$executable = Join-Path $hostRoot 'bin\Iris.Native.exe'
 
-$running = @(Get-Process -Name 'DeskFlow.Native' -ErrorAction SilentlyContinue)
+$running = @(Get-Process -Name 'Iris.Native' -ErrorAction SilentlyContinue)
 if ($running.Count) {
-    throw 'DeskFlow is already running. Close the installed or local instance before starting debug mode.'
+    throw 'Iris is already running. Close the installed or local instance before starting debug mode.'
 }
 
 if (-not $SkipBuild) {
@@ -22,4 +22,4 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
 }
 
 Start-Process -FilePath $executable -WorkingDirectory (Split-Path -Parent $executable)
-Write-Host "Debug DeskFlow started: $executable (version $VersionOverride)"
+Write-Host "Debug Iris started: $executable (version $VersionOverride)"

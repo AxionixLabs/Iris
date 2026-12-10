@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 剪贴板历史监控、检索、持久化与回写服务，支持文本与图片条目。
@@ -227,7 +227,7 @@ namespace DeskFlow.Native
             {
                 string previewPath = Value(item, "preview_path", "");
                 if (File.Exists(previewPath))
-                    result["image_url"] = "https://deskflow-clipboard.local/" +
+                    result["image_url"] = "https://iris-clipboard.local/" +
                         Uri.EscapeDataString(Path.GetFileName(previewPath));
             }
             return result;

@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Windows Win32 与 DWM 原生 API P/Invoke 声明集合，供窗口置顶、全局热键、剪贴板监听与亚克力背景使用。

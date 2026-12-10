@@ -8,7 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 表示某一时刻的 ADB 设备列表不可变快照，供各业务模块安全读取或广播通知。
@@ -131,8 +131,8 @@ namespace DeskFlow.Native
             {
                 if (started || disposed) return;
                 started = true;
-                trackingThread = new Thread(TrackLoop) { IsBackground = true, Name = "DeskFlow ADB events" };
-                validationThread = new Thread(ValidateLoop) { IsBackground = true, Name = "DeskFlow ADB validation" };
+                trackingThread = new Thread(TrackLoop) { IsBackground = true, Name = "Iris ADB events" };
+                validationThread = new Thread(ValidateLoop) { IsBackground = true, Name = "Iris ADB validation" };
                 trackingThread.Start();
                 validationThread.Start();
             }

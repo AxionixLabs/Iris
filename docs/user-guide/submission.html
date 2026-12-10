@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="DeskFlow 用户操作说明" />
-  <title>提单 · DeskFlow 操作说明</title>
-  <script>try{document.documentElement.dataset.theme=localStorage.getItem('deskflow-guide-theme')==='dark'?'dark':'light';const p=localStorage.getItem('deskflow-guide-palette');document.documentElement.dataset.palette=['sage','sky','rose','lavender','christmas'].includes(p)?p:'sage'}catch{}</script>
+  <meta name="description" content="Iris 用户操作说明" />
+  <title>提单 · Iris 操作说明</title>
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem('iris-guide-theme')==='dark'?'dark':'light';const p=localStorage.getItem('iris-guide-palette');document.documentElement.dataset.palette=['sage','sky','rose','lavender','christmas'].includes(p)?p:'sage'}catch{}</script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-page="submission-flow">
   <a class="skip-link" href="#content">跳到手册内容</a>
   <header class="topbar">
-    <a class="brand" href="./index.html"><span class="brand-mark">D</span><span>DeskFlow<small>用户操作说明</small></span></a>
+    <a class="brand" href="./index.html"><span class="brand-mark">I</span><span>Iris<small>用户操作说明</small></span></a>
     <div class="search-wrap"><label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索功能、快捷键或关键词" aria-label="搜索说明" aria-controls="searchResults" aria-expanded="false" autocomplete="off" /><kbd>Ctrl K</kbd></label><div class="search-popover" id="searchPopover" hidden><div class="search-summary"><span id="searchStatus" role="status"></span><button id="clearSearch" type="button">清空搜索</button></div><div id="searchResults" aria-label="搜索结果"></div></div></div>
     <div class="header-actions"><label class="palette-field header-palette"><span>主题色</span><select data-palette-control aria-label="手册主题色"><option value="sage">鼠尾草绿</option><option value="sky">天空蓝</option><option value="rose">玫瑰粉</option><option value="lavender">雾紫</option><option value="christmas">圣诞红</option></select></label><button class="theme-button" id="themeButton" type="button" aria-pressed="false">◐ <span>切换暗色</span></button><button class="menu-button" id="menuButton" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">☰</button></div>
   </header>
@@ -21,7 +21,7 @@
       <nav id="nav" aria-label="手册目录"><a href="./index.html" data-page="home">首页</a><a href="./connect.html" data-page="device">连接手机</a><a href="./submission.html" data-page="submission-flow">提单</a><a href="./settings.html" data-page="settings">设置</a><a href="./shortcuts.html" data-page="hotkeys">快捷键</a><a href="./faq.html" data-page="faq">常见问题</a></nav>
 
     </aside>
-    <main id="content"><section class="guide-category section" id="submission-flow" data-title="提单 配置 场景 快捷键 确认 记录"><header class="page-story"><span class="eyebrow">DESKFLOW FIELD GUIDE · 03 / 06</span><h1>把一次发现，变成一条可追踪的缺陷。</h1><p>沿着五个步骤向前走：配置好连接，选对证据入口，确认分析结果，最后核对记录。</p></header><p class="flow-help">点击任意流程节点，定位到对应操作步骤；窄屏可横向滑动步骤目录。</p><div class="flow-rail" aria-label="提单五步流程">
+    <main id="content"><section class="guide-category section" id="submission-flow" data-title="提单 配置 场景 快捷键 确认 记录"><header class="page-story"><span class="eyebrow">IRIS FIELD GUIDE · 03 / 06</span><h1>把一次发现，变成一条可追踪的缺陷。</h1><p>沿着五个步骤向前走：配置好连接，选对证据入口，确认分析结果，最后核对记录。</p></header><p class="flow-help">点击任意流程节点，定位到对应操作步骤；窄屏可横向滑动步骤目录。</p><div class="flow-rail" aria-label="提单五步流程">
           <a class="flow-step is-required" href="#submission-config" aria-label="查看提单配置操作步骤"><span class="flow-index">01</span><span class="flow-kicker">前置项 · 必须完成</span><h3>提单配置</h3><p>在「设置 → 提单配置」中填写并验证禅道连接，维护 AI 提示词模板，按需开启提单回显。</p></a>
           <a class="flow-step" href="#submission" aria-label="查看提单场景操作步骤"><span class="flow-index">02</span><span class="flow-kicker">选择入口</span><h3>提单场景</h3><p>Web 测试通常从截图发起；APP 测试可从当前监听或历史日志发起，系统会带入对应证据。</p></a>
           <a class="flow-step" href="#submission-shortcuts" aria-label="查看快捷键提单操作步骤"><span class="flow-index">03</span><span class="flow-kicker">快速打开</span><h3>快捷键提单</h3><p>Web 端使用截图快捷键后点击“一键提单”；APP 端监听中可按 <code>Ctrl + Shift + B</code>。</p></a>
@@ -36,4 +36,4 @@
         <div class="section-heading"><span class="number">05</span><div><h2>查看提单记录</h2><p>禅道账号在线时，应用标题栏才会显示“提单记录”。打开后核对最终结果；如果账号已过期，先回到「设置 → 提单配置」重新验证。</p></div></div>
         <div class="records-layout"><div class="record-preview"><div class="record-head"><b>提单记录</b><span>全部状态⌄</span></div><div class="record-item"><i class="status success"></i><div><strong>登录页按钮无响应</strong><small>已创建 · 2 分钟前</small></div><em>打开禅道 →</em></div><div class="record-item"><i class="status waiting"></i><div><strong>首页加载时间过长</strong><small>等待确认 · 8 分钟前</small></div><em>查看详情 →</em></div><div class="record-item"><i class="status error"></i><div><strong>图片上传失败</strong><small>分析失败 · 昨天</small></div><em>重新分析 →</em></div></div><div class="record-help"><div><b>查看详情</b><p>点击记录可查看 AI 分析结果、提交状态、关联设备和附件路径。</p></div><div><b>处理任务</b><p>等待确认的任务可以确认提单或重新分析；失败任务可以重试。</p></div><div><b>打开缺陷</b><p>已创建的记录可点击“打开禅道”，直接跳转到对应缺陷详情。</p></div></div></div>
         <div class="tip"><b>状态说明：</b>等待确认表示需要你检查 AI 结果；已创建表示禅道缺陷已生成；已过期表示分析结果超过有效期，需要重新发起提单。</div>
-      <div class="chapter-next"><span>流程闭环</span><a href="#submission-config">连接或配置异常，返回提单配置</a><a href="#submission">继续提交下一个问题 →</a></div></section></section><div class="submission-controls"><button id="previousStage" type="button">← 上一步</button><span id="stageCounter" role="status"></span><button id="nextStage" type="button">下一步 →</button></div><nav class="page-pagination" aria-label="相邻页面"><a href="./connect.html"><span>上一章</span><b>← 连接手机</b></a><a href="./settings.html"><span>下一章</span><b>设置 →</b></a></nav><footer><span>DeskFlow 用户操作说明</span><span>提单 · 03 / 06</span></footer></main></div><div class="reading-actions"><a id="backToTop" href="#content" hidden aria-label="返回页面顶部">↑ 顶部</a></div><script src="./guide-search.js"></script><script src="./app.js"></script></body></html>
+      <div class="chapter-next"><span>流程闭环</span><a href="#submission-config">连接或配置异常，返回提单配置</a><a href="#submission">继续提交下一个问题 →</a></div></section></section><div class="submission-controls"><button id="previousStage" type="button">← 上一步</button><span id="stageCounter" role="status"></span><button id="nextStage" type="button">下一步 →</button></div><nav class="page-pagination" aria-label="相邻页面"><a href="./connect.html"><span>上一章</span><b>← 连接手机</b></a><a href="./settings.html"><span>下一章</span><b>设置 →</b></a></nav><footer><span>Iris 用户操作说明</span><span>提单 · 03 / 06</span></footer></main></div><div class="reading-actions"><a id="backToTop" href="#content" hidden aria-label="返回页面顶部">↑ 顶部</a></div><script src="./guide-search.js"></script><script src="./app.js"></script></body></html>

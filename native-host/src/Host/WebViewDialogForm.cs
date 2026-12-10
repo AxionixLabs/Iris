@@ -5,7 +5,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 独立宿主页 WebView2 弹窗容器：托管剪贴板弹出窗、全屏截图窗以及提单/记录/日志工作流独立窗口。
@@ -49,7 +49,7 @@ namespace DeskFlow.Native
             StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
                 String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
                 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
-            // 工作流独立窗口共享主进程的 Windows 应用身份，使资源管理器将其聚合在 DeskFlow 预览下；同时保持无 Owner，以支持独立焦点与最小化。
+            // 工作流独立窗口共享主进程的 Windows 应用身份，使资源管理器将其聚合在 Iris 预览下；同时保持无 Owner，以支持独立焦点与最小化。
             ShowInTaskbar = IsWorkflowWindow;
             if (IsWorkflowWindow) Icon = owner.Icon;
             TopMost = IsClipboardWindow;
@@ -451,15 +451,15 @@ namespace DeskFlow.Native
                     await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(bridgeScript);
                 if (closing || IsDisposed) return;
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "deskflow.local", frontendDirectory, CoreWebView2HostResourceAccessKind.Allow);
-                browser.CoreWebView2.SetVirtualHostNameToFolderMapping("deskflow-themes.local",owner.ThemeCacheDirectory,CoreWebView2HostResourceAccessKind.Allow);
+                    "iris.local", frontendDirectory, CoreWebView2HostResourceAccessKind.Allow);
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping("iris-themes.local",owner.ThemeCacheDirectory,CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "deskflow-device.local", owner.DialogDeviceOutputDirectory,
+                    "iris-device.local", owner.DialogDeviceOutputDirectory,
                     CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "deskflow-clipboard.local", owner.DialogClipboardImageDirectory,
+                    "iris-clipboard.local", owner.DialogClipboardImageDirectory,
                     CoreWebView2HostResourceAccessKind.Allow);
-                browser.Source = new Uri("https://deskflow.local/index.html?dialog=" +
+                browser.Source = new Uri("https://iris.local/index.html?dialog=" +
                     Uri.EscapeDataString(DialogType) + "&dialogId=" + Uri.EscapeDataString(DialogId));
                 initialized = true;
                 ApplyNativeWindowChrome();
@@ -503,12 +503,12 @@ namespace DeskFlow.Native
 
         private static string WindowTitleFor(string type)
         {
-            if (type == "monitor-confirm") return "DeskFlow - 是否发现 Bug";
-            if (type == "monitor-report") return "DeskFlow - 一键提单";
-            if (type == "submission-records") return "DeskFlow - 提单记录";
-            if (type == "device-logs") return "DeskFlow - 日志记录";
-            if (type == "submission-decision") return "DeskFlow - 禅道回显";
-            return "DeskFlow";
+            if (type == "monitor-confirm") return "Iris - 是否发现 Bug";
+            if (type == "monitor-report") return "Iris - 一键提单";
+            if (type == "submission-records") return "Iris - 提单记录";
+            if (type == "device-logs") return "Iris - 日志记录";
+            if (type == "submission-decision") return "Iris - 禅道回显";
+            return "Iris";
         }
 
         private static Size SizeFor(string type)

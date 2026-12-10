@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// JSON 序列化与弱类型字典读取辅助工具，统一放宽长度与递归限制以承载截图等大体积配置数据。

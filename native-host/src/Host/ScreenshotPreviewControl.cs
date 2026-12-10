@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 原生子控件表层用于在底层 WebView2 解码截图 PNG 期间持续展示冻结的桌面画面，避免父窗口再次闪烁重现。
     internal sealed class ScreenshotPreviewControl : Control

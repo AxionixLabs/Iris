@@ -14,7 +14,7 @@ async function main(){
  if(!['pack','verify','extract'].includes(command)){console.error('用法：theme:bundle pack <id> [--out file] | verify <file> | extract <file> <directory>');process.exitCode=2;return}
  if(command==='pack'){
   if(!id)throw Error('pack 需要主题 ID')
-  const directory=resolve(arg('--source')||join(root,id)),out=resolve(arg('--out')||join(process.cwd(),`${id}.dftheme`))
+  const directory=resolve(arg('--source')||join(root,id)),out=resolve(arg('--out')||join(process.cwd(),`${id}.iristheme`))
   const inside=relative(directory,out);if(!inside.startsWith('..')&&!isAbsolute(inside))throw Error('输出文件不能位于主题源码目录内')
   if(!id||!existsSync(directory))throw Error('主题目录不存在：'+directory)
   const errors=validateThemePackage(directory,id);if(errors.length)throw Error(errors.join('\n'))

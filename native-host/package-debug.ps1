@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipBuild,
     [Alias('Version')]
     [string]$VersionOverride = '0.2.3-debug',
@@ -18,8 +18,8 @@ $outputBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
 }
 $outputBase = [IO.Path]::GetFullPath($outputBase)
 $outputPrefix = $outputBase.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-$staging = Join-Path $outputBase ('.DeskFlow-staging-' + [Guid]::NewGuid().ToString('N'))
-$archive = Join-Path ([IO.Path]::GetTempPath()) ("DeskFlow.DebugPayload." + [Guid]::NewGuid().ToString('N') + '.zip')
+$staging = Join-Path $outputBase ('.Iris-staging-' + [Guid]::NewGuid().ToString('N'))
+$archive = Join-Path ([IO.Path]::GetTempPath()) ("Iris.DebugPayload." + [Guid]::NewGuid().ToString('N') + '.zip')
 
 if ([string]::IsNullOrWhiteSpace($version)) {
     throw 'A debug package version is required.'
@@ -44,8 +44,8 @@ if (-not [bool]$builtVersionInfo.debugVersionEditable) {
 }
 
 $requiredFiles = @(
-    'DeskFlow.Native.exe',
-    'DeskFlow.Updater.exe',
+    'Iris.Native.exe',
+    'Iris.Updater.exe',
     'config.json',
     'version.json',
     'Microsoft.Web.WebView2.Core.dll',
@@ -90,17 +90,17 @@ try {
     Copy-Item -LiteralPath (Join-Path $binRoot 'frontend\dist') -Destination (Join-Path $staging 'frontend\dist') -Recurse -Force
     Copy-Item -LiteralPath $runtimeSource -Destination (Join-Path $staging 'WebView2Runtime') -Recurse -Force
 
-    @('@echo off', 'setlocal', 'cd /d "%~dp0"', 'if not exist "DeskFlow.Native.exe" (', '  echo DeskFlow.Native.exe is missing.', '  pause', '  exit /b 1', ')', 'start "DeskFlow Debug" "%~dp0DeskFlow.Native.exe"', 'endlocal'
-    ) | Set-Content -LiteralPath (Join-Path $staging 'Run-DeskFlow-Debug.cmd') -Encoding ascii
+    @('@echo off', 'setlocal', 'cd /d "%~dp0"', 'if not exist "Iris.Native.exe" (', '  echo Iris.Native.exe is missing.', '  pause', '  exit /b 1', ')', 'start "Iris Debug" "%~dp0Iris.Native.exe"', 'endlocal'
+    ) | Set-Content -LiteralPath (Join-Path $staging 'Run-Iris-Debug.cmd') -Encoding ascii
 
     @"
-DeskFlow $version portable Debug package
-=======================================
+Iris $version portable Debug package
+===================================
 
-运行方式：双击 Run-DeskFlow-Debug.cmd。
+运行方式：双击 Run-Iris-Debug.cmd。
 
 此目录包含：
-- DeskFlow Native 宿主、前端资源和 WebView2 SDK 组件
+- Iris Native 宿主、前端资源和 WebView2 SDK 组件
 - 固定版本 WebView2 Runtime，不需要安装 WebView2
 - 调试版本标记，设置页可以查看和修改调试版本号
 
@@ -111,7 +111,7 @@ Android 设备功能仍需要 adb、scrcpy 和 ffmpeg。可将这些工具放在
     Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $archive -CompressionLevel Optimal
     $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashSuffix = $archiveHash.Substring($archiveHash.Length - 6)
-    $packageName = "DeskFlow-$version-$hashSuffix"
+    $packageName = "Iris-$version-$hashSuffix"
     $finalStaging = Join-Path $outputBase $packageName
     $finalArchive = Join-Path $outputBase ($packageName + '.zip')
     foreach ($target in @($staging, $finalStaging, $finalArchive)) {

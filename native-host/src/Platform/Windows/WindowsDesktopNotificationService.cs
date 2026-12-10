@@ -11,12 +11,12 @@ using Microsoft.Win32;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 每条 Toast 通知独立持有自己的激活回调，避免点击较早的通知时误打开最近完成的那次提单结果。
     internal sealed class WindowsDesktopNotificationService : IDesktopNotificationService
     {
-        private const string AppId = "DeskFlow.Native.Feedback";
+        private const string AppId = "Iris.Native.Feedback";
         private readonly string executablePath;
         private readonly Dictionary<string, ToastNotification> notifications =
             new Dictionary<string, ToastNotification>(StringComparer.Ordinal);
@@ -153,11 +153,11 @@ namespace DeskFlow.Native
             using (RegistryKey registration = Registry.CurrentUser.CreateSubKey(
                 @"Software\Classes\AppUserModelId\" + AppId))
             {
-                registration.SetValue("DisplayName", "DeskFlow");
+                registration.SetValue("DisplayName", "Iris");
                 registration.SetValue("IconUri", executablePath);
                 registration.SetValue("ShowInSettings", 1, RegistryValueKind.DWord);
             }
-            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DeskFlow");
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Iris");
             Directory.CreateDirectory(directory);
             object link = new ShellLink();
             try
@@ -165,7 +165,7 @@ namespace DeskFlow.Native
                 IShellLinkW shortcut = (IShellLinkW)link;
                 shortcut.SetPath(executablePath);
                 shortcut.SetWorkingDirectory(Path.GetDirectoryName(executablePath));
-                shortcut.SetDescription("DeskFlow 桌面效率工具箱");
+                shortcut.SetDescription("Iris 桌面效率工具箱");
                 shortcut.SetIconLocation(executablePath, 0);
                 IPropertyStore properties = (IPropertyStore)link;
                 PropertyKey key = new PropertyKey
@@ -179,7 +179,7 @@ namespace DeskFlow.Native
                     properties.Commit();
                 }
                 finally { Marshal.FreeCoTaskMem(value.Pointer); }
-                ((IPersistFile)link).Save(Path.Combine(directory, "DeskFlow.lnk"), true);
+                ((IPersistFile)link).Save(Path.Combine(directory, "Iris.lnk"), true);
             }
             finally { Marshal.ReleaseComObject(link); }
         }

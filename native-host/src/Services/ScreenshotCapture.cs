@@ -6,7 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 持有单次桌面冻结截图的位图与边界信息，其生命周期独立于后台 PNG 编码及 WebView 窗口。

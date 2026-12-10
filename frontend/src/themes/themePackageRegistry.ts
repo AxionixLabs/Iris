@@ -1,5 +1,5 @@
-/** 运行时主题包目录注册表：汇总内置主题摘要并同步宿主导入的外部 .dftheme 主题包。 */
-import catalog from 'virtual:deskflow-theme-catalog'
+/** 运行时主题包目录注册表：汇总内置主题摘要并同步宿主导入的外部 .iristheme 主题包。 */
+import catalog from 'virtual:iris-theme-catalog'
 import type {ThemePackageDefinition} from './types'
 import {ThemePackageLoader} from './themePackageLoader'
 import {themeSdk} from './themeSdk'
@@ -28,7 +28,7 @@ export async function refreshThemeCatalog(force=false){
  for(const item of result.items as ThemePackageSummary[]){
   if(!item.bundle||!/^[a-z][a-z0-9-]{0,63}$/.test(item.id)||!/^([a-f0-9]{64})$/.test(item.bundle.hash)||!Array.isArray(item.bundle.styles))continue
   const prefix=`/${item.bundle.hash}/runtime/`
-  const trustedUrl=(value:string)=>{try{const url=new URL(value);return (url.origin==='https://deskflow-themes.local'||url.origin===location.origin)&&url.pathname.startsWith(prefix)&&!url.search&&!url.hash}catch{return false}}
+  const trustedUrl=(value:string)=>{try{const url=new URL(value);return (url.origin==='https://iris-themes.local'||url.origin===location.origin)&&url.pathname.startsWith(prefix)&&!url.search&&!url.hash}catch{return false}}
   if(!trustedUrl(item.bundle.entry)||!item.bundle.styles.every(trustedUrl))continue
   present.add(item.id)
   if(installed.get(item.id)===item.bundle.hash)continue

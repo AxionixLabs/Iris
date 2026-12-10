@@ -1,4 +1,4 @@
-/** 开发期主题作者工作台：提供参数索引检索、JSON 实时校验编译、单文件 .dftheme 打包及页面实时定位预览。 */
+/** 开发期主题作者工作台：提供参数索引检索、JSON 实时校验编译、单文件 .iristheme 打包及页面实时定位预览。 */
 import {useEffect,useRef,useState,type CSSProperties} from 'react'
 import {createRoot} from 'react-dom/client'
 import {themeIconRegistry} from '../themes/icons'
@@ -58,16 +58,16 @@ function Workbench(){
   if(await preview(candidate))setFiles(candidate)
  }
  const choose=(field:Field)=>{setSelected(field);setValue(String(read(files[field.file]||{},field.path)??''));setLocated(field.selectors.length?'点击“定位页面”查看实际位置。':'此为公共参数，通过右侧控件状态样例与真实页面检查。');iframe.current?.contentWindow?.postMessage({kind:'theme-locate',selectors:field.selectors,id:field.file+'#'+field.path.join('.')},location.origin)}
- const exportPackage=async(format:'zip'|'dftheme'='zip')=>{
+ const exportPackage=async(format:'zip'|'iristheme'='zip')=>{
   if(selected&&(selected.optional||typeof read(files[selected.file],selected.path)==='string')&&value!==String(read(files[selected.file],selected.path)??'')){setError('当前参数尚未应用，请先应用并验证，再导出。');return}
   if(editingFile&&fileText!==JSON.stringify(files[editingFile],null,2)){setError('当前 JSON 文件尚未保存，请先保存并验证，再导出。');return}
   if(!await preview(files,extras,false))return
-  if(format==='dftheme'){
+  if(format==='iristheme'){
    setPacking(true)
    try{
     const response=await fetch('/__theme-kit/pack',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({files,extras})})
     if(!response.ok)throw Error((await response.json()).error)
-    const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=(files['theme.json']?.id||'theme')+'.dftheme';a.click();URL.revokeObjectURL(url)
+    const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=(files['theme.json']?.id||'theme')+'.iristheme';a.click();URL.revokeObjectURL(url)
     setNotice('已导出单文件主题包，包含可安装运行资源与可编辑源码。导入的脚本仅编译，不在工作台执行。')
    }catch(e){setError(String(e instanceof Error?e.message:e))}finally{setPacking(false)}
    return
@@ -110,8 +110,8 @@ function Workbench(){
  const sample=selected?.preview==='font'?{fontFamily:'var(--df-font-family-root)'}:typeof activeValue==='string'&&sampleProperty?{[sampleProperty]:activeValue}:{}
  const Icon=selected?.file==='icons.json'?themeIconRegistry[activeValue as keyof typeof themeIconRegistry]:undefined
  return <main className={'tk '+tone}>
-  <header className="tk-header"><h1>DeskFlow 主题工作台</h1><p>按页面查找参数，验证后查看真实组件。Windows 毛玻璃与动画需在原生宿主复核。</p></header>
-  <div className="tk-tools"><label>起点<select aria-label="起点" value={id} onChange={e=>setId(e.target.value)}>{catalog?.packages.map(p=><option key={p}>{p}</option>)}</select></label><label>预览模式<select aria-label="预览模式" value={tone} onChange={e=>setTone(e.target.value as 'dark'|'light')}><option value="dark">暗色</option><option value="light">亮色</option></select></label><button disabled={sourceLoading||packing} onClick={()=>void preview()}>验证并预览</button><button disabled={sourceLoading||packing} onClick={()=>void exportPackage('dftheme')}>{packing?'正在编译主题包…':'导出 .dftheme'}</button><button disabled={sourceLoading||packing} onClick={()=>void exportPackage()}>导出完整主题 ZIP</button><label className="tk-import">导入 .dftheme<input aria-label="导入 .dftheme" type="file" accept=".dftheme" disabled={packing} onChange={e=>{void importBundle(e.target.files?.[0]);e.target.value=''}}/></label><label className="tk-import">导入主题目录<input type="file" multiple {...{webkitdirectory:''}} onChange={e=>void importFolder(e.target.files)}/></label><a href="/__theme-kit/guide" target="_blank">完整说明与模板</a></div>
+  <header className="tk-header"><h1>Iris 主题工作台</h1><p>按页面查找参数，验证后查看真实组件。Windows 毛玻璃与动画需在原生宿主复核。</p></header>
+  <div className="tk-tools"><label>起点<select aria-label="起点" value={id} onChange={e=>setId(e.target.value)}>{catalog?.packages.map(p=><option key={p}>{p}</option>)}</select></label><label>预览模式<select aria-label="预览模式" value={tone} onChange={e=>setTone(e.target.value as 'dark'|'light')}><option value="dark">暗色</option><option value="light">亮色</option></select></label><button disabled={sourceLoading||packing} onClick={()=>void preview()}>验证并预览</button><button disabled={sourceLoading||packing} onClick={()=>void exportPackage('iristheme')}>{packing?'正在编译主题包…':'导出 .iristheme'}</button><button disabled={sourceLoading||packing} onClick={()=>void exportPackage()}>导出完整主题 ZIP</button><label className="tk-import">导入 .iristheme<input aria-label="导入 .iristheme" type="file" accept=".iristheme" disabled={packing} onChange={e=>{void importBundle(e.target.files?.[0]);e.target.value=''}}/></label><label className="tk-import">导入主题目录<input type="file" multiple {...{webkitdirectory:''}} onChange={e=>void importFolder(e.target.files)}/></label><a href="/__theme-kit/guide" target="_blank">完整说明与模板</a></div>
   <p className="tk-notice" role="status">{notice}</p>{error&&<pre className="tk-error" role="alert">{error}</pre>}
   <div className="tk-layout"><aside className="tk-catalog" data-source-id={files['theme.json']?.id}><label>页面<select aria-label="页面" value={page} onChange={e=>{setPage(e.target.value);setSelected(null)}}>{Object.entries(catalog?.authoring.pages||{}).map(([p,label])=><option key={p} value={p}>{label}</option>)}</select></label><input placeholder="搜索中文位置、文件或参数" value={query} onChange={e=>setQuery(e.target.value)}/><p>{fields.length} 项；索引共 {catalog?.authoring.fields.length||0} 项</p><div className="tk-fields">{fields.map(f=><button key={f.file+f.path.join('.')} className={selected===f?'chosen':''} onClick={()=>choose(f)}><span>{f.label}</span><small>{f.file} · {f.path.join('.')}</small></button>)}</div></aside>
    <section className="tk-editor"><h2>{selected?.label||'选择左侧参数'}</h2>{selected&&<><code>{selected.file}<br/>{selected.path.join('.')}</code><p>{selected.description}</p><label>值<textarea placeholder={selected.optional?'未设置时继承基础控件与通用状态':undefined} value={value} onChange={e=>setValue(e.target.value)}/></label><div className="tk-row"><button onClick={()=>void apply()}>应用并验证</button><button onClick={()=>iframe.current?.contentWindow?.postMessage({kind:'theme-locate',selectors:selected.selectors},location.origin)}>定位页面</button></div><p>{located}</p><h3>属性样例</h3><p>用于观察单个值；实际级联、父容器间距与条件以右侧页面为准。</p><div className="tk-specimen" style={sampleStyle}><div className="tk-specimen-target" style={sample}>{Icon?<Icon size={32}/>:<><strong>标题与图标 ◇</strong><span>正文和辅助信息</span></>}</div></div></>}

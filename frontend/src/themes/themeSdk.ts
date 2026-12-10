@@ -10,4 +10,4 @@ async function importModule(path:string,base=location.href){
  try{return await import(/* @vite-ignore */ url.href)}catch(error){failures.set(key,attempt+1);throw error}
 }
 export const themeSdk={version:1,react:React,jsx,importModule}
-Object.defineProperty(globalThis,'__deskflowThemeSdk',{value:themeSdk,configurable:true})
+Object.defineProperty(globalThis,'__irisThemeSdk',{value:themeSdk,configurable:true})

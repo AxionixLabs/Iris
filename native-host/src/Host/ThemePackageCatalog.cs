@@ -4,7 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Text.RegularExpressions;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 运行时主题包同时提供原生窗口材质与底色配置；保留历史清单作为只读兼容回退输入，不作为主题安装入口。
     internal sealed class ThemePackageCatalog
@@ -99,7 +99,7 @@ namespace DeskFlow.Native
                 object value;
                 if (manifest == null || !manifest.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 5) return false;
                 if (manifest == null || !manifest.TryGetValue("id", out value) || JsonUtil.StringValue(value, "") != id) return false;
-                if (!manifest.TryGetValue("format", out value) || JsonUtil.StringValue(value, "") != "deskflow-theme") return false;
+                if (!manifest.TryGetValue("format", out value) || JsonUtil.StringValue(value, "") != "iris-theme") return false;
                 if (!manifest.TryGetValue("window", out value)) return false;
                 Dictionary<string, object> window = value as Dictionary<string, object>;
                 if (window == null || !window.TryGetValue("material", out value)) return false;

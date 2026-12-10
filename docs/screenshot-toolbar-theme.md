@@ -39,7 +39,7 @@
 | `node --test frontend/tests/*.test.mjs` | 40/40 通过。 |
 | 完整外观回归首轮 | 主题切换动画、连续三次真实截图快捷键、既有独立窗口主题及重开／重载／焦点通过；此轮在副工具栏装饰和透明文字输入框的最终调整之前完成。 |
 | `Run-DisplayModeSmoke.ps1 -SkipFrontend` 最终复测 | 已将工具栏专项纳入默认完整回归。主题动画检查通过，但随后 Windows 桌面抓取 `BitBlt` 返回失败，报 `native surface capture failed`，整轮退出码 1，未完成后续窗口检查；最终状态以已通过的工具栏独立专项和下述构建结果为准，不能记为完整回归通过。 |
-| 隔离宿主构建 | 常规输出由运行中的 `native-host/bin/DeskFlow.Native.exe` 占用，使用相同构建脚本替换输出路径到 `.runtime/screenshot-theme-build/`，版本 0.2.4，宿主、更新助手和最新前端复制完成。 |
+| 隔离宿主构建 | 常规输出由运行中的 `native-host/bin/Iris.Native.exe` 占用，使用相同构建脚本替换输出路径到 `.runtime/screenshot-theme-build/`，版本 0.2.4，宿主、更新助手和最新前端复制完成。 |
 
 工具栏截图位于 `.tmp/display-mode/toolbar-theme-*.png`。工具栏专项使用合成黑白图片，不执行实际保存、复制、提单或更新安装。已查看亮暗主题与浅色强调色的截图；窗口当前运行实例需重新构建启动或重新打包安装才加载修改。
 

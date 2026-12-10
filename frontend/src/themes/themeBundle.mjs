@@ -6,7 +6,7 @@ import {parseThemeJson} from './themeJson.ts'
 import {validateCompiledTheme} from './theme-package-validator.mjs'
 const contract=JSON.parse(readFileSync(new URL('./theme-bundle.contract.json',import.meta.url),'utf8'))
 
-export const bundleFormat='deskflow-theme-bundle'
+export const bundleFormat='iris-theme-bundle'
 export const bundleSchemaVersion=1
 
 function crc32(bytes){

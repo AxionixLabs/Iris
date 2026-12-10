@@ -27,7 +27,7 @@ function syncTheme() {
 }
 themeButton.addEventListener('click', () => {
   document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem('deskflow-guide-theme', document.documentElement.dataset.theme); } catch {}
+  try { localStorage.setItem('iris-guide-theme', document.documentElement.dataset.theme); } catch {}
   syncTheme();
 });
 syncTheme();
@@ -35,7 +35,7 @@ function changePalette(value) {
   const palette = Object.hasOwn(paletteNames, value) ? value : 'sage';
   document.documentElement.dataset.palette = palette;
   document.querySelectorAll('[data-palette-control]').forEach(control => { control.value = palette; });
-  try { localStorage.setItem('deskflow-guide-palette', palette); } catch {}
+  try { localStorage.setItem('iris-guide-palette', palette); } catch {}
 }
 document.querySelectorAll('[data-palette-control]').forEach(control => control.addEventListener('change', () => changePalette(control.value)));
 changePalette(document.documentElement.dataset.palette);
@@ -45,7 +45,7 @@ function closeSearch() {
 }
 function search() {
   const q = input.value.trim().toLowerCase();
-  const matches = (window.deskflowGuideSearch || []).filter(item => q && `${item.title} ${item.text}`.toLowerCase().includes(q));
+  const matches = (window.irisGuideSearch || []).filter(item => q && `${item.title} ${item.text}`.toLowerCase().includes(q));
   $('#searchStatus').textContent = matches.length ? `找到 ${matches.length} 个相关页面` : '没有匹配结果，试试“截图”“连接”或“提单”';
   $('#searchResults').replaceChildren(...matches.map(item => {
     const link = document.createElement('a');
@@ -149,10 +149,10 @@ function updateChecklist(save = true) {
   $('#checkStatus').textContent = count === 3 ? '准备就绪，开启你的第一次测试吧 ✓' : `完成 ${count} / 3 项准备`;
   $('#resetChecklist').disabled = count === 0;
   $('.check-next').hidden = count !== 3;
-  if (save) { try { localStorage.setItem('deskflow-guide-checklist', JSON.stringify(checks.map(check => check.checked))); } catch {} }
+  if (save) { try { localStorage.setItem('iris-guide-checklist', JSON.stringify(checks.map(check => check.checked))); } catch {} }
 }
 try {
-  const saved = JSON.parse(localStorage.getItem('deskflow-guide-checklist') || '[]');
+  const saved = JSON.parse(localStorage.getItem('iris-guide-checklist') || '[]');
   if (Array.isArray(saved)) checks.forEach((check, index) => { check.checked = saved[index] === true; });
 } catch {}
 checks.forEach(check => check.addEventListener('change', () => updateChecklist()));

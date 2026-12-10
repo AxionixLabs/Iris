@@ -1,4 +1,4 @@
-# DeskFlow macOS 迁移进度
+# Iris macOS 迁移进度
 
 最后更新：2026-11-30（按当前 Windows 源码和已有验收记录核对；本次未重跑功能测试）
 

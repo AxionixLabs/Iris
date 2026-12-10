@@ -1,4 +1,4 @@
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Windows 平台服务聚合实现，装配各平台具体适配器实例。

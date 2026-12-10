@@ -77,7 +77,18 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
     }
     canvas.dataset.pointerInkCount=String(blobs.length)
     if(active&&(blobs.length||pending||now<decayUntil))frame=requestAnimationFrame(draw)
-    else active=false
+    else {
+      // destination-out gradually lowers alpha but cannot guarantee a zero
+      // byte after the last fade step. Clear the surface once the density
+      // field has fully dissipated so no ghost wash remains until the next
+      // pointer event.
+      if(!pending&&now>=decayUntil){
+        ctx.clearRect(0,0,width,height)
+        canvas.dataset.pointerInkCount='0'
+        canvas.dataset.pointerInkActive='false'
+      }
+      active=false
+    }
   }
   const wake=()=>{if(disposed||!enabled)return;if(!active){active=true;last=performance.now();frame=requestAnimationFrame(draw)}}
   return {

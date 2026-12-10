@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// PC 端目标软件及运行环境检测服务，用于采集安装状态、进程状态、文件版本与 Windows 系统信息。

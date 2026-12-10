@@ -16,7 +16,7 @@
   "theme": "dark",
   "scene_theme": "none",
   "visual_mode": "normal",
-  "screenshot_output_dir": "%USERPROFILE%\\Pictures\\DeskFlow",
+  "screenshot_output_dir": "%USERPROFILE%\\Pictures\\Iris",
   "android_log_apps": [],
   "ai_prompt_templates": [
     {

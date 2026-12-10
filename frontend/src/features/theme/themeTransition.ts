@@ -34,7 +34,7 @@ export async function transitionTheme(nextTheme:Theme, applyTheme:()=>void) {
     })
     const finished = new Promise<void>(resolve => {
       finish = event => {
-        if (event.target === layer && event.animationName === 'deskflow-theme-reveal') resolve()
+        if (event.target === layer && event.animationName === 'iris-theme-reveal') resolve()
       }
       layer.addEventListener('animationend', finish)
       layer.addEventListener('animationcancel', finish)

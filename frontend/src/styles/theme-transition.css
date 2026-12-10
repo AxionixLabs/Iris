@@ -22,7 +22,7 @@
 .theme-transition-dark-to-light { --df-theme-reveal-x: 100%; --df-theme-reveal-y: 0%; }
 .theme-transition-light-to-dark { --df-theme-reveal-x: 0%; --df-theme-reveal-y: 0%; }
 
-@keyframes deskflow-theme-reveal {
+@keyframes iris-theme-reveal {
   from { --df-theme-reveal-radius: 0px; }
   to { --df-theme-reveal-radius: 150vmax; }
 }

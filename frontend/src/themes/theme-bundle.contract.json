@@ -1,5 +1,5 @@
 {
-  "format": "deskflow-theme-bundle",
+  "format": "iris-theme-bundle",
   "schemaVersion": 1,
   "sdkVersion": 1,
   "rootFields": ["format", "schemaVersion", "bundleKind", "sdkVersion", "theme", "payload", "contentSha256", "files"],

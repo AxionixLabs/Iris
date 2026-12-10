@@ -4,7 +4,7 @@
   "name": "我的主题",
   "description": "独立完整起步主题",
   "version": "1.0.0",
-  "format": "deskflow-theme",
+  "format": "iris-theme",
   "assets": {
     "logo": "./assets/logo.svg"
   }

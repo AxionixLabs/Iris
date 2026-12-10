@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 在宿主与 WebView 调整尺寸前用独立窗体遮盖目标区域；DOM 覆盖层无法覆盖旧 WebView 表面之外的像素。
     internal sealed class WindowTransitionForm : Form
@@ -19,7 +19,7 @@ namespace DeskFlow.Native
 
         internal WindowTransitionForm(Rectangle bounds, Color background, bool reduceMotion)
         {
-            Text = "DeskFlow 窗口过渡";
+            Text = "Iris 窗口过渡";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;

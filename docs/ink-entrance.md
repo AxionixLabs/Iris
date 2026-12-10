@@ -2,9 +2,9 @@
 
 ## 2026-12-02：修复运行包前奏缺少定位样式
 
-正式 `.dftheme` 在前奏阶段只预加载目标 CSS，等主题提交后才启用。原来滴墨前奏依赖 `styles.css` 中的定位和画布尺寸，挂载时样式尚未生效，因此会挤占主页面。现在将前奏必须的定位、尺寸、层级和原生容器底色规则移至墨隐场景自身的 `<style data-scene-styles="ink">`，随场景挂载与卸载，保留滴落、波纹、铺满和散雾的原有时序。修复仅在主题包内，没有新增公共协议字段或提前应用整套目标样式。
+正式 `.iristheme` 在前奏阶段只预加载目标 CSS，等主题提交后才启用。原来滴墨前奏依赖 `styles.css` 中的定位和画布尺寸，挂载时样式尚未生效，因此会挤占主页面。现在将前奏必须的定位、尺寸、层级和原生容器底色规则移至墨隐场景自身的 `<style data-scene-styles="ink">`，随场景挂载与卸载，保留滴落、波纹、铺满和散雾的原有时序。修复仅在主题包内，没有新增公共协议字段或提前应用整套目标样式。
 
-实际运行主题包的 24 项入场回归通过，覆盖两主题互切、亮暗、宽窄/窗口模式、启动恢复、减少动画、隐藏取消、保存失败回退及样式清理。逐帧验证前奏和画布覆盖整个窗口、标题栏/正文/底栏不位移、前景控件可见和焦点保留；16 项生产加载回归、108 项单测、主题包校验、typecheck、生产构建及 diff --check 通过。测试入口为 `frontend/tests/themeEntrance.production.mjs`，读取真实 `.dftheme`，不依赖开发服务的全局样式。
+实际运行主题包的 24 项入场回归通过，覆盖两主题互切、亮暗、宽窄/窗口模式、启动恢复、减少动画、隐藏取消、保存失败回退及样式清理。逐帧验证前奏和画布覆盖整个窗口、标题栏/正文/底栏不位移、前景控件可见和焦点保留；16 项生产加载回归、108 项单测、主题包校验、typecheck、生产构建及 diff --check 通过。测试入口为 `frontend/tests/themeEntrance.production.mjs`，读取真实 `.iristheme`，不依赖开发服务的全局样式。
 
 用户主动从经典或海岛切换到墨隐时，先保留原主题，播放一次约 4 秒的滴墨与散雾入场。动画只绘制背景，标题栏、侧栏、页面控件和底栏继续显示并保持原有状态与焦点。
 
@@ -37,7 +37,7 @@
 自动回归脚本：`frontend/tests/inkEntrance.browser.mjs`。图片和结果存放在 Git 忽略目录 `artifacts/ink-entrance/`。
 
 ```powershell
-$env:DESKFLOW_PLAYWRIGHT_MODULE='本机 Playwright 模块路径'
+$env:IRIS_PLAYWRIGHT_MODULE='本机 Playwright 模块路径'
 node frontend/tests/inkEntrance.browser.mjs
 ```
 

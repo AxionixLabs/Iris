@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 原生宿主平台能力抽象根契约，聚合路径、桌面集成、热键、设备工具、进程托管与系统通知服务。

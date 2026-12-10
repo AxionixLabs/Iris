@@ -4,7 +4,7 @@ import {coastalPalettes} from './palette'
 import {coastalRainDuration,coastalRainLead,createCoastalRenderer,type CoastRect} from './renderer'
 
 import type {ThemeEntranceProps,ThemeSceneProps,ThemeSceneRegion} from '../types'
-// 入场前奏期间主题包 CSS 尚未激活，因此随组件直接内联挂载场景定位与雨滴样式（兼顾 .dftheme 单文件构建）。
+// 入场前奏期间主题包 CSS 尚未激活，因此随组件直接内联挂载场景定位与雨滴样式（兼顾 .iristheme 单文件构建）。
 const sceneStyles=`
 /* 入场层替换实时页面下方背景；保持标题栏、侧栏和底栏位于涨潮水体与旧场景之上。 */
 .app-shell:not(.dialog-shell):has(>.coastal-scene-host .coastal-entry-rain) {

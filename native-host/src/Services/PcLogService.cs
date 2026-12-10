@@ -13,7 +13,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// PC 桌面软件日志扫描、时间窗口定位、敏感信息脱敏快照生成及 AI 分析提单服务。
@@ -258,7 +258,7 @@ namespace DeskFlow.Native
                     return PreviewError("预览片段超过 1 MiB，请缩小前后范围");
                 string snapshotId;
                 try { snapshotId = WriteSnapshot(content); }
-                catch (UnauthorizedAccessException) { return PreviewError("无法写入 DeskFlow 日志快照目录"); }
+                catch (UnauthorizedAccessException) { return PreviewError("无法写入 Iris 日志快照目录"); }
                 catch (IOException) { return PreviewError("生成日志快照失败，请重试"); }
                 object[] lines = sanitized.Select(item => (object)new Dictionary<string, object>
                 {
@@ -321,7 +321,7 @@ namespace DeskFlow.Native
             if (zentaoToken.Length > 8192 || zentaoToken.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
                 return Result(false, "本地禅道 Token 格式无效，请重新登录后再提交");
             if (!IsAllowedEndpoint(endpoint)) return Result(false, "分析服务地址无效");
-            string submissionId = "deskflow-pc-" + DateTime.Now.ToString("yyyyMMddHHmmssfff") + "-" +
+            string submissionId = "iris-pc-" + DateTime.Now.ToString("yyyyMMddHHmmssfff") + "-" +
                 Guid.NewGuid().ToString("N").Substring(0, 8);
             string prompt = "产品名称：" + projectName + "\r\n影响版本：Windows 桌面端\r\n" +
                 "日志来源：" + appName + "（PC）\r\n" + systemPrompt;
@@ -369,13 +369,13 @@ namespace DeskFlow.Native
 
         internal Dictionary<string, object> GetAnalysisStatus(string submissionId, string endpoint)
         {
-            if (!Regex.IsMatch(submissionId ?? "", @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$"))
+            if (!Regex.IsMatch(submissionId ?? "", @"^iris-pc-[A-Za-z0-9._:-]{1,128}$"))
                 return Result(false, "日志分析任务标识无效");
             if (!IsAllowedEndpoint(endpoint)) return Result(false, "分析服务地址无效");
             try
             {
                 HttpWebRequest request = (HttpWebRequest)WebRequest.Create(endpoint.TrimEnd('/') + "/" + Uri.EscapeDataString(submissionId));
-                request.Method = "GET"; request.Accept = "application/json"; request.UserAgent = "DeskFlow/1.0";
+                request.Method = "GET"; request.Accept = "application/json"; request.UserAgent = "Iris/1.0";
                 request.Timeout = 10000; request.ReadWriteTimeout = 10000; request.AllowAutoRedirect = false; request.Proxy = null;
                 using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
                 {
@@ -447,7 +447,7 @@ namespace DeskFlow.Native
                 {
                     client.Timeout = TimeSpan.FromSeconds(30);
                     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd("DeskFlow/1.0");
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("Iris/1.0");
                     using (HttpResponseMessage response = client.PostAsync(endpoint, form).GetAwaiter().GetResult())
                     {
                         Dictionary<string, object> result = SubmissionResponse(response.StatusCode, response.Content.ReadAsStringAsync().GetAwaiter().GetResult(), submissionId);

@@ -46,7 +46,7 @@ export class ThemePackageLoader {
     if(!entry)return Promise.reject(new Error('主题包不存在：'+id))
     const pending=Promise.resolve().then(()=>this.importWithStyles(id,entry)).then(module=>{
       const value=module.default
-      if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==5||value.manifest.format!=='deskflow-theme'||!value.manifest.controls||!value.manifest.styles||!value.manifest.fonts)
+      if(!value||typeof value!=='object'||!value.manifest||value.manifest.id!==id||value.manifest.schemaVersion!==5||value.manifest.format!=='iris-theme'||!value.manifest.controls||!value.manifest.styles||!value.manifest.fonts)
         throw new Error('主题包入口配置无效：'+id)
       if(Object.keys(value).some(key=>!['manifest','icons','Brand','loadScene','activate'].includes(key)))throw new Error('主题包入口存在未定义字段：'+id)
       if(value.activate!==undefined&&typeof value.activate!=='function')throw new Error('主题包 activate 必须是函数：'+id)

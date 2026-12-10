@@ -1,15 +1,15 @@
-# DeskFlow 协作与界面规范
+# Iris 协作与界面规范
 
 本文档适用于仓库根目录下的前端、原生宿主和文档改动。开始任务前先阅读本文件；如果已有未提交修改，先确认修改范围再继续，不能为了完成当前任务回滚或覆盖已有工作。
 
 ## 项目边界
 
-DeskFlow 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
+Iris 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 - `frontend/`：页面、组件、主题、交互状态和原生桥调用。
 - `frontend/src/app/`：启动状态、主题定义和跨页面配置。
 - `frontend/src/domain/`：业务类型、提单状态、草稿和领域规则。
-- `frontend/src/platform/`：`window.deskflowNative.api` 的类型声明与调用入口。
+- `frontend/src/platform/`：`window.irisNative.api` 的类型声明与调用入口。
 - `frontend/src/shared/`：不依赖页面的格式化和通用纯函数。
 - `frontend/src/components/`：布局、页面、截图、弹窗和视觉层组件。
 - `frontend/src/App.tsx`：页面编排、跨页面状态、原生事件和业务动作。新增展示区域应优先拆到 `components/`，不要继续把大型 JSX 直接堆进 `App.tsx`。

@@ -18,10 +18,10 @@ $distBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     [IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
 }
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$launcherSource = Join-Path $hostRoot 'DeskFlow.Installer.cs.txt'
-$uninstallerSource = Join-Path $hostRoot 'DeskFlow.Uninstaller.cs.txt'
-$icon = Join-Path $hostRoot 'DeskFlow.ico'
-$payload = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Payload.' + [Guid]::NewGuid().ToString('N') + '.zip')
+$launcherSource = Join-Path $hostRoot 'Iris.Installer.cs.txt'
+$uninstallerSource = Join-Path $hostRoot 'Iris.Uninstaller.cs.txt'
+$icon = Join-Path $hostRoot 'Iris.ico'
+$payload = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Payload.' + [Guid]::NewGuid().ToString('N') + '.zip')
 $versionFile = Join-Path $repoRoot 'version.json'
 $versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { [string]$versionInfo.version } else { $VersionOverride.Trim() }
@@ -34,14 +34,14 @@ if (-not $normalizedReleaseNotes.Count) {
 }
 $distRoot = $null
 $output = $null
-$installerBinary = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Installer.' + [Guid]::NewGuid().ToString('N') + '.exe')
+$installerBinary = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Installer.' + [Guid]::NewGuid().ToString('N') + '.exe')
 $releasePackage = $null
 $updateResponse = $null
 $versionCore = ($version -split '-', 2)[0]
 $assemblyVersion = ([version]$versionCore).ToString()
-$launcherBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Launcher.' + [Guid]::NewGuid().ToString('N') + '.cs')
-$uninstallerBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Uninstaller.' + [Guid]::NewGuid().ToString('N') + '.cs')
-$uninstallerBinary = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Uninstall.' + [Guid]::NewGuid().ToString('N') + '.exe')
+$launcherBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Launcher.' + [Guid]::NewGuid().ToString('N') + '.cs')
+$uninstallerBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Uninstaller.' + [Guid]::NewGuid().ToString('N') + '.cs')
+$uninstallerBinary = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Uninstall.' + [Guid]::NewGuid().ToString('N') + '.exe')
 
 if (-not (Test-Path -LiteralPath $icon)) {
     throw "Application icon not found: $icon"
@@ -54,7 +54,7 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "Application build failed with exit code $LASTEXITCODE" }
 }
 
-foreach ($required in @('DeskFlow.Native.exe', 'DeskFlow.Updater.exe', 'config.json', 'version.json', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'frontend')) {
+foreach ($required in @('Iris.Native.exe', 'Iris.Updater.exe', 'config.json', 'version.json', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'frontend')) {
     if (-not (Test-Path -LiteralPath (Join-Path $binRoot $required))) {
         throw "Package input is missing: $required"
     }
@@ -70,7 +70,7 @@ if ($builtDebug) {
 }
 
 try {
-    $uninstallerContent = [IO.File]::ReadAllText($uninstallerSource, [Text.Encoding]::UTF8).Replace('__DESKFLOW_ASSEMBLY_VERSION__', $assemblyVersion)
+    $uninstallerContent = [IO.File]::ReadAllText($uninstallerSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($uninstallerBuildSource, $uninstallerContent, [Text.UTF8Encoding]::new($false))
     & $compiler `
         /nologo `
@@ -87,11 +87,11 @@ try {
         "$uninstallerBuildSource"
     if ($LASTEXITCODE -ne 0) { throw "Uninstaller compilation failed with exit code $LASTEXITCODE" }
 
-    $launcherContent = [IO.File]::ReadAllText($launcherSource, [Text.Encoding]::UTF8).Replace('__DESKFLOW_ASSEMBLY_VERSION__', $assemblyVersion)
+    $launcherContent = [IO.File]::ReadAllText($launcherSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($launcherBuildSource, $launcherContent, [Text.UTF8Encoding]::new($false))
     $packageInputs = @(
-        (Join-Path $binRoot 'DeskFlow.Native.exe'),
-        (Join-Path $binRoot 'DeskFlow.Updater.exe'),
+        (Join-Path $binRoot 'Iris.Native.exe'),
+        (Join-Path $binRoot 'Iris.Updater.exe'),
         (Join-Path $binRoot 'config.json'),
         (Join-Path $binRoot 'version.json'),
         (Join-Path $binRoot 'Microsoft.Web.WebView2.Core.dll'),
@@ -103,8 +103,8 @@ try {
     $releaseHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashSuffix = $releaseHash.Substring($releaseHash.Length - 6)
     $outputArgument = '/out:' + $installerBinary
-    $resourceArgument = '/resource:' + $payload + ',DeskFlow.Payload.zip'
-    $uninstallerResourceArgument = '/resource:' + $uninstallerBinary + ',DeskFlow.Uninstaller.exe'
+    $resourceArgument = '/resource:' + $payload + ',Iris.Payload.zip'
+    $uninstallerResourceArgument = '/resource:' + $uninstallerBinary + ',Iris.Uninstaller.exe'
     & $compiler `
         /nologo `
         /target:winexe `
@@ -126,11 +126,11 @@ try {
 
     $installerHash = (Get-FileHash -LiteralPath $installerBinary -Algorithm SHA256).Hash.ToLowerInvariant()
     $installerHashSuffix = $installerHash.Substring($installerHash.Length - 6)
-    $packageName = "DeskFlow-{0}-{1}" -f $version, $installerHashSuffix
+    $packageName = "Iris-{0}-{1}" -f $version, $installerHashSuffix
     $distRoot = Join-Path $distBase $packageName
     New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
     $output = Join-Path $distRoot ($packageName + '.exe')
-    $releasePackage = Join-Path $distRoot ("DeskFlow-{0}-{1}.zip" -f $version, $hashSuffix)
+    $releasePackage = Join-Path $distRoot ("Iris-{0}-{1}.zip" -f $version, $hashSuffix)
     $updateResponse = Join-Path $distRoot 'Version.json'
     Copy-Item -LiteralPath $installerBinary -Destination $output -Force
     Copy-Item -LiteralPath $payload -Destination $releasePackage -Force

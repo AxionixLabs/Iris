@@ -39,7 +39,7 @@
 | `Run-DisplayModeSmoke.ps1 -SkipFrontend -SkipScreenCapture` | 退出码 0，真实隔离 WebView2 亮暗主题、两种强调色、监听确认/提单窗口、剪贴板、焦点、窄布局及窗口重开/重载通过；明确跳过真实桌面采集。 |
 | `Run-MainWindowVisibilitySmoke.ps1` | 首轮与其他原生界面测试并发，焦点断言失败；界面测试结束后串行复测退出码 0，standard/separate/cold-hotkey/cold-notification 宿主重新启动、窗口恢复、提单焦点、任务推送和日志回归通过。 |
 | `Run-AdbDeviceManagerSmoke.ps1` | 首轮在“录屏过程中投屏启动”模拟断言失败；单独复测退出码 0，任务事件、ADB、分离投屏、采集恢复与并发冻结会话等回归通过。未将首轮失败视为通过。 |
-| `build.ps1 -SkipFrontend` | 常规输出因运行中的 `native-host/bin/DeskFlow.Native.exe` 被占用而失败（CS0016），未关闭用户实例。 |
+| `build.ps1 -SkipFrontend` | 常规输出因运行中的 `native-host/bin/Iris.Native.exe` 被占用而失败（CS0016），未关闭用户实例。 |
 | 隔离宿主构建 | 同一构建脚本仅将输出及对应路径校验改为 `.runtime/actual-images-build/`，宿主、更新助手编译及最新前端复制通过，版本 0.2.4。 |
 | `git diff --check` | 退出码 0。 |
 
@@ -59,6 +59,6 @@
 | 同探针 `--without-frame-callback` | 退出码 0。缺少视频帧回调时的回退路径通过；必填提示紧跟“+”并位于同一图片行，删除前后时间轴顶部位置差小于 1px。上传实际图及随后拖动时恢复入口始终隐藏，删除最后一张后恢复，截图和结果在 `.runtime/actual-result-images/`。 |
 | `node --test frontend/tests/*.test.mjs` | 40/40 通过。 |
 | `Run-DisplayModeSmoke.ps1 -SkipFrontend -SkipScreenCapture` | 退出码 0。真实隔离 WebView2 重启，确认／提单／剪贴板窗口在亮暗主题、两种主题色、窄布局、重开／重载下通过；截图工具栏材质、悬停、焦点和禁用态回归通过。明确跳过真实桌面采集。 |
-| 隔离宿主构建、差异检查 | 既有构建脚本仅在内存中替换输出及对应路径校验，`.runtime/submission-preview-build/DeskFlow.Native.exe` 构建成功，版本 0.2.4，包含最新前端；没有关闭正在运行的宿主。`git diff --check` 通过。 |
+| 隔离宿主构建、差异检查 | 既有构建脚本仅在内存中替换输出及对应路径校验，`.runtime/submission-preview-build/Iris.Native.exe` 构建成功，版本 0.2.4，包含最新前端；没有关闭正在运行的宿主。`git diff --check` 通过。 |
 
 本轮使用合成视频、图片和隔离原生窗口，未向真实设备安装文件或提交真实提单。主页面圆角的已有修改保留。

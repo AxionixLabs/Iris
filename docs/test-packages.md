@@ -9,17 +9,17 @@
 - `/api/v1/releases/{id}`
 - `/api/v1/releases/{id}/download`
 
-接口地址默认 `http://192.168.2.82`，可通过进程环境变量 `DESKFLOW_RELEASE_ENDPOINT` 覆盖。调试模式下可在“设置 → 系统设置 → 测试包读取令牌”输入并保存 `RELEASE_READ_TOKEN`。输入默认隐藏，保存后立即生效并清空输入框；配置状态只返回是否已配置及来源，不回传令牌原文。关闭调试模式后入口卸载，原生 RPC 同时拒绝读取和修改配置；已保存的令牌仍供测试包功能使用。
+接口地址默认 `http://192.168.2.82`，可通过进程环境变量 `IRIS_RELEASE_ENDPOINT` 覆盖。调试模式下可在“设置 → 系统设置 → 测试包读取令牌”输入并保存 `RELEASE_READ_TOKEN`。输入默认隐藏，保存后立即生效并清空输入框；配置状态只返回是否已配置及来源，不回传令牌原文。关闭调试模式后入口卸载，原生 RPC 同时拒绝读取和修改配置；已保存的令牌仍供测试包功能使用。
 
-令牌使用 Windows 当前用户的 DPAPI 加密，保存在 `%APPDATA%\DeskFlow\release_token.dat`，不写入 `config.json`、源码或发布清单。保存的本机配置优先于启动时的 `DESKFLOW_RELEASE_READ_TOKEN` / `RELEASE_READ_TOKEN` 环境变量；“清除配置”删除本机密文，并恢复使用启动时的环境变量（如有）。下载或安装正在执行时禁止修改令牌。保存 RPC 的参数在日志记录前脱敏。缺少令牌、密文无法解密、无权限、版本被移除、网络失败时，显示具体错误并允许重新配置或刷新。
+令牌使用 Windows 当前用户的 DPAPI 加密，保存在 `%APPDATA%\Iris\release_token.dat`，不写入 `config.json`、源码或发布清单。保存的本机配置优先于启动时的 `IRIS_RELEASE_READ_TOKEN` / `RELEASE_READ_TOKEN` 环境变量；“清除配置”删除本机密文，并恢复使用启动时的环境变量（如有）。下载或安装正在执行时禁止修改令牌。保存 RPC 的参数在日志记录前脱敏。缺少令牌、密文无法解密、无权限、版本被移除、网络失败时，显示具体错误并允许重新配置或刷新。
 
 当前按提供的接口说明消费单个元数据对象及历史数组，`id` 必须存在；界面读取 `fileName`、`version`、`build`、`size`、`uploadedAt`、`releaseNotes`、`packageName` / `bundleId` 等可选元数据。有 `size`、`sha256` 时下载后校验；未提供 SHA-256 时不会复用旧缓存。真实字段映射、下载和手机安装的已知验证范围以文末 2026-11-27 联调记录为准，本次文档整理没有重新查询服务或将当时的空列表/404 视为当前状态。
 
 下载过程在后台执行，卡片显示字节数、进度和结果；切换页面不取消任务，WebView 重载后会恢复观察宿主中的任务。先写入 `.partial` 文件，通过校验后才进入缓存；失败会删除临时文件。同一制品的有效缓存可供后续下载和安装复用，缓存按制品 ID 隔离。
 
-下载到电脑的文件保存在 `%USERPROFILE%\Downloads\DeskFlow\TestPackages\<制品ID>\`，可从成功提示打开目录。Android 安装使用当前已授权设备执行 `adb -s <serial> install -r -d <apk>`，支持覆盖和历史版本安装；设备掉线、手机拒绝安装、签名不匹配等失败由 ADB 返回到界面。iOS IPA 当前支持下载到电脑，直接安装按钮禁用。
+下载到电脑的文件保存在 `%USERPROFILE%\Downloads\Iris\TestPackages\<制品ID>\`，可从成功提示打开目录。Android 安装使用当前已授权设备执行 `adb -s <serial> install -r -d <apk>`，支持覆盖和历史版本安装；设备掉线、手机拒绝安装、签名不匹配等失败由 ADB 返回到界面。iOS IPA 当前支持下载到电脑，直接安装按钮禁用。
 
-结果同时写入手机工具的操作记录。缓存位于 `%LOCALAPPDATA%\DeskFlow\ReleasePackages\`；本功能未接入现有设备采集缓存的清理入口。
+结果同时写入手机工具的操作记录。缓存位于 `%LOCALAPPDATA%\Iris\ReleasePackages\`；本功能未接入现有设备采集缓存的清理入口。
 
 ## 验证
 

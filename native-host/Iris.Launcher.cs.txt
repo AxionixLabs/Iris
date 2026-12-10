@@ -11,19 +11,19 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
-[assembly: AssemblyTitle("DeskFlow")]
-[assembly: AssemblyDescription("DeskFlow portable launcher")]
-[assembly: AssemblyCompany("DeskFlow")]
-[assembly: AssemblyProduct("DeskFlow")]
-[assembly: AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
-[assembly: AssemblyFileVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+[assembly: AssemblyTitle("Iris")]
+[assembly: AssemblyDescription("Iris portable launcher")]
+[assembly: AssemblyCompany("Iris")]
+[assembly: AssemblyProduct("Iris")]
+[assembly: AssemblyVersion("__IRIS_ASSEMBLY_VERSION__")]
+[assembly: AssemblyFileVersion("__IRIS_ASSEMBLY_VERSION__")]
 
-namespace DeskFlow.Package
+namespace Iris.Package
 {
     internal static class Program
     {
-        private const string PayloadResource = "DeskFlow.Payload.zip";
-        private const string LauncherMutexName = "Local\\DeskFlow.Portable.Launcher";
+        private const string PayloadResource = "Iris.Payload.zip";
+        private const string LauncherMutexName = "Local\\Iris.Portable.Launcher";
 
         [STAThread]
         private static void Main(string[] args)
@@ -39,7 +39,7 @@ namespace DeskFlow.Package
                     {
                         try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(30), false); }
                         catch (AbandonedMutexException) { acquired = true; }
-                        if (!acquired) throw new TimeoutException("DeskFlow 启动准备超时，请稍后重试");
+                        if (!acquired) throw new TimeoutException("Iris 启动准备超时，请稍后重试");
                         Launch(args);
                     }
                     finally
@@ -51,8 +51,8 @@ namespace DeskFlow.Package
             catch (Exception exception)
             {
                 MessageBox.Show(
-                    "DeskFlow 无法启动。\r\n\r\n" + exception.Message,
-                    "DeskFlow",
+                    "Iris 无法启动。\r\n\r\n" + exception.Message,
+                    "Iris",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -65,17 +65,17 @@ namespace DeskFlow.Package
             string embeddedVersion = ReadPayloadVersion(payload);
             string runtimeRoot = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "DeskFlow", "Runtime");
+                "Iris", "Runtime");
             string appRoot = Path.Combine(runtimeRoot, "App");
             string versionRoot = Path.Combine(
                 appRoot,
                 SafeVersion(embeddedVersion) + "-" + payloadHash.Substring(0, 8));
-            string embeddedApplication = Path.Combine(versionRoot, "DeskFlow.Native.exe");
+            string embeddedApplication = Path.Combine(versionRoot, "Iris.Native.exe");
             if (!File.Exists(embeddedApplication)) Extract(payload, appRoot, versionRoot);
 
             Directory.CreateDirectory(runtimeRoot);
             string sourceLauncher = Path.GetFullPath(Application.ExecutablePath);
-            string stableLauncher = Path.Combine(runtimeRoot, "DeskFlow.exe");
+            string stableLauncher = Path.Combine(runtimeRoot, "Iris.exe");
             bool runningStableLauncher = String.Equals(
                 sourceLauncher,
                 Path.GetFullPath(stableLauncher),
@@ -89,7 +89,7 @@ namespace DeskFlow.Package
             string currentRoot = Value(current, "path");
             string currentApplication = String.IsNullOrWhiteSpace(currentRoot)
                 ? ""
-                : Path.Combine(currentRoot, "DeskFlow.Native.exe");
+                : Path.Combine(currentRoot, "Iris.Native.exe");
             bool currentValid = File.Exists(currentApplication);
             int versionComparison = CompareVersions(embeddedVersion, currentVersion);
             bool externalSameVersion = !runningStableLauncher &&
@@ -120,7 +120,7 @@ namespace DeskFlow.Package
             using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource))
             {
                 if (resource == null)
-                    throw new InvalidOperationException("应用资源不完整，请重新下载 DeskFlow.exe");
+                    throw new InvalidOperationException("应用资源不完整，请重新下载 Iris.exe");
                 using (MemoryStream memory = new MemoryStream())
                 {
                     resource.CopyTo(memory);
@@ -178,13 +178,13 @@ namespace DeskFlow.Package
                             input.CopyTo(output);
                     }
                 }
-                if (!File.Exists(Path.Combine(temporaryRoot, "DeskFlow.Native.exe")) ||
+                if (!File.Exists(Path.Combine(temporaryRoot, "Iris.Native.exe")) ||
                     !File.Exists(Path.Combine(temporaryRoot, "version.json")))
                     throw new InvalidDataException("应用资源缺少必要文件");
                 try { Directory.Move(temporaryRoot, versionRoot); }
                 catch (IOException)
                 {
-                    if (!File.Exists(Path.Combine(versionRoot, "DeskFlow.Native.exe"))) throw;
+                    if (!File.Exists(Path.Combine(versionRoot, "Iris.Native.exe"))) throw;
                 }
             }
             finally

@@ -2,7 +2,7 @@ using System;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 提供 logcat 日志时间过滤相关的命令构造与时间戳解析能力，确保仅采集任务开始后的日志。

@@ -19,7 +19,7 @@
 - 每次揭开后在避开历史栏与提示控件的裸画布区域采样 6 次屏幕像素，共 144 次，均与已绘制截图相符；首帧画布不透明，揭开前不显示旧帧，普通/过期通知不能揭开窗口。
 - 6 组框选拖动检查通过：每组 24 次移动，画布未被重复改尺寸或清空，边框正常。每次捕获只读取一次图片，历史记录不阻塞首帧。
 - 完整原生宿主通过 3 次 WM_HOTKEY 截图链路检查：只复用一个窗口、读取一次待处理截图、揭开一次；退出截图后窗口正确隐藏。
-- 前端 typecheck、生产构建、完整原生构建和 git diff --check 通过。可运行的新宿主位于 `artifacts/screenshot-startup/native/DeskFlow.Native.exe`，使用现有 0.2.5 版本号；当前运行中的 DeskFlow 未被终止或替换，需退出后启动新宿主才能应用修复。
+- 前端 typecheck、生产构建、完整原生构建和 git diff --check 通过。可运行的新宿主位于 `artifacts/screenshot-startup/native/Iris.Native.exe`，使用现有 0.2.5 版本号；当前运行中的 Iris 未被终止或替换，需退出后启动新宿主才能应用修复。
 
 复测命令：
 
@@ -28,13 +28,13 @@
 .\native-host\tests\Run-DisplayModeSmoke.ps1 -SkipFrontend -ScreenshotStartupOnly
 ```
 
-第一项使用真实前端和 `.dftheme` 运行包、合成图片及独立 WebView2 配置目录；第二项启动使用隔离配置与设备服务的完整原生宿主，发送实际 WM_HOTKEY 消息。均不会终止当前正在运行的 DeskFlow 或操作真实设备。
+第一项使用真实前端和 `.iristheme` 运行包、合成图片及独立 WebView2 配置目录；第二项启动使用隔离配置与设备服务的完整原生宿主，发送实际 WM_HOTKEY 消息。均不会终止当前正在运行的 Iris 或操作真实设备。
 
 ## 2026-12-02 后续调研与验证边界
 
 此前版本的 `CheckPresentedPixels` 在揭开后先等待 40ms 才开始屏幕采样，当时的通过结果不能证明按键到揭开后最前 40ms 的画面没有闪烁。后续需覆盖主窗口隐藏、捕获与首次呈现的全过程，并区分主窗口原本可见和原本已隐藏的场景。
 
-再次检查时，`native-host/bin/DeskFlow.Native.exe` 已于 21:27:32 重建并包含窗口过渡修复，当前进程 21:29:25 启动。最近六次截图显示通知耗时为 166–189ms，不能再将当前问题简单归因于启动了旧程序。耗时不等于闪帧证据，仍需进一步定位实际异常帧。
+再次检查时，`native-host/bin/Iris.Native.exe` 已于 21:27:32 重建并包含窗口过渡修复，当前进程 21:29:25 启动。最近六次截图显示通知耗时为 166–189ms，不能再将当前问题简单归因于启动了旧程序。耗时不等于闪帧证据，仍需进一步定位实际异常帧。
 
 调整方向、钉钉原生模块证据和本轮检查结果见 [钉钉截图调研](dingtalk-screenshot-analysis.md)。本轮仅补充文档，未实施新的截图修复，也未重跑上述测试。
 
@@ -74,10 +74,10 @@
 
 第一列开始已经展示冻结底图并接受原生框选；第三列是完整前端编辑器接管，不是用户首次看到截图的时间。阶段日志均为宿主计时通知，不是显示器扫描输出的硬件时间戳。
 
-复测使用本文已有的两条 smoke 命令；最终前端已通过 `npm.cmd run typecheck` 和 `npm.cmd run build`。新宿主使用同一份构建逻辑输出至 `artifacts/screenshot-startup/native/DeskFlow.Native.exe`，版本仍为 0.2.5，配套前端与主题包已同步构建。
+复测使用本文已有的两条 smoke 命令；最终前端已通过 `npm.cmd run typecheck` 和 `npm.cmd run build`。新宿主使用同一份构建逻辑输出至 `artifacts/screenshot-startup/native/Iris.Native.exe`，版本仍为 0.2.5，配套前端与主题包已同步构建。
 
 ### 运行与验证范围
 
-当前用户进程仍运行 `native-host/bin/DeskFlow.Native.exe`，本轮未中断该进程。需要完全退出托盘中的 DeskFlow 后，启动 `artifacts/screenshot-startup/native/DeskFlow.Native.exe` 才能体验本轮修改；继续启动原 `bin` 目录的程序不会自动获得本轮构建。如需更新普通开发输出，退出该进程后执行 `native-host/build.ps1 -SkipFrontend` 再启动 `bin` 中的程序。
+当前用户进程仍运行 `native-host/bin/Iris.Native.exe`，本轮未中断该进程。需要完全退出托盘中的 Iris 后，启动 `artifacts/screenshot-startup/native/Iris.Native.exe` 才能体验本轮修改；继续启动原 `bin` 目录的程序不会自动获得本轮构建。如需更新普通开发输出，退出该进程后执行 `native-host/build.ps1 -SkipFrontend` 再启动 `bin` 中的程序。
 
 采样覆盖固定裸画布点从原生底图出现到浏览器接管的阶段，未进行每个显示器每个像素的高速录像，也未证明主窗口隐藏到 Bitmap 显示之前绝无视觉变化。多屏混合 DPI、不同刷新率及实际桌面动画仍需要实机复测；本轮通过结果用于确认编码时序、底图交接和所测场景，不宣称所有环境的闪烁已经完全消除。

@@ -17,7 +17,7 @@ export function themeWorkbenchPlugin():Plugin{
   const file=prefix+entry.name
   return entry.isDirectory()?Object.entries(extras(root,file+'/')):file.endsWith('.json')?[]:[[file,readFileSync(join(root,file)).toString('base64')]]
  }))
- return{name:'deskflow-theme-workbench',apply:'serve',configureServer(server){
+ return{name:'iris-theme-workbench',apply:'serve',configureServer(server){
   server.middlewares.use('/__theme-kit',async(req,res)=>{
    const send=(status:number,value:unknown)=>{res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify(value))}
    try{
@@ -38,7 +38,7 @@ export function themeWorkbenchPlugin():Plugin{
      const bytes=Buffer.concat(chunks)
      if(url.pathname==='/unpack'){
       const bundle=verifyThemeBundle(bytes)
-      if(bundle.manifest.payload.sourceRoot!=='source')throw Error('此运行包未包含可编辑源码，请向作者获取包含源码的 .dftheme')
+      if(bundle.manifest.payload.sourceRoot!=='source')throw Error('此运行包未包含可编辑源码，请向作者获取包含源码的 .iristheme')
       const files:Record<string,unknown>={},resources:Record<string,string>={}
       for(const [path,data]of bundle.entries)if(path.startsWith('source/')){
        const file=path.slice(7)
@@ -51,7 +51,7 @@ export function themeWorkbenchPlugin():Plugin{
      if(url.pathname==='/pack'){
       const manifest=composeThemeFiles(files),errors=validateCompiledTheme(manifest)
       if(errors.length)throw Error(errors.join('\n'))
-      const temporary=mkdtempSync(join(tmpdir(),'deskflow-theme-workbench-')),directory=join(temporary,manifest.id)
+      const temporary=mkdtempSync(join(tmpdir(),'iris-theme-workbench-')),directory=join(temporary,manifest.id)
       try{
        const allowed=new Set(['theme.json',...authoring.files.map((file:{file:string})=>file.file)])
        for(const [file,value]of Object.entries({...files,...resources})){
@@ -60,7 +60,7 @@ export function themeWorkbenchPlugin():Plugin{
         writeFileSync(target,allowed.has(file)?JSON.stringify(value,null,2)+'\n':Buffer.from(String(value),'base64'))
        }
        const bundle=await compileTheme(directory)
-       res.setHeader('Content-Type','application/octet-stream');res.setHeader('Content-Disposition',`attachment; filename="${manifest.id}.dftheme"`);res.end(bundle.buffer);return
+       res.setHeader('Content-Type','application/octet-stream');res.setHeader('Content-Disposition',`attachment; filename="${manifest.id}.iristheme"`);res.end(bundle.buffer);return
       }finally{rmSync(temporary,{recursive:true,force:true})}
      }
      if(!ids.includes(base)||!['dark','light'].includes(tone))throw Error('预览主题或模式无效')

@@ -10,17 +10,17 @@ using System.Windows.Forms;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyTitle("DeskFlow Uninstaller")]
-[assembly: System.Reflection.AssemblyProduct("DeskFlow")]
-[assembly: System.Reflection.AssemblyCompany("DeskFlow")]
-[assembly: System.Reflection.AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
-[assembly: System.Reflection.AssemblyFileVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+[assembly: System.Reflection.AssemblyTitle("Iris Uninstaller")]
+[assembly: System.Reflection.AssemblyProduct("Iris")]
+[assembly: System.Reflection.AssemblyCompany("Iris")]
+[assembly: System.Reflection.AssemblyVersion("__IRIS_ASSEMBLY_VERSION__")]
+[assembly: System.Reflection.AssemblyFileVersion("__IRIS_ASSEMBLY_VERSION__")]
 
-namespace DeskFlow.Package
+namespace Iris.Package
 {
     internal static class UninstallerProgram
     {
-        private const string UninstallRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskFlow";
+        private const string UninstallRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Iris";
         private const int MoveFileDelayUntilReboot = 0x4;
         private const int DwmDarkMode = 20;
         private const int DwmCornerPreference = 33;
@@ -69,8 +69,8 @@ namespace DeskFlow.Package
             catch (Exception exception)
             {
                 if (!HasArgument(args, "--silent"))
-                    MessageBox.Show("DeskFlow 无法完成卸载。\r\n\r\n" + exception.Message,
-                        "DeskFlow", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("Iris 无法完成卸载。\r\n\r\n" + exception.Message,
+                        "Iris", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -79,7 +79,7 @@ namespace DeskFlow.Package
             ValidateInstallRoot(installRoot);
             StopInstalledProcesses(installRoot);
             string temporary = Path.Combine(Path.GetTempPath(),
-                "DeskFlow.Uninstall." + Guid.NewGuid().ToString("N") + ".exe");
+                "Iris.Uninstall." + Guid.NewGuid().ToString("N") + ".exe");
             File.Copy(Application.ExecutablePath, temporary, true);
             Process.Start(new ProcessStartInfo
             {
@@ -109,24 +109,24 @@ namespace DeskFlow.Package
             if (deleteUserData)
             {
                 restartRequired |= !DeleteDirectoryOrSchedule(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskFlow"), 10, 300);
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Iris"), 10, 300);
                 restartRequired |= !DeleteDirectoryOrSchedule(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow"), 10, 300);
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Iris"), 10, 300);
             }
             MoveFileEx(Application.ExecutablePath, null, MoveFileDelayUntilReboot);
             if (!silent)
                 MessageBox.Show(restartRequired
-                        ? "DeskFlow 已卸载。\r\n少量被占用的程序文件将在 Windows 重启后自动删除。"
+                        ? "Iris 已卸载。\r\n少量被占用的程序文件将在 Windows 重启后自动删除。"
                         : deleteUserData
-                            ? "DeskFlow 已卸载。\r\n配置和应用数据已删除，抓取的日志、录屏与截图均已保留。"
-                            : "DeskFlow 已卸载。\r\n个人配置和应用数据已保留。",
-                    "DeskFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            ? "Iris 已卸载。\r\n配置和应用数据已删除，抓取的日志、录屏与截图均已保留。"
+                            : "Iris 已卸载。\r\n个人配置和应用数据已保留。",
+                    "Iris", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private static void CleanupInteractive(string installRoot, bool deleteUserData, Action<int, string> report)
         {
             ValidateInstallRoot(installRoot);
-            Report(report, 8, "正在停止 DeskFlow 后台进程");
+            Report(report, 8, "正在停止 Iris 后台进程");
             StopInstalledProcesses(installRoot);
             Report(report, 24, "正在移除桌面快捷方式");
             RemoveDesktopShortcut();
@@ -139,9 +139,9 @@ namespace DeskFlow.Package
             {
                 Report(report, 76, "正在删除配置和应用数据");
                 DeleteDirectoryOrSchedule(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskFlow"), 10, 300);
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Iris"), 10, 300);
                 DeleteDirectoryOrSchedule(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow"), 10, 300);
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Iris"), 10, 300);
             }
             Report(report, 94, "正在安排重启后清理");
             MoveFileEx(Application.ExecutablePath, null, MoveFileDelayUntilReboot);
@@ -201,9 +201,9 @@ namespace DeskFlow.Package
             string full = Path.GetFullPath(installRoot).TrimEnd(Path.DirectorySeparatorChar);
             string drive = Path.GetPathRoot(full).TrimEnd(Path.DirectorySeparatorChar);
             if (String.Equals(full, drive, StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(Path.Combine(full, "DeskFlow.exe")) ||
+                !File.Exists(Path.Combine(full, "Iris.exe")) ||
                 !Directory.Exists(Path.Combine(full, "App")))
-                throw new InvalidOperationException("未找到有效的 DeskFlow 安装目录");
+                throw new InvalidOperationException("未找到有效的 Iris 安装目录");
         }
 
         private static void StopInstalledProcesses(string installRoot)
@@ -232,7 +232,7 @@ namespace DeskFlow.Package
 
         private static void RemoveDesktopShortcut()
         {
-            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "DeskFlow.lnk");
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Iris.lnk");
             if (File.Exists(path)) try { File.Delete(path); } catch { }
         }
 
@@ -243,9 +243,9 @@ namespace DeskFlow.Package
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Run", true))
                 {
-                    string value = key == null ? "" : Convert.ToString(key.GetValue("DeskFlow", ""));
+                    string value = key == null ? "" : Convert.ToString(key.GetValue("Iris", ""));
                     if (value.IndexOf(installRoot, StringComparison.OrdinalIgnoreCase) >= 0)
-                        key.DeleteValue("DeskFlow", false);
+                        key.DeleteValue("Iris", false);
                 }
             }
             catch { }
@@ -256,7 +256,7 @@ namespace DeskFlow.Package
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegistryPath, false); } catch { }
             try
             {
-                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\DeskFlow", true))
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Iris", true))
                 {
                     string registered = key == null ? "" : Convert.ToString(key.GetValue("InstallLocation", ""));
                     if (String.Equals(Path.GetFullPath(registered), Path.GetFullPath(installRoot),
@@ -272,7 +272,7 @@ namespace DeskFlow.Package
             try
             {
                 string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "DeskFlow", "config.json");
+                    "Iris", "config.json");
                 if (File.Exists(path))
                 {
                     Dictionary<string, object> value = new JavaScriptSerializer()
@@ -433,7 +433,7 @@ namespace DeskFlow.Package
             {
                 installRoot = root;
                 palette = value;
-                Text = "卸载 DeskFlow";
+                Text = "卸载 Iris";
                 ClientSize = new Size(680, 448);
                 MinimumSize = MaximumSize = new Size(680, 448);
                 FormBorderStyle = FormBorderStyle.None;
@@ -454,7 +454,7 @@ namespace DeskFlow.Package
                     Location = new Point(24, 16),
                     Size = new Size(40, 40)
                 };
-                Label brandName = LabelAt("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandName = LabelAt("Iris", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
                 Label caption = LabelAt("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
                 ThemedButton close = new ThemedButton("×", palette, ButtonKind.Ghost)
                 {
@@ -465,9 +465,9 @@ namespace DeskFlow.Package
                 };
                 close.Click += delegate { if (!working) Close(); };
 
-                Label eyebrow = LabelAt("DESKFLOW UNINSTALL", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 98));
-                title = LabelAt("卸载 DeskFlow", 21F, FontStyle.Bold, palette.Text, new Point(32, 120));
-                description = LabelAt("将从此电脑移除 DeskFlow 应用程序。", 9F, FontStyle.Regular,
+                Label eyebrow = LabelAt("IRIS UNINSTALL", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 98));
+                title = LabelAt("卸载 Iris", 21F, FontStyle.Bold, palette.Text, new Point(32, 120));
+                description = LabelAt("将从此电脑移除 Iris 应用程序。", 9F, FontStyle.Regular,
                     palette.Muted, new Point(36, 169));
                 preserved = LabelAt("抓取的日志、录屏和截图输出文件不会被删除。", 8F,
                     FontStyle.Regular, palette.Muted, new Point(38, 207));
@@ -536,7 +536,7 @@ namespace DeskFlow.Package
                 if (working || completed) return;
                 working = true;
                 bool removeData = deleteData.Checked;
-                title.Text = "正在卸载 DeskFlow";
+                title.Text = "正在卸载 Iris";
                 description.Text = "正在移除程序文件和注册信息，请稍候。";
                 deleteData.Visible = false;
                 preserved.Visible = false;
@@ -559,7 +559,7 @@ namespace DeskFlow.Package
                     try { BeginInvoke(new Action<Exception>(FinishUninstall), failure); } catch { }
                 });
                 worker.IsBackground = true;
-                worker.Name = "DeskFlow uninstaller";
+                worker.Name = "Iris uninstaller";
                 worker.Start();
             }
 
@@ -587,7 +587,7 @@ namespace DeskFlow.Package
                 if (failure == null)
                 {
                     title.Text = "卸载成功";
-                    description.Text = "DeskFlow 已从此电脑移除。";
+                    description.Text = "Iris 已从此电脑移除。";
                     progress.Value = 100;
                     progressPercent.Text = "100%";
                     progressStatus.Text = "请重启电脑以完成完全卸载。";
@@ -596,7 +596,7 @@ namespace DeskFlow.Package
                 else
                 {
                     title.Text = "卸载未完成";
-                    description.Text = "DeskFlow 未能完成所有清理步骤。";
+                    description.Text = "Iris 未能完成所有清理步骤。";
                     progressStatus.Text = failure.Message;
                     progressHint.Text = "请关闭窗口后重试，或重启电脑后再次卸载。";
                 }

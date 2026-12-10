@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Windows.Forms;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Windows 平台标准目录与路径提供器（配置、缓存、日志、截图与安装根目录）。
@@ -22,29 +22,29 @@ namespace DeskFlow.Native
 
         public string UserDataDirectory
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskFlow"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Iris"); }
         }
 
         public string LocalDataDirectory
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Iris"); }
         }
 
         public string DeviceToolsDirectory
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DeskFlow", "DeviceTools"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Iris", "DeviceTools"); }
         }
 
         public string DefaultScreenshotDirectory
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "DeskFlow"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Iris"); }
         }
 
         public string WebViewDataDirectory { get { return Path.Combine(LocalDataDirectory, "WebView2Native"); } }
         public string PackagedApplicationDirectory { get { return Path.Combine(ApplicationInstallDirectory, "App"); } }
         public string ApplicationInstallDirectory { get { return applicationInstallDirectory; } }
         public string UpdateCacheDirectory { get { return Path.Combine(LocalDataDirectory, "Updates"); } }
-        public string StableLauncherPath { get { return Path.Combine(ApplicationInstallDirectory, "DeskFlow.exe"); } }
+        public string StableLauncherPath { get { return Path.Combine(ApplicationInstallDirectory, "Iris.exe"); } }
         public string ExecutablePath { get { return Application.ExecutablePath; } }
         public string DownloadsDirectory { get { return Path.Combine(userProfile, "Downloads"); } }
         public string DesktopDirectory { get { return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } }
@@ -59,12 +59,12 @@ namespace DeskFlow.Native
                 DirectoryInfo installDirectory = appDirectory == null ? null : appDirectory.Parent;
                 if (appDirectory != null && installDirectory != null &&
                     String.Equals(appDirectory.Name, "App", StringComparison.OrdinalIgnoreCase) &&
-                    File.Exists(Path.Combine(installDirectory.FullName, "DeskFlow.exe")) &&
+                    File.Exists(Path.Combine(installDirectory.FullName, "Iris.exe")) &&
                     File.Exists(Path.Combine(installDirectory.FullName, "current.json")))
                     return installDirectory.FullName;
             }
             catch { }
-            return Path.Combine(localApplicationData, "Programs", "DeskFlow");
+            return Path.Combine(localApplicationData, "Programs", "Iris");
         }
 
         public IEnumerable<string> LauncherRoots

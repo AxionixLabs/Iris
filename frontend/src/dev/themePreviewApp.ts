@@ -11,11 +11,11 @@ if(!import.meta.env.DEV||window.parent===window||!payload)throw Error('预览入
 const memory=new Map<string,string>()
 Object.defineProperty(window,'localStorage',{value:{get length(){return memory.size},clear:()=>memory.clear(),getItem:(key:string)=>memory.get(key)??null,key:(index:number)=>[...memory.keys()][index]??null,removeItem:(key:string)=>memory.delete(key),setItem:(key:string,value:string)=>memory.set(key,String(value))}})
 const now=Date.now()
-localStorage.setItem('deskflow.submission-tasks.v1',JSON.stringify(Object.fromEntries(['failed','analyzed'].map((status,index)=>['theme-sample-'+status,{feature:index?'示例：设备连接后界面状态未刷新':'示例：等待提示与失败状态',sessionPath:'D:\\Theme Preview',operationId:'sample-'+status,updatedAt:now-index*60000,response:{ok:true,submissionId:'theme-sample-'+status,status,echo:true,analysisRevision:1,receivedAt:new Date(now-index*60000).toISOString(),failure:status==='failed'?{message:'示例提示：未填写指派人，请补充后重试。',retryable:true}:undefined,analysis:status==='analyzed'?{title:'设备连接后界面状态未刷新',assignedTo:'tester',steps:['连接设备','打开手机工具'],actualResult:'设备状态未更新',expectedResult:'显示已连接'}:undefined}}]))))
+localStorage.setItem('iris.submission-tasks.v1',JSON.stringify(Object.fromEntries(['failed','analyzed'].map((status,index)=>['theme-sample-'+status,{feature:index?'示例：设备连接后界面状态未刷新':'示例：等待提示与失败状态',sessionPath:'D:\\Theme Preview',operationId:'sample-'+status,updatedAt:now-index*60000,response:{ok:true,submissionId:'theme-sample-'+status,status,echo:true,analysisRevision:1,receivedAt:new Date(now-index*60000).toISOString(),failure:status==='failed'?{message:'示例提示：未填写指派人，请补充后重试。',retryable:true}:undefined,analysis:status==='analyzed'?{title:'设备连接后界面状态未刷新',assignedTo:'tester',steps:['连接设备','打开手机工具'],actualResult:'设备状态未更新',expectedResult:'显示已连接'}:undefined}}]))))
 const mock=createBrowserMockApi()
 await mock.save_config({theme:payload.tone,scene_theme:payload.manifest.id==='classic'?'none':payload.manifest.id,separate_screen_mode:true})
 mock.get_webview_dialog_context=async()=>({ok:true,selected_device:(await mock.get_android_devices()).devices[0],session:{screenshot_only:true,session_id:'theme-preview',duration_seconds:0,path:'',session_path:'',device:''}})
-window.deskflowNative={api:mock}
+window.irisNative={api:mock}
 document.documentElement.classList.add('native-host')
 const load=themePackageLoader.load.bind(themePackageLoader)
 themePackageLoader.load=async(id,includeScene)=>{

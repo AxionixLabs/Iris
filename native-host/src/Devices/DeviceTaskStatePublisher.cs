@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 生产者仅负责投递状态变更信号（包括在持有设备锁期间），避免阻塞关键业务路径。
     // 实际的完整状态快照采集与订阅者广播统一在线程池后台异步执行并合并高频信号。

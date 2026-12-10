@@ -1,5 +1,5 @@
 /**
- * DeskFlow 主应用编排组件：
+ * Iris 主应用编排组件：
  * 负责主窗口与各类独立宿主页弹窗（剪贴板、全屏截图、监听提单、记录/审核窗口）的路由分流、
  * 跨页面状态同步、原生宿主事件桥接、WebCodecs 实时投屏解码、全屏截图标注及 AI 缺陷提单流水线编排。
  */
@@ -96,7 +96,7 @@ export default function App() {
   const deviceLogsWindow = dialogMode === 'device-logs'
   const submissionDecisionWindow = dialogMode === 'submission-decision'
   const recordsWindow = submissionRecordsWindow || deviceLogsWindow
-  const nativeRecordsAvailable = !!window.deskflowNative && hasApiMethod(api(),'open_webview_dialog')
+  const nativeRecordsAvailable = !!window.irisNative && hasApiMethod(api(),'open_webview_dialog')
   const dialogId = dialogParams.get('dialogId') || ''
   const [configReady, setConfigReady] = useState(false)
   const [phoneToolsActivated, setPhoneToolsActivated] = useState(false)
@@ -813,7 +813,7 @@ export default function App() {
         let nextConfig = initialTheme.config as typeof config
         if (active && nextConfig && !dialogMode) {
           try {
-            const seedKey = 'deskflow.pc-templates-seeded.v2'
+            const seedKey = 'iris.pc-templates-seeded.v2'
             if (!window.localStorage.getItem(seedKey)) {
               const templates = normalizeAiPromptTemplates(nextConfig.ai_prompt_templates)
               const withPcTemplate = includePcAiPromptTemplate(templates)
@@ -1718,7 +1718,7 @@ export default function App() {
     }
     const requestKey = `${response.submissionId}:${action}:${analysisRevision}`
     const requestId = submissionDecisionRequestIdsRef.current[requestKey] ||
-      `deskflow-${action}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+      `iris-${action}-${Date.now()}-${Math.random().toString(16).slice(2)}`
     let editedSteps:string[]|null = null
     let editedExpectedResult:string|null = null
     let editedActualResult:string|null = null

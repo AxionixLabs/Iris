@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Windows Acrylic / DWM 背景材质与圆角、深色标题栏属性控制器。

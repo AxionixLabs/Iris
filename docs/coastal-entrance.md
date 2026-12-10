@@ -2,13 +2,13 @@
 
 ## 2026-12-02：修复正式主题包入场挤占布局
 
-真实 `.dftheme` 回归复现：经典切海岛时，目标 CSS 已下载但仍为 `media="not all"`，前奏容器变为 `position:relative`、指针事件为 `auto`，画布尺寸不覆盖窗口，标题栏与正文发生位移，雨滴关键帧为 `none`。此前仅按源码或开发服务运行入场测试，没有覆盖完整运行主题包的样式激活阶段。
+真实 `.iristheme` 回归复现：经典切海岛时，目标 CSS 已下载但仍为 `media="not all"`，前奏容器变为 `position:relative`、指针事件为 `auto`，画布尺寸不覆盖窗口，标题栏与正文发生位移，雨滴关键帧为 `none`。此前仅按源码或开发服务运行入场测试，没有覆盖完整运行主题包的样式激活阶段。
 
 调整方向：保持目标整套 CSS 在提交主题后才启用，将前奏定位、前景层级、原生底色覆盖、画布尺寸和雨滴关键帧移到海岛场景自身的 `<style data-scene-styles="coast">`。这些规则仍属于海岛包，组件挂载即可生效，离开场景时由 React 移除；没有提前激活目标包 CSS 或副作用，没有修改主页面布局规则与主题包协议。
 
-自测结果：`frontend/tests/themeEntrance.production.mjs` 直接解包构建产物中的 `.dftheme`，加载正式业务 JS 和真实包资源。24 项通过，包含经典/墨隐切海岛、经典/海岛切墨隐的亮暗/宽窄/窗口模式，以及启动、减少动画、隐藏取消和保存失败回退。逐帧检查前奏全窗口绝对定位、主页面几何不变、控件层级及焦点保留、雨滴关键帧在目标 CSS 未激活时已存在，以及离开后的样式清理。
+自测结果：`frontend/tests/themeEntrance.production.mjs` 直接解包构建产物中的 `.iristheme`，加载正式业务 JS 和真实包资源。24 项通过，包含经典/墨隐切海岛、经典/海岛切墨隐的亮暗/宽窄/窗口模式，以及启动、减少动画、隐藏取消和保存失败回退。逐帧检查前奏全窗口绝对定位、主页面几何不变、控件层级及焦点保留、雨滴关键帧在目标 CSS 未激活时已存在，以及离开后的样式清理。
 
-另有 16 项生产主题加载回归、108 项单测、主题包校验、typecheck、生产构建和 diff --check 通过。海岛与墨隐的运行包已重新编译，正式发行版需携带更新后的 `.dftheme` 文件。
+另有 16 项生产主题加载回归、108 项单测、主题包校验、typecheck、生产构建和 diff --check 通过。海岛与墨隐的运行包已重新编译，正式发行版需携带更新后的 `.iristheme` 文件。
 
 ## 设计与实现（2026-12-02）
 
@@ -33,8 +33,8 @@
 自动回归脚本：`frontend/tests/coastalEntrance.browser.mjs`。覆盖亮暗 × 普通/分离 × 宽窄窗口的 8 组完整阶段，以及启动恢复、减少动画、快速切换、亮暗切换、隐藏恢复、系统高对比度、WebGL 上下文恢复、保存失败回退和独立窗口。图片和测试结果保存在 Git 忽略目录 `artifacts/coastal-entrance/`。
 
 ```powershell
-$env:DESKFLOW_UI_TEST_URL = 'http://127.0.0.1:5188'
-# Playwright 不在默认模块位置时设置 DESKFLOW_PLAYWRIGHT_MODULE。
+$env:IRIS_UI_TEST_URL = 'http://127.0.0.1:5188'
+# Playwright 不在默认模块位置时设置 IRIS_PLAYWRIGHT_MODULE。
 node frontend/tests/coastalEntrance.browser.mjs
 ```
 
@@ -52,7 +52,7 @@ node frontend/tests/coastalEntrance.browser.mjs
 - 开发与生产各 4 组原生模式检查通过；主内容区由经典的 50% 底色变为透明，合成海面与 Canvas 采样 RGB 差为 0 / 255。切回经典后布局材质完整恢复。
 - `typecheck`、生产构建、6 项主题语义/文字回归与差异检查通过。本次视觉修复仅修改海岛包内样式，另补测试与本文档。
 
-单独运行这一组检查：`$env:DESKFLOW_ENTRANCE_STAGE='native'; node frontend/tests/coastalEntrance.browser.mjs`。
+单独运行这一组检查：`$env:IRIS_ENTRANCE_STAGE='native'; node frontend/tests/coastalEntrance.browser.mjs`。
 
 ### 铺海与浮岛连续性修正
 

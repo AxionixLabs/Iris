@@ -15,10 +15,10 @@ $webviewLib = $webviewPackage.ManagedPath
 $webviewLoader = $webviewPackage.LoaderPath
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $output = Join-Path $hostRoot 'bin'
-$icon = Join-Path $hostRoot 'DeskFlow.ico'
+$icon = Join-Path $hostRoot 'Iris.ico'
 $sourceRoot = Join-Path $hostRoot 'src'
 $versionFile = Join-Path $repoRoot 'version.json'
-$updaterSource = Join-Path $hostRoot 'DeskFlow.Updater.cs.txt'
+$updaterSource = Join-Path $hostRoot 'Iris.Updater.cs.txt'
 
 if (-not (Test-Path -LiteralPath $compiler)) {
     throw "C# compiler not found: $compiler"
@@ -63,15 +63,15 @@ $sources = Get-ChildItem -LiteralPath $sourceRoot -Filter '*.cs' -Recurse |
     Sort-Object FullName |
     ForEach-Object { $_.FullName }
 
-$hostAssemblyInfo = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.AssemblyInfo.' + [Guid]::NewGuid().ToString('N') + '.cs')
+$hostAssemblyInfo = Join-Path ([IO.Path]::GetTempPath()) ('Iris.AssemblyInfo.' + [Guid]::NewGuid().ToString('N') + '.cs')
 try {
     $assemblyInfoContent = @"
 using System.Reflection;
-[assembly: AssemblyTitle("DeskFlow")]
-[assembly: AssemblyProduct("DeskFlow")]
+[assembly: AssemblyTitle("Iris")]
+[assembly: AssemblyProduct("Iris")]
 [assembly: AssemblyVersion("$assemblyVersion")]
 [assembly: AssemblyFileVersion("$assemblyVersion")]
-[assembly: AssemblyMetadata("DeskFlowDebugVersionEditable", "$debugVersionFlag")]
+[assembly: AssemblyMetadata("IrisDebugVersionEditable", "$debugVersionFlag")]
 "@
     [IO.File]::WriteAllText($hostAssemblyInfo, $assemblyInfoContent, [Text.UTF8Encoding]::new($false))
     & $compiler `
@@ -80,7 +80,7 @@ using System.Reflection;
         /platform:x64 `
         /codepage:65001 `
         /win32icon:"$icon" `
-        /out:"$output\DeskFlow.Native.exe" `
+        /out:"$output\Iris.Native.exe" `
         /reference:System.dll `
         /reference:System.Core.dll `
         /reference:System.Drawing.dll `
@@ -108,9 +108,9 @@ finally {
     if (Test-Path -LiteralPath $hostAssemblyInfo) { Remove-Item -LiteralPath $hostAssemblyInfo -Force }
 }
 
-$updaterBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('DeskFlow.Updater.' + [Guid]::NewGuid().ToString('N') + '.cs')
+$updaterBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Updater.' + [Guid]::NewGuid().ToString('N') + '.cs')
 try {
-    $updaterContent = [IO.File]::ReadAllText($updaterSource, [Text.Encoding]::UTF8).Replace('__DESKFLOW_ASSEMBLY_VERSION__', $assemblyVersion)
+    $updaterContent = [IO.File]::ReadAllText($updaterSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($updaterBuildSource, $updaterContent, [Text.UTF8Encoding]::new($false))
     & $compiler `
         /nologo `
@@ -118,7 +118,7 @@ try {
         /platform:x64 `
         /codepage:65001 `
         /win32icon:"$icon" `
-        /out:"$output\DeskFlow.Updater.exe" `
+        /out:"$output\Iris.Updater.exe" `
         /reference:System.dll `
         /reference:System.Core.dll `
         /reference:System.Windows.Forms.dll `
@@ -155,4 +155,4 @@ if (Test-Path -LiteralPath $resolvedFrontendOutput) {
 New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
 Copy-Item -Path (Join-Path $frontendRoot 'dist\*') -Destination $frontendOutput -Recurse -Force
 
-Write-Host "Built: $output\DeskFlow.Native.exe (version $buildVersion)"
+Write-Host "Built: $output\Iris.Native.exe (version $buildVersion)"

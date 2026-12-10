@@ -4,7 +4,7 @@
   "name": "墨隐",
   "description": "疏山远岫，一江留白。",
   "version": "1.13.0",
-  "format": "deskflow-theme",
+  "format": "iris-theme",
   "assets": {
     "logo": "./assets/logo.svg"
   }

@@ -7,7 +7,7 @@ declare module '*?theme-config' {
 }
 
 /** 构建期注入的内置主题包摘要索引。 */
-declare module 'virtual:deskflow-theme-catalog' {
+declare module 'virtual:iris-theme-catalog' {
   const catalog:Record<string,import('./themes/types').ThemePackageSummary>
   export default catalog
 }

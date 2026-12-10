@@ -8,7 +8,7 @@ import {readBundledThemes} from './themeBundleSources.mjs'
 // Built-ins use the same independently compiled package as imported themes.
 export function themeBundleAssets():Plugin{
  const frontend=fileURLToPath(new URL('./',import.meta.url))
- return {name:'deskflow-runtime-theme-bundles',configureServer(server){
+ return {name:'iris-runtime-theme-bundles',configureServer(server){
   const directory=join(frontend,'theme-bundles');server.watcher.add(directory)
   const changed=(path:string)=>{if(path.replaceAll('\\','/').startsWith(directory.replaceAll('\\','/')+'/'))server.ws.send({type:'full-reload'})}
   server.watcher.on('add',changed).on('change',changed).on('unlink',changed)
@@ -29,8 +29,8 @@ export function themeBundleAssets():Plugin{
   const root=fileURLToPath(new URL('./src/themes/',import.meta.url))
   for(const entry of readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory())){
    const result=await compileTheme(join(root,entry.name),{includeSource:false})
-   this.emitFile({type:'asset',fileName:'themes/'+entry.name+'.dftheme',source:result.buffer})
+   this.emitFile({type:'asset',fileName:'themes/'+entry.name+'.iristheme',source:result.buffer})
   }
-  for(const bundle of readBundledThemes(frontend))this.emitFile({type:'asset',fileName:'themes/'+bundle.compiledManifest.id+'.dftheme',source:bundle.buffer})
+  for(const bundle of readBundledThemes(frontend))this.emitFile({type:'asset',fileName:'themes/'+bundle.compiledManifest.id+'.iristheme',source:bundle.buffer})
  }}
 }

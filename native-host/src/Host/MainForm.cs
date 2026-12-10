@@ -16,10 +16,10 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
-    /// DeskFlow 原生主窗体：负责托管主 WebView2 与注入 JS 桥、无边框窗口缩放与 Acrylic 材质、
+    /// Iris 原生主窗体：负责托管主 WebView2 与注入 JS 桥、无边框窗口缩放与 Acrylic 材质、
     /// 全局热键/托盘/剪贴板监听、Aether 独立 WebView、独立弹窗生命周期以及跨服务通知协调。
     /// </summary>
     internal sealed class MainForm : Form
@@ -50,16 +50,16 @@ namespace DeskFlow.Native
         };
 
         private const string BridgeScript = @"(function(){
-if(window.deskflowNative&&window.deskflowNative.api)return;
+if(window.irisNative&&window.irisNative.api)return;
 var pending={},sequence=0;
 function invoke(method,args){return new Promise(function(resolve,reject){var id=String(++sequence);pending[id]={resolve:resolve,reject:reject};window.chrome.webview.postMessage({kind:'rpc',id:id,method:method,args:args});});}
 var api=new Proxy({}, {get:function(target,method){if(method==='then')return undefined;return function(){return invoke(String(method),Array.prototype.slice.call(arguments));};}});
-window.deskflowNative={api:api};
+window.irisNative={api:api};
 window.chrome.webview.addEventListener('message',function(event){var message=event.data||{};if(message.kind!=='rpc-result')return;var task=pending[String(message.id)];if(!task)return;delete pending[String(message.id)];if(message.ok)task.resolve(message.result);else task.reject(new Error(message.error||'Native API error'));});
 function markNative(){if(document.documentElement)document.documentElement.classList.add('native-host');}
 markNative();document.addEventListener('DOMContentLoaded',markNative,{once:true});
  document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.native-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;event.preventDefault();event.stopPropagation();window.chrome.webview.postMessage('window:drag');});
-setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
+setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 })();";
 
         private readonly JavaScriptSerializer serializer = JsonUtil.CreateSerializer();
@@ -187,7 +187,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
                     Path.Combine(config.UserDirectory, "submission_images")));
 
-            Text = "DeskFlow";
+            Text = "Iris";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
             FormBorderStyle = FormBorderStyle.None;
@@ -489,7 +489,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             else if (message.Msg == WmSysCommand &&
                 (message.WParam.ToInt64() & 0xFFF0L) == ScMinimize)
             {
-                MinimizeDeskFlow();
+                MinimizeIris();
                 message.Result = IntPtr.Zero;
                 return;
             }
@@ -596,7 +596,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                     "--disable-features=msEdgeFluentOverlayScrollbar"
                 };
                 int debugPort;
-                if (Int32.TryParse(Environment.GetEnvironmentVariable("DESKFLOW_WEBVIEW_DEBUG_PORT"), out debugPort) &&
+                if (Int32.TryParse(Environment.GetEnvironmentVariable("IRIS_WEBVIEW_DEBUG_PORT"), out debugPort) &&
                     debugPort > 0 && debugPort <= UInt16.MaxValue)
                 {
                     browserArguments.Add("--remote-debugging-port=" + debugPort);
@@ -623,27 +623,27 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (!File.Exists(page)) throw new FileNotFoundException("未找到前端构建文件", page);
                 frontendDirectory = Path.GetDirectoryName(page);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "deskflow.local",
+                    "iris.local",
                     frontendDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
-                browser.CoreWebView2.SetVirtualHostNameToFolderMapping("deskflow-themes.local",ThemeCacheDirectory,CoreWebView2HostResourceAccessKind.Allow);
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping("iris-themes.local",ThemeCacheDirectory,CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "deskflow-device.local",
+                    "iris-device.local",
                     devices.OutputDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "deskflow-clipboard.local",
+                    "iris-clipboard.local",
                     clipboard.ImageDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
-                browser.Source = new Uri("https://deskflow.local/index.html");
+                browser.Source = new Uri("https://iris.local/index.html");
             }
             catch (Exception exception)
             {
                 NativeLog.Write("WebView2 initialization failed: " + exception);
-                MessageBox.Show(exception.ToString(), "DeskFlow 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(exception.ToString(), "Iris 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 QuitApplication();
             }
         }
@@ -662,7 +662,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (!args.IsSuccess)
             {
-                MessageBox.Show("前端页面加载失败：" + args.WebErrorStatus, "DeskFlow", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("前端页面加载失败：" + args.WebErrorStatus, "Iris", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             ready = true;
@@ -684,7 +684,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 Show();
                 Opacity = 0;
-                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.deskflowNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
+                Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.irisNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
             else RestoreStartupWindow();
             if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
@@ -831,7 +831,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 if (!String.IsNullOrWhiteSpace(dialogId)) return;
                 try
                 {
-                    string path = Path.Combine(Path.GetTempPath(), "DeskFlow.Native.selftest.json");
+                    string path = Path.Combine(Path.GetTempPath(), "Iris.Native.selftest.json");
                     File.WriteAllText(path, serializer.Serialize(request));
                 }
                 finally { QuitApplication(); }
@@ -1709,7 +1709,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             return new Dictionary<string, object> { { "ok", true } };
         }
 
-        internal void HideDeskFlow()
+        internal void HideIris()
         {
             if (screenshotActive) return;
             CancelWindowTransition();
@@ -1732,7 +1732,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             StopAndroidScreenMirror("");
         }
 
-        internal void MinimizeDeskFlow()
+        internal void MinimizeIris()
         {
             if (screenshotActive || !Visible) return;
             CancelWindowTransition();
@@ -1840,7 +1840,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
                 Bounds = target;
                 MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
                 ApplyCurrentBackdrop();
-                HideDeskFlow();
+                HideIris();
                 if (preserveStartupActivation)
                 {
                     startupActivationRequested = false;
@@ -2375,7 +2375,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if(InvokeRequired)return Invoke(new Func<object>(()=>ImportThemePackage(owner,debugMode)));
             if(!debugMode)return new Dictionary<string,object>{{"ok",false},{"message","请在调试模式中导入可信来源的主题包，主题包含可执行场景脚本"}};
-            using(var dialog=new OpenFileDialog{Filter="DeskFlow 主题包 (*.dftheme)|*.dftheme",Title="导入可信主题包"})
+            using(var dialog=new OpenFileDialog{Filter="Iris 主题包 (*.iristheme)|*.iristheme",Title="导入可信主题包"})
             {
                 if(dialog.ShowDialog(owner??this)!=DialogResult.OK)return new Dictionary<string,object>{{"ok",true},{"cancelled",true}};
                 try{
@@ -2401,7 +2401,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             if(!debugMode)return new Dictionary<string,object>{{"ok",false},{"message","仅调试模式可导出主题包"}};
             try{
                 byte[] bytes=themePackages.Bundles.Export(id,true);
-                using(var dialog=new SaveFileDialog{Filter="DeskFlow 主题包 (*.dftheme)|*.dftheme",FileName=id+".dftheme",DefaultExt="dftheme",Title="导出当前主题包"}){
+                using(var dialog=new SaveFileDialog{Filter="Iris 主题包 (*.iristheme)|*.iristheme",FileName=id+".iristheme",DefaultExt="iristheme",Title="导出当前主题包"}){
                     if(dialog.ShowDialog(owner??this)!=DialogResult.OK)return new Dictionary<string,object>{{"ok",true},{"cancelled",true}};
                     File.WriteAllBytes(dialog.FileName,bytes);return new Dictionary<string,object>{{"ok",true}};
                 }
@@ -2622,7 +2622,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             catch { }
         }
 
-        private bool HasDeskFlowFocus()
+        private bool HasIrisFocus()
         {
             if (ContainsFocus) return true;
             IntPtr foreground = NativeMethods.GetForegroundWindow();
@@ -2698,7 +2698,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
             {
                 check.Stop();
                 check.Dispose();
-                if (!screenshotActive && !suspendAutoHide && autoHideOnDeactivate && Visible && !HasDeskFlowFocus())
+                if (!screenshotActive && !suspendAutoHide && autoHideOnDeactivate && Visible && !HasIrisFocus())
                 {
                     IntPtr foreground = NativeMethods.GetForegroundWindow();
                     NativeLog.Write("auto hide after deactivate foreground=" + foreground);
@@ -2713,13 +2713,13 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (trayIcon != null) return;
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("打开 DeskFlow", null, delegate { ShowMainWindow(); });
+            menu.Items.Add("打开 Iris", null, delegate { ShowMainWindow(); });
             menu.Items.Add("剪贴板历史", null, delegate { ShowClipboardWindow(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { QuitApplication(); });
             trayIcon = new NotifyIcon();
             trayIcon.Icon = Icon ?? SystemIcons.Application;
-            trayIcon.Text = "DeskFlow";
+            trayIcon.Text = "Iris";
             trayIcon.ContextMenuStrip = menu;
             trayIcon.Visible = true;
             trayIcon.MouseClick += delegate(object sender, MouseEventArgs args)
@@ -2750,7 +2750,7 @@ setTimeout(function(){window.dispatchEvent(new Event('deskflowready'));},0);
         {
             if (quitting) return;
             args.Cancel = true;
-            HideDeskFlow();
+            HideIris();
         }
 
         internal void QuitApplication()

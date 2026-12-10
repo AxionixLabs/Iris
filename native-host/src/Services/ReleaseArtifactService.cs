@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 测试包读取令牌仅保存在原生宿主本地加密存储中；WebView 仅接收制品元数据与下载/安装进度。
     internal sealed class ReleaseArtifactService : IDisposable
@@ -20,7 +20,7 @@ namespace DeskFlow.Native
         private readonly IPlatformPaths paths;
         private readonly Func<string, string, Dictionary<string, object>> installApk;
         private readonly string endpoint;
-        private static readonly byte[] TokenEntropy = Encoding.UTF8.GetBytes("DeskFlow.ReleaseReadToken.v1");
+        private static readonly byte[] TokenEntropy = Encoding.UTF8.GetBytes("Iris.ReleaseReadToken.v1");
         private readonly string tokenPath;
         private readonly string environmentToken;
         private string token;
@@ -36,8 +36,8 @@ namespace DeskFlow.Native
 
         internal ReleaseArtifactService(IPlatformPaths platformPaths, AndroidDeviceService devices)
             : this(platformPaths, devices.InstallApk,
-                ReadEnvironment("DESKFLOW_RELEASE_ENDPOINT", "", "http://192.168.2.82"),
-                ReadEnvironment("DESKFLOW_RELEASE_READ_TOKEN", "RELEASE_READ_TOKEN", "")) { }
+                ReadEnvironment("IRIS_RELEASE_ENDPOINT", "", "http://192.168.2.82"),
+                ReadEnvironment("IRIS_RELEASE_READ_TOKEN", "RELEASE_READ_TOKEN", "")) { }
 
         internal ReleaseArtifactService(IPlatformPaths platformPaths,
             Func<string, string, Dictionary<string, object>> installer, string address, string accessToken)
@@ -66,7 +66,7 @@ namespace DeskFlow.Native
             }
         }
 
-        internal string DownloadDirectory { get { return Path.Combine(paths.DownloadsDirectory, "DeskFlow", "TestPackages"); } }
+        internal string DownloadDirectory { get { return Path.Combine(paths.DownloadsDirectory, "Iris", "TestPackages"); } }
 
         internal Dictionary<string, object> GetTokenSettings()
         {

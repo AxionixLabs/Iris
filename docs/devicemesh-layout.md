@@ -18,7 +18,7 @@ DeviceMesh 通过独立 WinForms WebView2 覆盖在主页面上。此前前端�
 - 前端 `typecheck`、生产构建、原生程序集重新编译和 `git diff --check` 通过。
 - `native-host/tests/DeviceMeshLayoutProbe.mjs` 补充内容区域留白与圆角检查，供启动新版宿主后验证真实 DeviceMesh 页面。
 
-原生编译和 HWND 检查使用隔离目录 `artifacts/devicemesh-layout/host`，没有终止当前正在运行的 DeskFlow。要在实际应用中看到原生裁剪，需要退出旧宿主后构建并启动新版：
+原生编译和 HWND 检查使用隔离目录 `artifacts/devicemesh-layout/host`，没有终止当前正在运行的 Iris。要在实际应用中看到原生裁剪，需要退出旧宿主后构建并启动新版：
 
 ```powershell
 npm.cmd --prefix frontend run typecheck

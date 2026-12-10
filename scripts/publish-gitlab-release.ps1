@@ -49,8 +49,8 @@ function Resolve-ArtifactDirectory {
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { throw "Artifact root not found: $Root" }
     $escapedVersion = [Regex]::Escape($Version)
     $candidates = @(Get-ChildItem -LiteralPath $Root -Directory | Where-Object {
-        ($_.Name -eq $Version -or $_.Name -match "^DeskFlow-$escapedVersion-[0-9a-f]{6}$" -or
-            $_.Name -match "^DeskFlow-[0-9a-f]{6}-$escapedVersion$") -and
+        ($_.Name -eq $Version -or $_.Name -match "^Iris-$escapedVersion-[0-9a-f]{6}$" -or
+            $_.Name -match "^Iris-[0-9a-f]{6}-$escapedVersion$") -and
         (Test-Path -LiteralPath (Join-Path $_.FullName 'Version.json') -PathType Leaf)
     })
     if ($candidates.Count -eq 0) { throw "No artifact directory found for version $Version in $Root" }
@@ -224,12 +224,12 @@ if (-not $allArtifacts.Count) { throw "No local artifacts found in $artifactDire
 $updateArchiveName = if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.downloadUrl)) {
     [string]$metadata.downloadUrl
 } else {
-    "DeskFlow-$version-win-x64.zip"
+    "Iris-$version-win-x64.zip"
 }
 $installerName = if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.installerFileName)) {
     [string]$metadata.installerFileName
 } else {
-    'DeskFlow.exe'
+    'Iris.exe'
 }
 if ($artifactType -ne 'update' -and -not ($allArtifacts | Where-Object Name -EQ $installerName)) {
     throw "Installer referenced by Version.json is missing: $installerName"
@@ -348,7 +348,7 @@ foreach ($file in $artifacts) {
     $fileUri = "$packageBase/$fileSegment"
     # Keep the latest-installer permalink stable while the downloaded filename
     # identifies the exact installer content and version.
-    $directFileName = if ($file.Name -eq $installerName) { 'DeskFlow.exe' } else { $file.Name }
+    $directFileName = if ($file.Name -eq $installerName) { 'Iris.exe' } else { $file.Name }
     $directAssetPath = "$directPrefix/$directFileName"
     $linkBody = [ordered]@{
         name = $file.Name
@@ -358,7 +358,7 @@ foreach ($file in $artifacts) {
     }
     $existing = $existingLinks | Where-Object {
         $_.name -eq $file.Name -or ($file.Name -eq $installerName -and
-            ($_.name -eq 'DeskFlow.exe' -or ([string]$_.direct_asset_url).EndsWith($directAssetPath)))
+            ($_.name -eq 'Iris.exe' -or ([string]$_.direct_asset_url).EndsWith($directAssetPath)))
     } | Select-Object -First 1
     if ($null -eq $existing) {
         Invoke-GitLabJson -Method POST -Uri $linksUri -Headers $headers -Body $linkBody | Out-Null

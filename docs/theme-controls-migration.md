@@ -40,7 +40,7 @@
 
 主按钮默认/悬停/按下的文字对比度均以实际渲染值验证至少 4.5:1。修正海岛暗色主按钮的前景色及经典按下/海岛亮色悬停配色。卡片使用 region 延迟读取所在区域材质；旧样式排除控件时使用零优先级的 :where，避免影响独立窗口的既有材质级联。另移除 34 条旧导航图标颜色选择器，让图标状态配置实际生效。
 
-复现命令（浏览器测试需要 DESKFLOW_PLAYWRIGHT_MODULE 指向已安装 Playwright，开发测试使用本地 Vite）：
+复现命令（浏览器测试需要 IRIS_PLAYWRIGHT_MODULE 指向已安装 Playwright，开发测试使用本地 Vite）：
 
 ```powershell
 node --test frontend/tests/*.test.mjs

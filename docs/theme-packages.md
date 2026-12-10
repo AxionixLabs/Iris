@@ -1,4 +1,4 @@
-# DeskFlow 主题包 v5
+# Iris 主题包 v5
 
 当前作者格式为 schemaVersion 5，内置 classic / coast / ink 三套主题，包版本以各包元数据为准。主题源码位于 frontend/src/themes/<id>/，每包自行声明区域、亮暗颜色、控件、图标、资源和场景，新增包无需改 App、公共 CSS 或原生主题分支。主题协议与发布/更新清单协议互不相干。
 
@@ -16,11 +16,11 @@ npm.cmd --prefix frontend run validate:themes
 npm.cmd --prefix frontend run theme:preview
 ```
 
-工作台地址 http://127.0.0.1:5188/theme-kit.html。按中文页面/部件查找，编辑后验证；可在真实页面定位元素、检查亮暗/窄窗口和按钮状态，导出可安装的单文件 `.dftheme`，并保留完整 ZIP 源码出口。可重新导入包含源码的 `.dftheme`；预览不执行导入的场景脚本，打包只编译脚本。原生毛玻璃、绘制算法和额外资源需要安装到宿主验证。所有预览使用模拟 API 和隔离的内存草稿，不能操作真实设备或建单。
+工作台地址 http://127.0.0.1:5188/theme-kit.html。按中文页面/部件查找，编辑后验证；可在真实页面定位元素、检查亮暗/窄窗口和按钮状态，导出可安装的单文件 `.iristheme`，并保留完整 ZIP 源码出口。可重新导入包含源码的 `.iristheme`；预览不执行导入的场景脚本，打包只编译脚本。原生毛玻璃、绘制算法和额外资源需要安装到宿主验证。所有预览使用模拟 API 和隔离的内存草稿，不能操作真实设备或建单。
 
 ## 源码格式
 
-主清单 theme.json 仅有 schemaVersion、id、name、description、version、format、assets。schemaVersion 固定整数 5；format 固定 deskflow-theme；id 为小写字母开头的字母、数字、连字符，必须等于目录名，不能使用保留值 none。包版本使用三段数字，可带预发布后缀。
+主清单 theme.json 仅有 schemaVersion、id、name、description、version、format、assets。schemaVersion 固定整数 5；format 固定 iris-theme；id 为小写字母开头的字母、数字、连字符，必须等于目录名，不能使用保留值 none。包版本使用三段数字，可带预发布后缀。
 
 | 文件/目录 | 责任 |
 | --- | --- |
@@ -68,7 +68,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 需要连续绘制时，`Scene.Entrance` 可以引用场景组件本身，组件通过 props 区分前奏和常态阶段。管理器按主题包 ID 保留 React key，并在目标主题提交时才结束前奏；两阶段使用同一组件时，Canvas、动画时钟与本地状态可继续使用，避免卸载重建产生断帧。
 
-运行时 `.dftheme` 的完整 CSS 在目标主题提交后才生效。前奏依赖的定位、尺寸、层级和关键帧应由场景组件自身随挂载提供，并在卸载时清理；不能依赖当前未激活的包样式。海岛和墨隐在 JSX 内使用包内作用域的 `<style data-scene-styles>` 提供这些规则，继续保持旧主题在前奏阶段有效。回归入口为 `frontend/tests/themeEntrance.production.mjs`，直接读取构建产物中的真实 `.dftheme`。
+运行时 `.iristheme` 的完整 CSS 在目标主题提交后才生效。前奏依赖的定位、尺寸、层级和关键帧应由场景组件自身随挂载提供，并在卸载时清理；不能依赖当前未激活的包样式。海岛和墨隐在 JSX 内使用包内作用域的 `<style data-scene-styles>` 提供这些规则，继续保持旧主题在前奏阶段有效。回归入口为 `frontend/tests/themeEntrance.production.mjs`，直接读取构建产物中的真实 `.iristheme`。
 
 资源扩展名允许 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。logo 声明 ./assets/<文件名>，缺失会拒绝；浏览器加载失败时使用 icons.brand。公共图标名称见完整指南中的图标表，新增 SVG 在本包入口注册。
 
@@ -76,7 +76,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 源文件 → theme-source.mjs 按固定映射组装 → 完整渲染校验 → 本包虚拟配置/CSS → index.ts 动态导入 → ThemeManager/Provider → 各窗口。同一页面不会预先加载所有包；场景只在主窗口需要时加载，独立窗口加载基础配置、图标、品牌。
 
-正式构建为每个主题生成 `frontend/dist/themes/<id>.dftheme`，不再另外输出 `<id>/theme.json` 或将全部主题编进业务 JS。包内 `compiled/theme.json` 是聚合机器文件，供宿主读取材质与颜色，不能手工编辑或作为作者模板。原生 ThemePackageCatalog 先校验包，再从运行缓存读取材质；前端和宿主需一起构建。v4 单文件包不能直接使用，应转成完整 v5 结构；没有旧字段别名或静默兼容层。
+正式构建为每个主题生成 `frontend/dist/themes/<id>.iristheme`，不再另外输出 `<id>/theme.json` 或将全部主题编进业务 JS。包内 `compiled/theme.json` 是聚合机器文件，供宿主读取材质与颜色，不能手工编辑或作为作者模板。原生 ThemePackageCatalog 先校验包，再从运行缓存读取材质；前端和宿主需一起构建。v4 单文件包不能直接使用，应转成完整 v5 结构；没有旧字段别名或静默兼容层。
 
 契约职责：theme-authoring.contract.json 固定作者文件、短路径、页面说明与内部映射；theme-package.contract.json 固定编译后的渲染形状、CSS 绑定与变量白名单。二者不参与主业务 JS，参数索引和预览工具仅开发服务可用，不随正式入口加载。
 
@@ -84,7 +84,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 ## 单文件交付、安装与版本管理
 
-[单文件包协议与验收](theme-bundle-migration.md) 固定容器结构、SDK、缓存、可信策略和命令。作者可继续维护分文件源码；希望一次只提交一个文件时，将导出的 `<id>.dftheme` 放在 `frontend/theme-bundles/`，开发服务和构建自动发现。不要与源码目录主题重名。内置源码保留用于代码评审与场景开发，现有源码不会自动删除。
+[单文件包协议与验收](theme-bundle-migration.md) 固定容器结构、SDK、缓存、可信策略和命令。作者可继续维护分文件源码；希望一次只提交一个文件时，将导出的 `<id>.iristheme` 放在 `frontend/theme-bundles/`，开发服务和构建自动发现。不要与源码目录主题重名。内置源码保留用于代码评审与场景开发，现有源码不会自动删除。
 
 客户端在“设置 → 系统设置”中，只有开启会话调试模式才显示“导入主题包 / 导出当前主题包”；两条原生接口也检查同一个调试状态。导入成功广播目录变更，所有已打开窗口刷新；同 ID 的新哈希准备成功后替换，失败保留当前画面。普通模式可选择已安装主题，但不能导入或导出。
 

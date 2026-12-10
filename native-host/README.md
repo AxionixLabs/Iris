@@ -1,10 +1,10 @@
-# DeskFlow Native Host
+# Iris Native Host
 
-原生宿主使用 WinForms 承载 WebView2，通过受控的 `window.deskflowNative.api` RPC 桥连接 React 界面与 Windows、文件和 Android 设备能力。
+原生宿主使用 WinForms 承载 WebView2，通过受控的 `window.irisNative.api` RPC 桥连接 React 界面与 Windows、文件和 Android 设备能力。
 
 任务栏按钮控制主页面的最小化与恢复，普通模式和分离模式都保留可恢复的任务栏按钮。
-通知区域（“显示隐藏的图标”中）的 DeskFlow 图标在分离模式下展开右下角设备状态浮窗，
-重复点击保持浮窗展开，不改变主页面当前的显示或最小化状态。托盘右键菜单的“打开 DeskFlow”
+通知区域（“显示隐藏的图标”中）的 Iris 图标在分离模式下展开右下角设备状态浮窗，
+重复点击保持浮窗展开，不改变主页面当前的显示或最小化状态。托盘右键菜单的“打开 Iris”
 打开主页面。浮窗沿用现有自动收起和关闭行为。
 
 源代码按职责放在 `src` 下：
@@ -26,7 +26,7 @@
 
 ```powershell
 .\native-host\build.ps1
-.\native-host\bin\DeskFlow.Native.exe
+.\native-host\bin\Iris.Native.exe
 ```
 
 构建脚本会完成以下工作：
@@ -52,7 +52,7 @@
 .\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出到 `dist\DeskFlow-<version>-<installer-hash6>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
+输出到 `dist\Iris-<version>-<installer-hash6>\`。安装器内嵌宿主、卸载器、前端资源和 WebView2 加载组件，
 首次运行时允许用户选择安装目录和桌面快捷方式，并按版本与内容哈希释放到所选目录的
 `App` 子目录。安装后会写入当前用户的 Windows 卸载注册项；卸载默认保留应用数据。
 `ReleaseNotes` 为必填项；多条更新内容可通过字符串数组传入，并会同步写入更新接口元数据。
@@ -63,19 +63,19 @@
 当前发布脚本同时生成：
 
 ```text
-dist\DeskFlow-<version>-<installer-hash6>\DeskFlow-<version>-<installer-hash6>.exe
-dist\DeskFlow-<version>-<installer-hash6>\DeskFlow-<version>-<zip-hash6>.zip
-dist\DeskFlow-<version>-<installer-hash6>\Version.json
+dist\Iris-<version>-<installer-hash6>\Iris-<version>-<installer-hash6>.exe
+dist\Iris-<version>-<installer-hash6>\Iris-<version>-<zip-hash6>.zip
+dist\Iris-<version>-<installer-hash6>\Version.json
 ```
 
 `hash6` 是各自文件 SHA-256 的后六位，安装器与 ZIP 的哈希分别计算。
 `Version.json` 的 `installerFileName` 和 `downloadUrl` 分别记录安装器与更新包文件名。
-调试便携包及其解压目录也使用 `DeskFlow-<version>-<hash6>`，版本号保留 `-debug` 标记。
+调试便携包及其解压目录也使用 `Iris-<version>-<hash6>`，版本号保留 `-debug` 标记。
 
 安装器 EXE 是首次分发入口。首次运行后会在
 用户选择的安装目录建立固定启动器、`current.json` 和版本目录。
 后续应用更新下载完整 ZIP，校验接口返回的 SHA-256 后释放到新版本目录，再由
-`DeskFlow.Updater.exe` 等待主程序退出、切换 `current.json` 并重启。用户配置、
+`Iris.Updater.exe` 等待主程序退出、切换 `current.json` 并重启。用户配置、
 WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 
 发布更新时必须先修改仓库根目录的 `version.json`，执行 `package.ps1`，再上传
@@ -96,7 +96,7 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 采集数据保存在：
 
 ```text
-%USERPROFILE%\Documents\DeskFlow\DeviceTools
+%USERPROFILE%\Documents\Iris\DeviceTools
 ```
 
 手机监听数据按设备和开始时间分目录保存，日志进行滚动限制，录屏以分片方式保留最近的有效窗口。AI 提交流程会按缺陷时间生成截图、裁剪录屏，并以 multipart 附件提交日志、录屏、缺陷截图和补充图片。
@@ -112,10 +112,10 @@ WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。
 手机工具页的测试包卡片支持查询最新/历史版本、下载到电脑和向当前 Android 设备安装 APK。
 接口认证、下载路径与自测见[测试包说明](../docs/test-packages.md)。
 
-- 配置和历史：`%APPDATA%\DeskFlow`
-- WebView2 Profile：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
-- 原生日志：`%LOCALAPPDATA%\DeskFlow\native.log`
-- 更新助手日志：`%LOCALAPPDATA%\DeskFlow\update.log`
-- 历史日志归档：`%LOCALAPPDATA%\DeskFlow\Logs\`，达到 10 MiB 后滚动归档，不自动删除历史文件。
+- 配置和历史：`%APPDATA%\Iris`
+- WebView2 Profile：`%LOCALAPPDATA%\Iris\WebView2Native`
+- 原生日志：`%LOCALAPPDATA%\Iris\native.log`
+- 更新助手日志：`%LOCALAPPDATA%\Iris\update.log`
+- 历史日志归档：`%LOCALAPPDATA%\Iris\Logs\`，达到 10 MiB 后滚动归档，不自动删除历史文件。
 
 诊断日志在写盘前统一脱敏，包含 RPC 请求/结果/耗时，以及更新检测、HTTP 响应、下载、校验和应用更新过程。排查关键词和自测记录见 [日志说明](../docs/logging.md)。

@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // Windows 版 adb CLI 通过文本模式的 stdout 输出带长度前缀的响应帧：
     // 其中的 LF 会被自动转换为 CRLF，但协议头的长度前缀保持原字节数不变。

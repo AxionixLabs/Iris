@@ -14,12 +14,12 @@ const frontend=fileURLToPath(new URL('../',import.meta.url))
 export async function compileTheme(directory,{includeSource=true}={}){
  const manifest=readThemeSource(directory)
  const errors=validateThemePackage(directory,manifest.id);if(errors.length)throw Error(errors.join('\n'))
- const output=mkdtempSync(join(tmpdir(),'deskflow-theme-compile-'))
+ const output=mkdtempSync(join(tmpdir(),'iris-theme-compile-'))
  const shared={react:{field:'react',exports:Object.keys(React)},'react/jsx-runtime':{field:'jsx',exports:Object.keys(jsx)}}
- const plugin={name:'deskflow-theme-compiler',enforce:'pre',renderChunk(code){
+ const plugin={name:'iris-theme-compiler',enforce:'pre',renderChunk(code){
   // Retrying an ESM URL that failed once otherwise reuses the browser's rejection.
   // Dependencies remain in the build graph; only the emitted transport is shared.
-  return {code:code.replace(/import\((['"])(\.\/[^'"]+)\1\)/g,(_,quote,path)=>`globalThis.__deskflowThemeSdk.importModule(${JSON.stringify(path)},import.meta.url)`),map:null}
+  return {code:code.replace(/import\((['"])(\.\/[^'"]+)\1\)/g,(_,quote,path)=>`globalThis.__irisThemeSdk.importModule(${JSON.stringify(path)},import.meta.url)`),map:null}
  },resolveId(id){
   if(shared[id])return '\0theme-sdk:'+id
   if(id==='lucide-react')return fileURLToPath(import.meta.resolve('lucide-react'))
@@ -30,7 +30,7 @@ export async function compileTheme(directory,{includeSource=true}={}){
   if(id==='\0theme-style.css')return renderThemeStyleCss(manifest.id,manifest.styles,contract.manifest.styles.bindings)
   if(id.startsWith('\0theme-sdk:')){
    const module=shared[id.slice('\0theme-sdk:'.length)]
-   return `const sdk=globalThis.__deskflowThemeSdk;if(!sdk||sdk.version!==1)throw Error('主题 SDK 不兼容');const runtime=sdk.${module.field};\n`+module.exports.filter(key=>key!=='default'&&/^[$\w]+$/.test(key)).map(key=>`export const ${key}=runtime.${key};`).join('\n')+'\nexport default runtime;'
+   return `const sdk=globalThis.__irisThemeSdk;if(!sdk||sdk.version!==1)throw Error('主题 SDK 不兼容');const runtime=sdk.${module.field};\n`+module.exports.filter(key=>key!=='default'&&/^[$\w]+$/.test(key)).map(key=>`export const ${key}=runtime.${key};`).join('\n')+'\nexport default runtime;'
   }
  }}
  try{

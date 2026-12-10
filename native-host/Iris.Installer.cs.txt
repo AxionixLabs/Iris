@@ -13,20 +13,20 @@ using System.Text;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
-[assembly: AssemblyTitle("DeskFlow")]
-[assembly: AssemblyDescription("DeskFlow desktop launcher")]
-[assembly: AssemblyCompany("DeskFlow")]
-[assembly: AssemblyProduct("DeskFlow")]
-[assembly: AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
-[assembly: AssemblyFileVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+[assembly: AssemblyTitle("Iris")]
+[assembly: AssemblyDescription("Iris desktop launcher")]
+[assembly: AssemblyCompany("Iris")]
+[assembly: AssemblyProduct("Iris")]
+[assembly: AssemblyVersion("__IRIS_ASSEMBLY_VERSION__")]
+[assembly: AssemblyFileVersion("__IRIS_ASSEMBLY_VERSION__")]
 
-namespace DeskFlow.Package
+namespace Iris.Package
 {
     internal static class Program
     {
-        private const string PayloadResource = "DeskFlow.Payload.zip";
-        private const string UninstallerResource = "DeskFlow.Uninstaller.exe";
-        private const string UninstallRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeskFlow";
+        private const string PayloadResource = "Iris.Payload.zip";
+        private const string UninstallerResource = "Iris.Uninstaller.exe";
+        private const string UninstallRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Iris";
         private const int DwmDarkMode = 20;
         private const int DwmCornerPreference = 33;
         private const int DwmSystemBackdrop = 38;
@@ -113,8 +113,8 @@ namespace DeskFlow.Package
             catch (Exception exception)
             {
                 MessageBox.Show(
-                    "DeskFlow 无法启动。\r\n\r\n" + exception.Message,
-                    "DeskFlow",
+                    "Iris 无法启动。\r\n\r\n" + exception.Message,
+                    "Iris",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -132,7 +132,7 @@ namespace DeskFlow.Package
             {
                 defaultRoot = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Programs", "DeskFlow");
+                    "Programs", "Iris");
             }
             using (InstallerDialog dialog = new InstallerDialog(version, defaultRoot, palette))
             {
@@ -151,15 +151,15 @@ namespace DeskFlow.Package
             EnsureWritableDirectory(installRoot);
             string appRoot = Path.Combine(installRoot, "App");
             string versionRoot = Path.Combine(appRoot, SafeVersion(embeddedVersion) + "-" + payloadHash.Substring(0, 8));
-            string embeddedApplication = Path.Combine(versionRoot, "DeskFlow.Native.exe");
+            string embeddedApplication = Path.Combine(versionRoot, "Iris.Native.exe");
             if (!File.Exists(embeddedApplication)) Extract(payload, appRoot, versionRoot, report);
             else Report(report, 72, "应用文件已准备完成");
 
             Directory.CreateDirectory(installRoot);
-            string stableLauncher = Path.Combine(installRoot, "DeskFlow.exe");
+            string stableLauncher = Path.Combine(installRoot, "Iris.exe");
             Report(report, 78, "正在安装启动程序");
             InstallStableLauncher(stableLauncher);
-            string uninstaller = Path.Combine(installRoot, "DeskFlow.Uninstall.exe");
+            string uninstaller = Path.Combine(installRoot, "Iris.Uninstall.exe");
             Report(report, 84, "正在安装卸载程序");
             InstallEmbeddedResource(UninstallerResource, uninstaller);
             Report(report, 89, "正在注册应用信息");
@@ -178,7 +178,7 @@ namespace DeskFlow.Package
             string currentVersion = Value(current, "version");
             string currentRoot = Value(current, "path");
             string currentApplication = String.IsNullOrWhiteSpace(currentRoot)
-                ? "" : Path.Combine(currentRoot, "DeskFlow.Native.exe");
+                ? "" : Path.Combine(currentRoot, "Iris.Native.exe");
             bool currentValid = File.Exists(currentApplication);
             int versionComparison = CompareVersions(embeddedVersion, currentVersion);
             bool explicitSameVersionInstall = !runningStableLauncher && versionComparison == 0 &&
@@ -212,7 +212,7 @@ namespace DeskFlow.Package
             {
                 string path = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "DeskFlow", "config.json");
+                    "Iris", "config.json");
                 if (File.Exists(path))
                 {
                     Dictionary<string, object> value = new JavaScriptSerializer()
@@ -338,7 +338,7 @@ namespace DeskFlow.Package
 
         private static bool IsInstalledLauncher(string directory, string executable)
         {
-            if (!String.Equals(Path.GetFileName(executable), "DeskFlow.exe", StringComparison.OrdinalIgnoreCase))
+            if (!String.Equals(Path.GetFileName(executable), "Iris.exe", StringComparison.OrdinalIgnoreCase))
                 return false;
             return File.Exists(Path.Combine(directory, "current.json")) &&
                 Directory.Exists(Path.Combine(directory, "App"));
@@ -354,14 +354,14 @@ namespace DeskFlow.Package
             string driveRoot = Path.GetPathRoot(full);
             if (String.Equals(full.TrimEnd(Path.DirectorySeparatorChar),
                 driveRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                full = Path.Combine(driveRoot, "DeskFlow");
+                full = Path.Combine(driveRoot, "Iris");
             return full.TrimEnd(Path.DirectorySeparatorChar);
         }
 
         private static void EnsureWritableDirectory(string path)
         {
             Directory.CreateDirectory(path);
-            string probe = Path.Combine(path, ".deskflow-write-" + Guid.NewGuid().ToString("N") + ".tmp");
+            string probe = Path.Combine(path, ".iris-write-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 using (FileStream stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -378,7 +378,7 @@ namespace DeskFlow.Package
         {
             try
             {
-                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\DeskFlow"))
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Iris"))
                     return key == null ? "" : Convert.ToString(key.GetValue("InstallLocation", ""));
             }
             catch { return ""; }
@@ -388,7 +388,7 @@ namespace DeskFlow.Package
         {
             try
             {
-                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\DeskFlow"))
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Iris"))
                     key.SetValue("InstallLocation", value, Microsoft.Win32.RegistryValueKind.String);
             }
             catch { }
@@ -399,9 +399,9 @@ namespace DeskFlow.Package
         {
             using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UninstallRegistryPath))
             {
-                key.SetValue("DisplayName", "DeskFlow", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("DisplayName", "Iris", Microsoft.Win32.RegistryValueKind.String);
                 key.SetValue("DisplayVersion", version, Microsoft.Win32.RegistryValueKind.String);
-                key.SetValue("Publisher", "DeskFlow", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("Publisher", "Iris", Microsoft.Win32.RegistryValueKind.String);
                 key.SetValue("InstallLocation", installRoot, Microsoft.Win32.RegistryValueKind.String);
                 key.SetValue("DisplayIcon", launcher + ",0", Microsoft.Win32.RegistryValueKind.String);
                 key.SetValue("UninstallString", Quote(uninstaller), Microsoft.Win32.RegistryValueKind.String);
@@ -419,7 +419,7 @@ namespace DeskFlow.Package
         private static void SetDesktopShortcut(string launcher, bool create)
         {
             string shortcutPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "DeskFlow.lnk");
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Iris.lnk");
             if (!create)
             {
                 if (File.Exists(shortcutPath)) try { File.Delete(shortcutPath); } catch { }
@@ -442,7 +442,7 @@ namespace DeskFlow.Package
                 shortcutType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, shortcut,
                     new object[] { launcher + ",0" });
                 shortcutType.InvokeMember("Description", BindingFlags.SetProperty, null, shortcut,
-                    new object[] { "DeskFlow 桌面效率工具箱" });
+                    new object[] { "Iris 桌面效率工具箱" });
                 shortcutType.InvokeMember("Save", BindingFlags.InvokeMethod, null, shortcut, null);
             }
             finally
@@ -486,7 +486,7 @@ namespace DeskFlow.Package
         {
             using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource))
             {
-                if (resource == null) throw new InvalidOperationException("应用资源不完整，请重新下载 DeskFlow.exe");
+                if (resource == null) throw new InvalidOperationException("应用资源不完整，请重新下载 Iris.exe");
                 using (MemoryStream memory = new MemoryStream())
                 {
                     resource.CopyTo(memory);
@@ -659,12 +659,12 @@ namespace DeskFlow.Package
                     }
                 }
 
-                if (!File.Exists(Path.Combine(temporaryRoot, "DeskFlow.Native.exe")))
+                if (!File.Exists(Path.Combine(temporaryRoot, "Iris.Native.exe")))
                     throw new InvalidDataException("安装包缺少主程序");
                 try { Directory.Move(temporaryRoot, versionRoot); }
                 catch (IOException)
                 {
-                    if (!File.Exists(Path.Combine(versionRoot, "DeskFlow.Native.exe"))) throw;
+                    if (!File.Exists(Path.Combine(versionRoot, "Iris.Native.exe"))) throw;
                 }
             }
             finally
@@ -746,7 +746,7 @@ namespace DeskFlow.Package
             internal InstallerDialog(string version, string defaultRoot, InstallerPalette installerPalette)
             {
                 palette = installerPalette;
-                Text = "安装 DeskFlow";
+                Text = "安装 Iris";
                 ClientSize = new Size(680, 448);
                 MinimumSize = MaximumSize = new Size(680, 448);
                 FormBorderStyle = FormBorderStyle.None;
@@ -767,7 +767,7 @@ namespace DeskFlow.Package
                     Location = new Point(24, 16),
                     Size = new Size(40, 40)
                 };
-                Label brandName = CreateLabel("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandName = CreateLabel("Iris", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
                 Label brandCaption = CreateLabel("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
                 ThemedButton close = new ThemedButton("×", palette, ButtonKind.Ghost)
                 {
@@ -778,10 +778,10 @@ namespace DeskFlow.Package
                 };
                 close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
 
-                Label eyebrow = CreateLabel("DESKFLOW SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 98));
+                Label eyebrow = CreateLabel("IRIS SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 98));
                 Label title = new GlassLabel
                 {
-                    Text = "安装 DeskFlow",
+                    Text = "安装 Iris",
                     Font = new Font("Microsoft YaHei UI", 21F, FontStyle.Bold),
                     ForeColor = palette.Text,
                     AutoSize = true,
@@ -882,7 +882,7 @@ namespace DeskFlow.Package
             {
                 using (FolderBrowserDialog dialog = new FolderBrowserDialog())
                 {
-                    dialog.Description = "选择 DeskFlow 安装位置";
+                    dialog.Description = "选择 Iris 安装位置";
                     dialog.ShowNewFolderButton = true;
                     if (Directory.Exists(pathBox.Value)) dialog.SelectedPath = pathBox.Value;
                     if (dialog.ShowDialog(this) == DialogResult.OK) pathBox.Value = dialog.SelectedPath;
@@ -929,7 +929,7 @@ namespace DeskFlow.Package
             internal InstallProgressDialog(InstallerPalette installerPalette)
             {
                 palette = installerPalette;
-                Text = "正在安装 DeskFlow";
+                Text = "正在安装 Iris";
                 ClientSize = new Size(680, 360);
                 MinimumSize = MaximumSize = new Size(680, 360);
                 FormBorderStyle = FormBorderStyle.None;
@@ -944,10 +944,10 @@ namespace DeskFlow.Package
                 try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
                 BrandBadge brand = new BrandBadge(Icon, palette) { Location = new Point(24, 16), Size = new Size(40, 40) };
-                Label brandName = InstallerDialog.CreateInstallerLabel("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandName = InstallerDialog.CreateInstallerLabel("Iris", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
                 Label brandCaption = InstallerDialog.CreateInstallerLabel("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
-                Label eyebrow = InstallerDialog.CreateInstallerLabel("DESKFLOW SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 104));
-                Label title = InstallerDialog.CreateInstallerLabel("正在安装 DeskFlow", 21F, FontStyle.Bold, palette.Text, new Point(32, 128));
+                Label eyebrow = InstallerDialog.CreateInstallerLabel("IRIS SETUP", 8F, FontStyle.Bold, palette.AccentHover, new Point(36, 104));
+                Label title = InstallerDialog.CreateInstallerLabel("正在安装 Iris", 21F, FontStyle.Bold, palette.Text, new Point(32, 128));
                 Label description = InstallerDialog.CreateInstallerLabel("正在将应用部署到您选择的位置，请稍候。", 9F,
                     FontStyle.Regular, palette.Muted, new Point(36, 177));
                 progressTrack = new ProgressTrack(palette) { Location = new Point(36, 224), Size = new Size(608, 18) };
@@ -989,7 +989,7 @@ namespace DeskFlow.Package
                         catch { }
                     });
                     worker.IsBackground = true;
-                    worker.Name = "DeskFlow installer";
+                    worker.Name = "Iris installer";
                     worker.Start();
                 };
                 ShowDialog();
@@ -1029,7 +1029,7 @@ namespace DeskFlow.Package
             internal InstallCompleteDialog(string installRoot, InstallerPalette installerPalette)
             {
                 palette = installerPalette;
-                Text = "DeskFlow 安装已完成";
+                Text = "Iris 安装已完成";
                 ClientSize = new Size(680, 400);
                 MinimumSize = MaximumSize = new Size(680, 400);
                 FormBorderStyle = FormBorderStyle.None;
@@ -1043,7 +1043,7 @@ namespace DeskFlow.Package
                 try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
                 BrandBadge brand = new BrandBadge(Icon, palette) { Location = new Point(24, 16), Size = new Size(40, 40) };
-                Label brandName = InstallerDialog.CreateInstallerLabel("DeskFlow", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
+                Label brandName = InstallerDialog.CreateInstallerLabel("Iris", 11F, FontStyle.Bold, palette.Text, new Point(76, 16));
                 Label brandCaption = InstallerDialog.CreateInstallerLabel("桌面效率工具", 8F, FontStyle.Regular, palette.Muted, new Point(77, 42));
                 ThemedButton close = new ThemedButton("×", palette, ButtonKind.Ghost)
                 {
@@ -1053,7 +1053,7 @@ namespace DeskFlow.Package
                 close.Click += delegate { Close(); };
                 CompletionBadge badge = new CompletionBadge(palette) { Location = new Point(36, 112), Size = new Size(48, 48) };
                 Label title = InstallerDialog.CreateInstallerLabel("安装已完成", 21F, FontStyle.Bold, palette.Text, new Point(100, 108));
-                Label description = InstallerDialog.CreateInstallerLabel("DeskFlow 已成功安装，程序不会自动启动。", 9F,
+                Label description = InstallerDialog.CreateInstallerLabel("Iris 已成功安装，程序不会自动启动。", 9F,
                     FontStyle.Regular, palette.Muted, new Point(103, 148));
                 Label pathTitle = InstallerDialog.CreateInstallerLabel("安装位置", 9F, FontStyle.Bold, palette.Text, new Point(36, 208));
                 PathSummary path = new PathSummary(installRoot, palette) { Location = new Point(36, 235), Size = new Size(608, 48) };

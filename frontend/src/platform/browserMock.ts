@@ -36,17 +36,17 @@ const clips:Clip[] = [
 const logRecords:DeviceLogRecord[] = [
   {
     id:'mock-monitor-active',kind:'monitor',device:devices[0].serial,device_name:'Google Pixel 9 Pro',
-    application:'all',path:'D:\\DeskFlow Demo\\monitor-current',session_path:'D:\\DeskFlow Demo\\monitor-current',
+    application:'all',path:'D:\\Iris Demo\\monitor-current',session_path:'D:\\Iris Demo\\monitor-current',
     started_at:'今天 10:36',ended_at:'',duration_seconds:764,size_bytes:18_642_944,has_video:true,active:true,
   },
   {
     id:'mock-monitor-previous',kind:'monitor',device:devices[0].serial,device_name:'Google Pixel 9 Pro',
-    application:'com.neewer.home',path:'D:\\DeskFlow Demo\\monitor-20261105-0952',session_path:'D:\\DeskFlow Demo\\monitor-20261105-0952',
+    application:'com.neewer.home',path:'D:\\Iris Demo\\monitor-20261105-0952',session_path:'D:\\Iris Demo\\monitor-20261105-0952',
     started_at:'今天 09:52',ended_at:'今天 10:18',duration_seconds:1564,size_bytes:42_781_696,has_video:true,active:false,
   },
   {
     id:'mock-log-previous',kind:'log',device:devices[0].serial,device_name:'Google Pixel 9 Pro',
-    application:'com.ss.android.ugc.aweme',path:'D:\\DeskFlow Demo\\logcat-20261104-1728.txt',
+    application:'com.ss.android.ugc.aweme',path:'D:\\Iris Demo\\logcat-20261104-1728.txt',
     started_at:'昨天 17:28',ended_at:'昨天 17:35',duration_seconds:427,size_bytes:3_428_192,has_video:false,active:false,
   },
 ]
@@ -71,7 +71,7 @@ const teleprompterLogFiles = [
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', scene_theme:'none', screenshot_output_dir:'D:\\DeskFlow Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', scene_theme:'none', screenshot_output_dir:'D:\\Iris Demo\\Screenshots',
   default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
@@ -86,7 +86,7 @@ const initialConfig = {
   font_description_size:10, font_description_bold:false,
 }
 
-/** 创建模拟 `window.deskflowNative.api` 的异步方法集合。 */
+/** 创建模拟 `window.irisNative.api` 的异步方法集合。 */
 export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<any>> => {
   let config = {...initialConfig}
   const pcAnalysis = new Map<string, {createdAt:number; response:any}>()
@@ -99,7 +99,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   const currentReleaseDownloadState = () => {
     if (releaseDownloadState.status==='downloading' || releaseDownloadState.status==='installing') {
       const progress = Math.min(100,Math.floor((Date.now()-releaseDownloadStartedAt)/18))
-      if (progress>=100) releaseDownloadState = {...releaseDownloadState,status:'success',message:releaseDownloadState.operation==='install'?'演示测试包已安装到设备':'演示测试包已下载到电脑',bytes_received:releaseDownloadState.total_bytes,progress:100,path:`D:\\DeskFlow Demo\\TestPackages\\${releaseDownloadState.artifact?.fileName||'test.apk'}`}
+      if (progress>=100) releaseDownloadState = {...releaseDownloadState,status:'success',message:releaseDownloadState.operation==='install'?'演示测试包已安装到设备':'演示测试包已下载到电脑',bytes_received:releaseDownloadState.total_bytes,progress:100,path:`D:\\Iris Demo\\TestPackages\\${releaseDownloadState.artifact?.fileName||'test.apk'}`}
       else releaseDownloadState = {...releaseDownloadState,bytes_received:Math.floor(releaseDownloadState.total_bytes*progress/100),progress}
     }
     return {...releaseDownloadState}
@@ -118,13 +118,13 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   const deviceToolState = ():DeviceToolState & {ok:true} => ({
     ok:true,
     adb_available:true,
-    output_dir:'D:\\DeskFlow Demo',
+    output_dir:'D:\\Iris Demo',
     log:{active:false,device:'',path:'',started_at:''},
     recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},
     monitor:{
       active:monitorActive,pending:false,capture_healthy:true,device:devices[0].serial,
-      device_name:'Google Pixel 9 Pro',path:'D:\\DeskFlow Demo\\monitor-current',
-      session_path:'D:\\DeskFlow Demo\\monitor-current',session_id:'mock-session-current',
+      device_name:'Google Pixel 9 Pro',path:'D:\\Iris Demo\\monitor-current',
+      session_path:'D:\\Iris Demo\\monitor-current',session_id:'mock-session-current',
       started_at:new Date(monitorStartedAt).toISOString(),
       duration_seconds:Math.floor((Date.now()-monitorStartedAt)/1000),segment_seconds:300,segment_count:3,
     },
@@ -171,7 +171,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     },
     async stage_submission_image(dataUrl:string,name:string) {
       await delay()
-      return {ok:true,item:{path:'D:\\DeskFlow Demo\\submission_images\\'+crypto.randomUUID()+'.png',
+      return {ok:true,item:{path:'D:\\Iris Demo\\submission_images\\'+crypto.randomUUID()+'.png',
         name,size:1024,width:220,height:160,preview_data:dataUrl}}
     },
     async discard_staged_submission_image(_path:string) {
@@ -195,7 +195,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       await delay(180)
       if (!options.snapshot_id) return {ok:false,message:'日志快照不存在'}
       if (options.supplemental_images.length > 5) return {ok:false,message:'补充图片不能超过 5 张'}
-      const submissionId='deskflow-pc-demo-'+Date.now()
+      const submissionId='iris-pc-demo-'+Date.now()
       const attachments=[{category:'log',role:'source_log',fileName:options.file_id,mediaType:'text/plain',size:1260,sha256:''},
         ...options.supplemental_images.map((image,index)=>({category:'screenshot',role:image.role,
           fileName:`${image.role==='expected_screenshot'?'expected':'actual'}_${index+1}.png`,mediaType:'image/png',size:0,sha256:''}))]
@@ -237,7 +237,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     },
     async copy_clipboard_item() { return {ok:true,message:'演示记录已复制'} },
     async clear_clipboard_history() { return {ok:true,message:'演示记录已清空'} },
-    async get_android_devices() { await delay(); return {ok:true,devices:[...devices],output_dir:'D:\\DeskFlow Demo'} },
+    async get_android_devices() { await delay(); return {ok:true,devices:[...devices],output_dir:'D:\\Iris Demo'} },
     async get_android_log_apps() { await delay(70); return {ok:true,apps:[...applications]} },
     async get_android_log_records(serial:string) {
       await delay(70)

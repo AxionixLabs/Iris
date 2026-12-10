@@ -17,7 +17,7 @@ export function ThemeBundleActions({themeId}:{themeId:string}){
    setMessage(install?'主题已导入，可在外观页选择':'当前主题包已导出')
   }catch(error){setMessage(String(error instanceof Error?error.message:error))}finally{setBusy(false)}
  }
- return <div className="setting-row"><div><b>主题包</b><span>{message||'仅导入可信来源的 .dftheme，主题可以包含场景脚本'}</span></div><div className="theme-switch">
+ return <div className="setting-row"><div><b>主题包</b><span>{message||'仅导入可信来源的 .iristheme，主题可以包含场景脚本'}</span></div><div className="theme-switch">
   <Button variant="normal" disabled={busy} onClick={()=>void run(true)}><Download size={14}/>导入主题包</Button>
   <Button variant="normal" disabled={busy} onClick={()=>void run(false)}><Save size={14}/>导出当前主题包</Button>
  </div></div>

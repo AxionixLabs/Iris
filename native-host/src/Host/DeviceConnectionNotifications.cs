@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 仅在宿主 UI 线程调用。设备连接状态通知快照独立于耗时的设备详情查询和视频封尾流程。
     internal sealed class DeviceConnectionNotifications

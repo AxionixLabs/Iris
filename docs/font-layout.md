@@ -15,11 +15,11 @@
 启动前端开发服务后，在仓库根目录运行：
 
 ```powershell
-$env:DESKFLOW_PLAYWRIGHT_MODULE = 'C:\path\to\node_modules\playwright'
+$env:IRIS_PLAYWRIGHT_MODULE = 'C:\path\to\node_modules\playwright'
 node frontend/tests/fontLayout.browser.mjs
 ```
 
-若环境可以直接解析 `playwright`，无需设置模块路径。可通过 `DESKFLOW_UI_TEST_URL` 指定本地开发服务地址，通过 `DESKFLOW_FONT_TEST_OUTPUT` 指定证据目录，通过 `DESKFLOW_FONT_CASE` 选择用例。测试利用浏览器模拟 API 和本地任务夹具，不连接真实手机或提交服务。
+若环境可以直接解析 `playwright`，无需设置模块路径。可通过 `IRIS_UI_TEST_URL` 指定本地开发服务地址，通过 `IRIS_FONT_TEST_OUTPUT` 指定证据目录，通过 `IRIS_FONT_CASE` 选择用例。测试利用浏览器模拟 API 和本地任务夹具，不连接真实手机或提交服务。
 
 测试覆盖 160 组字号、窗口尺寸、主题和旧显示模式配置组合；检查操作说明完整行高、卡片内容边界、文字控件高度和横向溢出，并在代表场景中打开日志、环境检测、剪贴板和合成截图工具栏。截图与 JSON 记录写入 `artifacts/font-layout-regression/`。主窗口及通知入口的真实 WebView 冒烟继续使用 `native-host/tests/Run-MainWindowVisibilitySmoke.ps1`。
 

@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.Win32;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Windows 桌面集成实现：负责开机自启注册表管理、文件/URI 启动及可执行扩展名判断。
@@ -23,7 +23,7 @@ namespace DeskFlow.Native
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
-                    return key != null && key.GetValue("DeskFlow") != null;
+                    return key != null && key.GetValue("Iris") != null;
             }
             catch { return false; }
         }
@@ -39,9 +39,9 @@ namespace DeskFlow.Native
                     string executable = File.Exists(paths.StableLauncherPath)
                         ? paths.StableLauncherPath
                         : paths.ExecutablePath;
-                    key.SetValue("DeskFlow", "\"" + executable + "\"");
+                    key.SetValue("Iris", "\"" + executable + "\"");
                 }
-                else key.DeleteValue("DeskFlow", false);
+                else key.DeleteValue("Iris", false);
             }
         }
 

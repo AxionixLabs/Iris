@@ -9,7 +9,7 @@ type ThemePackageTone=ThemeTone
 const kebab = (value:string) => value.replace(/[A-Z]/g,letter=>'-'+letter.toLowerCase())
 export const themeFontFamilyName=(id:string,family:string,url?:string)=>{
   const revision=url?.match(/\/([a-f0-9]{64})\/runtime\//)?.[1]
-  return `DeskFlow-${id}-${family.replace(/[^A-Za-z0-9-]/g,'-')}${revision?'-'+revision:''}`
+  return `Iris-${id}-${family.replace(/[^A-Za-z0-9-]/g,'-')}${revision?'-'+revision:''}`
 }
 const defaultFontFamily='system-ui,"Segoe UI","Microsoft YaHei",sans-serif'
 

@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // ZIP 仅作为传输容器而非脚本沙箱；只有随应用打包或开发者模式下显式导入的主题包允许执行场景脚本。
     internal sealed class ThemeBundleStore
@@ -19,7 +19,7 @@ namespace DeskFlow.Native
         internal ThemeBundleStore(string frontendDirectory, string userRoot = null)
         {
             bundledDirectory = Path.Combine(frontendDirectory, "themes");
-            userDirectory = userRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow", "themes");
+            userDirectory = userRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Iris", "themes");
             CacheRoot = Path.Combine(userDirectory, "cache");
             Directory.CreateDirectory(CacheRoot);
         }
@@ -80,7 +80,7 @@ namespace DeskFlow.Native
                 var manifest = Parse(raw);
                 Fields(manifest,"format","schemaVersion","bundleKind","sdkVersion","theme","payload","contentSha256","files");
                 object value;
-                if (Text(manifest, "format") != "deskflow-theme-bundle" || !(manifest["schemaVersion"] is int) || (int)manifest["schemaVersion"] != 1 || Text(manifest, "bundleKind") != "runtime" || !(manifest["sdkVersion"] is int) || (int)manifest["sdkVersion"] != 1) throw new InvalidDataException("主题包格式或 SDK 不兼容，请重新打包");
+                if (Text(manifest, "format") != "iris-theme-bundle" || !(manifest["schemaVersion"] is int) || (int)manifest["schemaVersion"] != 1 || Text(manifest, "bundleKind") != "runtime" || !(manifest["sdkVersion"] is int) || (int)manifest["sdkVersion"] != 1) throw new InvalidDataException("主题包格式或 SDK 不兼容，请重新打包");
                 var identity = Map(manifest["theme"]); string id = Text(identity, "id");
                 Fields(identity,"schemaVersion","id","name","description","version","format");
                 if (!Regex.IsMatch(id, "^[a-z][a-z0-9-]{0,63}$") || id == "none") throw new InvalidDataException("主题包 ID 无效");
@@ -104,7 +104,7 @@ namespace DeskFlow.Native
                 if (!entries.TryGetValue("compiled/theme.json", out raw) || !entries.ContainsKey("runtime/index.js")) throw new InvalidDataException("主题包缺少运行入口");
                 var theme = Parse(raw);
                 if(identity.Any(pair=>!theme.ContainsKey(pair.Key)||!Object.Equals(pair.Value,theme[pair.Key])))throw new InvalidDataException("主题包编译清单身份不匹配");
-                if (Text(theme, "id") != id || Text(theme, "version") != Text(identity, "version") || Text(theme, "format") != "deskflow-theme" || !theme.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 5) throw new InvalidDataException("主题包身份不匹配");
+                if (Text(theme, "id") != id || Text(theme, "version") != Text(identity, "version") || Text(theme, "format") != "iris-theme" || !theme.TryGetValue("schemaVersion", out value) || JsonUtil.IntValue(value, 0) != 5) throw new InvalidDataException("主题包身份不匹配");
                 var window = Map(theme["window"]);
                 if (Text(window, "material") != "opaque" && Text(window, "material") != "acrylic") throw new InvalidDataException("主题窗口材质不兼容");
                 var styles = new List<string>(); var stylePaths = payload["styles"] as IList;
@@ -118,7 +118,7 @@ namespace DeskFlow.Native
                     if(target.Length>=260||Path.GetDirectoryName(target).Length>=248)throw new InvalidDataException("主题运行资源的缓存路径超过 Windows 限制，请缩短资源文件名或用户目录");
                     if (!File.Exists(target) || Hash(File.ReadAllBytes(target)) != Hash(pair.Value)) { Directory.CreateDirectory(Path.GetDirectoryName(target)); File.WriteAllBytes(target, pair.Value); }
                 }
-                string baseUrl = "https://deskflow-themes.local/" + relative + "/";
+                string baseUrl = "https://iris-themes.local/" + relative + "/";
                 return new Dictionary<string, object> {
                     {"id", id}, {"name", Text(theme,"name")}, {"description",Text(theme,"description")}, {"version",Text(theme,"version")},
                     {"preview", Map(window["background"])}, {"bundle",new Dictionary<string,object>{{"hash",archiveHash},{"entry",baseUrl+"runtime/index.js"},{"styles",styles.Select(path=>baseUrl+path).ToArray()}}},
@@ -131,9 +131,9 @@ namespace DeskFlow.Native
             lock (items)
             {
                 items.Clear();
-                if (Directory.Exists(bundledDirectory)) foreach (string file in Directory.GetFiles(bundledDirectory, "*.dftheme")) Add(file);
+                if (Directory.Exists(bundledDirectory)) foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme")) Add(file);
                 string approvals = Path.Combine(userDirectory, "approved");
-                if (Directory.Exists(approvals)) foreach (string file in Directory.GetFiles(approvals, "*.dftheme"))
+                if (Directory.Exists(approvals)) foreach (string file in Directory.GetFiles(approvals, "*.iristheme"))
                     try{if (File.Exists(file+".sha256") && File.ReadAllText(file+".sha256")==Hash(Bytes(file))) Add(file);}catch(Exception error){NativeLog.Write("Theme approval rejected: "+error.Message);}
                 return items.Values.Select(item => (object)new Dictionary<string, object>(item.Where(pair => pair.Key != "theme" && pair.Key != "manifestPath" && pair.Key != "bundleFile").ToDictionary(pair => pair.Key, pair => pair.Value))).ToArray();
             }
@@ -149,7 +149,7 @@ namespace DeskFlow.Native
             byte[] snapshot=Bytes(file);var item = Read(file,snapshot); string id = Text(item,"id");
             if (id == "classic") throw new InvalidOperationException("classic 为启动恢复主题，不能被导入包替换");
             string root = Path.Combine(userDirectory,"approved"); Directory.CreateDirectory(root);
-            string target = Path.Combine(root,id+".dftheme"),temporary=target+".tmp"; File.WriteAllBytes(temporary,snapshot);
+            string target = Path.Combine(root,id+".iristheme"),temporary=target+".tmp"; File.WriteAllBytes(temporary,snapshot);
             if (File.Exists(target)) File.Replace(temporary,target,null); else File.Move(temporary,target);
             File.WriteAllText(target+".sha256",Hash(File.ReadAllBytes(target)));
             Refresh();

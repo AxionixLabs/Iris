@@ -1,6 +1,6 @@
-# DeskFlow
+# Iris
 
-DeskFlow 是基于 **WinForms + WebView2 + React + TypeScript** 的 Windows 桌面效率工具，原生宿主负责窗口、系统快捷键、本地数据、剪贴板、截图和 Android 设备能力。
+Iris 是基于 **WinForms + WebView2 + React + TypeScript** 的 Windows 桌面效率工具，原生宿主负责窗口、系统快捷键、本地数据、剪贴板、截图和 Android 设备能力。
 
 ## 主要功能
 
@@ -42,19 +42,19 @@ cd ..
 输出文件：
 
 ```text
-native-host\bin\DeskFlow.Native.exe
+native-host\bin\Iris.Native.exe
 ```
 
 ## 启动
 
 ```powershell
-.\native-host\bin\DeskFlow.Native.exe
+.\native-host\bin\Iris.Native.exe
 ```
 
 应用首次启动进入手机工具，后续启动恢复退出前的主页面。后台启动可使用：
 
 ```powershell
-.\native-host\bin\DeskFlow.Native.exe --hidden
+.\native-host\bin\Iris.Native.exe --hidden
 ```
 
 ## 打包
@@ -65,8 +65,8 @@ native-host\bin\DeskFlow.Native.exe
 .\native-host\package.ps1 -ReleaseNotes "本次更新内容"
 ```
 
-输出到 `dist\DeskFlow-<version>-<installer-hash6>\`，安装器和更新包分别命名为
-`DeskFlow-<version>-<hash6>.exe` 和 `DeskFlow-<version>-<hash6>.zip`；
+输出到 `dist\Iris-<version>-<installer-hash6>\`，安装器和更新包分别命名为
+`Iris-<version>-<hash6>.exe` 和 `Iris-<version>-<hash6>.zip`；
 `hash6` 是对应文件 SHA-256 的后六位。首次运行会显示安装向导，用户可以选择安装目录；
 安装时可选择是否创建桌面快捷方式。安装完成后由该目录中的固定启动器启动应用，
 并注册到 Windows“已安装的应用”；卸载程序会移除程序文件、快捷方式和启动项，
@@ -81,7 +81,7 @@ native-host\bin\DeskFlow.Native.exe
 
 本地调试构建可在“设置 → 启动与记录”修改运行时版本号。`package.ps1` 始终重新构建
 线上版本并默认隐藏该入口；需要在正式安装中验证更新时，可在设置页连续点击版本号旁的
-DeskFlow 图标 5 次开启调试模式。
+Iris 图标 5 次开启调试模式。
 
 ## 默认快捷键
 
@@ -95,15 +95,15 @@ DeskFlow 图标 5 次开启调试模式。
 
 ## 本地数据
 
-- WebView2 数据目录：`%LOCALAPPDATA%\DeskFlow\WebView2Native`
-- 配置和历史数据：`%APPDATA%\DeskFlow`
-- 手机工具数据：`%USERPROFILE%\Documents\DeskFlow\DeviceTools`
-- 默认截图目录：`%USERPROFILE%\Pictures\DeskFlow`
+- WebView2 数据目录：`%LOCALAPPDATA%\Iris\WebView2Native`
+- 配置和历史数据：`%APPDATA%\Iris`
+- 手机工具数据：`%USERPROFILE%\Documents\Iris\DeviceTools`
+- 默认截图目录：`%USERPROFILE%\Pictures\Iris`
 
 ## 项目结构
 
 ```text
-DeskFlow/
+Iris/
 |- native-host/            # WinForms + WebView2 原生宿主
 |  |- src/
 |  |  |- Host/             # 窗口、启动入口和原生 RPC 路由

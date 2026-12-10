@@ -58,7 +58,7 @@ function writeReferences(){
  for(const entry of readdirSync(reference)){
   if(/^fields-.+\.md$/i.test(entry)||entry==='index.md')rmSync(join(reference,entry),{force:true})
  }
- let index='# DeskFlow 主题参数参考\n\n按当前页面读取对应文件，避免一次加载全部参数。默认值来自 `theme-kit/starter/`。\n\n'
+ let index='# Iris 主题参数参考\n\n按当前页面读取对应文件，避免一次加载全部参数。默认值来自 `theme-kit/starter/`。\n\n'
  for(const [page,title] of Object.entries(authoring.pages)){
   const pageFile='fields-'+page+'.md'
   const descriptors=authoring.files.filter(file=>file.page===page)

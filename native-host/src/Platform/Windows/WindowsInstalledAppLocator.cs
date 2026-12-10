@@ -4,7 +4,7 @@ using System.Security;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 通过 Windows 注册表卸载项（32/64 位 HKLM 与 HKCU）定位已安装桌面软件的安装目录。

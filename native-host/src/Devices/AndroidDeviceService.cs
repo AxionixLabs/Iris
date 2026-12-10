@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// Android 设备统一协调服务：聚合 ADB 设备发现、属性抓取、内嵌投屏、外置 scrcpy、日志录制与手机监听调度。
@@ -457,7 +457,7 @@ namespace DeskFlow.Native
         private string ReadApplicationLabel(string executable, string serial, string remoteApk,
             string fallback)
         {
-            string temporaryDirectory = Path.Combine(Path.GetTempPath(), "DeskFlow", "AppLabels",
+            string temporaryDirectory = Path.Combine(Path.GetTempPath(), "Iris", "AppLabels",
                 Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temporaryDirectory);
             try
@@ -1173,7 +1173,7 @@ namespace DeskFlow.Native
                 {
                     writer = new StreamWriter(path, false, new UTF8Encoding(false));
                     writer.AutoFlush = true;
-                    writer.WriteLine("# DeskFlow Android log");
+                    writer.WriteLine("# Iris Android log");
                     writer.WriteLine("# Device: " + serial);
                     writer.WriteLine("# Application: " + (targetPackage.Length > 0 ? targetPackage : "all"));
                     writer.WriteLine("# Started: " + captureStartedAt.ToString("yyyy-MM-dd HH:mm:ss.fff"));
@@ -1802,7 +1802,7 @@ namespace DeskFlow.Native
         private static string ScrcpyRecordingArgs(string serial, string localPath)
         {
             return "--serial=" + Quote(serial) +
-                " --no-audio --no-control --window-title=" + Quote("DeskFlow Recording") +
+                " --no-audio --no-control --window-title=" + Quote("Iris Recording") +
                 " --window-x=-10000 --window-y=-10000 --window-width=64 --window-height=64 --window-borderless" +
                 " --max-size=1280 --video-bit-rate=4M --max-fps=30 --time-limit=180 --record=" + Quote(localPath);
         }

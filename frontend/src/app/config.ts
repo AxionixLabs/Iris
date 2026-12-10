@@ -4,7 +4,7 @@
  */
 import type { AiPromptTemplate, MainTab, MainViewState, PcSoftware, SettingsSection } from '../domain/types'
 
-const mainViewStorageKey = 'deskflow.main-view.v1'
+const mainViewStorageKey = 'iris.main-view.v1'
 
 // 临时控制功能入口可见性，保留底层实现以便后续恢复。
 export const uiFeatureVisibility = {

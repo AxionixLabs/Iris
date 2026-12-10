@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 与独立更新器共享；所有日志落盘前必须先经过脱敏处理。
     /// <summary>
@@ -190,7 +190,7 @@ namespace DeskFlow.Native
                 // 按目标路径哈希生成跨进程命名 Mutex，避免多进程（如宿主与更新器）并发追加或归档时发生竞争。
                 string mutexName;
                 using (SHA256 hash = SHA256.Create())
-                    mutexName = "Local\\DeskFlow.Log." + BitConverter.ToString(hash.ComputeHash(
+                    mutexName = "Local\\Iris.Log." + BitConverter.ToString(hash.ComputeHash(
                         Encoding.UTF8.GetBytes(fullPath.ToUpperInvariant()))).Replace("-", "");
                 using (Mutex mutex = new Mutex(false, mutexName))
                 {
@@ -216,12 +216,12 @@ namespace DeskFlow.Native
                 // 若配置路径不可写（权限不足或路径损坏），降级写入系统临时目录以保留诊断线索。
                 try
                 {
-                    string fallback = Path.Combine(Path.GetTempPath(), "DeskFlowLogs");
+                    string fallback = Path.Combine(Path.GetTempPath(), "IrisLogs");
                     Directory.CreateDirectory(fallback);
                     File.AppendAllText(Path.Combine(fallback, "diagnostic-" + ProcessId + ".log"),
                         "log write failed: " + LogRedactor.Redact(exception.Message) + Environment.NewLine + record, new UTF8Encoding(false));
                 }
-                catch { Debug.WriteLine("DeskFlow diagnostic log could not be written"); }
+                catch { Debug.WriteLine("Iris diagnostic log could not be written"); }
             }
         }
     }

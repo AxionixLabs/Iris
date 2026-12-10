@@ -41,8 +41,8 @@
 浏览器回归命令（先启动前端开发服务）：
 
 ```powershell
-$env:DESKFLOW_UI_TEST_URL = 'http://127.0.0.1:5188'
-# Playwright 未安装在默认模块位置时，设置 DESKFLOW_PLAYWRIGHT_MODULE。
+$env:IRIS_UI_TEST_URL = 'http://127.0.0.1:5188'
+# Playwright 未安装在默认模块位置时，设置 IRIS_PLAYWRIGHT_MODULE。
 node frontend/tests/inkRenderer.browser.mjs
 ```
 

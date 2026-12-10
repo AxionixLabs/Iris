@@ -10,10 +10,10 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
-    /// 应用在线自动更新服务：负责版本清单检查、更新包下载与 SHA-256 校验、解压暂存及拉起 DeskFlow.Updater 助手。
+    /// 应用在线自动更新服务：负责版本清单检查、更新包下载与 SHA-256 校验、解压暂存及拉起 Iris.Updater 助手。
     /// </summary>
     internal sealed class UpdateService
     {
@@ -217,7 +217,7 @@ namespace DeskFlow.Native
 
             try
             {
-                string helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "DeskFlow.Updater.exe");
+                string helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Iris.Updater.exe");
                 if (!File.Exists(helper)) throw new FileNotFoundException("缺少更新助手", helper);
                 string currentFile = Path.Combine(paths.ApplicationInstallDirectory, "current.json");
                 Directory.CreateDirectory(paths.ApplicationInstallDirectory);
@@ -306,7 +306,7 @@ namespace DeskFlow.Native
             {
                 Directory.CreateDirectory(paths.UpdateCacheDirectory);
                 string safeVersion = SafeVersion(availableVersion);
-                partial = Path.Combine(paths.UpdateCacheDirectory, "DeskFlow-" + safeVersion + ".zip.partial");
+                partial = Path.Combine(paths.UpdateCacheDirectory, "Iris-" + safeVersion + ".zip.partial");
                 DownloadFile(packageUrl, partial);
                 string actualHash = HashFile(partial);
                 NativeLog.Event("update.download.hash", new Dictionary<string, object>
@@ -369,7 +369,7 @@ namespace DeskFlow.Native
             }
 
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(source);
-            request.UserAgent = "DeskFlow/" + ApplicationVersion.Current;
+            request.UserAgent = "Iris/" + ApplicationVersion.Current;
             request.Timeout = 30000;
             request.ReadWriteTimeout = 30000;
             Stopwatch timer = Stopwatch.StartNew();
@@ -430,7 +430,7 @@ namespace DeskFlow.Native
             Directory.CreateDirectory(applications);
             string target = Path.Combine(applications, safeVersion + "-" + hashPrefix);
             NativeLog.Write("update.extract.start archive=" + archivePath + " target=" + target);
-            if (File.Exists(Path.Combine(target, "DeskFlow.Native.exe")))
+            if (File.Exists(Path.Combine(target, "Iris.Native.exe")))
             {
                 NativeLog.Write("update.extract.reused target=" + target);
                 return target;
@@ -460,7 +460,7 @@ namespace DeskFlow.Native
                             input.CopyTo(output);
                     }
                 }
-                if (!File.Exists(Path.Combine(temporary, "DeskFlow.Native.exe")) ||
+                if (!File.Exists(Path.Combine(temporary, "Iris.Native.exe")) ||
                     !File.Exists(Path.Combine(temporary, "version.json")))
                     throw new InvalidDataException("更新包缺少必要文件");
                 string stagedVersion = ReadVersion(Path.Combine(temporary, "version.json"));
@@ -469,7 +469,7 @@ namespace DeskFlow.Native
                 try { Directory.Move(temporary, target); }
                 catch (IOException)
                 {
-                    if (!File.Exists(Path.Combine(target, "DeskFlow.Native.exe"))) throw;
+                    if (!File.Exists(Path.Combine(target, "Iris.Native.exe"))) throw;
                 }
                 NativeLog.Write("update.extract.complete target=" + target);
                 return target;
@@ -540,7 +540,7 @@ namespace DeskFlow.Native
             else if (Path.IsPathRooted(source)) body = File.ReadAllText(source);
             else using (WebClient client = new UpdateWebClient(checkId))
             {
-                client.Headers[HttpRequestHeader.UserAgent] = "DeskFlow Update Client";
+                client.Headers[HttpRequestHeader.UserAgent] = "Iris Update Client";
                 client.Encoding = Encoding.UTF8;
                 body = client.DownloadString(source);
             }

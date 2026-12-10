@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 原生宿主进程级诊断日志入口：统一串行化写入本地数据目录下的 native.log。

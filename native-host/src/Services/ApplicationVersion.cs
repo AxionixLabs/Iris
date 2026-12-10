@@ -5,7 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 管理应用当前版本号的读取，以及调试模式下的本地版本覆盖。
@@ -39,7 +39,7 @@ namespace DeskFlow.Native
                 return typeof(ApplicationVersion).Assembly
                     .GetCustomAttributes(typeof(AssemblyMetadataAttribute), false)
                     .Cast<AssemblyMetadataAttribute>()
-                    .Any(attribute => String.Equals(attribute.Key, "DeskFlowDebugVersionEditable", StringComparison.Ordinal) &&
+                    .Any(attribute => String.Equals(attribute.Key, "IrisDebugVersionEditable", StringComparison.Ordinal) &&
                         String.Equals(attribute.Value, "true", StringComparison.OrdinalIgnoreCase));
             }
         }

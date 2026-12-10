@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 快捷启动检索与执行服务，负责搜索本地常用路径、可执行程序及网页目标并交由桌面集成层打开。

@@ -1,7 +1,7 @@
 using System;
 using System.Drawing;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     // 仅主窗口严格遵守 8:5 比例（以宽度为基准推导高度）；弹窗与全屏窗口保留各自独立几何尺寸。
     internal static class MainWindowGeometry

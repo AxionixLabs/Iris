@@ -8,7 +8,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 原生宿主 RPC 路由中心，负责将前端 bridge 调用分发到各原生服务与窗口操作，
@@ -129,7 +129,7 @@ namespace DeskFlow.Native
                 case "get_pc_zentao_users": return zentao.GetUsers();
                 case "reanalyze_pc_log_analysis":
                     string pcSubmissionId = StringArg(args, 0);
-                    if (!Regex.IsMatch(pcSubmissionId, @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$"))
+                    if (!Regex.IsMatch(pcSubmissionId, @"^iris-pc-[A-Za-z0-9._:-]{1,128}$"))
                         return Result(false, "PC 日志分析任务标识无效");
                     Dictionary<string, object> pcReanalysis = devices.ConfirmMonitorAnalysis(
                         pcSubmissionId, "reanalyze", StringArg(args, 1), IntArg(args, 2),
@@ -258,12 +258,12 @@ namespace DeskFlow.Native
                 case "notify_submission_feedback": return form.NotifySubmissionFeedback(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3), StringArg(args, 4));
                 case "open_dingtalk_contact": return OpenDingTalkContact(StringArg(args, 0));
-                case "minimize_window": form.MinimizeDeskFlow(); return Ok();
+                case "minimize_window": form.MinimizeIris(); return Ok();
                 case "set_separate_screen_mode": return form.SetSeparateScreenMode(BoolArg(args, 0),
                     IntArg(args, 1), IntArg(args, 2), IntArg(args, 3), IntArg(args, 4));
                 case "toggle_fullscreen": return form.ToggleFullscreen(DictionaryArg(args, 0));
                 case "complete_window_transition": return form.CompleteWindowTransitionAsync(StringArg(args, 0));
-                case "close_window": form.HideDeskFlow(); return Ok();
+                case "close_window": form.HideIris(); return Ok();
                 case "quit_app": form.QuitApplication(); return Ok();
                 default: throw new MissingMethodException("Unknown API method: " + method);
             }
@@ -742,7 +742,7 @@ namespace DeskFlow.Native
             string endpoint = StringArg(args, 3);
             int productId = IntArg(args, 7);
             string account = StringArg(args, 8);
-            if (!Regex.IsMatch(submissionId, @"^deskflow-pc-[A-Za-z0-9._:-]{1,128}$") ||
+            if (!Regex.IsMatch(submissionId, @"^iris-pc-[A-Za-z0-9._:-]{1,128}$") ||
                 !SubmissionEchoEnabled(config.Get()))
                 return Result(false, "PC 提单任务无效或提单回显已关闭");
             Dictionary<string, object> task = pcLogs.GetAnalysisStatus(submissionId, endpoint);

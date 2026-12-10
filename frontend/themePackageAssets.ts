@@ -12,10 +12,10 @@ import {readBundledThemes} from './themeBundleSources.mjs'
 // Local theme content, separate from application update/release manifests.
 export function themePackageAssets():Plugin {
   const root=fileURLToPath(new URL('./src/themes/',import.meta.url))
-  const virtualId='virtual:deskflow-theme-catalog'
+  const virtualId='virtual:iris-theme-catalog'
   const resolvedId='\0'+virtualId
-  const styleId='\0deskflow-theme-style:'
-  const configId='\0deskflow-theme-config:'
+  const styleId='\0iris-theme-style:'
+  const configId='\0iris-theme-config:'
   const normalize=(path:string)=>path.replaceAll('\\','/')
   const styleModule=(manifestPath:string)=>styleId+normalize(manifestPath)+'.css'
   const manifests=()=>[...readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>
@@ -33,7 +33,7 @@ export function themePackageAssets():Plugin {
     }
     return background
   }
-  return {name:'deskflow-theme-packages',enforce:'pre',
+  return {name:'iris-theme-packages',enforce:'pre',
   resolveId(id,importer){
     if(id===virtualId)return resolvedId
     if((id==='./theme.json?theme-styles.css'||id==='./theme.json?theme-config')&&importer){

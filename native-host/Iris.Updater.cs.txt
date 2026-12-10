@@ -6,11 +6,11 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
-[assembly: System.Reflection.AssemblyTitle("DeskFlow Updater")]
-[assembly: System.Reflection.AssemblyProduct("DeskFlow")]
-[assembly: System.Reflection.AssemblyVersion("__DESKFLOW_ASSEMBLY_VERSION__")]
+[assembly: System.Reflection.AssemblyTitle("Iris Updater")]
+[assembly: System.Reflection.AssemblyProduct("Iris")]
+[assembly: System.Reflection.AssemblyVersion("__IRIS_ASSEMBLY_VERSION__")]
 
-namespace DeskFlow.Update
+namespace Iris.Update
 {
     internal static class Program
     {
@@ -28,7 +28,7 @@ namespace DeskFlow.Update
                 string launcher = Path.GetFullPath(Required(options, "launcher"));
                 string previousVersion = Required(options, "previous-version");
                 string previousPath = Path.GetFullPath(Required(options, "previous-path"));
-                string application = Path.Combine(target, "DeskFlow.Native.exe");
+                string application = Path.Combine(target, "Iris.Native.exe");
                 if (!File.Exists(application)) throw new FileNotFoundException("新版本主程序不存在", application);
 
                 Log("updater.wait pid=" + processId + " version=" + version + " target=" + target);
@@ -60,8 +60,8 @@ namespace DeskFlow.Update
             {
                 Log(exception.ToString());
                 MessageBox.Show(
-                    "DeskFlow 更新失败。\r\n\r\n" + exception.Message,
-                    "DeskFlow 更新",
+                    "Iris 更新失败。\r\n\r\n" + exception.Message,
+                    "Iris 更新",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -73,7 +73,7 @@ namespace DeskFlow.Update
             {
                 Process process = Process.GetProcessById(processId);
                 if (!process.WaitForExit(120000))
-                    throw new TimeoutException("等待 DeskFlow 退出超时");
+                    throw new TimeoutException("等待 Iris 退出超时");
             }
             catch (ArgumentException) { }
         }
@@ -123,8 +123,8 @@ namespace DeskFlow.Update
             try
             {
                 string root = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow");
-                DeskFlow.Native.DiagnosticLog.Write(Path.Combine(root, "update.log"), value);
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Iris");
+                Iris.Native.DiagnosticLog.Write(Path.Combine(root, "update.log"), value);
             }
             catch { }
         }

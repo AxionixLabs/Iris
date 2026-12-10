@@ -18,7 +18,7 @@ export type ThemeSceneProps = {
 export type ThemeEntranceProps={tone:ThemeTone;visible:boolean;complete:(skipReveal?:boolean)=>void}
 export type ThemeSceneComponent=ComponentType<ThemeSceneProps>&{Entrance?:ComponentType<ThemeEntranceProps>}
 export type ThemeManifest = {
-  schemaVersion:5; id:string;name:string;description:string;version:string;format:'deskflow-theme'
+  schemaVersion:5; id:string;name:string;description:string;version:string;format:'iris-theme'
   controls:Record<ThemeTone,ThemeControls>
   window:{material:'acrylic'|'opaque';background:Record<ThemeTone,string>;acrylicTint:Record<ThemeTone,string>;darkMode:Record<ThemeTone,boolean>}
   interaction:Record<ThemeTone,Record<'accent'|'foreground'|'hover'|'pressed'|'soft'|'muted'|'border'|'background'|'icon'|'hoverBackground'|'hoverBorder'|'disabledBackground'|'disabledText'|'focus'|'captureDim',string>>

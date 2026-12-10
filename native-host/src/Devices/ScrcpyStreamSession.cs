@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 表示从 scrcpy 视频通道解析出的单帧 H.264 数据包（配置帧或媒体帧）。
@@ -144,7 +144,7 @@ namespace DeskFlow.Native
                 if (worker != null) return;
                 worker = new Thread(Run);
                 worker.IsBackground = true;
-                worker.Name = "DeskFlow scrcpy stream";
+                worker.Name = "Iris scrcpy stream";
                 worker.Start();
             }
             PublishState();
@@ -326,7 +326,7 @@ namespace DeskFlow.Native
             NativeLog.Write("scrcpy stream starting serial=" + serial + " version=" + version +
                 " attempt=" + attempt + "/" + ProtocolAttemptCount);
             // 推送至独立的设备端路径，避免与外部桌面 scrcpy 窗口默认的 scrcpy-server.jar 相互覆盖或清理冲突。
-            RunChecked(adbPath, DeviceArgs("push " + Quote(serverPath) + " /data/local/tmp/deskflow-scrcpy-server.jar"), 15000,
+            RunChecked(adbPath, DeviceArgs("push " + Quote(serverPath) + " /data/local/tmp/iris-scrcpy-server.jar"), 15000,
                 "无法上传 scrcpy-server");
             ThrowIfStopping();
             string scid = CreateSessionId();
@@ -334,7 +334,7 @@ namespace DeskFlow.Native
             localPort = CreateForward(socketName);
             ThrowIfStopping();
 
-            string serverArguments = DeviceArgs("shell CLASSPATH=/data/local/tmp/deskflow-scrcpy-server.jar app_process / " +
+            string serverArguments = DeviceArgs("shell CLASSPATH=/data/local/tmp/iris-scrcpy-server.jar app_process / " +
                 "com.genymobile.scrcpy.Server " + version + " scid=" + scid +
                 " log_level=warn audio=false control=true tunnel_forward=true max_size=1280" +
                 " video_bit_rate=4000000 max_fps=30 clipboard_autosync=false cleanup=true");

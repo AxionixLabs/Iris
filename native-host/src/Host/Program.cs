@@ -3,15 +3,15 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 原生宿主程序入口：负责单实例互斥、重复启动时唤醒已有主窗口、DPI 感知及全局异常记录。
     /// </summary>
     internal static class Program
     {
-        private const string SingleInstanceMutexName = "Local\\DeskFlow.Native.SingleInstance";
-        private const string ActivateMainWindowEventName = "Local\\DeskFlow.Native.ActivateMainWindow";
+        private const string SingleInstanceMutexName = "Local\\Iris.Native.SingleInstance";
+        private const string ActivateMainWindowEventName = "Local\\Iris.Native.ActivateMainWindow";
 
         [STAThread]
         private static void Main(string[] args)
@@ -67,7 +67,7 @@ namespace DeskFlow.Native
                         }
                     });
                     activationThread.IsBackground = true;
-                    activationThread.Name = "DeskFlow activation listener";
+                    activationThread.Name = "Iris activation listener";
                     activationThread.Start();
                     try { Application.Run(form); }
                     finally

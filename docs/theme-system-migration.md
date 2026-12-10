@@ -98,7 +98,7 @@ window.acrylicTint 使用 CSS #RRGGBBAA，宿主转换为 Windows #AABBGGRR；wi
 
 ## 复现命令
 
-从仓库根目录运行单元测试和原生专项；前端脚本在 frontend 目录执行。浏览器测试需设置 DESKFLOW_PLAYWRIGHT_MODULE 指向已安装 Playwright 模块，DESKFLOW_UI_TEST_URL 指向本地 Vite 地址。
+从仓库根目录运行单元测试和原生专项；前端脚本在 frontend 目录执行。浏览器测试需设置 IRIS_PLAYWRIGHT_MODULE 指向已安装 Playwright 模块，IRIS_UI_TEST_URL 指向本地 Vite 地址。
 
 ```powershell
 node --test frontend/tests/*.test.mjs

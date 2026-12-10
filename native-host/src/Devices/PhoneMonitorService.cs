@@ -20,7 +20,7 @@ using Windows.Media.Transcoding;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 手机常驻监听与 AI 缺陷提单核心服务：
@@ -288,11 +288,11 @@ namespace DeskFlow.Native
                     int currentGeneration = generation;
                     recordingThread = new Thread(new ThreadStart(delegate { RecordingLoop(currentGeneration); }));
                     recordingThread.IsBackground = true;
-                    recordingThread.Name = "DeskFlow phone monitor recorder";
+                    recordingThread.Name = "Iris phone monitor recorder";
                     recordingThread.Start();
                     processMapThread = new Thread(new ThreadStart(delegate { ProcessMapLoop(currentGeneration); }));
                     processMapThread.IsBackground = true;
-                    processMapThread.Name = "DeskFlow phone monitor process map";
+                    processMapThread.Name = "Iris phone monitor process map";
                     processMapThread.Start();
                     NativeLog.Write("phone monitor started serial=" + serial + " path=" + sessionDirectory);
                     NotifyStateChanged();
@@ -586,7 +586,7 @@ namespace DeskFlow.Native
             catch (Exception exception) { return Result(false, "确认监听记录失败：" + exception.Message); }
             string safeSessionId = Regex.Replace(requestedSessionId ?? "", @"[^A-Za-z0-9._-]", "-");
             string submissionSource = ResolveSubmissionSource(additionalContext);
-            string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-" : "deskflow-ai-";
+            string submissionPrefix = submissionSource == "manual_review" ? "iris-manual-" : "iris-ai-";
             return SubmitAnalysisCore(submissionPrefix + safeSessionId, requestedSessionId, sessionPath,
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, sessionDeviceName, sourceVideos, true,
@@ -604,7 +604,7 @@ namespace DeskFlow.Native
             if (record == null) return Result(false, "日志记录不存在或已被删除");
             if (record.Active) return Result(false, "日志仍在抓取或等待确认，暂时无法分析");
             string submissionSource = ResolveSubmissionSource(additionalContext);
-            string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-log-" : "deskflow-ai-log-";
+            string submissionPrefix = submissionSource == "manual_review" ? "iris-manual-log-" : "iris-ai-log-";
             string submissionId = submissionPrefix + record.Id + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
             string outputDirectory = record.Kind == "monitor"
                 ? Path.Combine(record.SessionPath, "logs")
@@ -655,8 +655,8 @@ namespace DeskFlow.Native
             catch { return Result(false, "无法读取截图，请重新框选后再试"); }
 
             string submissionSource = ResolveSubmissionSource(additionalContext);
-            string submissionPrefix = submissionSource == "manual_review" ? "deskflow-manual-screenshot-" :
-                "deskflow-ai-screenshot-";
+            string submissionPrefix = submissionSource == "manual_review" ? "iris-manual-screenshot-" :
+                "iris-ai-screenshot-";
             string submissionId = submissionPrefix + DateTime.Now.ToString("yyyyMMddHHmmssfff") + "-" +
                 Guid.NewGuid().ToString("N").Substring(0, 8);
             List<SubmissionAttachment> attachments = new List<SubmissionAttachment>
@@ -788,7 +788,7 @@ namespace DeskFlow.Native
                 string filteredLog = Path.Combine(outputDirectory, fileName);
                 List<string> metadata = new List<string>
                 {
-                    "DeskFlow captured log submission",
+                    "Iris captured log submission",
                     "Submission ID: " + submissionId,
                     "Submission source: " + submissionSource,
                     "Device: " + sourceDeviceName,
@@ -1202,7 +1202,7 @@ namespace DeskFlow.Native
             writer.AutoFlush = true;
             if (!append || new FileInfo(targetPath).Length == 0)
             {
-                writer.WriteLine("# DeskFlow phone monitor log");
+                writer.WriteLine("# Iris phone monitor log");
                 writer.WriteLine("# Device: " + serial);
                 writer.WriteLine("# Started: " + boundary.ToString("yyyy-MM-dd HH:mm:ss.fff"));
                 writer.WriteLine();
@@ -2283,7 +2283,7 @@ namespace DeskFlow.Native
                 {
                     client.Timeout = TimeSpan.FromMilliseconds(SubmissionTimeoutMilliseconds);
                     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd("DeskFlow/1.0");
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("Iris/1.0");
                     form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
                     form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
                     form.Add(new StringContent(echo ? "true" : "false", Encoding.UTF8), "echo");
@@ -2340,7 +2340,7 @@ namespace DeskFlow.Native
                     endpoint.TrimEnd('/') + "/" + Uri.EscapeDataString(submissionId));
                 request.Method = "GET";
                 request.Accept = "application/json";
-                request.UserAgent = "DeskFlow/1.0";
+                request.UserAgent = "Iris/1.0";
                 request.Timeout = 10000;
                 request.ReadWriteTimeout = 10000;
                 request.AllowAutoRedirect = false;
@@ -2438,7 +2438,7 @@ namespace DeskFlow.Native
                 {
                     client.Timeout = TimeSpan.FromMilliseconds(SubmissionTimeoutMilliseconds);
                     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd("DeskFlow/1.0");
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("Iris/1.0");
                     Dictionary<string, object> payload = new Dictionary<string, object>
                     {
                         { "action", action },
@@ -2711,7 +2711,7 @@ namespace DeskFlow.Native
                     string fullPath = Path.GetFullPath(previewPath);
                     if (!fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
                     string relativePath = fullPath.Substring(root.Length);
-                    string url = "https://deskflow-device.local/" + String.Join("/",
+                    string url = "https://iris-device.local/" + String.Join("/",
                         relativePath.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
                             StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
                     double startSecond = Math.Max(0, Math.Round(
@@ -2900,7 +2900,7 @@ namespace DeskFlow.Native
             // 录屏采用可变帧率且 scrcpy 默认关键帧极少，拖动到缺陷节点会触发从段首解码并转圈数秒；强制每秒输出一个关键帧以大幅降低定位延迟。
             return "--serial=" + Quote(targetSerial) +
                 " --no-audio --no-control --no-playback --window-title=" +
-                Quote("DeskFlow Monitor Recording") +
+                Quote("Iris Monitor Recording") +
                 " --window-x=-10000 --window-y=-10000 --window-width=64 --window-height=64 --window-borderless" +
                 " --max-size=1280 --video-bit-rate=4M --max-fps=30 --time-limit=" + SegmentSeconds +
                 " --video-codec-options=i-frame-interval:int=1" +

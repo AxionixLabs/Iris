@@ -9,7 +9,7 @@ using System.Linq;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
-namespace DeskFlow.Native
+namespace Iris.Native
 {
     /// <summary>
     /// 桌面全屏截屏、本地截图历史持久化（最多 60 条）、图片保存与剪贴板写入服务。
