@@ -42,4 +42,3 @@ export function createDecorationAtlas(palette:CoastalPalette){
   })
   return canvas
 }
-

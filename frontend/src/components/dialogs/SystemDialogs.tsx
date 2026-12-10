@@ -1,5 +1,4 @@
-import { type CSSProperties } from 'react'
-import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from '../../themes/icons'
 
 type SystemDialogsModel = Record<string, any>
 
@@ -21,7 +20,7 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
         <footer><button type="button" className="tool" disabled={clipboardClearBusy} onClick={()=>setClipboardClearDialog(false)}>取消</button><button type="button" className="tool danger-action" disabled={clipboardClearBusy} onClick={()=>void clearClipboardHistory()}>{clipboardClearBusy?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}确认清空</button></footer>
       </section>
     </div>}
-    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root liquid-glass-dialog-root embedded-liquid-glass-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
+    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
       <section className="environment-dialog" role="dialog" aria-modal="true" aria-labelledby="environment-dialog-title">
         <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><button type="button" title="关闭" aria-label="关闭环境检测" onClick={()=>setEnvironmentDialog(false)}><X size={17}/></button></header>
         <div className="environment-tool-list">
@@ -29,7 +28,7 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
             <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'?<Smartphone size={18}/>:<Video size={18}/>}</span>
             <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
             <em className={tool.available?'available':'missing'}>{tool.available?'已安装':'缺失'}</em>
-            {!tool.available&&!isMac&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
+            {!tool.available&&!isMac&&tool.key!=='adb'&&<button type="button" className="primary environment-install-button" disabled={environmentInstallBusy===tool.key} onClick={()=>void installEnvironmentTool(tool)}>{environmentInstallBusy===tool.key?<LoaderCircle className="spinning" size={14}/>:<Terminal size={14}/>}安装</button>}
           </div>)}
         </div>
         {isMac&&<p className="environment-platform-note">缺失的依赖请在终端通过 Homebrew 安装：<code>brew install --cask android-platform-tools</code>；<code>brew install scrcpy ffmpeg libimobiledevice</code>。安装后重新检测。</p>}

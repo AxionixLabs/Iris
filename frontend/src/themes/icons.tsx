@@ -1,6 +1,6 @@
 /** 主题语义图标注册表与统一出口：所有业务组件通过此模块按主题包映射渲染图标，禁止直接散落导入 Lucide。 */
 import {forwardRef} from 'react'
-import {ArrowUpRight as RawArrowUpRight, Bug as RawBug, Camera as RawCamera, Check as RawCheck, ChevronDown as RawChevronDown, ChevronLeft as RawChevronLeft, ChevronRight as RawChevronRight, ChevronUp as RawChevronUp, Clock3 as RawClock3, FileSearch as RawFileSearch, Info as RawInfo, CircleAlert as RawCircleAlert, Clipboard as RawClipboard, ClipboardCopy as RawClipboardCopy, Clock as RawClock, Command as RawCommand, Copy as RawCopy, Download as RawDownload, Eraser as RawEraser, Eye as RawEye, EyeOff as RawEyeOff, FileText as RawFileText, FolderOpen as RawFolderOpen, Globe2 as RawGlobe2, HardDrive as RawHardDrive, History as RawHistory, Image as RawImage, LoaderCircle as RawLoaderCircle, Maximize2 as RawMaximize2, Minimize2 as RawMinimize2, Minus as RawMinus, Monitor as RawMonitor, Moon as RawMoon, Network as RawNetwork, PackageOpen as RawPackageOpen, PackageSearch as RawPackageSearch, Palette as RawPalette, PencilLine as RawPencilLine, Plus as RawPlus, Power as RawPower, Radio as RawRadio, Redo2 as RawRedo2, RefreshCw as RawRefreshCw, Rocket as RawRocket, RotateCcw as RawRotateCcw, Save as RawSave, Scan as RawScan, Search as RawSearch, Settings2 as RawSettings2, ShieldCheck as RawShieldCheck, SlidersHorizontal as RawSlidersHorizontal, Smartphone as RawSmartphone, Sparkles as RawSparkles, Square as RawSquare, Sun as RawSun, Terminal as RawTerminal, Trash2 as RawTrash2, Type as RawType, Undo2 as RawUndo2, Video as RawVideo, Waves as RawWaves, Wrench as RawWrench, X as RawX, type LucideProps} from 'lucide-react'
+import {ArrowUpRight as RawArrowUpRight, Bug as RawBug, Camera as RawCamera, Check as RawCheck, ChevronDown as RawChevronDown, ChevronLeft as RawChevronLeft, ChevronRight as RawChevronRight, ChevronUp as RawChevronUp, Clock3 as RawClock3, FileSearch as RawFileSearch, Info as RawInfo, CircleAlert as RawCircleAlert, Clipboard as RawClipboard, ClipboardCopy as RawClipboardCopy, Clock as RawClock, Command as RawCommand, Copy as RawCopy, Download as RawDownload, Eraser as RawEraser, Eye as RawEye, EyeOff as RawEyeOff, FileText as RawFileText, FolderOpen as RawFolderOpen, Globe2 as RawGlobe2, HardDrive as RawHardDrive, History as RawHistory, Home as RawHome, Image as RawImage, LoaderCircle as RawLoaderCircle, Maximize2 as RawMaximize2, Minimize2 as RawMinimize2, Minus as RawMinus, Monitor as RawMonitor, Moon as RawMoon, Network as RawNetwork, PackageOpen as RawPackageOpen, PackageSearch as RawPackageSearch, Palette as RawPalette, PencilLine as RawPencilLine, Plus as RawPlus, Power as RawPower, Radio as RawRadio, Redo2 as RawRedo2, RefreshCw as RawRefreshCw, Rocket as RawRocket, RotateCcw as RawRotateCcw, Save as RawSave, Scan as RawScan, Search as RawSearch, Settings2 as RawSettings2, ShieldCheck as RawShieldCheck, SlidersHorizontal as RawSlidersHorizontal, Smartphone as RawSmartphone, Sparkles as RawSparkles, Square as RawSquare, Sun as RawSun, Terminal as RawTerminal, Trash2 as RawTrash2, Type as RawType, Undo2 as RawUndo2, Video as RawVideo, Waves as RawWaves, Wrench as RawWrench, X as RawX, type LucideProps} from 'lucide-react'
 import {useThemePackage,useThemeRuntime} from './ThemePackageProvider'
 import type {ThemeIconRole} from './themePackages'
 
@@ -31,6 +31,7 @@ export const themeIconRegistry = {
   'globe':RawGlobe2,
   'hard-drive':RawHardDrive,
   'history':RawHistory,
+  'home':RawHome,
   'image':RawImage,
   'loader-circle':RawLoaderCircle,
   'maximize':RawMaximize2,
@@ -115,6 +116,7 @@ export const FolderOpen = themedIcon('folder-open')
 export const Globe2 = themedIcon('globe')
 export const HardDrive = themedIcon('hard-drive')
 export const History = themedIcon('history')
+export const Home = themedIcon('home')
 export const Image = themedIcon('image')
 export const LoaderCircle = themedIcon('loader-circle')
 export const Maximize2 = themedIcon('maximize')

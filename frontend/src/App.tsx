@@ -1,7 +1,6 @@
 import {resolveScreenshotSubmissionIds, SCREENSHOT_SUBMISSION_LIMIT} from './domain/screenshotSubmission'
 import {renderScreenshot} from './shared/renderScreenshot'
 import {selectConnectedDeviceSerial, androidAuthorizationHint} from './domain/deviceConnectionPolicy'
-import {mirrorModeForDevice, retainDisconnectedIphone, phoneMirrorHint, type MirrorSelection} from './domain/phoneMirrorPolicy'
 import { AndroidScreenActions } from './components/AndroidScreenActions'
 import { IosMirrorModeControl } from './components/IosMirrorModeControl'
 import { pendingMonitorBlocksStart } from './domain/phoneMonitorPolicy'
@@ -46,8 +45,6 @@ import {AppSidebar} from './components/layout/AppSidebar'
 import {ClipboardView} from './components/views/ClipboardView'
 import {SettingsView} from './components/views/SettingsView'
 import {DeviceToolsView} from './components/views/DeviceToolsView'
-import {DeviceCanvasView} from './components/views/DeviceCanvasView'
-import {joinCanvasEvidence,type CanvasCapture} from './features/deviceCanvas/evidence'
 import {PcDesktopView} from './components/views/PcDesktopView'
 import {SystemDialogs} from './components/dialogs/SystemDialogs'
 import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
@@ -86,11 +83,11 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
-type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|'device-canvas'|RecordsDialogMode
+type NativeDialogMode = ''|'clipboard'|'screenshot'|'monitor-confirm'|'monitor-report'|RecordsDialogMode
 
 export default function App() {
   const isMacPlatform = window.deskflowNative?.platform === 'macos'
-  const dialogParams = useMemo(() => new URLSearchParams(window.__deskflowDialogParams || window.location.search), [])
+  const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
   const clipboardDialog = dialogMode === 'clipboard'
   const screenshotDialog = dialogMode === 'screenshot'
@@ -166,20 +163,10 @@ export default function App() {
   const [monitorPreviewMounted, setMonitorPreviewMounted] = useState(false)
   const [dialogDeviceName, setDialogDeviceName] = useState('')
   const [screenPowerBusy, setScreenPowerBusy] = useState(false)
-  const [iosMirrorSelection, setIosMirrorSelection] = useState<MirrorSelection>({serial:'',mode:'wda'})
-  const iosMirrorMode = mirrorModeForDevice(iosMirrorSelection, selectedDeviceSerial)
-  const [iosReconnectBusy, setIosReconnectBusy] = useState(false)
-  const iosReconnectRef = useRef(false)
-  const androidDevicesRef = useRef(androidDevices)
-  androidDevicesRef.current = androidDevices
-  useEffect(() => {
-    setIosMirrorSelection(current => current.serial === selectedDeviceSerial ? current : {serial:selectedDeviceSerial,mode:'wda'})
-    setIosInputError('')
-  }, [selectedDeviceSerial])
+  const [iosMirrorMode, setIosMirrorMode] = useState<IosMirrorMode>(() => { try { return localStorage.getItem('deskflow.iosMirrorMode')==='wda'?'wda':'native' } catch { return 'native' } })
   const [iosModeBusy, setIosModeBusy] = useState(false)
   const [iosInputError, setIosInputError] = useState('')
   const [screenMirrorReconnectKey, setScreenMirrorReconnectKey] = useState(0)
-  const [wdaSigningBusy, setWdaSigningBusy] = useState(false)
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
@@ -232,7 +219,6 @@ export default function App() {
   const screenshotHistoryEditsRef = useRef(new Map<string, {data:string; annotations:Annotation[]; selection:Selection|null}>())
   const screenshotSubmissionBusyRef = useRef(false)
   const screenshotHistoryOpenRef = useRef(0)
-  const screenshotHistoryRefreshRef = useRef(0)
   const [screenshotHistoryLoading, setScreenshotHistoryLoading] = useState(false)
   const [screenshotHistoryCollapsed, setScreenshotHistoryCollapsed] = useState(false)
   const [mode, setMode] = useState<'select'|'pen'|'arrow'|'rect'|'text'>('select')
@@ -657,8 +643,8 @@ export default function App() {
       const pending = await api.phone_screenshot_pending!()
       if (disposed || !Array.isArray(pending)) return
       for (const job of pending) {
-        if (!submissionTasksRef.current[job.submission_id]) updateSubmissionTask(job,'恢复任务','')
-        void pollPhoneMonitorAnalysis(job.submission_id,'','恢复任务',job.analysis_endpoint)
+        if (!submissionTasksRef.current[job.submission_id]) updateSubmissionTask(job,'手机截图','')
+        void pollPhoneMonitorAnalysis(job.submission_id,'','手机截图',job.analysis_endpoint)
       }
     }).catch(() => {})
     return () => { disposed = true }
@@ -751,33 +737,6 @@ export default function App() {
     return () => document.body.classList.remove('webview-dialog-window')
   }, [dialogMode])
   useEffect(() => {
-    const webView = window.chrome?.webview
-    if (dialogMode || !webView || config.platform !== 'macos') return
-    const onReminder = (event:MessageEvent) => {
-      if (event.data?.kind !== 'wda-signing-expiring') return
-      const count = Number(event.data.device_count)
-      showToast(`有 ${count} 台 iPhone 的 WDA 签名将在 24 小时内到期，可在手机工具中更新。`)
-    }
-    webView.addEventListener('message',onReminder)
-    return () => webView.removeEventListener('message',onReminder)
-  }, [dialogMode,config.platform])
-  useEffect(() => {
-    const webView = window.chrome?.webview
-    if (!webView) return
-    const onCleanup = (event:MessageEvent) => {
-      const message = event.data
-      if (message?.kind !== 'submission-history-cleanup' || !document.hasFocus()) return
-      const bug = Number(message.bug_id)
-      if (!Number.isSafeInteger(bug) || bug <= 0) return
-      if (!message.ok) showToast(`提单成功 · Bug #${bug} · 历史日志清理未完成`)
-      else if (Number(message.retained) > 0) showToast('提单成功 · 历史日志已清理，未完成任务附件已保留')
-      else showToast(`提单成功 · Bug #${bug} · 历史日志已清理`)
-    }
-    webView.addEventListener('message',onCleanup)
-    return () => webView.removeEventListener('message',onCleanup)
-  }, [])
-  useEffect(() => {
-    if (dialogMode || !configReady) return
     const publishView = () => {
       const main = document.querySelector<HTMLElement>('.main')
       const rect = main?.getBoundingClientRect()
@@ -789,14 +748,14 @@ export default function App() {
     }
     const frame = window.requestAnimationFrame(publishView)
     window.addEventListener('resize',publishView)
-    if (tab === 'settings' || tab === 'device' || tab === 'devicemesh' || tab === 'pc-desktop' || tab === 'device-canvas') previousMainTabRef.current = tab
+    if (tab === 'settings' || tab === 'device' || tab === 'devicemesh' || tab === 'pc-desktop') previousMainTabRef.current = tab
     return () => {
       window.cancelAnimationFrame(frame)
       window.removeEventListener('resize',publishView)
     }
-  }, [tab,windowFullscreen,windowScale,dialogMode,configReady])
+  }, [tab,windowFullscreen,windowScale])
   useEffect(() => {
-    if (tab !== 'settings' && tab !== 'device' && tab !== 'devicemesh' && tab !== 'pc-desktop' && tab !== 'device-canvas') return
+    if (tab !== 'settings' && tab !== 'device' && tab !== 'devicemesh' && tab !== 'pc-desktop') return
     try { saveMainViewState({tab,settingsSection}) } catch {}
   },[tab,settingsSection])
   useEffect(() => {
@@ -1278,11 +1237,7 @@ export default function App() {
   const monitorActualImages = monitorSupplementalImages.filter(item=>item.role==='defect_screenshot')
   const monitorActualImageCount=actualResultImageCount(monitorSupplementalImages,
     monitorIncludeDefectFrame&&!monitorSession?.screenshot_only,!!monitorPreviewSegment)
-  // Canvas submissions already have a staged screenshot path in the session.
-  // Keep the submit path usable if an independent window drops the image role
-  // while restoring its serialized context.
-  const canvasScreenshotReady=!!monitorSession?.screenshot_only&&!!String(monitorSession.screenshot_path||'').trim()
-  const monitorActualImagesMissing=monitorActualImageCount===0&&!canvasScreenshotReady
+  const monitorActualImagesMissing=monitorActualImageCount===0
   const monitorExpectedImages = monitorSupplementalImages.filter(item=>item.role==='expected_screenshot')
   const monitorScreenshotPreview = monitorActualImages.find(item=>item.path===monitorSession?.screenshot_path) || monitorActualImages[0] || null
   const openMonitorFrameInViewer = async () => {
@@ -1988,13 +1943,12 @@ export default function App() {
     }).catch(() => showToast('截图勾选保存失败','error'))
   }
   const refreshScreenshotHistory = async () => {
-    const request = ++screenshotHistoryRefreshRef.current
     setScreenshotHistoryLoading(true)
     const device = screenshotDeviceRef.current
     await screenshotSelectionWriteRef.current
     const r = await call(device ? 'phone_screenshot_history' : 'get_screenshot_history',device)
-    if (request !== screenshotHistoryRefreshRef.current) return
-    if (device === screenshotDeviceRef.current && Array.isArray(r)) {
+    if (device !== screenshotDeviceRef.current) return
+    if (Array.isArray(r)) {
       setScreenshotHistory(r)
       if (device) setScreenshotHistoryId(current => current.startsWith('phone-') && !r.some(item => item.id === current) ? '' : current)
       if (device) setScreenshotSubmissionIds(r.filter(item => item.selected).map(item => item.id))
@@ -2128,33 +2082,30 @@ export default function App() {
           if (!silent) showToast(result?.message || '无法读取设备')
           return
         }
-        // Resolve against the latest selection: discovery may finish after a user switches phones.
-        const currentSerial = selectedDeviceSerialRef.current
-        const previousDevice = androidDevicesRef.current.find(device => device.serial === currentSerial)
-        const nextDevices = retainDisconnectedIphone(Array.isArray(result.devices) ? result.devices as AndroidDevice[] : [], previousDevice)
-        const nextSerial = selectConnectedDeviceSerial(nextDevices, currentSerial)
-        const connectedDevice = nextDevices.find(device => device.serial === nextSerial && device.state === 'device')
+        const nextDevices = Array.isArray(result.devices) ? result.devices as AndroidDevice[] : []
+        const connectedDevice = nextDevices.find(device => device.state === 'device')
         const nextConnected = !!connectedDevice
         const previousConnection = deviceConnectionRef.current
-        if (previousConnection?.serial === nextSerial && !previousConnection.connected && nextConnected) {
+        if (previousConnection && !previousConnection.connected && nextConnected) {
           setDeviceReconnectHint('')
           showToast(`${connectedDevice?.model || connectedDevice?.serial || '设备'} 已重新连接，可以继续操作`)
           setScreenMirrorReconnectKey(value => value + 1)
-        } else if (previousConnection?.serial === nextSerial && previousConnection.connected && !nextConnected) {
+        } else if (previousConnection?.connected && !nextConnected) {
           setDeviceReconnectHint('设备已断开，可以重新插入 USB 线；Android 插入并授权后将自动连接，iPhone 可点击刷新设备。')
           showToast('设备已断开，可以重新插入 USB 线；Android 插入并授权后将自动连接，iPhone 可点击刷新设备')
           closeScreenDecoder()
           setScreenMirror(current => ({...current,ok:false,active:false,ready:false,error:'设备已断开，请重新插入 USB 线后刷新设备'}))
-          void call(previousDevice?.platform === 'ios' ? 'stop_ios_screen_mirror' : 'stop_android_screen_mirror', previousConnection.serial).catch(() => {})
-          void call(previousDevice?.platform === 'ios' ? 'stop_ios_monitor' : 'stop_android_monitor').catch(() => {})
+          void call('stop_android_screen_mirror', previousConnection.serial).catch(() => {})
+          void call(selectedDeviceIsIos ? 'stop_ios_monitor' : 'stop_android_monitor').catch(() => {})
         } else if (nextConnected && !previousConnection) {
           showToast('设备已连接，需要更换设备时可以拔出 USB 线；Android 重新插入并授权后将自动连接，iPhone 可点击刷新设备')
         }
-        deviceConnectionRef.current = {connected:nextConnected,serial:nextSerial}
+        deviceConnectionRef.current = {connected:nextConnected,serial:connectedDevice?.serial || ''}
         setAndroidDevices(nextDevices)
         const firstError = Array.isArray(result.errors) && result.errors.length && !nextDevices.length ? String(result.errors[0].message || '') : ''
         setDeviceError(firstError)
         setDeviceToolState(current => ({...current,adb_available:result.android_available ?? true,ios_available:result.ios_available ?? current.ios_available,output_dir:result.output_dir || current.output_dir}))
+        const nextSerial = selectConnectedDeviceSerial(nextDevices, requestedSerial)
         selectedDeviceSerialRef.current = nextSerial
         setSelectedDeviceSerial(nextSerial)
       } else if (!result || !Array.isArray(result.devices)) {
@@ -2179,26 +2130,14 @@ export default function App() {
   }
   const refreshDevicesFromEventRef = useRef(refreshAndroidDevices)
   refreshDevicesFromEventRef.current = refreshAndroidDevices
-  const renewWdaSigning = async () => {
-    const nativeApi = api()
-    if (wdaSigningBusy || !selectedDeviceSerial || !nativeApi?.renew_ios_wda_signing) return
-    setWdaSigningBusy(true)
-    try {
-      const result = await nativeApi.renew_ios_wda_signing(selectedDeviceSerial)
-      showToast(result.message || (result.ok?'WDA 签名已更新':'WDA 签名更新失败'))
-    } catch (error) { showToast(String(error)) }
-    finally { setWdaSigningBusy(false) }
-  }
   const refreshSelectedDevice = async () => {
-    void refreshAndroidDevices()
-    if (iosReconnectRef.current || iosModeBusy) return
+    const mirrorGeneration = screenMirrorGenerationRef.current
+    await refreshAndroidDevices()
+    if (screenMirrorGenerationRef.current !== mirrorGeneration) return
     if (!selectedDeviceIsIos || !selectedDeviceSerial || !deviceReady ||
         selectedDeviceSerialRef.current !== selectedDeviceSerial) return
     const nativeApi = api()
     if (!hasApiMethod(nativeApi,'reconnect_ios_screen_mirror')) return
-    iosReconnectRef.current = true
-    setIosReconnectBusy(true)
-    const mirrorGeneration = ++screenMirrorGenerationRef.current
     screenImageSequenceRef.current = 0
     screenImageSessionRef.current = ''
     closeScreenDecoder()
@@ -2216,9 +2155,6 @@ export default function App() {
       if (screenMirrorGenerationRef.current !== mirrorGeneration || selectedDeviceSerialRef.current !== selectedDeviceSerial) return
       setScreenMirror(current => current.serial === selectedDeviceSerial && current.backend === iosMirrorBackend(iosMirrorMode) && !current.ready
         ? {...current,ok:false,active:false,error:String(error)} : current)
-    } finally {
-      iosReconnectRef.current = false
-      setIosReconnectBusy(false)
     }
   }
   useEffect(() => {
@@ -2262,20 +2198,23 @@ export default function App() {
     setConfig(current => ({...current, android_log_apps:applications}))
   }
   useEffect(() => {
-    if (dialogMode || !configReady || tab !== 'device' || !devicePageVisible) return
+    if (dialogMode || tab !== 'device') return
     if (config.platform !== 'macos') return
+    let pollTimer = 0
     let devicePollTimer = 0
     const activationTimer = window.setTimeout(() => {
       void refreshAndroidDevices(true)
       void refreshDeviceToolState()
+      pollTimer = window.setInterval(() => void refreshDeviceToolState(), 1200)
       // Events handle Android transport changes on both hosts; this is a UI/iOS fallback.
       devicePollTimer = window.setInterval(() => void refreshAndroidDevices(true), 60000)
     }, 140)
     return () => {
       window.clearTimeout(activationTimer)
+      window.clearInterval(pollTimer)
       window.clearInterval(devicePollTimer)
     }
-  }, [dialogMode,tab,config.platform,configReady,devicePageVisible])
+  }, [dialogMode,tab,config.platform])
   useEffect(() => {
     if (dialogMode || tab !== 'device') return
     if (!selectedDeviceSerial || !deviceReady) {
@@ -2439,8 +2378,7 @@ export default function App() {
     screenImageSequenceRef.current = 0
     screenImageSessionRef.current = ''
     closeScreenDecoder()
-    if (!deviceReady) setScreenMirror({ok:false,active:false,ready:false,serial:selectedDeviceSerial,backend:selectedDeviceIsIos ? iosMirrorBackend(iosMirrorMode) : 'scrcpy-stream',error:selectedDeviceSerial ? 'USB 连接已断开或设备尚未就绪' : ''})
-    if (!nativeWebView || !selectedDeviceSerial || !deviceReady) return
+    if (!nativeWebView || !selectedDeviceSerial) return
     let disposed = false
     // One WDA decode in flight and one newest waiting frame; stale previews never queue.
     let decodingWda = false
@@ -2525,7 +2463,6 @@ export default function App() {
           backend:String(message.backend || 'scrcpy-stream'),
           error:message.backend === 'ios-wda' && message.ready ? '' : String(message.error || ''),
           input_ready:message.input_ready, phase:message.phase,
-          signing:message.signing,
           width:Number(message.width || 0),
           height:Number(message.height || 0),
           codec:String(message.codec || ''),
@@ -2589,7 +2526,7 @@ export default function App() {
       nativeWebView.removeEventListener('message',onMessage)
       closeScreenDecoder()
     }
-  },[dialogMode,selectedDeviceSerial,selectedDeviceIsIos,iosMirrorMode,config.platform,deviceReady])
+  },[dialogMode,selectedDeviceSerial,selectedDeviceIsIos,iosMirrorMode,config.platform])
   // Preview switching and monitor switching may both need to finalize the same
   // iOS recording. Share the in-flight operation instead of stopping it twice.
   const stopIosMonitorForSwitch = () => {
@@ -2618,7 +2555,7 @@ export default function App() {
     const reusedSession = !!pendingStopTimer
 
     const updateState = (value:any) => {
-      if (cancelled || !value || screenMirrorGenerationRef.current !== mirrorGeneration) return
+      if (cancelled || !value) return
       setScreenMirror(current => {
         const firstFrameArrived = selectedDeviceIsIos && current.serial === selectedDeviceSerial && current.backend === backend && current.ready
         return {
@@ -2630,7 +2567,7 @@ export default function App() {
         error: firstFrameArrived ? '' : value.error || value.message || '',
         width:Number(value.width || 0),
         height:Number(value.height || 0),
-        codec:String(value.codec || ''), input_ready:value.input_ready, phase:value.phase, signing:value.signing,
+        codec:String(value.codec || ''), input_ready:value.input_ready, phase:value.phase,
         }
       })
     }
@@ -2660,8 +2597,6 @@ export default function App() {
     void start()
     return () => {
       cancelled = true
-      // A manual retry belongs to this lifecycle but may have advanced its generation.
-      const stopGeneration = screenMirrorGenerationRef.current
       const serial = selectedDeviceSerial
       const previousTimer = screenMirrorStopTimersRef.current.get(serial)
       if (previousTimer) window.clearTimeout(previousTimer)
@@ -2671,11 +2606,11 @@ export default function App() {
         const nativeApi = api()
         if (hasApiMethod(nativeApi, stopMethod)) {
           try {
-            const stopArgs = macIos ? [serial, iosMirrorMode, stopGeneration] : [serial]
+            const stopArgs = macIos ? [serial, iosMirrorMode, mirrorGeneration] : [serial]
             await nativeApi[stopMethod](...stopArgs)
           } catch {}
         }
-        setScreenMirror(current => screenMirrorGenerationRef.current === stopGeneration && current.serial === serial && current.backend === backend
+        setScreenMirror(current => screenMirrorGenerationRef.current === mirrorGeneration && current.serial === serial && current.backend === backend
           ? {ok:true,active:false,ready:false,serial,backend:backend,error:''}
           : current)
       }, 900)
@@ -2893,8 +2828,7 @@ export default function App() {
     monitorOperationRef.current = {id,path}
   },[dialogMode,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.session_id,monitorState.session_path])
   const switchIosMirrorMode = async (mode:IosMirrorMode) => {
-    if (mode === iosMirrorMode || iosModeBusy || monitorBusy || iosReconnectRef.current) return
-    const serial = selectedDeviceSerial
+    if (mode === iosMirrorMode || iosModeBusy || monitorBusy) return
     setIosModeBusy(true)
     try {
       if (monitorState.active && monitorState.platform === 'ios') {
@@ -2904,11 +2838,11 @@ export default function App() {
         await refreshDeviceLogRecords()
         if (stopped.video_error) throw new Error(stopped.video_error)
       }
-      if (selectedDeviceSerialRef.current !== serial) return
       monitorAutoStartAttemptRef.current = ''
       setIosInputError('')
       setScreenMirror({ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:iosMirrorBackend(mode),error:''})
-      setIosMirrorSelection({serial,mode})
+      try { localStorage.setItem('deskflow.iosMirrorMode',mode) } catch {}
+      setIosMirrorMode(mode)
     } catch (error) { showToast(String(error)) }
     finally { setIosModeBusy(false) }
   }
@@ -3012,20 +2946,12 @@ export default function App() {
     return () => window.clearTimeout(timer)
   },[phoneToolsActivated,iosMonitorRetryTick,dialogMode,monitorDialog,tab,config.platform,monitorState.platform,selectedDeviceSerial,selectedDeviceIsIos,deviceReady,monitorState.active,monitorState.pending,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active,iosModeBusy,iosMirrorMode,screenMirror.ready,screenMirror.serial,screenMirror.backend])
   const requestPhoneMonitorSubmission = async () => {
-    const belongsToSelection = (session:MonitorTask|undefined) =>
-      !!session?.active && session.device === selectedDeviceSerial && session.capture_healthy !== false
-    let session:MonitorTask|undefined = monitorState
-    if (!belongsToSelection(session) && config.platform === 'macos') {
-      const state = await call('get_device_tool_state')
-      if (!state || selectedDeviceSerialRef.current !== selectedDeviceSerial) return
-      session = state.monitor
-    }
-    if (!belongsToSelection(session) || !session) {
-      showToast('当前设备的日志监听尚未就绪，请检查手机工具中的监听状态', 'error')
+    if (!monitorState.active) {
+      showToast('当前设备尚未开始监听')
       return
     }
     monitorAutoStartAttemptRef.current = `dialog:${Date.now()}`
-    const snapshot = {...session}
+    const snapshot = {...monitorState}
     if (config.platform === 'macos') {
       setMonitorSession(snapshot)
       setMonitorTimelinePosition(normalizeMonitorSecond(Number(snapshot.duration_seconds) || 0))
@@ -3131,38 +3057,6 @@ export default function App() {
       setMonitorBusy(false)
       setScreenshotActionBusy(null)
     }
-  }
-  const openCanvasSubmission = async (frames:CanvasCapture[],includeOriginals:boolean) => {
-    const native=await waitForApi(1200)
-    if (!native?.stage_submission_image || !native.open_webview_dialog) throw new Error('当前宿主无法打开公共提单')
-    const batch=Date.now()
-    const stage=async(data:string,name:string)=>{
-      const result=await native.stage_submission_image(data,name)
-      const item=result?.ok?normalizeSupplementalImage(result.item,'defect_screenshot'):null
-      if (!item) throw new Error(result?.message||'截图附件准备失败')
-      return item
-    }
-    const composite=await stage(joinCanvasEvidence(frames),`双端对比-${batch}.png`)
-    const originals=includeOriginals?await Promise.all(frames.map((frame,index)=>
-      stage(frame.image.toDataURL('image/jpeg',0.96),`${frame.platform}-${index+1}-${batch}.jpg`))):[]
-    const logs=await native.stage_canvas_logs(frames.map(frame=>({serial:frame.serial,platform:frame.platform,timestamp:frame.timestamp})))
-    const comparisons=frames.map((frame,index)=>{
-      const side=frames.length===1?'设备':index===0?'左侧':'右侧'
-      const log=logs?.items?.[index]
-      return `${side}：${frame.platform==='ios'?'iOS':'Android'} · ${frame.label}，画面时间 ${new Date(frame.timestamp).toISOString()}，${log?.name?`日志 ${log.name}`:'无可用采集日志'}`
-    })
-    const session:MonitorTask={active:false,pending:false,screenshot_only:true,screenshot_path:composite.path,
-      canvas_log_paths:(logs?.items||[]).flatMap((item:{path?:string})=>item.path?[item.path]:[]),
-      device:'',device_name:'DeskFlow Canvas',path:'',session_path:'',session_id:`canvas-${batch}`,
-      started_at:new Date(batch).toISOString(),duration_seconds:0,segment_seconds:0,segment_count:0}
-    const template=monitorAiTemplate||aiPromptTemplates[0]||defaultAiPromptTemplate
-    const opened=await native.open_webview_dialog('monitor-report',{
-      session,analysis_record_id:session.session_id,device_name:session.device_name,
-      template_id:template.id,system_prompt:template.prompt,defect_second:0,
-      additional_context:[frames.length>1?'请对比双端 UI，分别标明两端现象及共同点。':'请分析设备截图与对应日志。',...comparisons].join('\n'),
-      supplemental_images:[composite,...originals],
-    })
-    if (!opened?.ok) throw new Error(opened?.message||'无法打开公共提单窗口')
   }
   useEffect(() => {
     window.openAiSubmission = () => {
@@ -3294,7 +3188,7 @@ export default function App() {
     const templateId = savedDraft&&aiPromptTemplates.some(item=>item.id===savedDraft.templateId)
       ? savedDraft.templateId
       : aiPromptTemplates[0].id
-    const opened = config.platform === 'macos' && !deviceLogsWindow ? null : await call('open_webview_dialog','monitor-report',{
+    const opened = config.platform === 'macos' ? null : await call('open_webview_dialog','monitor-report',{
       session:snapshot,
       selected_device:selectedDevice,
       selected_device_serial:selectedDeviceSerial,
@@ -3403,9 +3297,7 @@ export default function App() {
     }
     setMonitorBusy(true)
     try {
-      const stopped = monitorSession.platform === 'ios'
-        ? await call('stop_ios_monitor',true)
-        : await call('stop_android_monitor')
+      const stopped = await call(monitorSession.platform === 'ios' ? 'stop_ios_monitor' : 'stop_android_monitor')
       if (!stopped?.ok) {
         showToast(stopped?.message || '无法重置常驻采集')
         addDeviceOperation('手机监听', `${selectedDeviceName}：${stopped?.message || '无法重置常驻采集'}`, 'error')
@@ -3492,10 +3384,8 @@ export default function App() {
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
     const screenshotOnly = !!session.screenshot_only
-    const sessionIsIos = session.platform ? session.platform === 'ios' : selectedDeviceIsIos
-    const sessionDevice = session.device || selectedDeviceSerial
     const screenshotPath=screenshotOnly
-      ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||String(session.screenshot_path||'')
+      ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||''
       : ''
     const analysisRecordId = monitorAnalysisRecordId
     const previousSubmissionId = monitorPreviousSubmissionId
@@ -3543,20 +3433,19 @@ export default function App() {
           'submit_screenshot_ai_analysis', screenshotPath,
           monitorAiTemplate.name, systemPrompt, supplementalPrompt,
           supplementalImages.filter(item=>item.path!==screenshotPath),
-          ...(session.canvas_log_paths ? [session.canvas_log_paths] : []),
         )
       : analysisRecordId
       ? await callSubmission(
-          sessionIsIos ? 'submit_ios_log_ai_analysis' : 'submit_android_log_record_ai_analysis',
-          ...(sessionIsIos
-            ? [sessionDevice, session.path, defectSecond, monitorAiTemplate.name, systemPrompt,
+          selectedDeviceIsIos ? 'submit_ios_log_ai_analysis' : 'submit_android_log_record_ai_analysis',
+          ...(selectedDeviceIsIos
+            ? [selectedDeviceSerial, session.path, defectSecond, monitorAiTemplate.name, systemPrompt,
               supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, session.video_path||'', monitorIncludeDefectFrame]
-            : [sessionDevice, analysisRecordId, defectSecond, recordingRadius, monitorAiTemplate.name,
+            : [selectedDeviceSerial, analysisRecordId, defectSecond, recordingRadius, monitorAiTemplate.name,
               systemPrompt, supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame]),
         )
       : session.platform === 'ios'
       ? await callSubmission(
-          'submit_ios_log_ai_analysis', sessionDevice, session.path,
+          'submit_ios_log_ai_analysis', selectedDeviceSerial, session.path,
           defectSecond, monitorAiTemplate.name, systemPrompt, supplementalPrompt,
           previousSubmissionId, supplementalImages, defectFrameData, session.video_path||'', monitorIncludeDefectFrame,
         )
@@ -3802,15 +3691,12 @@ export default function App() {
   }
   const deleteScreenshotHistory = async (item:ScreenshotHistoryItem) => {
     if (screenshotSubmissionBusyRef.current || screenshotActionBusy) return
-    await screenshotSelectionWriteRef.current
     const result = await call('delete_screenshot_history', item.id)
     if (!result?.ok) {
       showToast(result?.message || '删除截图历史失败')
       return
     }
     screenshotHistoryOpenRef.current += 1
-    screenshotHistoryRefreshRef.current += 1
-    setScreenshotHistoryLoading(false)
     screenshotHistoryEditsRef.current.delete(item.id)
     setScreenshotSubmissionIds(ids => ids.filter(id => id !== item.id))
     setScreenshotHistory(items => items.filter(entry => entry.id !== item.id))
@@ -4417,11 +4303,7 @@ export default function App() {
   const requestedThemeAccent = String(config.theme_accent||'').toUpperCase()
   const normalizedThemeAccent = requestedThemeAccent==='#EC2D7A' ? '#C65D7B' : requestedThemeAccent
   const activeThemeAccent = themeAccents.find(item=>item.color===normalizedThemeAccent) || themeAccents[0]
-  const wdaSignatureExpired = screenMirror.backend === 'ios-wda' && screenMirror.phase === 'signature-expired'
-  const wdaSignatureUpdating = screenMirror.backend === 'ios-wda' && screenMirror.phase === 'signature-updating'
-  const wdaSignatureIssue = wdaSignatureExpired || screenMirror.phase === 'signature-untrusted'
-  const screenMirrorMessage = wdaSignatureUpdating ? '安装完成后将自动恢复独立控制。' : wdaSignatureIssue ? screenMirror.error
-    : phoneMirrorHint(selectedDeviceIsIos,iosMirrorMode,deviceReady,(screenMirror.error || '').trim())
+  const screenMirrorMessage = (screenMirror.error || '').split(/\r?\n/).filter(Boolean).pop() || ''
   const openSettings = () => {
     setClipboardPopup(false)
     setSettingsSection('appearance')
@@ -4510,14 +4392,12 @@ export default function App() {
     <AppHeader nativeWindowControls={config.platform==='macos'} model={{zentaoConnection, submissionRecordsOpen, openSubmissionRecords, call, windowFullscreen, toggleWindowFullscreen}} />
 
     <div className="body">
-      <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings, platform:config.platform,canvasAvailable:configReady&&hasApiMethod(api(),'subscribe_canvas_device')}} />
-      <main className={`main${tab==='device-canvas'?' canvas-main':''}`}>
+      <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings, platform:config.platform}} />
+      <main className="main">
         {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
         {tab==='screenshot'&&<section className="view screenshot-view"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><button className="primary" onClick={takeShot}><Camera size={16}/>立即截图</button></section>}
         {tab==='devicemesh'&&<section className="view devicemesh-page" aria-label="DeviceMesh"/>}
         {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}
-        {tab==='device-canvas'&&<DeviceCanvasView onOpenWindow={()=>void call('open_webview_dialog','device-canvas',{})}
-          onFullscreen={()=>void toggleWindowFullscreen()} onSubmit={openCanvasSubmission} onError={error=>showToast(error,'error')}/>}
         {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
           screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-coast-landmark>
@@ -4540,20 +4420,17 @@ export default function App() {
                     onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
                   {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
                     {screenMirror.error?<Monitor size={28}/>:<RefreshCw size={25} className="spinning"/>}
-                    <b>{wdaSignatureUpdating?'正在更新 WDA 签名':wdaSignatureExpired?'WDA 签名已过期':wdaSignatureIssue?'WDA 签名未受信任':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
-                    <span title={screenMirrorMessage}>{!selectedDevice?'连接设备后将自动显示实时画面':screenMirrorMessage}</span>
-                    {config.platform==='macos'&&selectedDeviceIsIos&&!wdaSignatureExpired&&!wdaSignatureUpdating&&<button type="button" className="secondary" disabled={iosReconnectBusy||iosModeBusy||monitorBusy||wdaSigningBusy} onClick={()=>void refreshSelectedDevice()}><RefreshCw size={15}/> {iosReconnectBusy?'正在重试…':'重试连接'}</button>}
+                    <b>{!selectedDevice?'等待设备连接':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
+                    <span title={screenMirrorMessage}>{!selectedDevice?'连接设备后将自动显示实时画面':screenMirrorMessage||(selectedDeviceIsIos?'请保持 iPhone 解锁并信任此 Mac':'请保持手机解锁并允许 USB 调试')}</span>
                   </div>}
                 </div>
               </div>
             </section>}
           selector={<>
               {config.platform==='macos'&&selectedDeviceIsIos&&<IosMirrorModeControl
-                mode={iosMirrorMode} busy={iosModeBusy||monitorBusy||phoneCaptureBusy||iosReconnectBusy||wdaSigningBusy||wdaSignatureUpdating}
+                mode={iosMirrorMode} busy={iosModeBusy||monitorBusy||phoneCaptureBusy}
                 connected={screenMirror.ready&&screenMirror.backend===iosMirrorBackend(iosMirrorMode)}
                 inputReady={!!screenMirror.input_ready} inputError={iosInputError}
-                signing={screenMirror.backend==='ios-wda'?screenMirror.signing:undefined}
-                signingBusy={wdaSigningBusy||wdaSignatureUpdating} onRenewSigning={()=>void renewWdaSigning()}
                 onChange={mode=>void switchIosMirrorMode(mode)} onHome={()=>postScreenControl({action:'home'})} onScreenshot={()=>void takePhoneMirrorShot()}/>}
               {selectedDevice&&!selectedDeviceIsIos&&!config.separate_screen_mode&&<AndroidScreenActions
                 connected={deviceReady&&screenMirror.ready&&screenMirror.serial===selectedDeviceSerial&&screenRevealState!=='waiting'}
@@ -4580,7 +4457,7 @@ export default function App() {
           monitor={selectedDevice&&<section className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`} data-coast-landmark>
                 <div className="device-action-compact">
                   <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">{selectedDeviceIsIos?'日志监听':'手机监听'}</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
-                  <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
+                  <button className="primary" type="button" aria-busy={monitorBusy} disabled={monitorBusy||!monitorState.active} onClick={requestPhoneMonitorSubmission}>{monitorBusy?<><LoaderCircle className="spinning" size={15}/>处理中</>:<><Sparkles size={15}/>AI 一键提单</>}</button>
                 </div>
               </section>}
           records={selectedDevice&&<section className="device-operation-panel" aria-label="操作记录" data-coast-landmark>
@@ -4632,11 +4509,7 @@ export default function App() {
        </div>
        <footer className="app-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><button type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
-    {dialogMode==='device-canvas'&&<div className={`app-shell canvas-standalone theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-      <DeviceCanvasView standalone onOpenWindow={()=>{}} onFullscreen={()=>void call('toggle_fullscreen')} onSubmit={openCanvasSubmission} onError={error=>showToast(error,'error')}/>
-      {toast&&<div className={`toast ${toastKind==='error'?'error':''}`} role="status">{toast}</div>}
-    </div>}
-    {!clipboardDialog&&!screenshotDialog&&dialogMode!=='device-canvas'&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     {(!nativeRecordsAvailable||submissionRecordsWindow)&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, selectedDeviceIsIos, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables}} />}

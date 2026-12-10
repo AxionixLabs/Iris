@@ -80,6 +80,19 @@ namespace DeskFlow.Native
             }
         }
 
+        internal Dictionary<string, object> ImportScreenshot(string dataUrl)
+        {
+            using (Bitmap image = BitmapFromDataUrl(dataUrl))
+            {
+                string id = EnsureHistory(null, dataUrl);
+                return new Dictionary<string, object>
+                {
+                    { "ok", true }, { "data", dataUrl }, { "width", image.Width },
+                    { "height", image.Height }, { "history_id", id }
+                };
+            }
+        }
+
         internal object GetHistory()
         {
             lock (gate) return history.Where(HasUsableImage).Select(PublicItem).ToArray();

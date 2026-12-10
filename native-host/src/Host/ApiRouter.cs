@@ -10,10 +10,6 @@ using System.Windows.Forms;
 
 namespace DeskFlow.Native
 {
-    /// <summary>
-    /// 原生宿主 RPC 路由中心，负责将前端 bridge 调用分发到各原生服务与窗口操作，
-    /// 并统一承担参数校验、配置归一化以及跨服务协作逻辑。
-    /// </summary>
     internal sealed class ApiRouter
     {
         private const string DefaultAiPromptTemplateId = "default-mobile-bug";
@@ -21,6 +17,8 @@ namespace DeskFlow.Native
         private const string LegacyDefaultAiPromptTemplateName = "通用移动端缺陷";
         private const string LegacyDefaultAiPrompt = "你是一名移动端软件缺陷分析助手。请结合日志、缺陷发生节点截图和录屏，识别最可能的故障现象与根因，并生成可直接提交到禅道的 Bug 信息，包括标题、复现步骤、实际结果、预期结果、影响范围和关键分析依据。不要编造附件中不存在的事实。";
         private const string DefaultAiPrompt = "项目上下文使用规则\r\n\r\n1. 当前测试项目为 Neewer Home AI 集成测试。\r\n2. 当前测试轮次为第一轮。\r\n3. Android 开发负责人为陈仕奇。\r\n4. iOS 开发负责人为陈仕奇。\r\n5. 上述信息用于辅助判断日志所属项目、平台及责任归属。\r\n6. 根据开发人员信息进行初步判定缺陷归属人。";
+        private const string LegacySafflowerAccent = "#EC2D7A";
+        private const string SafflowerAccent = "#C65D7B";
         private const int MaxMonitorFrameFiles = 20;
         private const long MaxMonitorFrameBytes = 20L * 1024L * 1024L;
         private static readonly HashSet<string> DingTalkContactUrls = new HashSet<string>(
@@ -35,7 +33,7 @@ namespace DeskFlow.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "theme", "theme_accent", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds", "submission_echo", "default_start_tab",
@@ -77,7 +75,6 @@ namespace DeskFlow.Native
             releases = releaseService;
             desktop = desktopIntegration;
             zentao = new ZentaoConfigService(configStore.UserDirectory);
-            // 调试解锁状态仅限当前会话有效，每次启动均清理旧持久化键并强制恢复标准视觉模式。
             sessionDebugMode = ApplicationVersion.DebugVersionEditable;
             config.RemoveKeys("debug_mode_unlocked");
             Dictionary<string, object> savedConfig = config.Get();
@@ -85,23 +82,18 @@ namespace DeskFlow.Native
                 config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
             Dictionary<string, object> currentConfig = config.Get();
             object rawStartTab;
-            // 默认启动页为 PC 桌面时延迟开启手机监听，避免未使用移动端功能时提前拉起 ADB/录屏监控。
             phoneMonitoringEnabled = !String.Equals(
                 JsonUtil.StringValue(currentConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
                 "pc-desktop", StringComparison.OrdinalIgnoreCase);
             if (phoneMonitoringEnabled) ConfigureAutomaticMonitor(currentConfig);
         }
 
-        // requestOwner 用于将文件选择器等模态框挂载到发起调用的独立子窗口上，避免被主窗口遮挡。
         internal object Invoke(string method, object[] args, Form requestOwner = null)
         {
             args = args ?? new object[0];
             switch (method)
             {
                 case "get_config": return GetConfig();
-                case "get_theme_packages": return form.GetThemePackages();
-                case "import_theme_package": return form.ImportThemePackage(requestOwner,sessionDebugMode);
-                case "export_theme_package": return form.ExportThemePackage(requestOwner,StringArg(args,0),sessionDebugMode);
                 case "get_pc_app_status": return pcLogs.GetAppStatus(StringArg(args, 0));
                 case "get_pc_app_details": return pcEnvironment.GetAppDetails(StringArg(args, 0));
                 case "get_pc_log_files": return pcLogs.GetLogFiles(StringArg(args, 0));
@@ -151,7 +143,6 @@ namespace DeskFlow.Native
                 case "choose_submission_images": return form.ChooseSubmissionImages(requestOwner);
                 case "stage_submission_image": return form.StageSubmissionImage(
                     StringArg(args, 0), StringArg(args, 1));
-                case "discard_staged_submission_image": return form.DiscardStagedSubmissionImage(StringArg(args, 0));
                 case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
                 case "open_webview_dialog": return form.OpenWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
@@ -244,15 +235,13 @@ namespace DeskFlow.Native
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
                 case "clear_clipboard_history": return clipboard.Clear();
                 case "import_screenshot": return StringArg(args, 1).Length == 0 ? (object)screenshot.ImportScreenshot(StringArg(args, 0)) : PhoneScreenshotCache.Current.Import(StringArg(args, 0), StringArg(args, 1));
-                case "phone_screenshot_pending": return SubmissionTaskStore.Current.Pending(PhoneScreenshotCache.Current.Pending());
-                case "get_storage_overview": return SubmissionTaskStore.Current.Overview();
-                case "cleanup_storage": return SubmissionTaskStore.Current.Overview(true);
+                case "phone_screenshot_pending": return PhoneScreenshotCache.Current.Pending();
                 case "phone_screenshot_history": return PhoneScreenshotCache.Current.History(StringArg(args, 0));
                 case "phone_screenshot_edit": return PhoneScreenshotCache.Current.Edit(StringArg(args, 0), Arg(args, 1), Arg(args, 2));
                 case "phone_screenshot_select": return PhoneScreenshotCache.Current.Select(StringArg(args, 0), StringListArg(args, 1));
                 case "phone_screenshot_stage": return PhoneScreenshotCache.Current.Stage(StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
                 case "take_screenshot": return form.CaptureScreenshot(true);
-                case "get_pending_screenshot": return form.GetPendingScreenshotAsync();
+                case "get_pending_screenshot": return form.GetPendingScreenshot();
                 case "get_screenshot_history": return screenshot.GetHistory();
                 case "get_screenshot_history_item": return StringArg(args, 0).StartsWith("phone-") ? PhoneScreenshotCache.Current.Get(StringArg(args, 0)) : screenshot.GetHistoryItem(StringArg(args, 0));
                 case "delete_screenshot_history": return StringArg(args, 0).StartsWith("phone-") ? PhoneScreenshotCache.Current.Delete(StringArg(args, 0)) : screenshot.DeleteHistory(StringArg(args, 0));
@@ -290,11 +279,19 @@ namespace DeskFlow.Native
         private Dictionary<string, object> GetConfig()
         {
             Dictionary<string, object> value = config.Get();
-            value.Remove("theme_accent");
+            object rawAccent;
+            if (value.TryGetValue("theme_accent", out rawAccent) &&
+                String.Equals(JsonUtil.StringValue(rawAccent, ""), LegacySafflowerAccent,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                value = config.Update(new Dictionary<string, object>
+                {
+                    { "theme_accent", SafflowerAccent }
+                });
+            }
             return DecorateConfig(value);
         }
 
-        // 仅接受白名单内的配置键并做范围收敛与规范化，再按变更字段按需刷新宿主外观、快捷键或监控策略。
         private Dictionary<string, object> SaveConfig(Dictionary<string, object> patch)
         {
             Dictionary<string, object> safe = patch
@@ -334,6 +331,13 @@ namespace DeskFlow.Native
                 if (form.IsThemeAvailable(scene)) safe["scene_theme"] = form.NormalizeThemeSelection(scene);
                 else safe.Remove("scene_theme");
             }
+            if (safe.ContainsKey("theme_accent"))
+            {
+                string accent = JsonUtil.StringValue(safe["theme_accent"], "#DE7622").ToUpperInvariant();
+                if (accent == LegacySafflowerAccent) accent = SafflowerAccent;
+                string[] allowedAccents = { "#DE7622", SafflowerAccent, "#80766E", "#813C85", "#F596AA", "#F2A900" };
+                if (!allowedAccents.Contains(accent)) safe.Remove("theme_accent"); else safe["theme_accent"] = accent;
+            }
             if (safe.ContainsKey("window_opacity"))
                 safe["window_opacity"] = form.SetWindowOpacity(safe["window_opacity"], false);
             if (safe.ContainsKey("screenshot_output_dir"))
@@ -371,8 +375,7 @@ namespace DeskFlow.Native
 
         private Dictionary<string, object> DecorateConfig(Dictionary<string, object> value)
         {
-            value.Remove("theme_accent");
-            value["visual_mode"] = "normal"; // 兼容旧版配置字段。
+            value["visual_mode"] = "normal"; // Legacy configuration compatibility.
             value["scene_theme"] = form.NormalizeThemeSelection(JsonUtil.StringValue(value.ContainsKey("scene_theme") ? value["scene_theme"] : null, "none"));
             value["submission_echo"] = SubmissionEchoEnabled(value);
             object rawTemplates;
@@ -463,7 +466,6 @@ namespace DeskFlow.Native
                 .Select(item => JsonUtil.StringValue(item["package"], "")));
         }
 
-        // 若启动时因默认停留在 PC 页而未启用手机监听，则在首次查询设备时懒启动跟踪与监控工具。
         private object GetAndroidDevices(string serial, bool forceDetails)
         {
             lock (phoneMonitoringGate)
@@ -479,7 +481,6 @@ namespace DeskFlow.Native
             return devices.GetDevices(serial, forceDetails);
         }
 
-        // 优先保留用户已配置的应用显示名，同时将设备新解析出的应用名回写缓存以减少重复识别。
         private Dictionary<string, object> GetAndroidLogApps(string serial)
         {
             Dictionary<string, object> current = config.Get();
@@ -559,7 +560,6 @@ namespace DeskFlow.Native
             return applications;
         }
 
-        // 校验并裁剪自定义提示词模板，同时将仍保留旧版默认文案的模板平滑升级为新版默认配置。
         private static List<Dictionary<string, object>> NormalizeAiPromptTemplates(object raw)
         {
             List<Dictionary<string, object>> templates = new List<Dictionary<string, object>>();
@@ -618,7 +618,6 @@ namespace DeskFlow.Native
             object succeeded;
             if (!result.TryGetValue("ok", out succeeded) || !JsonUtil.BoolValue(succeeded, false)) return result;
 
-            // 若前端尚未持有历史记录 ID，先为当前待处理截图补建历史条目再记录复制状态。
             if (String.IsNullOrWhiteSpace(historyId))
             {
                 Dictionary<string, object> pending = form.GetPendingScreenshot();
@@ -726,7 +725,7 @@ namespace DeskFlow.Native
             }
         }
 
-        // 系统图片查看器需要打开磁盘上的真实文件，因此只保留最近几张快照避免目录膨胀。
+        // The frame viewer opens a real file, so keep only the most recent snapshots.
         private static void PruneMonitorFrames(string directory)
         {
             try
@@ -742,7 +741,6 @@ namespace DeskFlow.Native
             catch { }
         }
 
-        // 提交前重新向服务端校验任务状态、修订号与禅道用户列表，防止前端缓存过期导致误提单。
         private Dictionary<string, object> ConfirmPcLogAnalysis(object[] args)
         {
             string submissionId = StringArg(args, 0);
@@ -775,7 +773,8 @@ namespace DeskFlow.Native
             return Path.Combine(config.UserDirectory, "monitor_frames");
         }
 
-        // 帧快照仅用于让系统图片查看器展示当前帧，提单确认完成后即可清理。
+        // Frame snapshots only exist so the system viewer can display the current
+        // frame. Once a submission is accepted they are no longer needed.
         internal void ClearMonitorFrames()
         {
             try

@@ -33,10 +33,7 @@ try {
     var a = Stage(cache,ios); var b = Stage(cache,android);
     Check(a == Stage(cache,ios),"identical staged edits reused");
     Check(Begin(cache,"job",a,b) == "","register original task before upload");
-    Check((bool)Row(Call(cache,"Delete",ios))["ok"] &&
-        Rows(Call(cache,"History","ios:test")).All(item => !Equals(item["id"],ios)) &&
-        !File.Exists(Path.Combine(root,"TemporaryPhoneScreenshots",ios+".png")) && File.Exists(a),
-        "delete removes history and its original immediately, keeping only the task's staged copy");
+    Check(!(bool)Row(Call(cache,"Delete",ios))["ok"],"pending screenshot cannot be manually deleted");
     var duplicates = new System.Collections.Concurrent.ConcurrentBag<string>();
     Parallel.For(0,20,i => duplicates.Add(Begin(cache,"retry"+i,a)));
     Check(duplicates.All(id=>id=="job") && Rows(Call(cache,"Pending")).Count==1,"concurrent/reduced selections reuse original task");
@@ -57,13 +54,12 @@ try {
     var orphan = Path.Combine(root,"TemporaryPhoneScreenshots","orphan.png"); File.WriteAllText(orphan,"orphan");
     cache = Open(root); // Abrupt restart without Collect.
     Check(Rows(Call(cache,"History","ios:test")).Count==1 && !File.Exists(orphan),"startup reclaims unreferenced evidence and orphan files");
-    Check(File.Exists(a)&&File.Exists(b)&&!(bool)Row(Call(cache,"Get",ios))["ok"],"restart preserves task attachments and history deletion");
+    Check(File.Exists(a)&&File.Exists(b)&&(bool)Row(Call(cache,"Get",ios))["selected"],"crash recovery preserves pending originals, edits, selection and copies");
     var remaining = Import(cache,"ios:test");
     Call(cache,"Observe","job",Receipt());
-    Check(!File.Exists(a)&&!File.Exists(b)&&Rows(Call(cache,"Pending")).Count==0,"complete ticket and attachment receipts clean staged copies");
-    Check(Rows(Call(cache,"History","ios:test")).Any(item => Equals(item["id"],remaining)) &&
-        Rows(Call(cache,"History","android:test")).Single()["id"].Equals(android),"history remains separate from task completion");
-    Call(cache,"Collect"); Check(Rows(Call(cache,"History","ios:test")).Count==2,"normal exit preserves screenshot history");
+    Check(!File.Exists(a)&&!File.Exists(b)&&Rows(Call(cache,"Pending")).Count==0,"complete ticket and attachment receipts clean submitted originals and staged copies");
+    Check(Rows(Call(cache,"History","ios:test")).Single()["id"].Equals(remaining),"unsubmitted screenshots survive successful submission");
+    Call(cache,"Collect"); Check(Rows(Call(cache,"History","ios:test")).Count==0,"normal exit reclaims unreferenced screenshots");
     var invalidRoot=Path.Combine(root,"corrupt"); var invalidDir=Path.Combine(invalidRoot,"TemporaryPhoneScreenshots"); Directory.CreateDirectory(invalidDir);
     var evidence=Path.Combine(invalidDir,"evidence.png"); File.WriteAllText(evidence,"evidence");
     File.WriteAllText(Path.Combine(invalidDir,"pending-evidence.json"),"{}"); var corrupt=Open(invalidRoot); Call(corrupt,"Collect");
@@ -117,7 +113,7 @@ try {
         attachmentType.GetField(pair.Key,BindingFlags.Instance|BindingFlags.NonPublic)!.SetValue(attachment,pair.Value);
     var attachments=Array.CreateInstance(attachmentType,1); attachments.SetValue(attachment,0);
     var post=monitorType.GetMethod("PostSubmission",BindingFlags.Instance|BindingFlags.NonPublic)!;
-    Dictionary<string,object> Post(string id) => Row(post.Invoke(service,new object[]{attachments,id,"manual","","test-token","cache-test",true,""}));
+    Dictionary<string,object> Post(string id) => Row(post.Invoke(service,new object[]{attachments,id,"manual","","test-token","cache-test",true}));
     var queued=Post("http-job");
     Check((bool)queued["ok"] && File.Exists(httpFile),"real multipart POST registers and retains queued evidence");
     var partial=Post("http-retry");
@@ -125,7 +121,7 @@ try {
     var completed=Post("http-retry-again");
     await server.WaitAsync(TimeSpan.FromSeconds(10));
     Check(methods.SequenceEqual(new[]{"POST","GET","GET"}),"HTTP retries never create a second ticket");
-    Check((bool)completed["ok"] && !File.Exists(httpFile) && Rows(Call(httpCache,"History","ios:http")).Count==1,
+    Check((bool)completed["ok"] && !File.Exists(httpFile) && Rows(Call(httpCache,"History","ios:http")).Count==0,
         "production HTTP response normalization cleans only on complete receipts");
     type.GetField("Current",BindingFlags.Static|BindingFlags.NonPublic)!.SetValue(null,null);
     Console.WriteLine("All screenshot cache checks passed.");

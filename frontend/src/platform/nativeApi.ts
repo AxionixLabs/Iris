@@ -20,31 +20,10 @@ export type WindowTransitionNativeApi = {
   toggle_fullscreen:(options?:WindowTransitionOptions)=>Promise<WindowFullscreenResult>
   complete_window_transition:(transitionId:string)=>Promise<{ok:boolean;message?:string}>
 }
-export type StorageFile = {
-  path:string
-  name:string
-  category:string
-  size:number
-  protected:boolean
-  reason:string
-}
-export type StorageOverview = {
-  ok:boolean
-  message:string
-  files:StorageFile[]
-  total_bytes:number
-  protected_bytes:number
-  reclaimable_bytes:number
-}
-export type StorageCleanupResult = StorageOverview & {deleted_count:number}
-export type StorageNativeApi = {
-  get_storage_overview:()=>Promise<StorageOverview>
-  cleanup_storage:()=>Promise<StorageCleanupResult>
-}
 export type IosMirrorMode = 'native' | 'wda'
 export const iosMirrorBackend = (mode:IosMirrorMode) => mode === 'wda' ? 'ios-wda' : 'ios-native-window'
 
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & StorageNativeApi> & {
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi> & {
   phone_screenshot_pending?: () => Promise<any>
   phone_screenshot_history?:(device:string)=>Promise<import("../domain/types").ScreenshotHistoryItem[]>
   phone_screenshot_edit?:(id:string,annotations:unknown[],selection:unknown)=>Promise<{ok:boolean;message?:string}>
@@ -52,11 +31,6 @@ export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partia
   phone_screenshot_stage?:(id:string,data:string,name:string)=>Promise<any>
   import_screenshot?:(data:string,device?:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; message?:string}>
   take_ios_mirror_screenshot?:(serial:string)=>Promise<{ok:boolean; data?:string; width?:number; height?:number; history_id?:string; error?:string}>
-  renew_ios_wda_signing?:(serial:string)=>Promise<{ok:boolean; message?:string}>
-  subscribe_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<import('../domain/types').ScreenMirrorState>
-  capture_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<{ok:boolean;serial:string;data:string;timestamp:number}>
-  unsubscribe_canvas_device?:(serial:string,platform:'ios'|'android',lease:string)=>Promise<{ok:boolean}>
-  canvas_screen_control?:(serial:string,platform:'ios'|'android',payload:Record<string,unknown>,lease:string)=>Promise<{ok:boolean;message?:string}>
 }
 // Optional final boolean for device submission RPCs. False explicitly omits the
 // default video frame; the native host must not regenerate it as a fallback.
@@ -72,7 +46,6 @@ export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:impo
 
 declare global {
   interface Window {
-    __deskflowDialogParams?:string
     deskflowNative?: { api:NativeApi; platform?:'macos'|'windows' }
     chrome?: { webview?: {
       postMessage:(message:unknown)=>void
@@ -131,11 +104,4 @@ export async function callReleaseApi<K extends keyof ReleaseNativeApi>(method:K,
   if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持测试包功能，请重启更新后的 DeskFlow')
   const invoke = nativeApi[method] as (...values:Parameters<ReleaseNativeApi[K]>)=>ReturnType<ReleaseNativeApi[K]>
   return await invoke(...args) as Awaited<ReturnType<ReleaseNativeApi[K]>>
-}
-
-export async function callStorageApi<K extends keyof StorageNativeApi>(method:K):Promise<Awaited<ReturnType<StorageNativeApi[K]>>> {
-  const nativeApi = await waitForApi(3000)
-  if (!hasApiMethod(nativeApi,method)) throw new Error('当前宿主不支持存储管理，请更新并重启 DeskFlow')
-  const invoke = nativeApi[method] as StorageNativeApi[K]
-  return await invoke() as Awaited<ReturnType<StorageNativeApi[K]>>
 }

@@ -168,5 +168,3 @@ export function createCoastalDecorations(gl:WebGL2RenderingContext,palette:Coast
     },dispose,
   }
 }
-
-

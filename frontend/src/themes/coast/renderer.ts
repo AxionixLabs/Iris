@@ -268,4 +268,3 @@ export function createCoastalRenderer(canvas:HTMLCanvasElement,palette:CoastalPa
     dispose(){disposed=true;active=false;release()},
   }
 }
-

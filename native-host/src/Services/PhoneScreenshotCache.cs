@@ -35,8 +35,7 @@ namespace DeskFlow.Native
                     if (items.Any(row => !Text(row,"id").StartsWith("phone-") || Text(row,"device") == "" || !Owns(Text(row,"path"))) ||
                         items.Select(row => Text(row,"id")).Distinct().Count() != items.Count ||
                         items.Select(row => Text(row,"path")).Distinct().Count() != items.Count ||
-                        stages.Any(row => !Owns(Text(row,"path")) ||
-                            (!items.Any(item => Text(item,"id") == Text(row,"source")) && !LegacyPins(Text(row,"path")))) ||
+                        stages.Any(row => !Owns(Text(row,"path")) || !items.Any(item => Text(item,"id") == Text(row,"source"))) ||
                         jobs.Select(row => Text(row,"id")).Distinct().Count() != jobs.Count)
                         throw new InvalidDataException("Invalid evidence manifest");
                     foreach (var job in jobs)
@@ -156,35 +155,24 @@ namespace DeskFlow.Native
                 Save(); return new Dictionary<string, object> {{"ok",true}};
             }
         }
-        private bool LegacyPins(string path)
+        private bool Pinned(string source)
         {
-            return jobs.Any(job => Rows(Value(job,"files")).Any(file => Text(file,"path") == path));
+            return jobs.Any(job => Rows(Value(job,"files")).Any(file => Text(file,"source") == source));
         }
         internal object Delete(string id)
         {
             lock (gate)
             {
-                if (!readable) return new Dictionary<string, object> {{"ok",false},{"message","截图历史索引无法读取"}};
-                var removed = items.Where(item => Text(item,"id") == id).ToArray();
-                var unused = stages.Where(stage => Text(stage,"source") == id && !LegacyPins(Text(stage,"path"))).ToArray();
-                items.RemoveAll(item => Text(item,"id") == id);
-                foreach (var stage in unused) stages.Remove(stage);
-                try { Save(); }
-                catch { items.AddRange(removed); stages.AddRange(unused); throw; }
-                foreach (var row in removed.Concat(unused)) DeleteFile(Text(row,"path"));
-                return new Dictionary<string, object> {{"ok",true}};
+                if (Pinned(id)) return new Dictionary<string, object> {{"ok",false},{"message","该截图仍关联待确认的提单任务，已保留附件，请先确认任务结果"}};
+                RemoveSource(id); Save(); return new Dictionary<string, object> {{"ok",true}};
             }
         }
-        private void DeleteFile(string path)
+        private void DeleteFile(string path) { if (Owns(path) && File.Exists(path)) File.Delete(path); }
+        private void RemoveSource(string id)
         {
-            if (!Owns(path) || LegacyPins(path)) return;
-            try
-            {
-                if (SubmissionTaskStore.Current == null) File.Delete(path);
-                else SubmissionTaskStore.Current.DeleteUnprotected(path);
-            }
-            catch (IOException failure) { NativeLog.Write("Screenshot cleanup deferred: " + failure.Message); }
-            catch (UnauthorizedAccessException failure) { NativeLog.Write("Screenshot cleanup deferred: " + failure.Message); }
+            foreach (var row in items.Where(item => Text(item,"id") == id)) DeleteFile(Text(row,"path"));
+            foreach (var row in stages.Where(item => Text(item,"source") == id)) DeleteFile(Text(row,"path"));
+            items.RemoveAll(item => Text(item,"id") == id); stages.RemoveAll(item => Text(item,"source") == id);
         }
         internal object Stage(string id, string data, string name)
         {
@@ -223,33 +211,28 @@ namespace DeskFlow.Native
         {
             lock (gate) { var job = jobs.FirstOrDefault(row => Text(row,"id") == id); return job == null ? "" : Text(job,"endpoint"); }
         }
-        internal string FindPending(IEnumerable<string> paths)
-        {
-            lock (gate)
-            {
-                var selected = new HashSet<string>(paths);
-                var sources = new HashSet<string>(stages.Where(stage => selected.Contains(Text(stage,"path"))).Select(stage => Text(stage,"source")));
-                var job = jobs.FirstOrDefault(row => Rows(Value(row,"files")).Any(file =>
-                    selected.Contains(Text(file,"path")) || sources.Contains(Text(file,"source"))));
-                return job == null ? "" : Text(job,"id");
-            }
-        }
         internal void Observe(string id, Dictionary<string,object> response)
         {
             lock (gate)
             {
                 var job = jobs.FirstOrDefault(row => Text(row,"id") == id);
-                if (!readable || job == null || !(Value(response,"ok") is bool) || !(bool)Value(response,"ok") ||
+                if (job == null || !(Value(response,"ok") is bool) || !(bool)Value(response,"ok") ||
                     (Text(response,"submissionId") != "" && Text(response,"submissionId") != id) ||
-                    (Text(response,"submission_id") != "" && Text(response,"submission_id") != id) ||
-                    !SubmissionTaskStore.CanReleaseAttachments(response, Rows(Value(job,"files")))) return;
-                var paths = new HashSet<string>(Rows(Value(job,"files")).Select(file => Text(file,"path")));
+                    (Text(response,"analysis_status") != "analyzed" && Text(response,"status") != "analyzed")) return;
+                var outcome = Value(response,"outcome") as Dictionary<string,object>;
+                long bugId;
+                if (outcome == null || Text(outcome,"action") != "create_bug" || !Int64.TryParse(Text(outcome,"bugId"),out bugId) || bugId <= 0) return;
+                var receipts = Rows(Value(outcome,"attachments")).ToList();
+                foreach (var file in Rows(Value(job,"files")))
+                {
+                    var receipt = receipts.FirstOrDefault(row => Text(row,"fileName") == Text(file,"name") && Value(row,"attached") is bool && (bool)Value(row,"attached"));
+                    if (receipt == null) return;
+                    receipts.Remove(receipt);
+                }
+                var sources = Rows(Value(job,"files")).Select(file => Text(file,"source")).Where(source => source != "").Distinct().ToArray();
                 jobs.Remove(job);
-                var removed = stages.Where(stage => paths.Contains(Text(stage,"path")) && !LegacyPins(Text(stage,"path"))).ToArray();
-                foreach (var stage in removed) stages.Remove(stage);
-                try { Save(); }
-                catch { jobs.Add(job); stages.AddRange(removed); throw; }
-                foreach (var stage in removed) DeleteFile(Text(stage,"path"));
+                foreach (string source in sources) if (!Pinned(source)) RemoveSource(source);
+                Save();
             }
         }
         internal void Collect()
@@ -257,12 +240,10 @@ namespace DeskFlow.Native
             lock (gate)
             {
                 if (!readable) return;
-                items.RemoveAll(item => !File.Exists(Text(item,"path")));
-                stages.RemoveAll(stage => !LegacyPins(Text(stage,"path")) &&
-                    (!File.Exists(Text(stage,"path")) || !items.Any(item => Text(item,"id") == Text(stage,"source"))));
+                foreach (string id in items.Select(item => Text(item,"id")).ToArray()) if (!Pinned(id)) RemoveSource(id);
                 var keep = new HashSet<string>(items.Select(item => Text(item,"path")).Concat(stages.Select(stage => Text(stage,"path"))));
-                Save();
                 foreach (string file in Directory.GetFiles(root,"*.png")) if (!keep.Contains(file)) DeleteFile(file);
+                Save();
             }
         }
     }

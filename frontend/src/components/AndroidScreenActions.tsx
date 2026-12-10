@@ -1,4 +1,4 @@
-import { Camera, Home } from 'lucide-react'
+import { Camera, Home } from '../themes/icons'
 
 type Props = {
   connected:boolean
