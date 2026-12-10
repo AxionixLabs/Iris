@@ -126,7 +126,3 @@ export function extractThemeBundle(buffer,directory){
   for(const [path,data]of verified.entries){const target=join(directory,path);mkdirSync(dirname(target),{recursive:true});writeFileSync(target,data,{flag:'wx'})}
   return verified
 }
-export function packageThemeDirectory(directory,outFile,compiledManifest){
-  const result=createThemeBundle({directory,compiledManifest});mkdirSync(dirname(outFile),{recursive:true});writeFileSync(outFile,result.buffer);return {manifest:result.manifest,size:result.buffer.length,sha256:hash(result.buffer)}
-}
-export function readBundleFile(bundle,path){return verifyThemeBundle(bundle).entries.get(path)}

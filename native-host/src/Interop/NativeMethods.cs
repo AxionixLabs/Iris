@@ -115,9 +115,6 @@ namespace Iris.Native
         internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
         [DllImport("dwmapi.dll")]
-        internal static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
-
-        [DllImport("dwmapi.dll")]
         internal static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
 
         [DllImport("dwmapi.dll")]

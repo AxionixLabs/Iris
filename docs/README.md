@@ -8,7 +8,7 @@
 | --- | --- |
 | [工程架构](architecture.md) | 前端、原生、平台边界及构建/更新链路 |
 | [当前硬编码与工程待办](hardcoded-parameters-audit.md) | 已完成、部分完成和未完成事项，不沿用旧审计统计 |
-| [GitLab 发布](gitlab-release-upload.md) | 命名、协议、上传说明及当前脚本差异；发布前必须处理已标明的协议冲突 |
+| [GitHub 发布](github-release-upload.md) | 命名、协议、上传说明及当前脚本差异；发布前必须处理已标明的协议冲突 |
 | [macOS 迁移](macos-migration-progress.md) | 平台契约、Windows 验证范围及尚未完成的跨平台能力 |
 | [诊断日志](logging.md) | 日志路径、归档、脱敏与事件 |
 
