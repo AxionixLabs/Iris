@@ -1,0 +1,88 @@
+{
+  "footer": {
+    "base": {
+      "borderTop": "1px solid #3b2f25",
+      "background": "#342D30",
+      "padding": "0 17px",
+      "text": "#DCD2CE",
+      "paddingBlock": "4px"
+    },
+    "light": {
+      "borderColor": "#ece5df",
+      "background": "#FFFCF7",
+      "text": "#574A43"
+    }
+  },
+  "footerB": {
+    "base": {
+      "text": "#DCD2CE",
+      "marginLeft": "5px"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "appFooterMeta": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "appFooterVersion": {
+    "base": {
+      "marginLeft": "3px"
+    }
+  },
+  "appFooterFeedbackTrigger": {
+    "base": {
+      "gap": "5px",
+      "padding": "0 2px"
+    }
+  },
+  "appFooterFeedbackPopover": {
+    "base": {
+      "gap": "3px",
+      "padding": "8px",
+      "border": "1px solid color-mix(in srgb,var(--df-accent) 22%,rgba(255,255,255,.22))",
+      "borderRadius": "9px",
+      "background": "rgba(43,34,26,.68)",
+      "shadow": "0 14px 32px rgba(0,0,0,.3)"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 20%,rgba(128,105,86,.22))",
+      "background": "rgba(251,249,248,.72)",
+      "shadow": "0 14px 32px rgba(94,74,57,.18)"
+    }
+  },
+  "appFooterFeedbackPopoverAfter": {
+    "base": {
+      "borderRight": "1px solid color-mix(in srgb,var(--df-accent) 22%,rgba(255,255,255,.22))",
+      "borderBottom": "1px solid color-mix(in srgb,var(--df-accent) 22%,rgba(255,255,255,.22))",
+      "background": "rgba(43,34,26,.78)"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 20%,rgba(128,105,86,.22))",
+      "background": "rgba(251,249,248,.86)"
+    }
+  },
+  "appFooterFeedbackTitle": {
+    "base": {
+      "padding": "2px 7px 5px",
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "appShellFooter": {
+    "native": {
+      "background": "#342D30",
+      "borderColor": "rgba(119,96,77,.36)"
+    }
+  },
+  "appShellThemeLightFooter": {
+    "lightNative": {
+      "background": "#FFFCF7",
+      "borderColor": "rgba(212,197,185,.5)"
+    }
+  }
+}

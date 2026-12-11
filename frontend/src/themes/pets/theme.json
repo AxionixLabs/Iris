@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 5,
+  "id": "pets",
+  "name": "萌宠出没",
+  "description": "奶油暖阳与暖夜微光，毛绒伙伴在留白处轻轻出没。",
+  "version": "1.2.0",
+  "format": "iris-theme",
+  "assets": {
+    "logo": "./assets/logo.ico"
+  }
+}

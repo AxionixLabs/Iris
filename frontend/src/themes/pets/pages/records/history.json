@@ -1,0 +1,137 @@
+{
+  "waitingMessage": {
+    "base": {
+      "margin": "4px 0 0"
+    }
+  },
+  "readyStatus": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "recordStatusStatusFailedStatusExpired": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "topbarSubmissionRecords": {
+    "base": {
+      "marginLeft": "2px",
+      "padding": "0 2px"
+    }
+  },
+  "recordDialogSubmissionRecordsHeading": {
+    "base": {
+      "paddingRight": "12px",
+      "padding": "6px 14px 6px 16px"
+    }
+  },
+  "recordList": {
+    "base": {
+      "padding": "14px 12px 16px",
+      "gap": "8px"
+    }
+  },
+  "recordEmpty": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "recordItem": {
+    "base": {
+      "gap": "11px",
+      "padding": "12px 11px 11px 10px"
+    }
+  },
+  "recordCopy": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "recordCopyDiv": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "recordCopyEm": {
+    "base": {
+      "padding": "2px 5px",
+      "borderRadius": "4px"
+    }
+  },
+  "recordCopyEmStatusAwaitingConfirmation": {
+    "base": {
+      "background": "color-mix(in srgb,#ab8e77 14%,transparent)",
+      "text": "#DCD2CE"
+    }
+  },
+  "recordHeadingMain": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "recordHeadingIcon": {
+    "base": {
+      "border": "1px solid var(--df-ui-accent-border)",
+      "borderRadius": "9px"
+    }
+  },
+  "recordHeadingMainSpan": {
+    "base": {
+      "gap": "1px"
+    }
+  },
+  "recordCount": {
+    "base": {
+      "padding": "0 7px",
+      "border": "1px solid var(--df-ui-accent-border)",
+      "borderRadius": "999px"
+    }
+  },
+  "recordItemClickableHover": {
+    "base": {
+      "shadow": "0 8px 20px rgba(0,0,0,.14)"
+    },
+    "light": {
+      "background": "rgba(238,231,226,.72)",
+      "borderColor": "rgba(163,131,105,.38)",
+      "shadow": "0 8px 20px rgba(81,64,50,.14)"
+    }
+  },
+  "recordStatusMark": {
+    "base": {
+      "borderRadius": "999px"
+    }
+  },
+  "recordStatusMarkStatusAwaitingConfirmation": {
+    "base": {
+      "background": "#ab8e77"
+    }
+  },
+  "recordTitleRow": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "recordSource": {
+    "base": {
+      "padding": "4px 9px",
+      "border": "1px solid var(--df-line-strong)",
+      "borderRadius": "999px"
+    },
+    "light": {
+      "borderColor": "rgba(167,136,111,.3)"
+    }
+  },
+  "recordMeta": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "recordMetaSubmissionRecordStatus": {
+    "base": {
+      "padding": "3px 7px",
+      "borderRadius": "999px"
+    }
+  }
+}

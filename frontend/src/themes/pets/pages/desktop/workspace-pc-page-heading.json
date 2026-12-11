@@ -1,0 +1,350 @@
+{
+  "pcPageHeading": {
+    "base": {
+      "gap": "18px",
+      "marginBottom": "12px"
+    }
+  },
+  "pcPageTitle": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "pcSoftwareSelect": {
+    "base": {
+      "gap": "16px",
+      "marginBottom": "16px",
+      "narrowPreview": {
+        "gap": "7px"
+      }
+    }
+  },
+  "pcSoftwareSelectSelect": {
+    "base": {
+      "padding": "8px 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcAppStatus": {
+    "base": {
+      "gap": "13px",
+      "padding": "12px 16px"
+    }
+  },
+  "pcAppStatusDiv": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "pcStateDotReady": {
+    "base": {
+      "background": "#92735a"
+    }
+  },
+  "pcPathRow": {
+    "base": {
+      "gap": "9px",
+      "padding": "12px 2px"
+    }
+  },
+  "pcInfoSection": {
+    "base": {
+      "marginTop": "4px",
+      "padding": "9px 0 1px",
+      "borderTop": "1px solid var(--df-ui-border)"
+    }
+  },
+  "pcInfoHeading": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "pcInfoToggle": {
+    "base": {
+      "gap": "5px",
+      "padding": "0 8px"
+    }
+  },
+  "pcInfoSummary": {
+    "base": {
+      "gap": "1px",
+      "marginTop": "7px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "pcInfoSummaryDiv": {
+    "base": {
+      "gap": "3px",
+      "padding": "7px 10px"
+    }
+  },
+  "pcInfoGrid": {
+    "base": {
+      "gap": "1px",
+      "marginTop": "6px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "pcInfoGridDiv": {
+    "base": {
+      "gap": "3px",
+      "padding": "7px 10px"
+    }
+  },
+  "pcWorkspace": {
+    "base": {
+      "gap": "24px",
+      "marginTop": "20px",
+      "compactDesktop": {
+        "gap": "20px"
+      }
+    }
+  },
+  "pcFileSection": {
+    "base": {
+      "borderRight": "1px solid var(--df-ui-border)",
+      "paddingRight": "24px",
+      "compactDesktop": {
+        "borderBottom": "1px solid var(--df-ui-border)",
+        "padding": "0 0 18px"
+      }
+    }
+  },
+  "pcSectionHeading": {
+    "base": {
+      "gap": "12px",
+      "marginBottom": "13px"
+    }
+  },
+  "pcFileList": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "pcFileRow": {
+    "base": {
+      "gap": "11px",
+      "padding": "8px 10px"
+    }
+  },
+  "pcFileRowSpan": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "pcField": {
+    "base": {
+      "gap": "7px",
+      "marginBottom": "12px"
+    }
+  },
+  "pcFieldInput": {
+    "base": {
+      "padding": "8px 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcSubmitRowButton": {
+    "base": {
+      "border": "1px solid var(--df-accent)"
+    }
+  },
+  "pcError": {
+    "base": {
+      "gap": "8px",
+      "marginTop": "18px",
+      "text": "#FFADB4"
+    }
+  },
+  "themeLightPcError": {
+    "base": {
+      "text": "#AA3446"
+    }
+  },
+  "pcPreviewSection": {
+    "base": {
+      "marginTop": "30px",
+      "paddingTop": "18px",
+      "borderTop": "1px solid var(--df-ui-border)"
+    }
+  },
+  "pcPreviewMeta": {
+    "base": {
+      "gap": "6px 18px",
+      "marginBottom": "10px"
+    }
+  },
+  "pcPreviewToolbar": {
+    "base": {
+      "gap": "12px",
+      "margin": "0 0 10px"
+    }
+  },
+  "pcPreviewModes": {
+    "base": {
+      "gap": "3px",
+      "padding": "3px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcPreviewModesButton": {
+    "base": {
+      "padding": "3px 9px",
+      "border": "1px solid transparent",
+      "borderRadius": "4px"
+    }
+  },
+  "pcPreviewLines": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcPreviewLine": {
+    "base": {
+      "gap": "9px",
+      "padding": "9px 12px",
+      "borderBottom": "1px solid var(--df-ui-border)",
+      "narrowPreview": {
+        "gap": "6px",
+        "padding": "8px"
+      }
+    }
+  },
+  "pcPreviewExpand": {
+    "base": {
+      "gap": "4px",
+      "marginTop": "6px",
+      "padding": "3px 0"
+    }
+  },
+  "pcPreviewPagination": {
+    "base": {
+      "gap": "9px",
+      "marginTop": "10px"
+    }
+  },
+  "pcPreviewPaginationButton": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "pcEmpty": {
+    "base": {
+      "gap": "9px",
+      "padding": "18px"
+    }
+  },
+  "pcPreviewEmpty": {
+    "base": {
+      "border": "1px dashed var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcSubmitRow": {
+    "base": {
+      "gap": "16px",
+      "marginTop": "15px"
+    }
+  },
+  "pcDesktopPageButtonFocusVisible": {
+    "base": {
+      "outline": "2px solid var(--df-accent)"
+    }
+  },
+  "pcImageGroups": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcImageGroup": {
+    "base": {
+      "padding": "10px"
+    }
+  },
+  "pcImageGroupPcImageGroup": {
+    "base": {
+      "borderLeft": "1px solid var(--df-ui-border)",
+      "narrowPreview": {
+        "borderTop": "1px solid var(--df-ui-border)"
+      }
+    }
+  },
+  "pcImageGroupFocusVisible": {
+    "base": {
+      "outline": "2px solid var(--df-accent)"
+    }
+  },
+  "pcImageHeading": {
+    "base": {
+      "gap": "8px",
+      "marginBottom": "9px"
+    }
+  },
+  "pcImageList": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "pcImageItem": {
+    "base": {
+      "borderRadius": "6px"
+    }
+  },
+  "pcImageExpanded": {
+    "base": {
+      "borderTop": "1px solid var(--df-ui-border)",
+      "paddingTop": "12px"
+    }
+  },
+  "pcImageExpandedDiv": {
+    "base": {
+      "gap": "12px",
+      "marginBottom": "8px"
+    }
+  },
+  "pcImageExpandedButton": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "pcTargetError": {
+    "base": {
+      "text": "#FFADB4"
+    }
+  },
+  "themeLightPcTargetError": {
+    "base": {
+      "text": "#AA3446"
+    }
+  },
+  "pcDecisionAttachments": {
+    "base": {
+      "marginTop": "17px",
+      "paddingTop": "14px",
+      "borderTop": "1px solid var(--df-line)"
+    }
+  },
+  "pcDecisionAttachmentsHeading": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "pcDecisionAttachmentsUl": {
+    "base": {
+      "gap": "8px 16px",
+      "margin": "11px 0 0"
+    }
+  },
+  "pcDecisionAttachmentsLi": {
+    "base": {
+      "gap": "7px"
+    }
+  }
+}

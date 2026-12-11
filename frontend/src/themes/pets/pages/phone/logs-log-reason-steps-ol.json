@@ -1,0 +1,140 @@
+{
+  "logReasonStepsOl": {
+    "base": {
+      "paddingLeft": "22px",
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "logReasonStepsLi": {
+    "base": {
+      "padding": "3px 0"
+    }
+  },
+  "logReasonDialogFooter": {
+    "base": {
+      "gap": "20px",
+      "padding": "13px 22px 13px 24px",
+      "borderTop": "1px solid var(--df-ui-border-subtle)",
+      "background": "#231c16"
+    }
+  },
+  "logReasonDialogFooterSmall": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "logReasonDialogHeaderSmall": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "logDialogBackdropThemeLight": {
+    "light": {
+      "background": "rgba(69,54,42,.38)"
+    }
+  },
+  "recordsPanel": {
+    "light": {
+      "shadow": "0 24px 70px rgba(82,64,50,.24)"
+    }
+  },
+  "recordsHeadingIcon": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "selectAllLabel": {
+    "light": {
+      "borderColor": "#c9baae",
+      "background": "#fff"
+    }
+  },
+  "recordsList": {
+    "light": {
+      "scrollbarColor": "#d9cbc0 transparent"
+    }
+  },
+  "recordsScrollThumb": {
+    "light": {
+      "background": "#d9cbc0"
+    }
+  },
+  "recordHover": {
+    "light": {
+      "background": "rgba(239,233,229,.7)"
+    }
+  },
+  "recordDescription": {
+    "light": {
+      "text": "#796557"
+    }
+  },
+  "recordState": {
+    "light": {
+      "background": "#efeae6",
+      "text": "#574A43"
+    }
+  },
+  "recordIcon": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "logReasonBackdropThemeLight": {
+    "light": {
+      "background": "rgba(69,54,42,.34)"
+    }
+  },
+  "reasonPanel": {
+    "light": {
+      "borderColor": "#e8e0da",
+      "shadow": "0 28px 80px rgba(82,64,50,.26)"
+    }
+  },
+  "reasonSubtitle": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "reasonDescription": {
+    "light": {
+      "borderColor": "#aa8c74"
+    }
+  },
+  "reasonSteps": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "reasonFooterNote": {
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "logRecordButton": {
+    "base": {
+      "phoneWidth": {
+        "paddingInline": "8px"
+      }
+    }
+  },
+  "pageActionsDeviceLogRecordButtonHoverDisabled": {
+    "light": {
+      "background": "color-mix(in srgb,var(--df-accent) 14%,#fbf9f8)"
+    },
+    "base": {
+      "shadow": "0 5px 14px var(--df-ui-hover-shadow)"
+    }
+  },
+  "selectedCheckbox": {
+    "light": {
+      "shadow": "inset 0 0 0 1px var(--df-ui-accent-border)"
+    }
+  }
+}

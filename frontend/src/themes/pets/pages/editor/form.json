@@ -1,0 +1,144 @@
+{
+  "backdrop": {
+    "base": {
+      "padding": "16px",
+      "background": "rgba(14,11,9,.63)"
+    }
+  },
+  "dialog": {
+    "base": {
+      "border": "1px solid var(--df-ui-accent-border)",
+      "borderRadius": "8px",
+      "shadow": "0 22px 60px rgba(0,0,0,.32)"
+    }
+  },
+  "dialogHeader": {
+    "base": {
+      "gap": "12px",
+      "padding": "12px 18px",
+      "borderBottom": "1px solid var(--df-ui-border)"
+    }
+  },
+  "dialogHeaderDiv": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "dialogHeaderButton": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "body": {
+    "base": {
+      "padding": "18px"
+    }
+  },
+  "source": {
+    "base": {
+      "gap": "11px",
+      "padding": "0 0 16px",
+      "borderBottom": "1px solid var(--df-ui-border)"
+    }
+  },
+  "sourceDiv": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "fields": {
+    "base": {
+      "gap": "15px",
+      "marginTop": "17px"
+    }
+  },
+  "fieldsLabel": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "fieldsSelectTextarea": {
+    "base": {
+      "padding": "9px 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "dialogFooter": {
+    "base": {
+      "gap": "9px",
+      "padding": "12px 18px",
+      "borderTop": "1px solid var(--df-ui-border)"
+    }
+  },
+  "dialogFooterButton": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "dialogButtonSelectTextareaFocusVisible": {
+    "base": {
+      "outline": "2px solid var(--df-accent)"
+    }
+  },
+  "sourceTime": {
+    "base": {
+      "narrowPreview": {
+        "marginLeft": "28px"
+      }
+    }
+  },
+  "submissionFields": {
+    "base": {
+      "gap": "12px",
+      "paddingRight": "3px"
+    }
+  },
+  "submissionFieldsTextarea": {
+    "base": {
+      "padding": "10px 11px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px",
+      "text": "#DCD2CE"
+    }
+  },
+  "submissionFieldsTextareaFocus": {
+    "base": {
+      "borderColor": "#cbb9ab"
+    },
+    "light": {
+      "borderColor": "#91694D"
+    }
+  },
+  "submissionFieldsTextareaReadonly": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "background": "#FFF8EE",
+      "text": "#574A43"
+    }
+  },
+  "aiSupplement": {
+    "base": {
+      "padding": "7px 0 10px"
+    }
+  },
+  "dialogFields": {
+    "base": {
+      "background": "rgba(24,19,14,.22)"
+    }
+  },
+  "dialogFieldsLight": {
+    "base": {
+      "background": "rgba(255,255,255,.28)"
+    }
+  },
+  "dialogFieldLabels": {
+    "base": {
+      "padding": "1px 8px",
+      "border": "1px solid var(--df-ui-accent-border)",
+      "borderRadius": "6px"
+    }
+  }
+}
