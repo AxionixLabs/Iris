@@ -17,8 +17,6 @@ html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
   background-position: center center;
   background-repeat: no-repeat;
   transform-origin: 50% 50%;
-  will-change: transform;
-  animation: lotus-breathe var(--lotus-motion-duration, 60s) ease-in-out infinite alternate;
 }
 html[data-theme-package="lotus"] body.theme-light .app-shell:not(.dialog-shell)::after {
   background-image: url("./assets/lotus-bg-light.webp");
@@ -31,10 +29,6 @@ html[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .b
 /* 照片主题去掉全局渐变叠层：它带 blur(24px) 与 68% 不透明度，会把底图蒙成一片雾。 */
 html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::before {
   display: none !important;
-}
-@keyframes lotus-breathe {
-  from { transform: scale(1); }
-  to   { transform: scale(var(--lotus-motion-scale, 1.035)); }
 }
 /* 跟随系统「减少动态效果」：直接静止。 */
 @media (prefers-reduced-motion: reduce) {
@@ -180,20 +174,7 @@ html[data-theme-package="lotus"] body.theme-light .app-shell {
   from { opacity: 0; transform: scale(1.045); }
   to   { opacity: 1; transform: scale(1); }
 }
-@keyframes lotus-ui-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
-  animation: lotus-breathe var(--lotus-motion-duration, 60s) ease-in-out infinite alternate;
-}
-html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
-  animation: lotus-enter .9s cubic-bezier(.2,.7,.2,1) both,
-             lotus-breathe var(--lotus-motion-duration, 60s) ease-in-out 1s infinite alternate;
-}
-html[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
-  animation: lotus-ui-in .5s ease-out .2s both;
-}
+
 @media (prefers-reduced-motion: reduce) {
   html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after,
   html[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
@@ -215,10 +196,6 @@ html[data-theme-package="lotus"] body.theme-light .app-shell:not(.dialog-shell) 
   from { transform: scale(1.02); }
   to   { transform: scale(1); }
 }
-html.lotus-switch[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
-  animation: lotus-switch-scale .6s cubic-bezier(.22,1,.36,1) both,
-             lotus-breathe var(--lotus-motion-duration, 60s) ease-in-out .7s infinite alternate;
-}
 html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
   animation: lotus-ui-in-flat .4s ease-out .2s both;
 }
@@ -233,14 +210,10 @@ html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is
   }
 }
 
-/* 同一张照片、三个页面三个裁切位置：零成本且天然同组。
-   页面用容器类区分：手机工具 .main-device-page、桌面工具 .pc-desktop-page、设置 .settings-page。 */
-html[data-theme-package="lotus"] .app-shell:not(.dialog-shell):has(.main-device-page)::after {
-  background-position: 100% 52%;
+/* 入场只在激活时跑一次：背景层不挂任何持续动画，避免整窗大图反复重绘。 */
+html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
+  animation: lotus-enter .9s cubic-bezier(.2,.7,.2,1) both;
 }
-html[data-theme-package="lotus"] .app-shell:not(.dialog-shell):has(.settings-page)::after {
-  background-position: 0% 26%;
-}
-html[data-theme-package="lotus"] .app-shell:not(.dialog-shell):has(.pc-desktop-page)::after {
-  background-position: 46% 72%;
+html.lotus-switch[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
+  animation: lotus-switch-scale .6s cubic-bezier(.22,1,.36,1) both;
 }
