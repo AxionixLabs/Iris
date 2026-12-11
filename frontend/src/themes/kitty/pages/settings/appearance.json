@@ -1,0 +1,122 @@
+{
+  "sceneThemeSettingSceneThemeOptions": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "sceneThemeOption": {
+    "base": {
+      "padding": "6px var(--df-button-padding-inline)"
+    }
+  },
+  "sceneThemeSwatch": {
+    "base": {
+      "borderRadius": "4px",
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "sceneThemeSetting": {
+    "base": {
+      "narrowWindow": {
+        "gap": "10px"
+      }
+    }
+  },
+  "hotkeyCard": {
+    "light": {
+      "background": "#f7efe6",
+      "borderColor": "#eedfcd",
+      "text": "#454342"
+    }
+  },
+  "hotkeyCardKbd": {
+    "light": {
+      "text": "#454342",
+      "background": "#f4e9dd",
+      "borderColor": "#e2d9ce"
+    }
+  },
+  "category": {
+    "light": {
+      "borderColor": "#f4e9dd"
+    }
+  },
+  "categorySvg": {
+    "light": {
+      "background": "#f7efe6",
+      "text": "var(--df-accent)"
+    }
+  },
+  "settingRow": {
+    "light": {
+      "borderColor": "#f4e9dd"
+    }
+  },
+  "settingRowInputTypeCheckbox": {
+    "light": {
+      "accentColor": "var(--df-accent)"
+    }
+  },
+  "themeOption": {
+    "base": {
+      "gap": "6px",
+      "paddingBlock": "3px"
+    }
+  },
+  "fontSettingControl": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "fontSettingControlInputTypeNumber": {
+    "base": {
+      "padding": "5px 8px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "fontSettingControlLabel": {
+    "base": {
+      "gap": "5px",
+      "text": "#b9afa4"
+    }
+  },
+  "fontSettingControlLabelInputTypeCheckbox": {
+    "base": {
+      "accentColor": "var(--df-accent)"
+    }
+  },
+  "navLabel": {
+    "light": {
+      "text": "#716b65"
+    }
+  },
+  "categoryTabs": {
+    "light": {
+      "background": "#f8f2eb"
+    }
+  },
+  "hotkeyCaptureInputPlaceholder": {
+    "light": {
+      "text": "#716b65"
+    }
+  },
+  "hotkeyCaptureActionsButton": {
+    "light": {
+      "borderColor": "#e0d6cb",
+      "text": "#454342"
+    }
+  },
+  "hotkeyCaptureActionsButtonHover": {
+    "light": {
+      "borderColor": "#c5b39f",
+      "background": "#f6eee5",
+      "text": "#454342"
+    }
+  },
+  "windowCategorySvg": {
+    "light": {
+      "background": "color-mix(in srgb,var(--df-accent) 12%,#f9f2eb)"
+    }
+  }
+}

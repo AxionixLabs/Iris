@@ -1,0 +1,188 @@
+{
+  "themeLight": {
+    "base": {
+      "submissionWarning": "#8a5900",
+      "colorPage": "#fff8ef",
+      "colorRootText": "#343332",
+      "colorControl": "#f6eee3",
+      "colorSurface": "#fffdf9",
+      "colorSurfaceRaised": "#fffaf3",
+      "colorInset": "#f3eadf",
+      "colorBorder": "#cbbbaa",
+      "colorBorderSubtle": "#e5d8c9",
+      "colorText": "#454342",
+      "colorBody": "#454342",
+      "colorStrong": "#2c2b2a",
+      "colorMuted": "#716b65",
+      "colorSuccess": "#28734e",
+      "colorWarning": "#93601c",
+      "colorDanger": "#b13f4c",
+      "colorDangerIcon": "#b13f4c",
+      "colorScrollTrack": "#f5ecdf",
+      "colorScrollThumb": "#bd9f83",
+      "colorScrollThumbHover": "#a85828"
+    }
+  },
+  "topbar": {
+    "base": {
+      "padding": "0 22px",
+      "gap": "12px",
+      "borderBottom": "1px solid #37312b",
+      "background": "#34302c",
+      "paddingBlock": "10px",
+      "shadow": "0 1px 0 color-mix(in srgb,var(--df-accent) 8%,transparent)"
+    }
+  },
+  "brandMark": {
+    "base": {
+      "borderRadius": "12px",
+      "background": "#393530",
+      "text": "#e1ddd7",
+      "shadow": "none",
+      "border": "1px solid var(--df-ui-border-subtle)"
+    }
+  },
+  "brandCopy": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "dragHint": {
+    "base": {
+      "text": "#b9afa4"
+    }
+  },
+  "windowActions": {
+    "base": {
+      "gap": "3px",
+      "marginLeft": "6px"
+    }
+  },
+  "statusDot": {
+    "base": {
+      "background": "#67d6a1",
+      "marginRight": "7px",
+      "shadow": "0 0 8px #67d6a14d"
+    }
+  },
+  "main": {
+    "base": {
+      "scrollbarColor": "color-mix(in srgb,var(--df-accent) 48%,#604e39) transparent"
+    }
+  },
+  "view": {
+    "base": {
+      "padding": "38px 42px 26px",
+      "narrowWindow": {
+        "padding": "30px 25px"
+      }
+    }
+  },
+  "eyebrow": {
+    "base": {
+      "text": "#faf7f2",
+      "marginBottom": "10px"
+    }
+  },
+  "subheading": {
+    "base": {
+      "text": "#b9afa4",
+      "margin": "10px 0 25px"
+    }
+  },
+  "sectionRow": {
+    "base": {
+      "margin": "25px 2px 10px",
+      "text": "#e1ddd7"
+    }
+  },
+  "muted": {
+    "base": {
+      "text": "#b9afa4"
+    }
+  },
+  "imageClip": {
+    "base": {
+      "padding": "8px",
+      "gap": "8px"
+    }
+  },
+  "primary": {
+    "base": {
+      "paddingBlock": "5px"
+    }
+  },
+  "versionPill": {
+    "base": {
+      "border": "1px solid #6b5740",
+      "borderRadius": "5px",
+      "padding": "4px 7px",
+      "text": "#e1ddd7",
+      "borderColor": "color-mix(in srgb,var(--df-accent) 34%,#6b5740)",
+      "background": "color-mix(in srgb,var(--df-accent) 9%,#3d3730)"
+    }
+  },
+  "toast": {
+    "base": {
+      "gap": "8px",
+      "padding": "11px 14px",
+      "border": "1px solid #63513c",
+      "background": "#3a342e",
+      "borderRadius": "9px",
+      "text": "#e1ddd7",
+      "shadow": "0 8px 20px rgba(0,0,0,.2),inset 3px 0 0 var(--df-accent)"
+    }
+  },
+  "toastSvg": {
+    "base": {
+      "text": "var(--df-accent)"
+    }
+  },
+  "themeSwitch": {
+    "base": {
+      "gap": "3px",
+      "padding": "3px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "8px"
+    }
+  },
+  "selectionHandle": {
+    "base": {
+      "border": "1px solid #2c2722",
+      "borderRadius": "2px",
+      "background": "#edddca",
+      "shadow": "0 0 0 1px rgba(255,255,255,.75)"
+    }
+  },
+  "textClip": {
+    "base": {
+      "paddingRight": "50px"
+    }
+  },
+  "themeAccentPicker": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "themeAccentPickerButtonSpan": {
+    "base": {
+      "shadow": "0 0 0 1px rgba(255,255,255,.2),0 2px 7px rgba(0,0,0,.25)"
+    }
+  },
+  "themeAccentPickerButtonActiveSpan": {
+    "base": {
+      "shadow": "0 0 0 2px var(--df-ui-surface),0 0 0 4px var(--theme-accent-swatch),0 3px 9px rgba(0,0,0,.32)"
+    }
+  },
+  "toastError": {
+    "base": {
+      "borderColor": "color-mix(in srgb,#e56d76 56%,var(--df-line))",
+      "shadow": "0 8px 20px rgba(0,0,0,.2),inset 3px 0 0 #e56d76"
+    }
+  },
+  "toastErrorSvg": {
+    "base": {
+      "text": "#e56d76"
+    }
+  }
+}

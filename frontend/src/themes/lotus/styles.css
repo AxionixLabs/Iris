@@ -1,0 +1,219 @@
+﻿/* 莲（Lotus）主题包作用域样式：整窗照片底，仅主窗口；弹窗与独立窗口不铺图。 */
+html[data-theme-package="lotus"] .app-shell:not(.dialog-shell) {
+  position: relative;
+  isolation: isolate;
+  background-color: #0B1211 !important;
+  background-image: none !important;
+}
+/* 照片放在独立层里，只对这一层做极慢缩放；卡片、文字、图标不参与动画。 */
+html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url("./assets/lotus-bg-dark.webp");
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  transform-origin: 50% 50%;
+}
+html[data-theme-package="lotus"] body.theme-light .app-shell:not(.dialog-shell)::after {
+  background-image: url("./assets/lotus-bg-light.webp");
+}
+/* 内容压在照片层之上。 */
+html[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
+  position: relative;
+  z-index: 1;
+}
+/* 照片主题去掉全局渐变叠层：它带 blur(24px) 与 68% 不透明度，会把底图蒙成一片雾。 */
+html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::before {
+  display: none !important;
+}
+/* 跟随系统「减少动态效果」：直接静止。 */
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
+    animation: none;
+    transform: none;
+  }
+}
+
+/* 莲主题面板透明度：只在 lotus 作用域内覆盖，不影响其他主题。 */
+html[data-theme-package="lotus"] { --df-native-panel-alpha: 0; }
+html[data-theme-package="lotus"] body.theme-light { --df-native-panel-alpha: 0; }
+
+/* 白玻璃面板：卡片填充半透明白，靠亮边、投影和顶部内高光做出玻璃感；
+   文字不加投影。羽化底方案已撤掉。 */
+html[data-theme-package="lotus"] :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card
+) {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, .10),
+    inset 0 1px 0 rgba(255, 255, 255, .08),
+    0 10px 30px rgba(0, 0, 0, .22) !important;
+}
+html[data-theme-package="lotus"] body.theme-light :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card
+) {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, .60),
+    inset 0 1px 0 rgba(255, 255, 255, .50),
+    0 10px 30px rgba(90, 60, 50, .12) !important;
+}
+
+/* 页面级 JSON 里 classic 留下的实色底，统一在这里覆盖成白玻璃填充；
+   一页一页改 JSON 容易漏，作用域只限 lotus。 */
+html[data-theme-package="lotus"] :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card
+) {
+  background: transparent !important;
+}
+html[data-theme-package="lotus"] body.theme-light :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card
+) {
+  background: transparent !important;
+}
+/* 输入框和下拉比卡片实一档，才看得出能输入。 */
+html[data-theme-package="lotus"] :is(
+  .device-tools-controls, .device-action-panel, .device-info-grid,
+  .settings-group, .about-card, .submission-decision-dialog
+) :is(input, select, textarea) {
+  background: rgba(26, 38, 35, .90) !important;
+}
+html[data-theme-package="lotus"] body.theme-light :is(
+  .device-tools-controls, .device-action-panel, .device-info-grid,
+  .settings-group, .about-card, .submission-decision-dialog
+) :is(input, select, textarea) {
+  background: transparent !important;
+}
+
+/* 页面根容器压层：三页空白区都比主视图大，全透会太花，压 1/4 留一点密度。 */
+html[data-theme-package="lotus"] :is(.view, .main, .device-workspace, .settings-page) {
+  background: transparent !important;
+}
+html[data-theme-package="lotus"] body.theme-light :is(.view, .main, .device-workspace, .settings-page) {
+  background: rgba(247, 241, 227, .10) !important;
+}
+/* 卡片统一白玻璃：data-control=card 的控件皮肤优先级高于区域规则，这里一起盖。 */
+html[data-theme-package="lotus"] [data-control="card"] {
+  background: transparent !important;
+}
+html[data-theme-package="lotus"] body.theme-light [data-control="card"] {
+  background: transparent !important;
+}
+/* 弹窗里的卡片同一套玻璃。 */
+html[data-theme-package="lotus"] .dialog-shell [data-control="card"] {
+  background: transparent !important;
+}
+html[data-theme-package="lotus"] body.theme-light .dialog-shell [data-control="card"] {
+  background: transparent !important;
+}
+
+html[data-theme-package="lotus"] { --df-native-shell-alpha: 0; }
+
+
+/* 对齐参考图的「薄」：几乎没有投影，只靠 1px 梅子细边和圆角划出边界。 */
+html[data-theme-package="lotus"] :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card,
+  [data-control="card"]
+) {
+  border-radius: 10px !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(168, 92, 107, .18),
+    0 2px 10px rgba(90, 60, 50, .05) !important;
+}
+html[data-theme-package="lotus"] body.theme-light :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card,
+  [data-control="card"]
+) {
+  border-radius: 10px !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(168, 92, 107, .18),
+    0 2px 10px rgba(90, 60, 50, .05) !important;
+}
+
+html[data-theme-package="lotus"] body.theme-light .app-shell {
+  text-shadow: 0 1px 2px rgba(255,255,255,.85), 0 0 10px rgba(255,255,255,.55);
+}
+html[data-theme-package="lotus"] body.theme-dark .app-shell {
+  text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 10px rgba(0,0,0,.55);
+}
+
+/* 定稿：原图 + 卡片全透明 + 文字浅投影。卡片不再有填充，只留 1px 细边做分组。 */
+html[data-theme-package="lotus"] :is(
+  .settings-group, .about-card, .device-selector-bar, .device-tools-controls,
+  .device-action-panel, .device-overview, .device-details-column,
+  .device-tools-and-records, .device-log-record-panel, .hotkey-card,
+  [data-control="card"]
+) {
+  background: transparent !important;
+}
+/* 文字浅投影：亮色用奶油、深色用黑，保证压在花瓣上的小字能读。 */
+html[data-theme-package="lotus"] .app-shell {
+  text-shadow: 0 1px 1px rgba(255, 252, 249, .55);
+}
+html[data-theme-package="lotus"] .app-shell .theme-light,
+html[data-theme-package="lotus"] body.theme-light .app-shell {
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .28);
+}
+
+/* 开场：照片轻落入画并淡入，界面随后浮出；遵循减少动态效果。 */
+@keyframes lotus-enter {
+  from { opacity: 0; transform: scale(1.045); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after,
+  html[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
+    animation: none;
+  }
+}
+
+/* 开场首帧必须是对应色调的底：浅色奶油、深色墨青，避免先闪一下黑。 */
+html[data-theme-package="lotus"] body.theme-light .app-shell:not(.dialog-shell) {
+  background-color: #F3EDE9 !important;
+}
+/* 界面淡入按要求不做位移，只做透明度。 */
+@keyframes lotus-ui-in-flat {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+/* 切主题进入：只做轻微缩放，不从底色淡入，避免白闪。 */
+@keyframes lotus-switch-scale {
+  from { transform: scale(1.02); }
+  to   { transform: scale(1); }
+}
+html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
+  animation: lotus-ui-in-flat .4s ease-out .2s both;
+}
+
+/* 兜底：任何后加的入场规则都不能绕过「减少动态效果」。 */
+@media (prefers-reduced-motion: reduce) {
+  html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after,
+  html.lotus-switch[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after,
+  html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer),
+  html.lotus-switch[data-theme-package="lotus"] .app-shell:not(.dialog-shell) > :is(.topbar, .body, .app-footer) {
+    animation: none !important;
+  }
+}
+
+/* 入场只在激活时跑一次：背景层不挂任何持续动画，避免整窗大图反复重绘。 */
+html.lotus-enter[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
+  animation: lotus-enter .9s cubic-bezier(.2,.7,.2,1) both;
+}
+html.lotus-switch[data-theme-package="lotus"] .app-shell:not(.dialog-shell)::after {
+  animation: lotus-switch-scale .6s cubic-bezier(.22,1,.36,1) both;
+}

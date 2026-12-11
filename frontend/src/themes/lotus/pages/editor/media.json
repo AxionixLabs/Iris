@@ -1,0 +1,79 @@
+{
+  "previewPanel": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "previewHeading": {
+    "base": {
+      "gap": "12px",
+      "padding": "0 11px",
+      "borderBottom": "1px solid var(--df-ui-border)",
+      "text": "#aeb7ce",
+      "paddingBlock": "6px"
+    },
+    "light": {
+      "text": "#344760"
+    }
+  },
+  "previewHeadingSpan": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "previewHeadingSvg": {
+    "base": {
+      "text": "#96a4ff"
+    },
+    "light": {
+      "text": "#5876bf"
+    }
+  },
+  "previewHeadingTime": {
+    "base": {
+      "text": "#aeb8ff"
+    },
+    "light": {
+      "text": "#5876bf"
+    }
+  },
+  "previewOverlay": {
+    "base": {
+      "gap": "9px",
+      "background": "rgba(18,23,34,.72)"
+    },
+    "light": {
+      "text": "#65758c",
+      "background": "rgba(240,243,248,.76)"
+    }
+  },
+  "previewOverlayError": {
+    "base": {
+      "text": "#ef9aa1"
+    },
+    "light": {
+      "text": "#b84e59"
+    }
+  },
+  "previewEmptySvg": {
+    "base": {
+      "text": "#7481bd"
+    }
+  },
+  "previewStage": {
+    "light": {
+      "background": "#e8edf5"
+    }
+  },
+  "previewEmpty": {
+    "light": {
+      "text": "#7a889c"
+    }
+  },
+  "previewStageClickableAfter": {
+    "base": {
+      "border": "1px solid transparent"
+    }
+  }
+}

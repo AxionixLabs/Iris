@@ -1,0 +1,48 @@
+{
+  "cacheClearDialog": {
+    "base": {
+      "border": "1px solid var(--df-line-strong)",
+      "borderRadius": "8px",
+      "shadow": "0 26px 80px rgba(0,0,0,.48)"
+    }
+  },
+  "cacheClearDialogHeader": {
+    "base": {
+      "gap": "12px",
+      "padding": "15px 16px",
+      "borderBottom": "1px solid var(--df-line)"
+    }
+  },
+  "cacheClearDialogIcon": {
+    "base": {
+      "borderRadius": "8px",
+      "background": "color-mix(in srgb,#d85662 16%,transparent)",
+      "text": "var(--df-accent)"
+    }
+  },
+  "cacheClearDialogHeaderP": {
+    "base": {
+      "margin": "4px 0 0"
+    }
+  },
+  "cacheClearDialogBody": {
+    "base": {
+      "gap": "8px",
+      "padding": "18px 20px"
+    }
+  },
+  "cacheClearDialogBodyCode": {
+    "base": {
+      "padding": "9px 10px",
+      "border": "1px solid var(--df-line)",
+      "borderRadius": "6px"
+    }
+  },
+  "cacheClearDialogFooter": {
+    "base": {
+      "gap": "8px",
+      "padding": "12px 16px",
+      "borderTop": "1px solid var(--df-line)"
+    }
+  }
+}

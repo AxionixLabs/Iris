@@ -1,0 +1,70 @@
+{
+  "workspace": {
+    "base": {
+      "padding": "16px 24px",
+      "gap": "12px",
+      "mediumPanel": {
+        "marginTop": "10px"
+      }
+    }
+  },
+  "workspaceDeviceWorkspace": {
+    "base": {
+      "gap": "16px"
+    }
+  },
+  "workspaceDeviceDetailsColumn": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "workspaceDeviceToolsControls": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "workspaceReleasePackageCard": {
+    "base": {
+      "padding": "12px 16px"
+    }
+  },
+  "workspaceDeviceActionCompact": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "workspaceDeviceActionCompactButton": {
+    "base": {
+      "paddingBlock": "6px"
+    }
+  },
+  "workspaceDeviceActionGrid": {
+    "base": {
+      "marginTop": "10px",
+      "largeWindow": {
+        "gap": "12px",
+        "marginTop": "12px"
+      },
+      "expandedWindow": {
+        "gap": "14px",
+        "marginTop": "14px"
+      }
+    }
+  },
+  "workspaceDeviceActionPanel": {
+    "base": {
+      "padding": "10px 12px",
+      "largeWindow": {
+        "padding": "12px 14px"
+      },
+      "expandedWindow": {
+        "padding": "14px 17px"
+      }
+    }
+  },
+  "workspaceDeviceActionControls": {
+    "base": {
+      "marginTop": "9px"
+    }
+  }
+}

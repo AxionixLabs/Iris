@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "#201e1c",
+    "chrome": "#2a2623",
+    "sidebar": "#1a1816",
+    "main": "transparent",
+    "panel": "var(--df-color-surface)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "#2a2623",
+    "settingsPanel": "#2b2724",
+    "devicePanel": "#2b2724",
+    "nativePage": "#201e1c",
+    "nativePanel": "#2b2724",
+    "nativeDialog": "#2b2724",
+    "nativeMain": "transparent",
+    "clipboard": "#2b2724",
+    "screenshotPanel": "#2b2724"
+  },
+  "light": {
+    "page": "#fdf3e6",
+    "chrome": "#fff9f0",
+    "sidebar": "#f7ecdd",
+    "main": "transparent",
+    "panel": "var(--df-color-surface)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "#fff9f0",
+    "settingsPanel": "#fffdf9",
+    "devicePanel": "#fffdf9",
+    "nativePage": "#fdf3e6",
+    "nativePanel": "#fffdf9",
+    "nativeDialog": "#fffdf9",
+    "nativeMain": "transparent",
+    "clipboard": "#fffdf9",
+    "screenshotPanel": "#fffdf9"
+  }
+}

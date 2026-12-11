@@ -1,0 +1,38 @@
+{
+  "dark": {
+    "states": {
+      "default": {
+        "background": "transparent",
+        "border": "transparent",
+        "icon": "var(--df-color-text)"
+      },
+      "hover": {
+        "background": "transparent",
+        "border": "transparent",
+        "icon": "var(--df-ui-accent-icon)"
+      },
+      "pressed": {
+        "background": "transparent",
+        "border": "transparent"
+      }
+    }
+  },
+  "light": {
+    "states": {
+      "default": {
+        "background": "transparent",
+        "border": "transparent",
+        "icon": "var(--df-color-text)"
+      },
+      "hover": {
+        "background": "transparent",
+        "border": "transparent",
+        "icon": "var(--df-ui-accent-icon)"
+      },
+      "pressed": {
+        "background": "transparent",
+        "border": "transparent"
+      }
+    }
+  }
+}

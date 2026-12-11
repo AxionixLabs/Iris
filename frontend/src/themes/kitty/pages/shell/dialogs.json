@@ -1,0 +1,32 @@
+{
+  "analysisEndpointControl": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "analysisEndpointControlCode": {
+    "base": {
+      "text": "#e1ddd7"
+    }
+  },
+  "debugVersionControl": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "dialogShell": {
+    "base": {
+      "shadow": "0 18px 54px rgba(10,9,7,.22)"
+    }
+  },
+  "embeddedDialogRoot": {
+    "base": {
+      "background": "rgba(0,0,0,.3)"
+    }
+  },
+  "embeddedDialogRootThemeLight": {
+    "light": {
+      "background": "rgba(68,61,54,.12)"
+    }
+  }
+}

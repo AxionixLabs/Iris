@@ -1,0 +1,207 @@
+{
+  "hotkeyCard": {
+    "base": {
+      "margin": "24px 4px 4px",
+      "padding": "12px 10px",
+      "border": "1px solid #2a3249",
+      "borderRadius": "10px",
+      "text": "#8994ae"
+    }
+  },
+  "hotkeyCardKbd": {
+    "base": {
+      "marginTop": "8px",
+      "text": "#c5ccf4"
+    }
+  },
+  "layout": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "group": {
+    "base": {
+      "padding": "0 17px"
+    }
+  },
+  "category": {
+    "base": {
+      "gap": "11px",
+      "padding": "14px 0 11px",
+      "borderBottom": "1px solid var(--df-ui-border-subtle)"
+    }
+  },
+  "categorySvg": {
+    "base": {
+      "padding": "7px",
+      "borderRadius": "8px",
+      "background": "#252c44",
+      "text": "#9da8ff",
+      "shadow": "0 1px 0 rgba(255,255,255,.035) inset"
+    }
+  },
+  "categoryDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "categorySpan": {
+    "base": {
+      "text": "#75809a"
+    }
+  },
+  "title": {
+    "base": {
+      "padding": "13px 0 4px"
+    }
+  },
+  "settingRow": {
+    "base": {
+      "gap": "20px",
+      "padding": "15px 0",
+      "borderBottom": "1px solid var(--df-ui-border-subtle)"
+    }
+  },
+  "settingRowDiv": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "settingRowInputTypeCheckbox": {
+    "base": {
+      "accentColor": "#7e8aff"
+    }
+  },
+  "settingRowSelect": {
+    "base": {
+      "padding": "7px 9px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "aboutCard": {
+    "base": {
+      "gap": "11px",
+      "padding": "16px",
+      "marginTop": "15px"
+    }
+  },
+  "aboutCardDivPositionedContent": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "navLabel": {
+    "base": {
+      "margin": "0 11px 16px",
+      "text": "#e9edff"
+    }
+  },
+  "navList": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "sidebarPrimaryNavSettingsNavItem": {
+    "base": {
+      "paddingBlock": "6px"
+    }
+  },
+  "categoryTabs": {
+    "base": {
+      "gap": "6px",
+      "margin": "18px 0 14px",
+      "padding": "5px",
+      "border": "1px solid var(--df-ui-border-subtle)",
+      "borderRadius": "8px"
+    }
+  },
+  "categoryTabsButton": {
+    "base": {
+      "paddingBlock": "6px"
+    }
+  },
+  "settingRowHotkeyCapture": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "hotkeyCaptureActions": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "hotkeyCaptureActionsButton": {
+    "base": {
+      "border": "1px solid #3a4563",
+      "text": "#9aa7c4"
+    }
+  },
+  "hotkeyCaptureActionsButtonHover": {
+    "base": {
+      "borderColor": "#8295e8",
+      "background": "#2b3555",
+      "text": "#edf1ff"
+    }
+  },
+  "appShellSettingsCategoryTabs": {
+    "native": {
+      "background": "rgba(20,25,37,var(--df-native-panel-alpha,.36))"
+    }
+  },
+  "pageSettingsGroup": {
+    "base": {
+      "largeWindow": {
+        "paddingInline": "20px"
+      },
+      "expandedWindow": {
+        "paddingInline": "24px"
+      }
+    }
+  },
+  "pageSettingsCategory": {
+    "base": {
+      "largeWindow": {
+        "padding": "17px 0 13px"
+      },
+      "expandedWindow": {
+        "padding": "20px 0 16px"
+      },
+      "gap": "8px",
+      "padding": "8px 0 6px"
+    }
+  },
+  "pageSettingRow": {
+    "base": {
+      "largeWindow": {
+        "padding": "18px 0"
+      },
+      "expandedWindow": {
+        "padding": "22px 0"
+      }
+    }
+  },
+  "settingsCategorySvg": {
+    "base": {
+      "background": "color-mix(in srgb,var(--df-accent) 14%,#252c44)"
+    }
+  },
+  "pageSettingsCategorySvg": {
+    "base": {
+      "padding": "4px",
+      "borderRadius": "6px"
+    }
+  },
+  "featureIcon": {
+    "base": {
+      "padding": "4px",
+      "borderRadius": "6px",
+      "shadow": "0 1px 0 rgba(255,255,255,.035) inset"
+    }
+  },
+  "settingTitleWithIcon": {
+    "base": {
+      "gap": "8px"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "transparent",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "transparent",
+    "raised": "transparent",
+    "control": "rgba(22,33,31,.94)",
+    "inset": "transparent",
+    "dialog": "rgba(20,30,28,.96)",
+    "footer": "transparent",
+    "settingsPanel": "transparent",
+    "devicePanel": "transparent",
+    "nativePage": "#0B1211",
+    "nativePanel": "#141E1C",
+    "nativeDialog": "#141E1C",
+    "nativeMain": "transparent",
+    "clipboard": "#141E1C",
+    "screenshotPanel": "#141E1C"
+  },
+  "light": {
+    "page": "transparent",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "transparent",
+    "raised": "transparent",
+    "control": "rgba(255,252,249,.56)",
+    "inset": "transparent",
+    "dialog": "rgba(255,252,249,.97)",
+    "footer": "transparent",
+    "settingsPanel": "transparent",
+    "devicePanel": "transparent",
+    "nativePage": "#F3EDE9",
+    "nativePanel": "#FFFCF9",
+    "nativeDialog": "#FFFCF9",
+    "nativeMain": "transparent",
+    "clipboard": "#FFFCF9",
+    "screenshotPanel": "#FFFCF9"
+  }
+}
