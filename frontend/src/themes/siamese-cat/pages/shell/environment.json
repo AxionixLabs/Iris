@@ -1,0 +1,96 @@
+{
+  "environmentDialogBackdrop": {
+    "base": {
+      "padding": "24px",
+      "background": "rgba(25,22,21,.7)"
+    },
+    "light": {
+      "background": "rgba(59,51,48,.42)"
+    }
+  },
+  "environmentDialog": {
+    "base": {
+      "border": "1px solid var(--df-line-strong)",
+      "borderRadius": "8px",
+      "shadow": "0 26px 80px rgba(0,0,0,.48)"
+    }
+  },
+  "environmentDialogHeader": {
+    "base": {
+      "padding": "0 18px",
+      "borderBottom": "1px solid var(--df-line)",
+      "paddingBlock": "10px"
+    }
+  },
+  "environmentDialogHeaderDiv": {
+    "base": {
+      "gap": "11px"
+    }
+  },
+  "environmentDialogHeaderSpan": {
+    "base": {
+      "marginTop": "3px"
+    }
+  },
+  "environmentToolList": {
+    "base": {
+      "gap": "8px",
+      "padding": "16px 18px"
+    }
+  },
+  "environmentLoading": {
+    "base": {
+      "gap": "9px"
+    }
+  },
+  "environmentToolItem": {
+    "base": {
+      "gap": "11px",
+      "padding": "9px 11px",
+      "border": "1px solid var(--df-line)",
+      "borderRadius": "8px"
+    }
+  },
+  "environmentToolIcon": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  },
+  "environmentToolItemDiv": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "environmentToolItemEmAvailable": {
+    "base": {
+      "text": "#5fcf94"
+    }
+  },
+  "environmentToolItemEmInstalling": {
+    "base": {
+      "text": "#e4ac5d"
+    }
+  },
+  "environmentToolItemEmMissing": {
+    "base": {
+      "text": "#e7838b"
+    }
+  },
+  "environmentDialogFooter": {
+    "base": {
+      "gap": "16px",
+      "padding": "10px 18px",
+      "borderTop": "1px solid var(--df-line)"
+    }
+  },
+  "environmentDialogFooterSpan": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "environmentDialogFooterDiv": {
+    "base": {
+      "gap": "8px"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "#111626",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "rgb(25 32 54 / .82)",
+    "raised": "rgb(34 43 70 / .90)",
+    "control": "rgb(32 40 66 / .86)",
+    "inset": "rgb(13 17 31 / .88)",
+    "dialog": "rgb(23 30 50 / .96)",
+    "footer": "transparent",
+    "settingsPanel": "rgb(25 32 54 / .82)",
+    "devicePanel": "rgb(25 32 54 / .82)",
+    "nativePage": "rgb(17 22 38 / var(--df-native-shell-alpha, .62))",
+    "nativePanel": "rgb(25 32 54 / var(--df-native-panel-alpha, 0))",
+    "nativeDialog": "rgb(23 30 50 / var(--df-native-shell-alpha, .90))",
+    "nativeMain": "transparent",
+    "clipboard": "rgb(21 27 46 / .90)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  },
+  "light": {
+    "page": "#fdfbf9",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "rgb(255 253 251 / .84)",
+    "raised": "rgb(250 246 243 / .93)",
+    "control": "rgb(255 253 251 / .90)",
+    "inset": "rgb(250 245 242 / .92)",
+    "dialog": "rgb(255 253 251 / .96)",
+    "footer": "transparent",
+    "settingsPanel": "rgb(255 253 251 / .84)",
+    "devicePanel": "rgb(255 253 251 / .84)",
+    "nativePage": "rgb(253 251 249 / var(--df-native-shell-alpha, .56))",
+    "nativePanel": "rgb(255 253 251 / var(--df-native-panel-alpha, 0))",
+    "nativeDialog": "rgb(255 253 251 / var(--df-native-shell-alpha, .86))",
+    "nativeMain": "transparent",
+    "clipboard": "rgb(255 253 251 / .90)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "submissionImagePreviewDialog": {
+    "base": {
+      "border": "1px solid var(--df-line-strong)",
+      "borderRadius": "8px",
+      "shadow": "0 26px 80px rgba(0,0,0,.54)"
+    }
+  },
+  "submissionImagePreviewDialogHeader": {
+    "base": {
+      "padding": "0 15px 0 18px",
+      "borderBottom": "1px solid var(--df-line)"
+    }
+  },
+  "submissionImagePreviewDialogHeaderDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "submissionImagePreviewStage": {
+    "base": {
+      "padding": "18px",
+      "background": "color-mix(in srgb,var(--df-accent) 3%,#191615)"
+    }
+  },
+  "submissionImagePreviewStageImg": {
+    "base": {
+      "borderRadius": "6px"
+    }
+  },
+  "submissionImagePreviewStageSpan": {
+    "base": {
+      "gap": "7px",
+      "padding": "7px 10px",
+      "border": "1px solid var(--df-line-strong)",
+      "borderRadius": "7px",
+      "shadow": "0 8px 22px rgba(0,0,0,.22)"
+    }
+  },
+  "submissionImagePreviewDialogP": {
+    "base": {
+      "padding": "9px 16px",
+      "borderTop": "1px solid var(--df-line)",
+      "text": "#e7838b"
+    }
+  },
+  "submissionImagePreviewStageCanvas": {
+    "base": {
+      "borderRadius": "6px"
+    }
+  }
+}

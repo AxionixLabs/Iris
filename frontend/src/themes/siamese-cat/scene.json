@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "dark": {
+    "paper": "#111626",
+    "paperTint": "#1b243f",
+    "blushGlow": "#3a4b82",
+    "catShadow": "#080b14",
+    "waveTint": "#6b7ca8"
+  },
+  "light": {
+    "paper": "#fdfbf9",
+    "paperTint": "#faf4f0",
+    "blushGlow": "#fceae8",
+    "catShadow": "#dfd7d4",
+    "waveTint": "#a89d98"
+  }
+}

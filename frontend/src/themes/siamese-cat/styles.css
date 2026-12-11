@@ -1,0 +1,381 @@
+/* 暹罗猫主题：暖白手绘风底纸、居中偏右猫咪插画、波浪顶栏分隔线与手绘断续气泡控件边框。 */
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) {
+  position:relative;
+  isolation:isolate;
+  background:var(--df-region-page) !important;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)::before {
+  display:none;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-scene-host {
+  position:absolute;
+  inset:0;
+  z-index:0;
+  overflow:hidden;
+  pointer-events:none;
+  contain:strict;
+  background:
+    radial-gradient(circle at 86% 14%,rgba(255, 224, 152, .22),transparent 36%),
+    radial-gradient(ellipse at 78% 78%,color-mix(in srgb,var(--df-siamese-cat-blushGlow) 38%,transparent),transparent 54%),
+    linear-gradient(180deg,#fffaf3 0%,var(--df-siamese-cat-paper) 55%,var(--df-siamese-cat-paperTint) 100%);
+  transition:background-color .45s ease;
+}
+html[data-theme-package="siamese-cat"] .app-shell.theme-dark:not(.dialog-shell)>.siamese-scene-host {
+  background:
+    radial-gradient(circle at 86% 14%,rgba(248, 232, 180, .14),transparent 34%),
+    radial-gradient(ellipse at 74% 80%,color-mix(in srgb,var(--df-siamese-cat-blushGlow) 36%,transparent),transparent 56%),
+    linear-gradient(180deg,#0e1324 0%,var(--df-siamese-cat-paper) 54%,var(--df-siamese-cat-paperTint) 100%);
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-scene-host>.siamese-canvas {
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  user-select:none;
+  transform:translateZ(0);
+  will-change:transform;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="pointer"] {
+  cursor:pointer;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="mouse-toy"] {
+  cursor:var(--siamese-mouse-toy-url) 14 14,auto;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="mouse-toy"] :is(.body,.main,.sidebar,.view) {
+  cursor:var(--siamese-mouse-toy-url) 14 14,auto;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="mouse-toy"] :is(button,a,select,[data-control="button"],[data-control="dropdown"],[data-control="listItem"]) {
+  cursor:pointer;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="mouse-toy"] :is(input,textarea,[data-control="field"]) {
+  cursor:text;
+}
+
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>:is(.topbar,.body,.app-footer) {
+  position:relative;
+  z-index:1;
+}
+
+/* 顶栏手绘波浪线分割，侧栏去掉硬质竖线。 */
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) .topbar::after {
+  display:block;
+  content:"";
+  position:absolute;
+  left:16px;
+  right:16px;
+  bottom:-5px;
+  height:10px;
+  background:var(--siamese-wave) left center / 180px 10px repeat-x;
+  pointer-events:none;
+  z-index:2;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) .sidebar::after {
+  content:none;
+}
+
+/* 标题栏、侧边栏与底栏在亮暗色及原生宿主下均完全透明，去掉遮罩与模糊底衬。 */
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) :is(.topbar,.sidebar),
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.app-footer,
+html.native-host[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) :is(.topbar,.sidebar),
+html.native-host[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.app-footer {
+  background:transparent !important;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  box-shadow:none;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-foreground-host {
+  position:absolute;
+  inset:0;
+  z-index:6;
+  overflow:hidden;
+  pointer-events:none;
+  contain:strict;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-foreground-host>.siamese-canvas {
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  user-select:none;
+  transform:translateZ(0);
+  will-change:transform;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-reveal-host {
+  position:absolute;
+  inset:0;
+  z-index:40;
+  overflow:hidden;
+  pointer-events:none;
+  contain:strict;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-reveal-host>.siamese-canvas {
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  user-select:none;
+}
+
+/* 方案 A：被猫咪叼走的真实控件与归位弹性过渡（不改动 DOM 结构，归位后自动清除属性）。 */
+html[data-theme-package="siamese-cat"] .app-shell main :has([data-siamese-carried]) {
+  overflow:visible !important;
+  z-index:20 !important;
+}
+html[data-theme-package="siamese-cat"] [data-siamese-carried="carrying"],
+html[data-theme-package="siamese-cat"] [data-siamese-carried="stashed"] {
+  position:relative !important;
+  z-index:25 !important;
+  transform:translate3d(var(--siamese-carry-x,0px),var(--siamese-carry-y,0px),0) rotate(var(--siamese-carry-rot,0deg)) !important;
+  transition:none !important;
+  will-change:transform;
+}
+html[data-theme-package="siamese-cat"] [data-siamese-carried="stashed"] {
+  cursor:pointer !important;
+  box-shadow:0 8px 22px rgb(0 0 0 / .22) !important;
+}
+html[data-theme-package="siamese-cat"] [data-siamese-carried="returning"] {
+  position:relative !important;
+  z-index:25 !important;
+  transform:translate3d(0px,0px,0) rotate(0deg) !important;
+  transition:transform 480ms cubic-bezier(.34,1.56,.64,1) !important;
+}
+
+html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.app-footer {
+  --df-ui-muted:var(--df-style-application-footer-base-text);
+}
+
+/* 业务面板材质与手绘气泡边框。 */
+html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"] {
+  --df-ui-inset:var(--df-region-inset);
+  --df-ui-control:var(--df-region-control);
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
+  background:var(--df-normal-panel) !important;
+  border-color:color-mix(in srgb,var(--df-color-border) 72%,transparent);
+}
+html[data-theme-package="siamese-cat"] .app-shell .settings-page :is(.settings-group,.about-card,.settings-category-tabs):where(:not([data-control])) {
+  background:var(--df-region-settings-panel) !important;
+}
+html[data-theme-package="siamese-cat"] .app-shell .main-device-page :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.release-package-card,.device-empty):where(:not([data-control])) {
+  background:var(--df-region-device-panel) !important;
+}
+html[data-theme-package="siamese-cat"] .app-shell .device-empty {
+  background:var(--df-region-panel) !important;
+}
+
+/* 独立弹窗与剪贴板浮窗保持同源暖调材质。 */
+html[data-theme-package="siamese-cat"] :is(.dialog-window,.records-window-backdrop,.workflow-dialog-root,.clipboard-popup) {
+  --df-normal-background:var(--df-region-dialog);
+  --df-normal-panel:var(--df-region-dialog);
+}
+html[data-theme-package="siamese-cat"] .app-shell.clipboard-popup {
+  --df-normal-background:var(--df-region-clipboard);
+  --df-normal-panel:var(--df-region-clipboard);
+}
+
+/* 按钮气泡边框：默认暖灰断续手绘线，悬停/聚焦/选中与确认切为主色气泡，删除切为危险红气泡。 */
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"]:not([data-variant="iconQuiet"]):not(:disabled):not([aria-busy="true"]) {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble);
+  border-image-slice:14;
+  border-image-width:10px;
+  border-image-outset:1px;
+  border-image-repeat:round stretch;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"][data-icon-only="true"]:not([data-variant="iconQuiet"]):not(:disabled):not([aria-busy="true"]) {
+  border-image-width:8px;
+  border-image-outset:1px;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"]:not([data-variant="iconQuiet"]):not(:disabled):not([aria-busy="true"]):where(:hover,:focus-visible,.active,[aria-pressed="true"],[data-variant="confirm"]) {
+  border-image-source:var(--siamese-bubble-accent);
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"]:is([data-variant="delete"],[data-variant="deleteConfirm"]):not(:disabled):not([aria-busy="true"]) {
+  border-image-source:var(--siamese-bubble-danger);
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"]:where([data-variant="iconQuiet"],:disabled,[aria-busy="true"]) {
+  border-image:none;
+}
+
+/* 输入框与文本域气泡边框。 */
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:not(:disabled):not(:has(>input:disabled)):not(:has(>textarea:disabled)),
+html[data-theme-package="siamese-cat"] .app-shell main [data-scene-region="panel"] :is(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):not([type="hidden"]),select,textarea):where(:not([data-control])):not(:disabled) {
+  background:var(--df-region-control);
+  border-style:solid;
+  border-image-source:var(--siamese-bubble);
+  border-image-slice:14;
+  border-image-width:11px;
+  border-image-outset:1px;
+  border-image-repeat:round stretch;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:not(:disabled):not(:has(>input:disabled)):not(:has(>textarea:disabled)):where(:hover,:focus,:has(>input:focus),:has(>textarea:focus)),
+html[data-theme-package="siamese-cat"] .app-shell main [data-scene-region="panel"] :is(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):not([type="hidden"]),select,textarea):where(:not([data-control])):not(:disabled):where(:hover,:focus-visible) {
+  border-image-source:var(--siamese-bubble-accent);
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where([aria-invalid="true"],:has(>input[aria-invalid="true"]),:has(>textarea[aria-invalid="true"])):not(:disabled) {
+  border-image-source:var(--siamese-bubble-danger);
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"]:where(:disabled,:has(>input:disabled),:has(>textarea:disabled)) {
+  border-image:none;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="field"] :is(input,textarea) {
+  background:transparent;
+  border:0;
+  border-image:none;
+  box-shadow:none;
+}
+
+/* 下拉触发器与弹出菜单气泡边框。 */
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:not(:disabled) {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble);
+  border-image-slice:14;
+  border-image-width:11px;
+  border-image-outset:1px;
+  border-image-repeat:round stretch;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:not(:disabled):where(:hover,:focus-visible,[aria-expanded="true"]) {
+  border-image-source:var(--siamese-bubble-accent);
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:where([aria-invalid="true"]):not(:disabled) {
+  border-image-source:var(--siamese-bubble-danger);
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdown"]:disabled {
+  border-image:none;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="dropdownPopup"] {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble-card);
+  border-image-slice:18;
+  border-image-width:14px;
+  border-image-outset:1px;
+  border-image-repeat:round;
+}
+
+/* 列表项与导航项：未选中保持透明无框，悬停出现暖灰气泡，选中切换为主色气泡。 */
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is([data-control="listItem"],[data-control="dropdownOption"]) {
+  border-image:none;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is([data-control="listItem"],[data-control="dropdownOption"]):where(:hover:not(:disabled)) {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble);
+  border-image-slice:14;
+  border-image-width:10px;
+  border-image-outset:1px;
+  border-image-repeat:round stretch;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) :is([data-control="listItem"],[data-control="dropdownOption"]):where(:is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"])) {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble-accent);
+  border-image-slice:14;
+  border-image-width:10px;
+  border-image-outset:1px;
+  border-image-repeat:round stretch;
+}
+html[data-theme-package="siamese-cat"] .app-shell .nav.active::before {
+  opacity:0;
+}
+
+/* 卡片、业务面板与弹窗采用带底影的手绘气泡外框。 */
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root) :is(
+  [data-control="card"],
+  .settings-group,
+  .about-card,
+  .device-action-panel,
+  .device-selector-bar,
+  .device-operation-panel,
+  .release-package-card,
+  .device-empty,
+  .monitor-dialog,
+  .submission-decision-dialog,
+  .submission-records-dialog,
+  .environment-dialog,
+  .device-log-record-panel,
+  .device-log-reason-dialog
+),
+html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble-card);
+  border-image-slice:18;
+  border-image-width:15px;
+  border-image-outset:1px;
+  border-image-repeat:round;
+}
+html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root) [data-control="card"]:where(:is(button,[role="button"],.clickable):hover,.active,[aria-selected="true"],:focus-visible) {
+  border-image-source:var(--siamese-bubble-accent);
+}
+
+/* 主视图主要卡片/分组底部右侧点缀俯卧角贴小猫，避开截图覆盖层、按钮和极窄装饰条。 */
+html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main :is(
+  [data-control="card"],
+  .settings-group,
+  .about-card,
+  .device-action-panel,
+  .device-operation-panel,
+  .release-package-card,
+  .device-empty
+) {
+  position:relative;
+}
+html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main :is(
+  [data-control="card"],
+  .settings-group,
+  .about-card,
+  .device-action-panel,
+  .device-operation-panel,
+  .release-package-card,
+  .device-empty
+)::after {
+  content:"";
+  position:absolute;
+  right:10px;
+  bottom:0;
+  width:32px;
+  height:22px;
+  background:var(--siamese-mini-cat) center / contain no-repeat;
+  pointer-events:none;
+  z-index:2;
+  opacity:.94;
+}
+
+/* 截图浮层保留静态清晰面板，不加毛玻璃与动画。 */
+html[data-theme-package="siamese-cat"] .screenshot-overlay :is(.screenshot-history-panel,.screenshot-toolbar-float,.screenshot-annotation-subtoolbar,.screenshot-hint,.screenshot-toast) {
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  background:var(--df-region-screenshot-panel) !important;
+  box-shadow:none !important;
+}
+
+/* 减少动态效果与系统高对比度策略优先。 */
+@media (prefers-contrast:more),(forced-colors:active) {
+  html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>:is(.siamese-scene-host,.siamese-foreground-host,.siamese-reveal-host) {
+    display:none;
+  }
+  html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) .topbar::after,
+  html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main :is(
+    [data-control="card"],
+    .settings-group,
+    .about-card,
+    .device-action-panel,
+    .device-operation-panel,
+    .release-package-card,
+    .device-empty
+  )::after {
+    display:none;
+  }
+  html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control],
+  html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root) :is(
+    .settings-group,.about-card,.device-action-panel,.device-selector-bar,.device-operation-panel,.release-package-card,.device-empty,.monitor-dialog,.submission-decision-dialog,.submission-records-dialog,.environment-dialog,.device-log-record-panel,.device-log-reason-dialog
+  ),
+  html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main [data-scene-region="panel"] {
+    border-image:none !important;
+  }
+  html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell) :is(.topbar,.sidebar,.app-footer) {
+    background:var(--df-region-page) !important;
+  }
+}

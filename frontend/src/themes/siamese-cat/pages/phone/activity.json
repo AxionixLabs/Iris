@@ -1,0 +1,228 @@
+{
+  "workspaceDeviceOperationHeading": {
+    "base": {
+      "padding": "8px 12px",
+      "gap": "12px"
+    }
+  },
+  "workspaceDeviceOperationEmpty": {
+    "base": {
+      "padding": "12px"
+    }
+  },
+  "operationHeading": {
+    "base": {
+      "gap": "12px",
+      "padding": "0 11px",
+      "borderBottom": "1px solid #3c3431",
+      "paddingBlock": "6px",
+      "borderBottomColor": "color-mix(in srgb,var(--df-accent) 18%,#3c3431)",
+      "shadow": "inset 2px 0 0 color-mix(in srgb,var(--df-accent) 76%,transparent)",
+      "paddingInline": "12px"
+    }
+  },
+  "operationHeadingSpan": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "operationHeadingSvg": {
+    "base": {
+      "text": "#9ca9e3"
+    },
+    "light": {
+      "text": "#988a84"
+    }
+  },
+  "operationList": {
+    "base": {
+      "padding": "6px",
+      "scrollbarColor": "#564c47 transparent",
+      "gap": "2px"
+    },
+    "light": {
+      "scrollbarColor": "#d1cbc8 transparent"
+    }
+  },
+  "operationListBrowserScrollbarThumb": {
+    "base": {
+      "borderRadius": "4px",
+      "background": "#564c47"
+    },
+    "light": {
+      "background": "#d1cbc8"
+    }
+  },
+  "operationItem": {
+    "base": {
+      "gap": "7px",
+      "padding": "4px 5px",
+      "borderRadius": "5px",
+      "text": "#c3bbb7"
+    }
+  },
+  "operationItemHover": {
+    "base": {
+      "background": "rgba(72,64,61,.42)"
+    },
+    "light": {
+      "background": "rgba(241,235,232,.7)"
+    }
+  },
+  "operationItemI": {
+    "base": {
+      "background": "#9d8f89"
+    }
+  },
+  "operationItemInfoI": {
+    "base": {
+      "background": "#9aa7e2",
+      "shadow": "0 0 0 3px var(--df-accent-soft)"
+    }
+  },
+  "operationItemDivSpan": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "operationItemEm": {
+    "base": {
+      "text": "#c3bbb7"
+    },
+    "light": {
+      "text": "#81726c"
+    }
+  },
+  "operationItemSmall": {
+    "base": {
+      "marginTop": "2px",
+      "text": "#8e7f78"
+    },
+    "light": {
+      "text": "#a1948e"
+    }
+  },
+  "operationItemTime": {
+    "base": {
+      "paddingTop": "1px",
+      "text": "#86766f"
+    }
+  },
+  "operationEmpty": {
+    "base": {
+      "text": "#84756e"
+    },
+    "light": {
+      "text": "#a29590"
+    }
+  },
+  "operationLink": {
+    "base": {
+      "marginTop": "2px"
+    }
+  },
+  "operationHeadingActions": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "operationHeadingActionsButton": {
+    "base": {
+      "text": "#a89c96"
+    }
+  },
+  "operationHeadingActionsButtonHoverDisabled": {
+    "base": {
+      "background": "rgba(210,88,98,.16)",
+      "text": "#f08b94"
+    },
+    "light": {
+      "background": "rgba(196,75,86,.12)",
+      "text": "#bd5560"
+    }
+  },
+  "operationItemDeviceOperationLatest": {
+    "base": {
+      "gap": "10px",
+      "padding": "9px 11px",
+      "border": "1px solid color-mix(in srgb,var(--df-accent) 28%,var(--df-line))",
+      "borderRadius": "7px",
+      "shadow": "0 7px 18px rgba(0,0,0,.08)"
+    }
+  },
+  "operationLatestStatus": {
+    "base": {
+      "shadow": "inset 0 0 0 1px color-mix(in srgb,var(--operation-status) 24%,transparent)"
+    }
+  },
+  "operationLatestStatusAfter": {
+    "base": {
+      "shadow": "0 0 8px color-mix(in srgb,var(--operation-status) 72%,transparent)"
+    }
+  },
+  "operationLatestCopy": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "operationLatestHead": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "operationLatestHeadSpan": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "operationLatestHeadEm": {
+    "base": {
+      "padding": "1px 5px",
+      "borderRadius": "4px"
+    }
+  },
+  "operationLatestHeadEmOperationState": {
+    "base": {
+      "text": "color-mix(in srgb,var(--operation-status) 82%,white)"
+    }
+  },
+  "operationLatestHeadTime": {
+    "base": {
+      "text": "#988a84"
+    },
+    "light": {
+      "text": "#a1948e"
+    }
+  },
+  "operationItemDeviceOperationHistory": {
+    "base": {
+      "padding": "3px 6px"
+    }
+  },
+  "operationHistoryCopy": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "operationHistoryTail": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "operationHistoryTailTime": {
+    "base": {
+      "text": "#86766f"
+    }
+  },
+  "operationHeadingActionsSmall": {
+    "base": {
+      "paddingLeft": "8px",
+      "borderLeft": "1px solid var(--df-line)"
+    }
+  },
+  "logAction": {
+    "base": {
+      "gap": "5px"
+    }
+  }
+}

@@ -1,0 +1,176 @@
+import type {ThemeTone} from '../types'
+
+export interface SiameseCanvasPalette{
+  outline:string
+  body:string
+  shade:string
+  shadeSoft:string
+  eye:string
+  blush:string
+  blushSoft:string
+  mouthFill:string
+  tongue:string
+  heartFill:string
+  heartStroke:string
+  sparkle:string
+  shadow:string
+  bowlFill:string
+  bowlRim:string
+  bowlShade:string
+  bowlHoverOutline:string
+  bowlHoverTint:string
+  kibble:string
+  kibbleDark:string
+  bagFill:string
+  bagAccent:string
+  birdBody:string
+  birdWing:string
+  birdBeak:string
+  birdBlush:string
+  paper:string
+  paperGlow:string
+  rippleRing:string
+  rippleInner:string
+  rippleGlow:string
+  butterflyWing:string
+  butterflyAccent:string
+  yarnFill:string
+  yarnShade:string
+  leafFill:string
+  leafVein:string
+  laserCore:string
+  laserGlow:string
+  boxFill:string
+  boxShade:string
+  boxFlap:string
+  fishFill:string
+  fishShade:string
+  bubbleFill:string
+  bubbleShine:string
+  fireflyCore:string
+  fireflyGlow:string
+  sunbeamInner:string
+  sunbeamOuter:string
+  moonColor:string
+  sunCore:string
+  sunHalo:string
+  cloudFill:string
+  cloudStroke:string
+}
+
+export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
+  light:{
+    outline:'#a19693',
+    body:'#fffdfb',
+    shade:'rgba(176, 162, 155, 0.54)',
+    shadeSoft:'rgba(176, 162, 155, 0.0)',
+    eye:'#8d96cb',
+    blush:'rgba(247, 194, 200, 0.72)',
+    blushSoft:'rgba(247, 194, 200, 0.0)',
+    mouthFill:'#f8d6d9',
+    tongue:'#eb9aa6',
+    heartFill:'#f9d8dc',
+    heartStroke:'#a29491',
+    sparkle:'#8f9bd2',
+    shadow:'rgba(148, 134, 128, 0.12)',
+    bowlFill:'#fffdfb',
+    bowlRim:'#f3ebe7',
+    bowlShade:'rgba(188, 174, 168, 0.35)',
+    bowlHoverOutline:'#736a67',
+    bowlHoverTint:'rgba(130, 122, 118, 0.22)',
+    kibble:'#b48764',
+    kibbleDark:'#8c6448',
+    bagFill:'#f7efe8',
+    bagAccent:'#dfd1c7',
+    birdBody:'#f8f4ef',
+    birdWing:'#d8e3ee',
+    birdBeak:'#dfa95b',
+    birdBlush:'rgba(247, 198, 204, 0.72)',
+    paper:'#fdfbf9',
+    paperGlow:'rgba(252, 234, 232, 0.42)',
+    rippleRing:'rgba(141, 150, 203, 0.72)',
+    rippleInner:'rgba(161, 150, 147, 0.46)',
+    rippleGlow:'rgba(255, 253, 251, 0.85)',
+    butterflyWing:'#f6dfbe',
+    butterflyAccent:'#e8a8b2',
+    yarnFill:'#e9b8bd',
+    yarnShade:'#cf969d',
+    leafFill:'#e8b57c',
+    leafVein:'#b07d4f',
+    laserCore:'#ef5350',
+    laserGlow:'rgba(239, 83, 80, 0.34)',
+    boxFill:'#e9cfb0',
+    boxShade:'#cfa982',
+    boxFlap:'#f3dec3',
+    fishFill:'#c9d4e3',
+    fishShade:'#9aa9be',
+    bubbleFill:'rgba(220, 232, 252, 0.52)',
+    bubbleShine:'rgba(255, 255, 255, 0.88)',
+    fireflyCore:'#fff3b0',
+    fireflyGlow:'rgba(255, 224, 130, 0.45)',
+    sunbeamInner:'rgba(255, 228, 168, 0.34)',
+    sunbeamOuter:'rgba(255, 228, 168, 0.0)',
+    moonColor:'#8f9bd2',
+    sunCore:'#ffe7a8',
+    sunHalo:'rgba(255, 224, 152, 0.30)',
+    cloudFill:'rgba(255, 253, 251, 0.82)',
+    cloudStroke:'rgba(176, 162, 155, 0.28)',
+  },
+  dark:{
+    outline:'#8e9bb8',
+    body:'#dbe2f2',
+    shade:'rgba(92, 102, 138, 0.56)',
+    shadeSoft:'rgba(92, 102, 138, 0.0)',
+    eye:'#8ea6f8',
+    blush:'rgba(232, 152, 174, 0.58)',
+    blushSoft:'rgba(232, 152, 174, 0.0)',
+    mouthFill:'#d896a8',
+    tongue:'#e68aa2',
+    heartFill:'#e09eb2',
+    heartStroke:'#9aa8c8',
+    sparkle:'#cdd8ff',
+    shadow:'rgba(6, 9, 20, 0.44)',
+    bowlFill:'#27304d',
+    bowlRim:'#354166',
+    bowlShade:'rgba(12, 16, 30, 0.52)',
+    bowlHoverOutline:'#c2cff5',
+    bowlHoverTint:'rgba(167, 184, 245, 0.24)',
+    kibble:'#c99c78',
+    kibbleDark:'#9c7355',
+    bagFill:'#364163',
+    bagAccent:'#4a5882',
+    birdBody:'#cfd8ee',
+    birdWing:'#7d90ba',
+    birdBeak:'#ebd07a',
+    birdBlush:'rgba(222, 146, 168, 0.56)',
+    paper:'#111626',
+    paperGlow:'rgba(82, 104, 172, 0.34)',
+    rippleRing:'rgba(167, 184, 245, 0.80)',
+    rippleInner:'rgba(248, 232, 180, 0.44)',
+    rippleGlow:'rgba(218, 228, 255, 0.54)',
+    butterflyWing:'#8e82a8',
+    butterflyAccent:'#c78ea6',
+    yarnFill:'#a87892',
+    yarnShade:'#7e556c',
+    leafFill:'#8f88b8',
+    leafVein:'#c7c1ea',
+    laserCore:'#ff6b78',
+    laserGlow:'rgba(255, 107, 120, 0.48)',
+    boxFill:'#525f84',
+    boxShade:'#3a4566',
+    boxFlap:'#64739c',
+    fishFill:'#889bc2',
+    fishShade:'#62759c',
+    bubbleFill:'rgba(176, 198, 248, 0.42)',
+    bubbleShine:'rgba(245, 249, 255, 0.86)',
+    fireflyCore:'#fff0ad',
+    fireflyGlow:'rgba(255, 226, 128, 0.54)',
+    sunbeamInner:'rgba(255, 220, 150, 0.14)',
+    sunbeamOuter:'rgba(255, 220, 150, 0.0)',
+    moonColor:'#f7e7b4',
+    sunCore:'#ffe7a8',
+    sunHalo:'rgba(255, 224, 152, 0.18)',
+    cloudFill:'rgba(58, 74, 122, 0.20)',
+    cloudStroke:'rgba(142, 155, 184, 0.18)',
+  },
+}

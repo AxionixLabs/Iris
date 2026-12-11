@@ -1,0 +1,66 @@
+{
+  "empty": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "emptyB": {
+    "base": {
+      "text": "#ddd0ca"
+    },
+    "light": {
+      "text": "#5b504c"
+    }
+  },
+  "hint": {
+    "base": {
+      "padding": "8px 13px",
+      "border": "1px solid rgba(158,170,225,.42)",
+      "borderRadius": "8px",
+      "background": "rgba(42,36,34,.9)",
+      "text": "#faf9f8"
+    },
+    "light": {
+      "borderColor": "rgba(150,135,129,.4)",
+      "background": "rgba(253,252,252,.95)",
+      "text": "#4a423e"
+    }
+  },
+  "toast": {
+    "base": {
+      "gap": "8px",
+      "padding": "10px 14px",
+      "border": "1px solid rgba(133,149,220,.55)",
+      "borderRadius": "9px",
+      "background": "rgba(45,39,37,.96)",
+      "shadow": "0 10px 30px #00000077",
+      "text": "#faf8f7"
+    },
+    "light": {
+      "background": "rgba(253,252,252,.98)",
+      "borderColor": "#a1acdd",
+      "text": "#605550",
+      "shadow": "0 10px 30px rgba(81,71,67,.18)"
+    }
+  },
+  "toastSvg": {
+    "base": {
+      "text": "#78dfae"
+    }
+  },
+  "overlayScreenshotHintScreenshotToast": {
+    "base": {
+      "shadow": "0 14px 34px var(--df-ui-hover-shadow)"
+    }
+  },
+  "overlayScreenshotHint": {
+    "base": {
+      "borderRadius": "10px"
+    }
+  },
+  "overlayScreenshotToast": {
+    "base": {
+      "borderRadius": "11px"
+    }
+  }
+}

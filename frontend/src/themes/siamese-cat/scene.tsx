@@ -1,0 +1,758 @@
+/**
+ * 暹罗猫（Siamese Cat）2D Canvas 互动场景与主题切换入场动画。
+ * - 入场前奏（SiameseCatScene.Entrance）：猫咪从窗口右侧奔跑至常规睡觉位置并蜷身睡下，
+ *   随后以睡下位置为圆心荡开层叠水波纹完成主题底纸切换；
+ * - 主场景（SiameseCatScene）：无缝承接睡姿并由水波纹揭开新主题界面，
+ *   支持悬停蹭鼠标、点击抚摸/打断睡觉、老鼠追逐、小鸟掉落事件与侧边栏猫粮碗互动。
+ */
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseLayout,type SiameseRect} from './renderer'
+import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps} from '../types'
+
+const INTERACTIVE_SELECTOR='button,a,input,textarea,select,[role="button"],[role="option"],[role="tab"],[role="menuitem"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"],[data-control="dropdownOption"],.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay'
+const STEALABLE_SELECTOR='[data-control="button"]:not([data-variant="iconQuiet"]),[data-control="dropdown"],[data-control="listItem"]'
+const OCCLUDER_SELECTOR='[data-scene-region="panel"],[data-control="card"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"]'
+const PROTECTED_MEDIA_SELECTOR='[data-scene-region="media"],[data-scene-region="overlay"]'
+
+// Prelude 挂载在旧主题包激活期间，需自带最小作用域几何样式以覆盖在窗口最上层（不拦截鼠标事件）。
+const entranceStyles=`
+.app-shell:not(.dialog-shell)>.siamese-entrance-host {
+  position:absolute;
+  inset:0;
+  z-index:40;
+  overflow:hidden;
+  pointer-events:none;
+  contain:strict;
+}
+.app-shell:not(.dialog-shell)>.siamese-entrance-host>.siamese-canvas {
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  user-select:none;
+}
+@media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {
+  .app-shell:not(.dialog-shell)>.siamese-entrance-host {display:none}
+}
+`
+
+function measureLayout(root:HTMLElement):SiameseLayout{
+  const rootRect=root.getBoundingClientRect()
+  const width=root.clientWidth||rootRect.width||960
+  const height=root.clientHeight||rootRect.height||720
+  const scaleX=rootRect.width>0?width/rootRect.width:1
+  const scaleY=rootRect.height>0?height/rootRect.height:1
+
+  const topbarEl=root.querySelector<HTMLElement>('.topbar')
+  const sidebarEl=root.querySelector<HTMLElement>('.sidebar')
+  const navEl=root.querySelector<HTMLElement>('.sidebar-primary-nav')
+  const footerEl=root.querySelector<HTMLElement>('.app-footer')
+
+  let sidebar:SiameseLayout['sidebar']=null
+  if(sidebarEl){
+    const sbStyle=getComputedStyle(sidebarEl)
+    const sbRect=sidebarEl.getBoundingClientRect()
+    if(sbStyle.display!=='none'&&sbRect.width>10&&sbRect.height>10){
+      const navRect=navEl?.getBoundingClientRect()
+      const navBottom=navRect?(navRect.bottom-rootRect.top)*scaleY:(sbRect.top-rootRect.top)*scaleY+180
+      sidebar={
+        left:(sbRect.left-rootRect.left)*scaleX,
+        top:(sbRect.top-rootRect.top)*scaleY,
+        width:sbRect.width*scaleX,
+        height:sbRect.height*scaleY,
+        navBottom,
+      }
+    }
+  }
+
+  const topbarBottom=topbarEl?((topbarEl.getBoundingClientRect().bottom-rootRect.top)*scaleY):52
+  const footerTop=footerEl?((footerEl.getBoundingClientRect().top-rootRect.top)*scaleY):height-28
+
+  const occluders:SiameseRect[]=[]
+  const mediaRects:SiameseRect[]=[]
+  let mainRectOut:SiameseRect|undefined
+  const mainEl=root.querySelector<HTMLElement>('main')
+  if(mainEl){
+    const mainRect=mainEl.getBoundingClientRect()
+    if(mainRect.width>10&&mainRect.height>10){
+      mainRectOut={
+        x:(mainRect.left-rootRect.left)*scaleX,
+        y:(mainRect.top-rootRect.top)*scaleY,
+        width:mainRect.width*scaleX,
+        height:mainRect.height*scaleY,
+      }
+    }
+    const clipToMain=(b:DOMRect):SiameseRect|null=>{
+      const left=Math.max(b.left,mainRect.left)
+      const top=Math.max(b.top,mainRect.top)
+      const right=Math.min(b.right,mainRect.right)
+      const bottom=Math.min(b.bottom,mainRect.bottom)
+      if(right-left<6||bottom-top<6)return null
+      return{
+        x:(left-rootRect.left)*scaleX,
+        y:(top-rootRect.top)*scaleY,
+        width:(right-left)*scaleX,
+        height:(bottom-top)*scaleY,
+      }
+    }
+    for(const el of mainEl.querySelectorAll<HTMLElement>(PROTECTED_MEDIA_SELECTOR)){
+      const r=clipToMain(el.getBoundingClientRect())
+      if(r&&getComputedStyle(el).visibility!=='hidden')mediaRects.push(r)
+    }
+    for(const el of mainEl.querySelectorAll<HTMLElement>(OCCLUDER_SELECTOR)){
+      if(el.closest(PROTECTED_MEDIA_SELECTOR))continue
+      if(el.parentElement?.closest('[data-scene-region="panel"],[data-control="card"]'))continue
+      const r=clipToMain(el.getBoundingClientRect())
+      if(r&&getComputedStyle(el).visibility!=='hidden')occluders.push(r)
+    }
+  }
+
+  return{width,height,sidebar,topbarBottom,footerTop,mainRect:mainRectOut,occluders,mediaRects}
+}
+
+function shouldSkipMotion(){
+  return document.visibilityState==='hidden'
+    ||window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ||window.matchMedia('(prefers-contrast: more)').matches
+    ||window.matchMedia('(forced-colors: active)').matches
+}
+
+function SiameseCatEntrance({tone,visible,complete}:ThemeEntranceProps){
+  const hostRef=useRef<HTMLDivElement>(null)
+  const canvasRef=useRef<HTMLCanvasElement>(null)
+  const lifetime=useRef(0)
+  const latest=useRef({tone,visible,complete})
+  latest.current={tone,visible,complete}
+
+  useLayoutEffect(()=>{
+    const currentLifetime=++lifetime.current
+    const canvas=canvasRef.current
+    const root=hostRef.current?.parentElement
+    if(!canvas||!root){
+      latest.current.complete(true)
+      return
+    }
+
+    let signalled=false
+    let raf=0
+    let watchdog=0
+    let renderer:ReturnType<typeof createSiameseRenderer>|null=null
+
+    const finish=(skip=false)=>{
+      if(signalled)return
+      signalled=true
+      if(raf){cancelAnimationFrame(raf);raf=0}
+      if(watchdog){window.clearTimeout(watchdog);watchdog=0}
+      latest.current.complete(skip)
+    }
+
+    const queries=[
+      window.matchMedia('(prefers-reduced-motion: reduce)'),
+      window.matchMedia('(prefers-contrast: more)'),
+      window.matchMedia('(forced-colors: active)'),
+    ]
+    const checkAllowed=()=>{
+      if(!latest.current.visible||shouldSkipMotion())finish(true)
+    }
+
+    checkAllowed()
+    if(signalled)return
+
+    try{
+      renderer=createSiameseRenderer(canvas,latest.current.tone,undefined,{
+        entrancePrelude:{onCovered:()=>finish(false)},
+      })
+    }catch{
+      finish(true)
+      return
+    }
+
+    const syncLayout=()=>{
+      if(!root.isConnected||!renderer)return
+      renderer.resize(measureLayout(root))
+    }
+    syncLayout()
+    renderer.step(0.001)
+
+    const observer=new ResizeObserver(syncLayout)
+    observer.observe(root)
+
+    let last=performance.now()
+    const tick=(now:number)=>{
+      if(signalled||!renderer)return
+      const dt=Math.min(Math.max((now-last)/1000,0.001),0.05)
+      last=now
+      renderer.step(dt)
+      if(!signalled)raf=requestAnimationFrame(tick)
+    }
+    raf=requestAnimationFrame(tick)
+    watchdog=window.setTimeout(()=>finish(true),6000)
+
+    document.addEventListener('visibilitychange',checkAllowed)
+    for(const q of queries)q.addEventListener('change',checkAllowed)
+
+    return()=>{
+      if(raf)cancelAnimationFrame(raf)
+      if(watchdog)window.clearTimeout(watchdog)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange',checkAllowed)
+      for(const q of queries)q.removeEventListener('change',checkAllowed)
+      renderer?.destroy()
+      queueMicrotask(()=>{
+        if(lifetime.current===currentLifetime&&!signalled)latest.current.complete(true)
+      })
+    }
+  },[tone])
+
+  useEffect(()=>{
+    if(!visible)latest.current.complete(true)
+  },[visible])
+
+  return <div ref={hostRef} className="siamese-entrance-host" aria-hidden="true">
+    <style data-scene-styles="siamese-cat-entrance">{entranceStyles}</style>
+    <canvas ref={canvasRef} className="siamese-canvas"/>
+  </div>
+}
+
+export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,visible,videoActive,layoutKey,entrance}:ThemeSceneProps){
+  const hostRef=useRef<HTMLDivElement>(null)
+  const canvasRef=useRef<HTMLCanvasElement>(null)
+  const fgCanvasRef=useRef<HTMLCanvasElement>(null)
+  const revealCanvasRef=useRef<HTMLCanvasElement>(null)
+  const rendererRef=useRef<ReturnType<typeof createSiameseRenderer>|null>(null)
+  const layoutRef=useRef<SiameseLayout>({width:960,height:720,sidebar:null,topbarBottom:52,footerTop:692})
+  const dragQuietUntilRef=useRef(0)
+  const checkHoverStealRef=useRef<(now:number)=>void>(()=>{})
+  const [reducedMotion,setReducedMotion]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [highContrast,setHighContrast]=useState(()=>window.matchMedia('(prefers-contrast: more)').matches||window.matchMedia('(forced-colors: active)').matches)
+  const [tabHidden,setTabHidden]=useState(()=>document.visibilityState==='hidden')
+  const [revealKey,setRevealKey]=useState<number|undefined>(()=>entrance?.key)
+
+  const latest=useRef({tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance})
+  latest.current={tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance}
+
+  const finishReveal=useCallback(()=>{
+    setRevealKey(undefined)
+    latest.current.entrance?.complete()
+  },[])
+
+  useEffect(()=>{
+    if(entrance?.key!==undefined)setRevealKey(entrance.key)
+  },[entrance?.key])
+
+  useEffect(()=>{
+    const reduce=window.matchMedia('(prefers-reduced-motion: reduce)')
+    const contrast=window.matchMedia('(prefers-contrast: more)')
+    const forced=window.matchMedia('(forced-colors: active)')
+    const syncPrefs=()=>{
+      setReducedMotion(reduce.matches)
+      setHighContrast(contrast.matches||forced.matches)
+      setTabHidden(document.visibilityState==='hidden')
+    }
+    syncPrefs()
+    for(const q of [reduce,contrast,forced])q.addEventListener('change',syncPrefs)
+    document.addEventListener('visibilitychange',syncPrefs)
+    return()=>{
+      for(const q of [reduce,contrast,forced])q.removeEventListener('change',syncPrefs)
+      document.removeEventListener('visibilitychange',syncPrefs)
+    }
+  },[])
+
+  useLayoutEffect(()=>{
+    const canvas=canvasRef.current
+    const root=hostRef.current?.parentElement
+    if(!canvas||!root)return
+
+    const applyCursor=(mode:SiameseCursorMode)=>{
+      if(mode==='default')delete root.dataset.siameseCursor
+      else root.dataset.siameseCursor=mode
+    }
+
+    let renderer:ReturnType<typeof createSiameseRenderer>
+    try{
+      renderer=createSiameseRenderer(canvas,latest.current.tone,applyCursor,{
+        startSleeping:Boolean(latest.current.entrance),
+        foregroundCanvas:fgCanvasRef.current,
+      })
+    }catch{
+      return
+    }
+    rendererRef.current=renderer
+
+    let cachedCanvasRect={left:0,top:0,scaleX:1,scaleY:1}
+    const refreshCanvasRect=()=>{
+      const rect=canvas.getBoundingClientRect()
+      const cssW=canvas.clientWidth||rect.width||1
+      const cssH=canvas.clientHeight||rect.height||1
+      cachedCanvasRect={
+        left:rect.left,
+        top:rect.top,
+        scaleX:rect.width>0?cssW/rect.width:1,
+        scaleY:rect.height>0?cssH/rect.height:1,
+      }
+    }
+
+    const syncLayout=()=>{
+      if(!root.isConnected)return
+      const measured=measureLayout(root)
+      layoutRef.current=measured
+      refreshCanvasRect()
+      renderer.resize(measured)
+      if(!latest.current.visible||latest.current.videoActive||latest.current.reducedMotion||latest.current.highContrast){
+        renderer.renderStatic()
+      }
+    }
+    syncLayout()
+    if(latest.current.entrance)renderer.step(0.001)
+
+    let layoutPending=0
+    const scheduleLayout=()=>{
+      if(layoutPending)return
+      layoutPending=window.setTimeout(()=>{
+        layoutPending=0
+        syncLayout()
+      },120)
+    }
+
+    const observer=new ResizeObserver(()=>{
+      if(renderer.isStealingActive())renderer.releaseStolenControl(true)
+      syncLayout()
+    })
+    observer.observe(root)
+    const topbarEl=root.querySelector('.topbar')
+    const sidebarEl=root.querySelector('.sidebar')
+    const navEl=root.querySelector('.sidebar-primary-nav')
+    const footerEl=root.querySelector('.app-footer')
+    const mainEl=root.querySelector<HTMLElement>('main')
+    if(topbarEl)observer.observe(topbarEl)
+    if(sidebarEl)observer.observe(sidebarEl)
+    if(navEl)observer.observe(navEl)
+    if(footerEl)observer.observe(footerEl)
+    if(mainEl)observer.observe(mainEl)
+    const mutations=new MutationObserver(scheduleLayout)
+    if(mainEl)mutations.observe(mainEl,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','class','data-scene-region']})
+    const onMainScroll=()=>{
+      if(renderer.isStealingActive())renderer.releaseStolenControl(true)
+      scheduleLayout()
+    }
+    if(mainEl)mainEl.addEventListener('scroll',onMainScroll,{passive:true,capture:true})
+
+    const toLocalCoords=(event:PointerEvent)=>({
+      x:(event.clientX-cachedCanvasRect.left)*cachedCanvasRect.scaleX,
+      y:(event.clientY-cachedCanvasRect.top)*cachedCanvasRect.scaleY,
+    })
+
+    const isUiTarget=(target:EventTarget|null)=>target instanceof Element&&Boolean(target.closest(INTERACTIVE_SELECTOR))
+    const isDragRegion=(target:EventTarget|null)=>target instanceof Element&&Boolean(target.closest('.native-drag-region'))
+
+    // 方案 A：悬停控件超过 3s 被猫咪叼走，点击猫咪或被叼按钮后弹性归位
+    let hoveredControlEl:HTMLElement|null=null
+    let hoveredControlSince=0
+    let stolenEl:HTMLElement|null=null
+    let returningEl:HTMLElement|null=null
+    let returnCleanupTimer=0
+
+    const clearCarriedStyle=(el:HTMLElement|null)=>{
+      if(!el)return
+      delete el.dataset.siameseCarried
+      el.style.removeProperty('--siamese-carry-x')
+      el.style.removeProperty('--siamese-carry-y')
+      el.style.removeProperty('--siamese-carry-rot')
+    }
+
+    const findStealableControl=(target:EventTarget|null):HTMLElement|null=>{
+      if(!mainEl||!(target instanceof Element))return null
+      const el=target.closest<HTMLElement>(STEALABLE_SELECTOR)
+      if(!el||!mainEl.contains(el))return null
+      if(el.closest(`${PROTECTED_MEDIA_SELECTOR},.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay,[data-control="dropdownPopup"]`))return null
+      if(el.matches(':disabled,[aria-disabled="true"],[aria-busy="true"],[aria-expanded="true"]'))return null
+      if(el.querySelector('input:focus,textarea:focus,select:focus'))return null
+      const r=el.getBoundingClientRect()
+      const mr=mainEl.getBoundingClientRect()
+      if(r.width<24||r.width>260||r.height<20||r.height>74)return null
+      if(r.left<mr.left-2||r.right>mr.right+2||r.top<mr.top-2||r.bottom>mr.bottom+2)return null
+      return el
+    }
+
+    const applyCarryUpdate=(update:SiameseCarryUpdate)=>{
+      if(returnCleanupTimer){window.clearTimeout(returnCleanupTimer);returnCleanupTimer=0}
+      if(!stolenEl||!stolenEl.isConnected){
+        clearCarriedStyle(stolenEl)
+        stolenEl=null
+        if(update.phase!=='cleared')renderer.releaseStolenControl(true)
+        return
+      }
+      if(update.phase==='cleared'){
+        clearCarriedStyle(stolenEl)
+        stolenEl=null
+        return
+      }
+      if(update.phase==='returning'){
+        if(returningEl)clearCarriedStyle(returningEl)
+        returningEl=stolenEl
+        stolenEl=null
+        returningEl.dataset.siameseCarried='returning'
+        returningEl.style.setProperty('--siamese-carry-x','0px')
+        returningEl.style.setProperty('--siamese-carry-y','0px')
+        returningEl.style.setProperty('--siamese-carry-rot','0deg')
+        const elToClean=returningEl
+        returnCleanupTimer=window.setTimeout(()=>{
+          returnCleanupTimer=0
+          clearCarriedStyle(elToClean)
+          if(returningEl===elToClean)returningEl=null
+        },500)
+        return
+      }
+      stolenEl.dataset.siameseCarried=update.phase
+      stolenEl.style.setProperty('--siamese-carry-x',`${update.dx.toFixed(1)}px`)
+      stolenEl.style.setProperty('--siamese-carry-y',`${update.dy.toFixed(1)}px`)
+      stolenEl.style.setProperty('--siamese-carry-rot',`${update.rot.toFixed(2)}deg`)
+    }
+
+    checkHoverStealRef.current=(now:number)=>{
+      const st=latest.current
+      if(!st.visible||st.videoActive||st.reducedMotion||st.highContrast||st.tabHidden){
+        hoveredControlEl=null
+        return
+      }
+      if(stolenEl&&!stolenEl.isConnected){
+        stolenEl=null
+        renderer.releaseStolenControl(true)
+      }
+      if(!hoveredControlEl||stolenEl)return
+      if(!hoveredControlEl.isConnected){
+        hoveredControlEl=null
+        return
+      }
+      if(now-hoveredControlSince<3000)return
+      if(!renderer.canStartSteal())return
+      const verified=findStealableControl(hoveredControlEl)
+      if(!verified){
+        hoveredControlEl=null
+        return
+      }
+      refreshCanvasRect()
+      const r=verified.getBoundingClientRect()
+      const rect:SiameseRect={
+        x:(r.left-cachedCanvasRect.left)*cachedCanvasRect.scaleX,
+        y:(r.top-cachedCanvasRect.top)*cachedCanvasRect.scaleY,
+        width:r.width*cachedCanvasRect.scaleX,
+        height:r.height*cachedCanvasRect.scaleY,
+      }
+      stolenEl=verified
+      hoveredControlEl=null
+      hoveredControlSince=0
+      if(!renderer.startStealControl(rect,applyCarryUpdate)){
+        stolenEl=null
+      }
+    }
+
+    const onCaptureRescue=(event:Event)=>{
+      if(!(event.target instanceof Node))return
+      // 拦截救援点击（含正在弹回中的那一次 click），防止误触发按钮原业务动作
+      if(returningEl&&event.type==='click'&&returningEl.contains(event.target)){
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      if(!stolenEl)return
+      const phase=stolenEl.dataset.siameseCarried
+      if((phase==='carrying'||phase==='stashed')&&stolenEl.contains(event.target)){
+        event.preventDefault()
+        event.stopPropagation()
+        if(event.type==='pointerdown')renderer.releaseStolenControl(false)
+      }
+    }
+
+    let holdTimer=0
+    let holdTriggered=false
+    let pendingCatDown:{x:number;y:number}|null=null
+
+    const cancelHold=()=>{
+      if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+      if(holdTriggered){
+        holdTriggered=false
+        renderer.endHoldPet()
+      }
+      pendingCatDown=null
+    }
+
+    const clearPointer=()=>{
+      cancelHold()
+      hoveredControlEl=null
+      hoveredControlSince=0
+      renderer.setHover(null)
+      renderer.setPointer(0,0,false,false)
+      renderer.cancelChase()
+      delete root.dataset.siameseCursor
+    }
+
+    const onPointerMove=(event:PointerEvent)=>{
+      if(isDragRegion(event.target)){
+        hoveredControlEl=null
+        renderer.setHover(null)
+        return
+      }
+      renderer.notifyActivity()
+      const state=latest.current
+      if(!state.visible||state.videoActive||state.highContrast){
+        clearPointer()
+        return
+      }
+      const {x,y}=toLocalCoords(event)
+      const curLayout=layoutRef.current
+      const overUi=isUiTarget(event.target)
+      const inMainArea=x>=0&&x<=curLayout.width&&y>=curLayout.topbarBottom&&y<=curLayout.footerTop
+      renderer.setPointer(x,y,inMainArea,overUi)
+      if(pendingCatDown&&Math.hypot(x-pendingCatDown.x,y-pendingCatDown.y)>24){
+        if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+        pendingCatDown=null
+      }
+      if(!stolenEl&&!state.reducedMotion){
+        const candidate=findStealableControl(event.target)
+        if(candidate!==hoveredControlEl){
+          hoveredControlEl=candidate
+          hoveredControlSince=candidate?performance.now():0
+        }
+      }
+      if(!inMainArea||overUi){
+        renderer.setHover(null)
+        return
+      }
+      renderer.setHover(renderer.hitTest(x,y))
+    }
+
+    const onPointerDown=(event:PointerEvent)=>{
+      if(isDragRegion(event.target)){
+        // 原生标题栏拖动开始时立即暂停短时画布重绘，避免与 DWM 拖动循环争抢帧队列
+        dragQuietUntilRef.current=performance.now()+260
+        cancelHold()
+        hoveredControlEl=null
+        renderer.setHover(null)
+        return
+      }
+      renderer.notifyActivity()
+      hoveredControlEl=null
+      hoveredControlSince=0
+      if(event.button!==0)return
+      const state=latest.current
+      if(!state.visible||state.videoActive||state.highContrast)return
+      // 若正在靠近尚未叼起的控件被用户主动点击，立刻取消本次叼走，不干扰正常点击
+      if(stolenEl&&!stolenEl.dataset.siameseCarried&&event.target instanceof Node&&stolenEl.contains(event.target)){
+        renderer.releaseStolenControl(true)
+        return
+      }
+      if(isUiTarget(event.target))return
+      const selection=window.getSelection()
+      if(selection&&selection.toString().length>0)return
+      const {x,y}=toLocalCoords(event)
+      const hit=renderer.hitTest(x,y)
+      if(hit==='bowl'){
+        renderer.triggerPour()
+        if(state.reducedMotion)renderer.renderStatic()
+      }else if(hit==='cat'){
+        if(renderer.isStealingActive()){
+          renderer.releaseStolenControl(false)
+          return
+        }
+        cancelHold()
+        pendingCatDown={x,y}
+        holdTimer=window.setTimeout(()=>{
+          holdTimer=0
+          holdTriggered=true
+          pendingCatDown=null
+          renderer.startHoldPet(x,y)
+          if(latest.current.reducedMotion)renderer.renderStatic()
+        },280)
+      }else if(hit){
+        renderer.interactProp(hit,x,y)
+        if(state.reducedMotion)renderer.renderStatic()
+      }
+    }
+
+    const onPointerUp=()=>{
+      if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+      if(holdTriggered){
+        holdTriggered=false
+        renderer.endHoldPet()
+      }else if(pendingCatDown){
+        const pt=pendingCatDown
+        pendingCatDown=null
+        renderer.petCat(pt.x,pt.y)
+        if(latest.current.reducedMotion)renderer.renderStatic()
+      }
+    }
+
+    const onKeyActivity=()=>{
+      renderer.notifyActivity()
+    }
+
+    root.addEventListener('pointerdown',onCaptureRescue,true)
+    root.addEventListener('click',onCaptureRescue,true)
+    root.addEventListener('pointerenter',onPointerMove,{passive:true})
+    root.addEventListener('pointermove',onPointerMove,{passive:true})
+    root.addEventListener('pointerdown',onPointerDown,{passive:true})
+    window.addEventListener('pointerup',onPointerUp,{passive:true})
+    window.addEventListener('pointercancel',cancelHold,{passive:true})
+    window.addEventListener('keydown',onKeyActivity,{passive:true})
+    root.addEventListener('pointerleave',clearPointer,{passive:true})
+    window.addEventListener('blur',clearPointer)
+    window.addEventListener('resize',syncLayout,{passive:true})
+
+    return()=>{
+      cancelHold()
+      checkHoverStealRef.current=()=>{}
+      if(returnCleanupTimer)window.clearTimeout(returnCleanupTimer)
+      clearCarriedStyle(stolenEl)
+      clearCarriedStyle(returningEl)
+      stolenEl=null
+      returningEl=null
+      if(layoutPending)window.clearTimeout(layoutPending)
+      mutations.disconnect()
+      if(mainEl)mainEl.removeEventListener('scroll',onMainScroll,{capture:true})
+      observer.disconnect()
+      root.removeEventListener('pointerdown',onCaptureRescue,true)
+      root.removeEventListener('click',onCaptureRescue,true)
+      root.removeEventListener('pointerenter',onPointerMove)
+      root.removeEventListener('pointermove',onPointerMove)
+      root.removeEventListener('pointerdown',onPointerDown)
+      window.removeEventListener('pointerup',onPointerUp)
+      window.removeEventListener('pointercancel',cancelHold)
+      window.removeEventListener('keydown',onKeyActivity)
+      root.removeEventListener('pointerleave',clearPointer)
+      window.removeEventListener('blur',clearPointer)
+      window.removeEventListener('resize',syncLayout)
+      delete root.dataset.siameseCursor
+      renderer.destroy()
+      rendererRef.current=null
+    }
+  },[])
+
+  // Phase 2: 水波纹由猫咪睡姿中心向外揭开新主题 UI
+  useLayoutEffect(()=>{
+    if(revealKey===undefined)return
+    const canvas=revealCanvasRef.current
+    const root=hostRef.current?.parentElement
+    if(!canvas||!root||!visible||reducedMotion||highContrast||tabHidden){
+      finishReveal()
+      return
+    }
+    let done=false
+    let raf=0
+    let watchdog=0
+    const complete=()=>{
+      if(done)return
+      done=true
+      if(raf){cancelAnimationFrame(raf);raf=0}
+      if(watchdog){window.clearTimeout(watchdog);watchdog=0}
+      finishReveal()
+    }
+    let reveal:ReturnType<typeof createSiameseRevealRenderer>
+    try{
+      reveal=createSiameseRevealRenderer(canvas,tone,complete)
+    }catch{
+      complete()
+      return
+    }
+    const sync=()=>reveal.resize(measureLayout(root))
+    sync()
+    const observer=new ResizeObserver(sync)
+    observer.observe(root)
+
+    let last=performance.now()
+    const tick=(now:number)=>{
+      if(done)return
+      const dt=Math.min(Math.max((now-last)/1000,0.001),0.05)
+      last=now
+      reveal.step(dt)
+      if(!done)raf=requestAnimationFrame(tick)
+    }
+    raf=requestAnimationFrame(tick)
+    watchdog=window.setTimeout(complete,1800)
+
+    return()=>{
+      if(raf)cancelAnimationFrame(raf)
+      if(watchdog)window.clearTimeout(watchdog)
+      observer.disconnect()
+      reveal.destroy()
+    }
+  },[revealKey,tone,visible,reducedMotion,highContrast,tabHidden,finishReveal])
+
+  useEffect(()=>{
+    const renderer=rendererRef.current
+    if(!renderer)return
+    renderer.setTone(tone)
+    if(!visible||videoActive||reducedMotion||highContrast||tabHidden){
+      renderer.cancelChase()
+      renderer.renderStatic()
+    }
+  },[tone,visible,videoActive,reducedMotion,highContrast,tabHidden])
+
+  useEffect(()=>{
+    const renderer=rendererRef.current
+    const root=hostRef.current?.parentElement
+    if(!renderer||!root)return
+    if(renderer.isStealingActive())renderer.releaseStolenControl(true)
+    const measured=measureLayout(root)
+    layoutRef.current=measured
+    renderer.cancelChase()
+    renderer.resize(measured)
+    if(!visible||videoActive||reducedMotion||highContrast||tabHidden){
+      renderer.renderStatic()
+    }
+  },[layoutKey,visible,videoActive,reducedMotion,highContrast,tabHidden])
+
+  useEffect(()=>{
+    const renderer=rendererRef.current
+    if(!renderer)return
+    if(!visible||videoActive||reducedMotion||highContrast||tabHidden){
+      renderer.cancelChase()
+      renderer.renderStatic()
+      return
+    }
+    let raf=0
+    let lastDraw=performance.now()
+    let lastScreenX=window.screenX
+    let lastScreenY=window.screenY
+    const minFrameMs=28 // 约 36 FPS，避免高刷屏 120–144Hz 全屏重绘占满合成队列
+    const tick=(now:number)=>{
+      raf=requestAnimationFrame(tick)
+      // 检测到窗口正在拖动位移时跳过画布重绘，停拖后 160ms 自动恢复
+      if(window.screenX!==lastScreenX||window.screenY!==lastScreenY){
+        lastScreenX=window.screenX
+        lastScreenY=window.screenY
+        dragQuietUntilRef.current=now+160
+        lastDraw=now
+        return
+      }
+      if(now<dragQuietUntilRef.current){
+        lastDraw=now
+        return
+      }
+      const elapsed=now-lastDraw
+      if(elapsed<minFrameMs)return
+      const dt=Math.min(Math.max(elapsed/1000,0.001),0.05)
+      lastDraw=now
+      checkHoverStealRef.current(now)
+      renderer.step(dt)
+    }
+    raf=requestAnimationFrame(tick)
+    return()=>cancelAnimationFrame(raf)
+  },[visible,videoActive,reducedMotion,highContrast,tabHidden])
+
+  return <>
+    <div ref={hostRef} className="siamese-scene-host" aria-hidden="true">
+      <canvas ref={canvasRef} className="siamese-canvas"/>
+    </div>
+    <div className="siamese-foreground-host" aria-hidden="true">
+      <canvas ref={fgCanvasRef} className="siamese-canvas"/>
+    </div>
+    {revealKey!==undefined&&<div className="siamese-reveal-host" aria-hidden="true">
+      <canvas ref={revealCanvasRef} className="siamese-canvas"/>
+    </div>}
+  </>
+}
+
+SiameseCatScene.Entrance=SiameseCatEntrance

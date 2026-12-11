@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 5,
+  "id": "siamese-cat",
+  "name": "暹罗猫",
+  "description": "暖白手绘风暹罗猫主题：以截图中的软萌猫咪作背景，搭配断续手绘气泡边框与小猫角贴",
+  "version": "1.0.0",
+  "format": "iris-theme",
+  "assets": {
+    "logo": "./assets/logo.svg"
+  }
+}

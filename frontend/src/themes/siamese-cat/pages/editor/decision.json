@@ -1,0 +1,262 @@
+{
+  "stepEditor": {
+    "base": {
+      "padding": "7px 9px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "5px"
+    }
+  },
+  "submissionDecisionBackdrop": {
+    "base": {
+      "padding": "24px",
+      "background": "rgba(25,22,21,.58)"
+    },
+    "light": {
+      "background": "rgba(61,53,50,.34)"
+    }
+  },
+  "submissionDecisionDialog": {
+    "base": {
+      "border": "1px solid #514844",
+      "borderRadius": "8px",
+      "shadow": "0 28px 80px rgba(0,0,0,.56)"
+    },
+    "light": {
+      "borderColor": "#e8deda",
+      "shadow": "0 28px 80px rgba(72,64,60,.26)"
+    }
+  },
+  "submissionDecisionDialogHeader": {
+    "base": {
+      "gap": "20px",
+      "padding": "20px 22px 17px 24px",
+      "borderBottom": "1px solid var(--df-ui-border-subtle)"
+    }
+  },
+  "submissionDecisionDialogHeaderSpan": {
+    "base": {
+      "gap": "6px",
+      "text": "#f2b16c"
+    }
+  },
+  "submissionDecisionDialogHeaderH": {
+    "base": {
+      "margin": "7px 0 4px",
+      "text": "#f9f6f5"
+    }
+  },
+  "submissionDecisionContent": {
+    "base": {
+      "padding": "20px 24px"
+    }
+  },
+  "submissionDecisionSummary": {
+    "base": {
+      "margin": "0 0 16px"
+    }
+  },
+  "submissionDecisionFacts": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "submissionDecisionFactsDiv": {
+    "base": {
+      "padding": "12px",
+      "border": "1px solid #423a36",
+      "borderRadius": "7px"
+    },
+    "light": {
+      "borderColor": "#e8deda"
+    }
+  },
+  "submissionDecisionFactsSpan": {
+    "base": {
+      "marginBottom": "7px",
+      "text": "#9c8e88"
+    }
+  },
+  "submissionDecisionSteps": {
+    "base": {
+      "marginTop": "17px",
+      "paddingTop": "15px",
+      "borderTop": "1px solid var(--df-ui-border-subtle)"
+    }
+  },
+  "submissionDecisionStepsOl": {
+    "base": {
+      "paddingLeft": "22px",
+      "text": "#ddd0ca"
+    }
+  },
+  "submissionDecisionStepsLi": {
+    "base": {
+      "padding": "3px 0"
+    }
+  },
+  "submissionDecisionRemark": {
+    "base": {
+      "marginTop": "17px"
+    }
+  },
+  "submissionDecisionRemarkTextarea": {
+    "base": {
+      "padding": "9px 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "submissionDecisionDialogFooter": {
+    "base": {
+      "gap": "20px",
+      "padding": "13px 22px 13px 24px",
+      "borderTop": "1px solid var(--df-ui-border-subtle)",
+      "background": "#1f1b1a"
+    }
+  },
+  "submissionDecisionDialogFooterDiv": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "factsAfterSteps": {
+    "base": {
+      "marginTop": "17px"
+    }
+  },
+  "submissionDecisionBackdropThemeLight": {
+    "light": {
+      "background": "rgba(61,53,50,.34)"
+    }
+  },
+  "confirmationPanel": {
+    "light": {
+      "borderColor": "#e8deda",
+      "shadow": "0 28px 80px rgba(72,64,60,.26)"
+    }
+  },
+  "confirmationSubtitle": {
+    "light": {
+      "text": "#94857e"
+    }
+  },
+  "factRow": {
+    "light": {
+      "borderColor": "#e8deda"
+    }
+  },
+  "confirmationFooterNote": {
+    "light": {
+      "text": "#9e908a"
+    }
+  },
+  "submissionDecisionDialogHeaderSmall": {
+    "light": {
+      "text": "#94857e"
+    }
+  },
+  "submissionDecisionDialogFooterSmall": {
+    "light": {
+      "text": "#9e908a"
+    }
+  },
+  "submissionDecisionSectionHeading": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "submissionDecisionSectionHeadingSpan": {
+    "base": {
+      "marginBottom": "7px"
+    }
+  },
+  "submissionDecisionStepsInput": {
+    "base": {
+      "padding": "8px 9px"
+    }
+  },
+  "submissionDecisionEditFieldTextarea": {
+    "base": {
+      "border": "1px solid var(--df-ui-accent-border)",
+      "borderRadius": "5px"
+    }
+  },
+  "submissionDecisionStepsHint": {
+    "base": {
+      "marginTop": "5px"
+    }
+  },
+  "submissionDecisionEditField": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "submissionDecisionEditFieldSpan": {
+    "base": {
+      "marginBottom": "2px"
+    }
+  },
+  "factField": {
+    "base": {
+      "padding": "18px 12px 12px"
+    }
+  },
+  "submissionDecisionFieldSpan": {
+    "base": {
+      "padding": "0 6px"
+    }
+  },
+  "stepsField": {
+    "base": {
+      "paddingBottom": "9px"
+    }
+  },
+  "editableField": {
+    "base": {
+      "gap": "5px",
+      "padding": "18px 12px 12px"
+    }
+  },
+  "stepsHint": {
+    "base": {
+      "marginTop": "5px"
+    }
+  },
+  "submissionDecisionFieldTitle": {
+    "base": {
+      "gap": "12px",
+      "padding": "0 6px"
+    }
+  },
+  "submissionDecisionFieldTitleSpan": {
+    "base": {
+      "padding": "0 6px"
+    }
+  },
+  "remarkField": {
+    "base": {
+      "gap": "5px",
+      "marginTop": "17px",
+      "padding": "18px 12px 12px"
+    }
+  },
+  "remarkLabel": {
+    "base": {
+      "padding": "0 6px"
+    }
+  },
+  "submissionDecisionValidation": {
+    "base": {
+      "marginBottom": "20px",
+      "text": "#f08b91"
+    },
+    "light": {
+      "text": "#bc4e58"
+    }
+  },
+  "submissionDecisionValidationP": {
+    "base": {
+      "margin": "0 0 6px"
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "footer": {
+    "base": {
+      "borderTop": "1px solid transparent",
+      "background": "transparent",
+      "padding": "0 17px",
+      "text": "#8d9ab8",
+      "paddingBlock": "4px"
+    },
+    "light": {
+      "borderColor": "transparent",
+      "background": "transparent",
+      "text": "#7c716d"
+    }
+  },
+  "footerB": {
+    "base": {
+      "text": "#c5d0e8",
+      "marginLeft": "5px"
+    },
+    "light": {
+      "text": "#4f4541"
+    }
+  },
+  "appFooterMeta": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "appFooterVersion": {
+    "base": {
+      "marginLeft": "3px"
+    }
+  },
+  "appFooterFeedbackTrigger": {
+    "base": {
+      "gap": "5px",
+      "padding": "0 2px"
+    }
+  },
+  "appFooterFeedbackPopover": {
+    "base": {
+      "gap": "3px",
+      "padding": "8px",
+      "border": "1px solid color-mix(in srgb,var(--df-accent) 24%,rgb(200 216 250 / .2))",
+      "borderRadius": "10px",
+      "background": "rgb(26 34 56 / .94)",
+      "shadow": "0 14px 32px rgb(0 0 0 / .36)"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 22%,rgb(163 151 147 / .4))",
+      "background": "rgb(255 253 251 / .95)",
+      "shadow": "0 14px 32px rgb(92 78 72 / .14)"
+    }
+  },
+  "appFooterFeedbackPopoverAfter": {
+    "base": {
+      "borderRight": "1px solid color-mix(in srgb,var(--df-accent) 24%,rgb(200 216 250 / .2))",
+      "borderBottom": "1px solid color-mix(in srgb,var(--df-accent) 24%,rgb(200 216 250 / .2))",
+      "background": "rgb(26 34 56 / .96)"
+    },
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 22%,rgb(163 151 147 / .4))",
+      "background": "rgb(255 253 251 / .98)"
+    }
+  },
+  "appFooterFeedbackTitle": {
+    "base": {
+      "padding": "2px 7px 5px",
+      "text": "#8d9ab8"
+    },
+    "light": {
+      "text": "#7c716d"
+    }
+  },
+  "appShellFooter": {
+    "native": {
+      "background": "transparent",
+      "borderColor": "transparent"
+    }
+  },
+  "appShellThemeLightFooter": {
+    "lightNative": {
+      "background": "transparent",
+      "borderColor": "transparent"
+    }
+  }
+}
