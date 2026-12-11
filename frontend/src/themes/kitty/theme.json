@@ -1,9 +1,9 @@
 {
   "schemaVersion": 5,
   "id": "kitty",
-  "name": "猫咪小窝",
+  "name": "大橘为重",
   "description": "奶油杏色与暖炭灰的小窝，鼠标靠近猫咪会坐起，在它旁边停留片刻会伸个懒腰。",
-  "version": "1.5.0",
+  "version": "1.5.2",
   "format": "iris-theme",
   "assets": {
     "logo": "./assets/logo.svg"
