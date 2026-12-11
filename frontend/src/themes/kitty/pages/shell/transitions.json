@@ -1,8 +1,8 @@
 {
   "reveal": {
     "base": {
-      "maskImage": "radial-gradient(circle at var(--df-theme-reveal-x) var(--df-theme-reveal-y),\n    transparent 0, transparent calc(var(--df-theme-reveal-radius) - 28px),\n    rgb(0 0 0 / .58) var(--df-theme-reveal-radius), #000000 calc(var(--df-theme-reveal-radius) + 28px), #000000 150vmax)",
-      "animation": "deskflow-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both"
+      "maskImage": "radial-gradient(circle at 6.8% 79%,\n    transparent 0, transparent calc(var(--df-theme-reveal-radius) - 40px),\n    rgb(0 0 0 / .58) var(--df-theme-reveal-radius), #000000 calc(var(--df-theme-reveal-radius) + 40px), #000000 150vmax)",
+      "animation": "iris-theme-reveal .7s cubic-bezier(.2, .75, .25, 1) both"
     }
   }
 }
