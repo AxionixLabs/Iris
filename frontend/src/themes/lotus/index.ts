@@ -14,8 +14,9 @@
  *
  * 素材来源：用户用即梦（文生图）生成，原图 2560×1440 JPEG，AI 生成、用户自有。
  * 处理：保留 16:9 → 一次 Lanczos 放大到 2650×1491 → WebP q82，未裁切、未调色、
- * 未锐化。出图 seed 未记录，重出无法复现同一张；原始 JPEG 建议留在
- * .artifacts/gen/ 做母版。
+ * 未锐化。出图 seed 未记录，重出无法复现同一张。
+ * 原始母版归档在 docs/theme-assets/lotus/（附 README 说明处理链）；重裁切、
+ * 换构图或做三页都从那里的原始 JPEG 出发，不要从成品 webp 往回处理。
  */
 import type {ThemeManifest,ThemePackageDefinition} from '../types'
 import manifest from './theme.json?theme-config'
