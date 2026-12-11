@@ -1,0 +1,92 @@
+{
+  "toolbarColorInput": {
+    "base": {
+      "margin": "0 2px"
+    }
+  },
+  "color": {
+    "base": {
+      "margin": "0 3px",
+      "borderRadius": "7px",
+      "background": "#49392c"
+    }
+  },
+  "annotationSubtoolbar": {
+    "base": {
+      "gap": "12px",
+      "padding": "5px 9px",
+      "border": "1px solid rgba(197,177,160,.38)",
+      "borderRadius": "10px",
+      "background": "rgba(45,36,28,.82)",
+      "shadow": "0 10px 28px rgba(0,0,0,.3)"
+    },
+    "light": {
+      "borderColor": "rgba(168,138,114,.4)",
+      "background": "rgba(252,251,250,.72)",
+      "shadow": "0 10px 28px rgba(86,67,52,.18)"
+    }
+  },
+  "colorPalette": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "colorPaletteButton": {
+    "base": {
+      "border": "2px solid transparent",
+      "shadow": "0 0 0 1px rgba(255,255,255,.28)"
+    }
+  },
+  "annotationSwatchSelectionFallback": {
+    "base": {
+      "borderColor": "#fff",
+      "shadow": "0 0 0 2px rgba(205,188,174,.85),0 0 0 3px rgba(255,255,255,.3)"
+    }
+  },
+  "widthControl": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "widthControlInput": {
+    "base": {
+      "accentColor": "#d4c5b8"
+    }
+  },
+  "inlineText": {
+    "base": {
+      "padding": "0 9px"
+    }
+  },
+  "inlineTextPlaceholder": {
+    "base": {
+      "text": "#BDB0AA"
+    },
+    "light": {
+      "text": "#796557"
+    }
+  },
+  "overlayScreenshotAnnotationSubtoolbar": {
+    "base": {
+      "background": "rgba(45,36,28,.66)",
+      "borderRadius": "11px"
+    }
+  },
+  "annotationSwatchSelectionSurface": {
+    "base": {
+      "shadow": "0 0 0 2px var(--df-accent),0 0 0 3px rgba(255,255,255,.3)"
+    }
+  },
+  "paletteOption": {
+    "base": {
+      "border": "2px solid transparent",
+      "shadow": "0 0 0 1px rgba(255,255,255,.28),0 2px 6px rgba(16,13,10,.18)"
+    }
+  },
+  "annotationSwatchSelected": {
+    "base": {
+      "borderColor": "#fff",
+      "shadow": "0 0 0 2px color-mix(in srgb,var(--df-accent) 84%,white),0 0 0 3px rgba(255,255,255,.34)"
+    }
+  }
+}

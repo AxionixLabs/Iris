@@ -1,0 +1,47 @@
+/* Package decoration only: the page geometry and typography remain shared. */
+html[data-theme-package="firefly-forest"] .firefly-click-burst {
+ position:fixed;z-index:9000;pointer-events:none;overflow:clip;contain:strict;
+ border-radius:var(--df-button-radius);opacity:.65;
+}
+/* The shared appearance layer uses opaque light surfaces with !important.
+   Keep this override package-scoped so the forest remains visible in light mode. */
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) {
+  background: transparent !important;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) :is(.topbar,.sidebar,.main,.app-footer) {
+  background: color-mix(in srgb,var(--df-color-page) 70%,transparent) !important;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb,var(--df-color-border) 42%,transparent);
+}
+html[data-theme-package="firefly-forest"] .app-shell.theme-light:not(.dialog-shell):not(.clipboard-popup) :is(.topbar,.sidebar,.main,.app-footer) {
+  background: color-mix(in srgb,var(--df-color-page) 80%,transparent) !important;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
+  background: color-mix(in srgb,var(--df-color-surface) 86%,transparent) !important;
+  border-color: color-mix(in srgb,var(--df-color-border) 76%,transparent) !important;
+  box-shadow: 0 8px 24px color-mix(in srgb,var(--df-color-root-text) 8%,transparent);
+}
+html[data-theme-package="firefly-forest"] .app-shell.theme-light:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
+  background: color-mix(in srgb,var(--df-color-surface) 92%,transparent) !important;
+  border-color: color-mix(in srgb,var(--df-color-border) 82%,transparent) !important;
+  box-shadow: 0 8px 22px color-mix(in srgb,var(--df-color-root-text) 7%,transparent);
+}
+html[data-theme-package="firefly-forest"] .firefly-click-burst i {
+ position:absolute;width:3px;height:3px;border-radius:50%;
+ background:var(--df-firefly-forest-core);
+ box-shadow:0 0 7px 2px var(--df-firefly-forest-glow);
+ animation:forest-click-glimmer .65s ease-in-out both;
+}
+.firefly-click-burst i:nth-child(1){left:12%;top:3px}
+.firefly-click-burst i:nth-child(2){left:70%;top:3px;animation-delay:.1s}
+.firefly-click-burst i:nth-child(3){right:3px;top:50%;animation-delay:.05s}
+.firefly-click-burst i:nth-child(4){left:28%;bottom:3px;animation-delay:.16s}
+.firefly-click-burst i:nth-child(5){left:3px;top:50%;animation-delay:.08s}
+@keyframes forest-click-glimmer {
+ 0%,100%{opacity:0;transform:scale(.5)}
+ 30%{opacity:.9;transform:scale(1)}
+ 60%{opacity:.35;transform:scale(.8)}
+ 76%{opacity:.6;transform:scale(.9)}
+}
+@media(prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active){
+ html[data-theme-package="firefly-forest"] .firefly-click-burst{display:none}
+}

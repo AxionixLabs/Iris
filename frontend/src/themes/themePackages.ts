@@ -13,6 +13,5 @@ export {resolveThemeVariables} from './themeVariables'
 export const normalizeThemePackage=(value:unknown):ThemePackageId=>
   typeof value==='string'&&Object.prototype.hasOwnProperty.call(themePackages,value)?value:'classic'
 export const sceneThemeValue=(id:string):SceneTheme=>id==='classic'?'none':id
-export const normalizeSceneTheme=(value:unknown):SceneTheme=>sceneThemeValue(normalizeThemePackage(value))
 export const themePreviewVariables=(id:string,tone:ThemePackageTone):CSSProperties=>
   ({'--df-region-page':themePackages[id].preview[tone]} as CSSProperties)

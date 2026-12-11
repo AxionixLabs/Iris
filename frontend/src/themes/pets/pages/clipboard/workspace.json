@@ -1,0 +1,139 @@
+{
+  "clipboardPopupDialogShellSettingsPage": {
+    "base": {
+      "padding": "24px"
+    }
+  },
+  "popupAppearance": {
+    "base": {
+      "gap": "16px"
+    }
+  },
+  "popupGroup": {
+    "base": {
+      "paddingInline": "16px"
+    }
+  },
+  "popupSetting": {
+    "base": {
+      "gap": "12px",
+      "paddingBlock": "16px"
+    }
+  },
+  "clipboardPopupClipboardView": {
+    "base": {
+      "padding": "10px 18px",
+      "columnGap": "12px",
+      "rowGap": "7px",
+      "paddingBottom": "8px"
+    }
+  },
+  "clipboardPopupClipGrid": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "clipboardPopupClipCard": {
+    "base": {
+      "padding": "8px"
+    }
+  },
+  "clipboardHeading": {
+    "base": {
+      "gap": "18px",
+      "marginBottom": "20px"
+    }
+  },
+  "clipboardSummary": {
+    "base": {
+      "gap": "12px",
+      "text": "#DCD2CE"
+    }
+  },
+  "clipGrid": {
+    "base": {
+      "gap": "8px",
+      "padding": "1px"
+    }
+  },
+  "clipCard": {
+    "base": {
+      "gap": "10px",
+      "padding": "10px"
+    }
+  },
+  "clipCardMeta": {
+    "base": {
+      "gap": "9px"
+    }
+  },
+  "clipCardMetaSpan": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "clipCardMetaSmall": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "clipTypeIcon": {
+    "base": {
+      "borderRadius": "8px",
+      "background": "color-mix(in srgb,var(--df-accent) 14%,#4c3c2e)",
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "background": "color-mix(in srgb,var(--df-accent) 12%,#F4E5D4)",
+      "text": "#574A43"
+    }
+  },
+  "clipPreview": {
+    "base": {
+      "borderRadius": "7px",
+      "background": "#1f1813",
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "imageClipClipCardMeta": {
+    "base": {
+      "padding": "0 36px 0 2px"
+    }
+  },
+  "clipPreviewImg": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  },
+  "textClipClipCardMeta": {
+    "base": {
+      "paddingRight": "40px"
+    }
+  },
+  "textClipClipCardMetaSpan": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "imageClipDescription": {
+    "base": {
+      "padding": "0 2px"
+    }
+  },
+  "imageClipDescriptionSpan": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "imageClipClipPreview": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  }
+}

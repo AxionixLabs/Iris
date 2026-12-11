@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "dark": {
+    "night": "#020704",
+    "ground": "#07130b",
+    "core": "rgba(238,248,170,.95)",
+    "glow": "rgba(188,219,103,.48)",
+    "imageOpacity": ".28"
+  },
+  "light": {
+    "night": "#dfead8",
+    "ground": "#b9d1a9",
+    "core": "rgba(145,177,92,.72)",
+    "glow": "rgba(108,157,93,.20)",
+    "imageOpacity": ".30"
+  }
+}

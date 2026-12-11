@@ -1,0 +1,56 @@
+{
+  "sidebar": {
+    "base": {
+      "padding": "24px 13px 14px",
+      "borderRight": "1px solid #3b3027",
+      "background": "#342D30",
+      "shadow": "1px 0 0 rgba(255,255,255,.018) inset"
+    },
+    "light": {
+      "borderColor": "#ece5df",
+      "background": "#FFFCF7"
+    }
+  },
+  "sideLabel": {
+    "base": {
+      "text": "#DCD2CE",
+      "margin": "0 11px 10px"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "nav": {
+    "base": {
+      "gap": "11px",
+      "marginBottom": "5px"
+    }
+  },
+  "sidebarPrimaryNav": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "appShellSidebar": {
+    "native": {
+      "background": "#342D30",
+      "borderColor": "rgba(119,96,77,.38)"
+    }
+  },
+  "appShellThemeLightSidebar": {
+    "lightNative": {
+      "background": "#FFFCF7",
+      "borderColor": "rgba(212,197,185,.5)"
+    }
+  },
+  "hostAppShellThemeLightSidebar": {
+    "lightNative": {
+      "background": "#FFFCF7"
+    }
+  },
+  "navBefore": {
+    "base": {
+      "borderRadius": "2px"
+    }
+  }
+}

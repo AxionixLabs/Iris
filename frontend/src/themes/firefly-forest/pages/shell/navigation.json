@@ -1,0 +1,56 @@
+{
+  "sidebar": {
+    "base": {
+      "padding": "24px 13px 14px",
+      "borderRight": "1px solid color-mix(in srgb,var(--df-accent) 20%,var(--df-ui-border))",
+      "background": "color-mix(in srgb,var(--df-color-page) 78%,var(--df-accent) 8%)",
+      "shadow": "1px 0 0 rgba(255,255,255,.018) inset"
+    },
+    "light": {
+      "borderColor": "var(--df-ui-border)",
+      "background": "color-mix(in srgb,var(--df-color-page) 86%,var(--df-accent) 8%)"
+    }
+  },
+  "sideLabel": {
+    "base": {
+      "text": "#67728d",
+      "margin": "0 11px 10px"
+    },
+    "light": {
+      "text": "var(--df-description-color)"
+    }
+  },
+  "nav": {
+    "base": {
+      "gap": "11px",
+      "marginBottom": "5px"
+    }
+  },
+  "sidebarPrimaryNav": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "appShellSidebar": {
+    "native": {
+      "background": "rgba(18,22,34,var(--df-native-shell-alpha,.28))",
+      "borderColor": "rgba(77,88,119,.38)"
+    }
+  },
+  "appShellThemeLightSidebar": {
+    "lightNative": {
+      "background": "color-mix(in srgb,var(--df-color-page) 88%,var(--df-accent) 8%)",
+      "borderColor": "var(--df-ui-border)"
+    }
+  },
+  "hostAppShellThemeLightSidebar": {
+    "lightNative": {
+      "background": "color-mix(in srgb,var(--df-color-page) 92%,var(--df-accent) 4%)"
+    }
+  },
+  "navBefore": {
+    "base": {
+      "borderRadius": "2px"
+    }
+  }
+}

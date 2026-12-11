@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="萤火之森">
+  <defs>
+    <radialGradient id="bg" cx="70%" cy="30%" r="80%"><stop stop-color="#2c4829"/><stop offset="1" stop-color="#09150e"/></radialGradient>
+    <filter id="halo" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <path d="M22 101c17-29 24-46 30-72 7 22 13 39 27 72H22Zm43 0c11-24 18-39 26-57 7 20 12 36 18 57H65Z" fill="#0b1b11"/>
+  <circle cx="68" cy="39" r="18" fill="#d5e88c" opacity=".26" filter="url(#halo)"/>
+  <circle cx="68" cy="39" r="7" fill="#d5e88c"/>
+  <circle cx="47" cy="61" r="3" fill="#b6c96b"/><circle cx="92" cy="52" r="3" fill="#b6c96b"/>
+  <path d="M27 104h74" stroke="#b6c96b" stroke-width="6" stroke-linecap="round"/>
+</svg>

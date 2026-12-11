@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "dark": {
+    "ground": "#735341",
+    "glow": "#FFD68D",
+    "paw": "#DFA365",
+    "shadow": "#160E14",
+    "ridge": "#967152",
+    "sparkle": "#FFE1A9"
+  },
+  "light": {
+    "ground": "#FFF9EE",
+    "glow": "#FFDC9F",
+    "paw": "#D79D58",
+    "shadow": "#826048",
+    "ridge": "#E7CCAF",
+    "sparkle": "#FFFCF1"
+  }
+}

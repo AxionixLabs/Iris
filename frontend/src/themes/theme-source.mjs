@@ -1,6 +1,5 @@
-import {readFileSync,mkdirSync,writeFileSync} from 'node:fs'
-import {dirname,join} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
 import {parseThemeJson} from './themeJson.ts'
 import {validateControls} from './control-token-validator.mjs'
 
@@ -74,23 +73,3 @@ export function composeThemeFiles(files){
   return manifest
 }
 export function readThemeSource(directory){return composeThemeFiles(readThemeFiles(directory))}
-export function themeFilesFromManifest(manifest){
-  const files={'theme.json':Object.fromEntries(authoring.metadata.map(key=>[key,manifest[key]]))}
-  for(const file of authoring.files)files[file.file]={}
-  for(const field of authoring.fields)if(field.target[0]!=='controls')setPath(files[field.file],field.path,readPath(manifest,field.target))
-  files['fonts.json']=structuredClone(manifest.fonts)
-  for(const source of controlSources)for(const tone of ['dark','light']){
-    const recipe=manifest.controls[tone][source.category]
-    const value=source.variant?recipe.variants[source.variant]:source.category==='button'?Object.fromEntries(Object.entries(recipe).filter(([key])=>key!=='variants')):recipe
-    files[source.file][tone]=structuredClone(value)
-  }
-  files['scene.json']={enabled:!!manifest.scenePalettes,dark:manifest.scenePalettes?.dark??{},light:manifest.scenePalettes?.light??{}}
-  return files
-}
-export function writeThemeSource(directory,manifest){
-  for(const [file,value]of Object.entries(themeFilesFromManifest(manifest))){
-    mkdirSync(dirname(join(directory,file)),{recursive:true})
-    writeFileSync(join(directory,file),JSON.stringify(value,null,2)+'\n')
-  }
-}
-export const themesDirectory=fileURLToPath(new URL('./',import.meta.url))

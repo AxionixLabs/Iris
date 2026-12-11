@@ -1,0 +1,88 @@
+{
+  "composer": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "composerInput": {
+    "base": {
+      "gap": "5px",
+      "padding": "10px 11px 0"
+    }
+  },
+  "composerInputSpan": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "composerAttachments": {
+    "base": {
+      "gap": "8px",
+      "padding": "10px 11px",
+      "borderTop": "1px solid #493a2e"
+    },
+    "light": {
+      "borderTopColor": "#e7dfd9"
+    }
+  },
+  "composerImage": {
+    "base": {
+      "borderRadius": "7px"
+    },
+    "light": {
+      "background": "#fff",
+      "text": "#574A43"
+    }
+  },
+  "composerMedia": {
+    "base": {
+      "borderTop": "1px solid #493a2e"
+    },
+    "light": {
+      "borderColor": "#e7dfd9"
+    }
+  },
+  "composerImageGroup": {
+    "base": {
+      "padding": "7px 9px 8px"
+    }
+  },
+  "composerImageGroupMonitorComposerImageGroup": {
+    "base": {
+      "borderLeft": "1px solid #493a2e"
+    }
+  },
+  "composerImageHeading": {
+    "base": {
+      "gap": "8px",
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "composerImageHeadingSmall": {
+    "base": {
+      "text": "#DCD2CE"
+    }
+  },
+  "composerImageGroupMonitorComposerAttachments": {
+    "base": {
+      "gap": "6px"
+    }
+  },
+  "composerImageGroupMonitorComposerImage": {
+    "base": {
+      "borderRadius": "6px"
+    }
+  },
+  "composerImageGroupTabindexFocusVisible": {
+    "base": {
+      "borderRadius": "6px"
+    }
+  }
+}

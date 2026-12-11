@@ -1,0 +1,78 @@
+{
+  "dark": {
+    "states": {
+      "default": {
+        "background": "var(--df-accent)",
+        "border": "transparent",
+        "text": "var(--df-accent-foreground)",
+        "icon": "var(--df-accent-foreground)"
+      },
+      "hover": {
+        "background": "var(--df-accent-hover)",
+        "border": "transparent"
+      },
+      "pressed": {
+        "background": "color-mix(in srgb,var(--df-accent) 92%,black)",
+        "border": "transparent"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "0 0 0 2px color-mix(in srgb,var(--df-focus) 35%,transparent)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      }
+    }
+  },
+  "light": {
+    "states": {
+      "default": {
+        "background": "var(--df-accent)",
+        "border": "transparent",
+        "text": "var(--df-accent-foreground)",
+        "icon": "var(--df-accent-foreground)"
+      },
+      "hover": {
+        "background": "var(--df-accent-hover)",
+        "border": "transparent"
+      },
+      "pressed": {
+        "background": "color-mix(in srgb,var(--df-accent) 92%,black)",
+        "border": "transparent"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "0 0 0 2px color-mix(in srgb,var(--df-focus) 35%,transparent)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-disabled-text)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      }
+    }
+  }
+}

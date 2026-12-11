@@ -1,0 +1,62 @@
+{
+  "submissionFrontNotice": {
+    "base": {
+      "gap": "11px",
+      "padding": "10px 12px",
+      "border": "1px solid rgba(200,180,164,.48)",
+      "borderRadius": "8px",
+      "background": "rgba(47,37,28,.94)",
+      "text": "#DCD2CE",
+      "shadow": "0 16px 38px rgba(0,0,0,.32)"
+    },
+    "light": {
+      "borderColor": "#dcd0c6",
+      "background": "rgba(252,250,249,.96)",
+      "text": "#574A43",
+      "shadow": "0 16px 38px rgba(84,66,52,.18)"
+    }
+  },
+  "submissionFrontNoticeSvg": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "submissionFrontNoticeDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "submissionFrontNoticeB": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "submissionFrontNoticeSpan": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "submissionFrontNoticeButton": {
+    "base": {
+      "text": "#DCD2CE"
+    },
+    "light": {
+      "text": "#574A43"
+    }
+  },
+  "submissionFrontNoticeButtonHover": {
+    "base": {
+      "background": "rgba(255,255,255,.08)",
+      "text": "#DCD2CE"
+    }
+  }
+}

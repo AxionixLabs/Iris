@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "#0c1712",
+    "chrome": "var(--df-normal-background)",
+    "sidebar": "var(--df-normal-background)",
+    "main": "color-mix(in srgb,var(--df-color-page) 18%,transparent)",
+    "panel": "var(--df-color-surface)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "var(--df-normal-background)",
+    "settingsPanel": "var(--df-normal-panel)",
+    "devicePanel": "var(--df-normal-panel)",
+    "nativePage": "rgb(12 23 18 / var(--df-native-shell-alpha, .64))",
+    "nativePanel": "rgb(20 36 27 / var(--df-native-panel-alpha, 0))",
+    "nativeDialog": "rgb(20 36 27 / var(--df-native-shell-alpha, .64))",
+    "nativeMain": "rgb(12 23 18 / .56)",
+    "clipboard": "rgb(18 36 24 / .74)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  },
+  "light": {
+    "page": "#edf3e9",
+    "chrome": "var(--df-normal-background)",
+    "sidebar": "var(--df-normal-background)",
+    "main": "color-mix(in srgb,var(--df-color-page) 34%,transparent)",
+    "panel": "var(--df-color-surface)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "var(--df-normal-background)",
+    "settingsPanel": "var(--df-normal-panel)",
+    "devicePanel": "var(--df-normal-panel)",
+    "nativePage": "rgb(237 243 233 / var(--df-native-shell-alpha, .72))",
+    "nativePanel": "rgb(251 253 249 / var(--df-native-panel-alpha, 0))",
+    "nativeDialog": "rgb(237 243 233 / var(--df-native-shell-alpha, .72))",
+    "nativeMain": "rgb(237 243 233 / .6)",
+    "clipboard": "rgb(244 250 240 / .84)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  }
+}

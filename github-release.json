@@ -1,0 +1,21 @@
+{
+  "source": "local",
+  "target": "release",
+  "artifactType": "all",
+  "githubApiUrl": "https://api.github.com",
+  "githubWebUrl": "https://github.com",
+  "repository": "AxionixLabs/Iris",
+  "targetCommitish": "main",
+  "artifactDirectory": "dist",
+  "versionFile": "version.json",
+  "tagPrefix": "v",
+  "releaseName": "Iris {tag}",
+  "releaseDescription": "Iris {tag} Windows 发布包。",
+  "stableInstallerAssetName": "Iris.exe",
+  "draft": false,
+  "prerelease": false,
+  "envFile": ".env",
+  "tokenEnvironmentVariable": "GITHUB_TOKEN",
+  "buildBeforeUpload": false,
+  "generateChecksums": true
+}

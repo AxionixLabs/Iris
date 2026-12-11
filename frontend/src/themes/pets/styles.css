@@ -1,0 +1,40 @@
+﻿/* Package-only surface polish; dimensions, type hierarchy and scrolling stay owned by the app. */
+html[data-theme-package="pets"] .app-shell:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:not([data-control]):not(:has([data-scene-region="panel"])) {
+  background:var(--df-region-panel);
+  border-radius:var(--df-control-card-radius);
+  box-shadow:var(--df-control-card-default-shadow);
+}
+
+/* Only the actual window-close button changes; dialog dismiss and media tools keep X. */
+html[data-theme-package="pets"] .window-actions>.window-close {position:relative}
+html[data-theme-package="pets"] .window-actions>.window-close>svg {opacity:0}
+html[data-theme-package="pets"] .window-actions>.window-close::before,
+html[data-theme-package="pets"] .window-actions>.window-close::after {
+  content:"";position:absolute;inset:1px;pointer-events:none;
+  background:var(--pets-paw-open) center/contain no-repeat;
+  transition:opacity var(--df-control-button-transition-duration) ease-out,transform var(--df-control-button-transition-duration) ease-out;
+}
+html[data-theme-package="pets"] .window-actions>.window-close::after {background-image:var(--pets-paw-closed);opacity:0;transform:scale(.8)}
+html[data-theme-package="pets"] .window-actions>.window-close:is(:hover,:focus-visible)::before {opacity:0;transform:scale(.82)}
+html[data-theme-package="pets"] .window-actions>.window-close:is(:hover,:focus-visible)::after {opacity:1;transform:scale(1)}
+/* Decorative watermark stays inside each existing control. No padding or text metrics change. */
+html[data-theme-package="pets"] :is(.app-shell,.themed-dialog-root) :is([data-control="listItem"],[data-control="dropdownOption"],button[data-control="button"],button[data-control="card"]):not(.window-close):not([data-icon-only="true"]) {position:relative}
+html[data-theme-package="pets"] :is(.app-shell,.themed-dialog-root) :is([data-control="listItem"],[data-control="dropdownOption"],button[data-control="button"],button[data-control="card"]):not(.window-close):not([data-icon-only="true"])::after {
+  content:"";position:absolute;right:3px;bottom:2px;width:19px;height:19px;pointer-events:none;
+  background:var(--pets-paw-dog) center/contain no-repeat;opacity:0;
+  transition:opacity var(--df-control-button-transition-duration) ease-out,transform var(--df-control-button-transition-duration) ease-out;transform:rotate(-16deg) scale(.8);
+}
+html[data-theme-package="pets"] :is(.app-shell,.themed-dialog-root) :is([data-control="listItem"],[data-control="dropdownOption"],button[data-control="button"],button[data-control="card"]):not(.window-close):not([data-icon-only="true"]):hover:not(:disabled):not([aria-disabled="true"])::after {opacity:.5;transform:rotate(-16deg) scale(1)}
+html[data-theme-package="pets"] :is(.app-shell,.themed-dialog-root) :is([data-control="listItem"],[data-control="dropdownOption"],button[data-control="button"],button[data-control="card"]):not(.window-close):not([data-icon-only="true"]):is(.active,.selected,.is-selected,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]):not(:disabled):not([aria-disabled="true"])::after {background-image:var(--pets-paw-cat);opacity:.7;transform:rotate(-16deg) scale(1)}
+@media (prefers-reduced-motion:reduce) {
+  html[data-theme-package="pets"] [data-control]::after,
+  html[data-theme-package="pets"] .window-actions>.window-close::before {transition:none}
+}
+@media (forced-colors:active),(prefers-contrast:more) {
+  html[data-theme-package="pets"] [data-control]::after,
+  html[data-theme-package="pets"] .window-actions>.window-close::before {display:none}
+  html[data-theme-package="pets"] .window-actions>.window-close>svg {opacity:1}
+}
+html[data-theme-package="pets"] .window-actions>.window-close:focus-visible {
+  outline:2px solid var(--df-focus);outline-offset:2px;
+}

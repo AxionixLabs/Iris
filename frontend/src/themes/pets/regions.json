@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "radial-gradient(ellipse at 76% 88%, rgba(217,143,61,.27), transparent 66%), radial-gradient(ellipse at 30% 20%, rgba(134,87,64,.15), transparent 60%), #282326",
+    "chrome": "var(--df-color-surface)",
+    "sidebar": "var(--df-color-surface)",
+    "main": "transparent",
+    "panel": "linear-gradient(145deg, #42383A, #342D30)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "var(--df-color-surface)",
+    "settingsPanel": "linear-gradient(145deg, #42383A, #342D30)",
+    "devicePanel": "linear-gradient(145deg, #42383A, #342D30)",
+    "nativePage": "radial-gradient(ellipse at 76% 88%, rgba(217,143,61,.27), transparent 66%), radial-gradient(ellipse at 30% 20%, rgba(134,87,64,.15), transparent 60%), #282326",
+    "nativePanel": "linear-gradient(145deg, #42383A, #342D30)",
+    "nativeDialog": "var(--df-color-surface)",
+    "nativeMain": "transparent",
+    "clipboard": "var(--df-color-surface)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  },
+  "light": {
+    "page": "radial-gradient(ellipse at 76% 88%, rgba(255,189,91,.54), transparent 64%), radial-gradient(ellipse at 18% 14%, rgba(255,222,180,.65), transparent 60%), #FFF2DF",
+    "chrome": "var(--df-color-surface)",
+    "sidebar": "var(--df-color-surface)",
+    "main": "transparent",
+    "panel": "linear-gradient(145deg, #FFFEFB, #FFF8EC)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "var(--df-color-surface)",
+    "settingsPanel": "linear-gradient(145deg, #FFFEFB, #FFF8EC)",
+    "devicePanel": "linear-gradient(145deg, #FFFEFB, #FFF8EC)",
+    "nativePage": "radial-gradient(ellipse at 76% 88%, rgba(255,189,91,.54), transparent 64%), radial-gradient(ellipse at 18% 14%, rgba(255,222,180,.65), transparent 60%), #FFF2DF",
+    "nativePanel": "linear-gradient(145deg, #FFFEFB, #FFF8EC)",
+    "nativeDialog": "var(--df-color-surface)",
+    "nativeMain": "transparent",
+    "clipboard": "var(--df-color-surface)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  }
+}
