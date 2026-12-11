@@ -1,0 +1,122 @@
+{
+  "sceneThemeSettingSceneThemeOptions": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "sceneThemeOption": {
+    "base": {
+      "padding": "6px var(--df-button-padding-inline)"
+    }
+  },
+  "sceneThemeSwatch": {
+    "base": {
+      "borderRadius": "4px",
+      "border": "1px solid var(--df-ui-border)"
+    }
+  },
+  "sceneThemeSetting": {
+    "base": {
+      "narrowWindow": {
+        "gap": "8px"
+      }
+    }
+  },
+  "hotkeyCard": {
+    "light": {
+      "background": "#e5eee1",
+      "borderColor": "var(--df-ui-border)",
+      "text": "#526954"
+    }
+  },
+  "hotkeyCardKbd": {
+    "light": {
+      "text": "#4d6d3e",
+      "background": "#dce9d5",
+      "borderColor": "#c2d5b8"
+    }
+  },
+  "category": {
+    "light": {
+      "borderColor": "#d8e5d3"
+    }
+  },
+  "categorySvg": {
+    "light": {
+      "background": "#e3eddc",
+      "text": "#5b7745"
+    }
+  },
+  "settingRow": {
+    "light": {
+      "borderColor": "#d8e5d3"
+    }
+  },
+  "settingRowInputTypeCheckbox": {
+    "light": {
+      "accentColor": "#819b4d"
+    }
+  },
+  "themeOption": {
+    "base": {
+      "gap": "6px",
+      "paddingBlock": "3px"
+    }
+  },
+  "fontSettingControl": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "fontSettingControlInputTypeNumber": {
+    "base": {
+      "padding": "5px 8px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "fontSettingControlLabel": {
+    "base": {
+      "gap": "5px",
+      "text": "var(--df-description-color)"
+    }
+  },
+  "fontSettingControlLabelInputTypeCheckbox": {
+    "base": {
+      "accentColor": "var(--df-accent)"
+    }
+  },
+  "navLabel": {
+    "light": {
+      "text": "inherit"
+    }
+  },
+  "categoryTabs": {
+    "light": {
+      "background": "var(--df-ui-surface)"
+    }
+  },
+  "hotkeyCaptureInputPlaceholder": {
+    "light": {
+      "text": "var(--df-description-color)"
+    }
+  },
+  "hotkeyCaptureActionsButton": {
+    "light": {
+      "borderColor": "var(--df-ui-border)",
+      "text": "inherit"
+    }
+  },
+  "hotkeyCaptureActionsButtonHover": {
+    "light": {
+      "borderColor": "var(--df-ui-accent-border)",
+      "background": "color-mix(in srgb,var(--df-accent) 12%,var(--df-ui-surface))",
+      "text": "inherit"
+    }
+  },
+  "windowCategorySvg": {
+    "light": {
+      "background": "color-mix(in srgb,var(--df-accent) 12%,#e8f0e4)"
+    }
+  }
+}

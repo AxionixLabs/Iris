@@ -1,0 +1,13 @@
+{
+  "clipboardPopupClipboardListHead": {
+    "base": {
+      "margin": "0 2px"
+    }
+  },
+  "clipboardListHead": {
+    "base": {
+      "margin": "18px 2px 9px",
+      "text": "#b7bfd5"
+    }
+  }
+}

@@ -1,0 +1,188 @@
+{
+  "themeLight": {
+    "base": {
+      "submissionWarning": "#8a6a2f",
+      "colorPage": "#edf3e9",
+      "colorRootText": "#26382a",
+      "colorControl": "#e1ecdd",
+      "colorSurface": "#fbfdf9",
+      "colorSurfaceRaised": "#f3f8ef",
+      "colorInset": "#eaf2e7",
+      "colorBorder": "#c5d6c0",
+      "colorBorderSubtle": "#d8e5d3",
+      "colorText": "#4f6653",
+      "colorBody": "#39553f",
+      "colorStrong": "#213824",
+      "colorMuted": "#789178",
+      "colorSuccess": "#247553",
+      "colorWarning": "#a16e2d",
+      "colorDanger": "#b83e45",
+      "colorDangerIcon": "#b83e45",
+      "colorScrollTrack": "#e5eee1",
+      "colorScrollThumb": "#a6bd9e",
+      "colorScrollThumbHover": "#789b70"
+    }
+  },
+  "topbar": {
+    "base": {
+      "padding": "0 22px",
+      "gap": "12px",
+      "borderBottom": "1px solid var(--df-ui-border)",
+      "background": "color-mix(in srgb,var(--df-color-page) 84%,transparent)",
+      "paddingBlock": "10px",
+      "shadow": "0 1px 0 color-mix(in srgb,var(--df-accent) 8%,transparent)"
+    }
+  },
+  "brandMark": {
+    "base": {
+      "borderRadius": "10px",
+      "background": "linear-gradient(145deg,#c4d878,#779653)",
+      "text": "#172516",
+      "shadow": "0 6px 20px color-mix(in srgb,var(--df-accent) 25%,transparent),0 1px 0 rgba(255,255,255,.24) inset",
+      "border": "1px solid color-mix(in srgb,var(--df-accent-hover) 36%,transparent)"
+    }
+  },
+  "brandCopy": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "dragHint": {
+    "base": {
+      "text": "var(--df-description-color)"
+    }
+  },
+  "windowActions": {
+    "base": {
+      "gap": "3px",
+      "marginLeft": "6px"
+    }
+  },
+  "statusDot": {
+    "base": {
+      "background": "var(--df-ui-success)",
+      "marginRight": "7px",
+      "shadow": "0 0 8px color-mix(in srgb,var(--df-ui-success) 35%,transparent)"
+    }
+  },
+  "main": {
+    "base": {
+      "scrollbarColor": "color-mix(in srgb,var(--df-accent) 48%,#3a455f) transparent"
+    }
+  },
+  "view": {
+    "base": {
+      "padding": "38px 42px 26px",
+      "narrowWindow": {
+        "padding": "22px 16px 18px"
+      }
+    }
+  },
+  "eyebrow": {
+    "base": {
+      "text": "var(--df-accent)",
+      "marginBottom": "10px"
+    }
+  },
+  "subheading": {
+    "base": {
+      "text": "var(--df-description-color)",
+      "margin": "10px 0 25px"
+    }
+  },
+  "sectionRow": {
+    "base": {
+      "margin": "25px 2px 10px",
+      "text": "#48634c"
+    }
+  },
+  "muted": {
+    "base": {
+      "text": "var(--df-description-color)"
+    }
+  },
+  "imageClip": {
+    "base": {
+      "padding": "8px",
+      "gap": "8px"
+    }
+  },
+  "primary": {
+    "base": {
+      "paddingBlock": "5px"
+    }
+  },
+  "versionPill": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "5px",
+      "padding": "4px 7px",
+      "text": "var(--df-accent)",
+      "borderColor": "var(--df-ui-accent-border)",
+      "background": "var(--df-accent-soft)"
+    }
+  },
+  "toast": {
+    "base": {
+      "gap": "8px",
+      "padding": "11px 14px",
+      "border": "1px solid var(--df-ui-border)",
+      "background": "var(--df-ui-surface)",
+      "borderRadius": "9px",
+      "text": "#39553f",
+      "shadow": "0 8px 20px rgba(0,0,0,.2),inset 3px 0 0 var(--df-accent)"
+    }
+  },
+  "toastSvg": {
+    "base": {
+      "text": "var(--df-ui-success)"
+    }
+  },
+  "themeSwitch": {
+    "base": {
+      "gap": "3px",
+      "padding": "3px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "8px"
+    }
+  },
+  "selectionHandle": {
+    "base": {
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "2px",
+      "background": "var(--df-accent-soft)",
+      "shadow": "0 0 0 1px var(--df-ui-surface)"
+    }
+  },
+  "textClip": {
+    "base": {
+      "paddingRight": "50px"
+    }
+  },
+  "themeAccentPicker": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "themeAccentPickerButtonSpan": {
+    "base": {
+      "shadow": "0 0 0 1px rgba(255,255,255,.2),0 2px 7px rgba(0,0,0,.25)"
+    }
+  },
+  "themeAccentPickerButtonActiveSpan": {
+    "base": {
+      "shadow": "0 0 0 2px var(--df-ui-surface),0 0 0 4px var(--theme-accent-swatch),0 3px 9px rgba(0,0,0,.32)"
+    }
+  },
+  "toastError": {
+    "base": {
+      "borderColor": "color-mix(in srgb,#e56d76 56%,var(--df-line))",
+      "shadow": "0 8px 20px rgba(0,0,0,.2),inset 3px 0 0 #e56d76"
+    }
+  },
+  "toastErrorSvg": {
+    "base": {
+      "text": "#e56d76"
+    }
+  }
+}
