@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState} from 'react'
-import type {ThemeSceneProps} from '../types'
+import {useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
+import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps,ThemeTone} from '../types'
 import {placeKitties,type KittyPlacement,type KittyRect} from './renderer'
 
 const protectedGeometry='[data-scene-region="chrome"],[data-scene-region="toolbar"],[data-scene-region="media"],[data-scene-region="overlay"],[data-scene-decoration="none"],button,input,select,textarea,a,[role="button"],[role="listbox"],img,video,canvas,svg'
@@ -74,7 +74,93 @@ function Cat({nest}:{nest:boolean}){
   </svg>
 }
 
-export function KittyScene({visible,videoActive,layoutKey}:ThemeSceneProps){
+// 从别的主题切到猫咪小窝：三下爪印按完，奶油从最后一下的位置漫开；
+// 前奏结束时整窗已经是奶油色，再由 KittyHandoff 把这层奶油淡掉，露出已经挂载好的新主题。
+const entranceDuration=400
+const handoffDuration=300
+type EntrancePalette={flood:string;pad:string;toe:string}
+const entrancePalettes:Record<ThemeTone,EntrancePalette>={
+  light:{flood:'#fdf3e6',pad:'#e08d78',toe:'rgb(224 141 120 / .52)'},
+  dark:{flood:'#201e1c',pad:'#c97f6c',toe:'rgb(201 127 108 / .5)'},
+}
+const entrancePrints=[{x:26,y:66,angle:-16,delay:0},{x:52,y:48,angle:11,delay:70},{x:78,y:26,angle:-7,delay:140}]
+// 前奏在旧主题仍在渲染时播放，包内样式此时还没生效，所以入场样式随组件一起注入。
+const entranceCss=`
+@property --kitty-flood-radius{syntax:'<length>';inherits:false;initial-value:0px}
+.kitty-entrance,.kitty-handoff{position:fixed;inset:0;z-index:9000;pointer-events:none;contain:strict;overflow:clip}
+.kitty-entrance-print,.kitty-handoff-print{position:absolute;z-index:2;width:26vmin;height:26vmin;transform:translate(-50%,-50%) rotate(var(--kitty-print-angle,0deg))}
+.kitty-entrance-print svg,.kitty-handoff-print svg{display:block;width:100%;height:100%;overflow:visible}
+.kitty-entrance-print svg{opacity:0;transform:scale(.6);transform-origin:50% 50%;animation:kitty-entrance-print .2s cubic-bezier(.2,.85,.3,1.2) var(--kitty-print-delay,0ms) both}
+.kitty-entrance-print svg path,.kitty-handoff-print svg path{fill:var(--kitty-entrance-pad)}
+.kitty-entrance-print svg ellipse,.kitty-handoff-print svg ellipse{fill:var(--kitty-entrance-toe)}
+.kitty-entrance-flood{position:absolute;inset:0;z-index:1;background:var(--kitty-entrance-flood);--kitty-flood-radius:0px;clip-path:circle(var(--kitty-flood-radius) at 78% 26%);animation:kitty-entrance-flood .22s cubic-bezier(.45,0,.55,1) 180ms both}
+.kitty-handoff{background:var(--kitty-entrance-flood);animation:kitty-handoff .3s ease-out both}
+@keyframes kitty-entrance-print{0%{opacity:0;transform:scale(.6)}60%{opacity:1;transform:scale(1.06)}100%{opacity:1;transform:scale(1)}}
+@keyframes kitty-entrance-flood{from{--kitty-flood-radius:0px}to{--kitty-flood-radius:150vmax}}
+@keyframes kitty-handoff{0%{opacity:1}100%{opacity:0}}
+`
+function paletteStyle(palette:EntrancePalette):CSSProperties{
+  // 外壳里有一条 `.app-shell:not(.dialog-shell) > *` 的 relative/z-index 规则比类选择器更强，
+  // 所以整窗定位用行内样式钉住，其余交给随组件注入的样式表。
+  const style:CSSProperties={position:'fixed',inset:0,zIndex:9000,pointerEvents:'none'}
+  const custom=style as Record<string,string>
+  custom['--kitty-entrance-flood']=palette.flood
+  custom['--kitty-entrance-pad']=palette.pad
+  custom['--kitty-entrance-toe']=palette.toe
+  return style
+}
+function printStyle(print:{x:number;y:number;angle:number;delay?:number}):CSSProperties{
+  const style:CSSProperties={left:`${print.x}%`,top:`${print.y}%`}
+  const custom=style as Record<string,string>
+  custom['--kitty-print-angle']=`${print.angle}deg`
+  if(print.delay!==undefined)custom['--kitty-print-delay']=`${print.delay}ms`
+  return style
+}
+function EntrancePaw(){
+  return <svg viewBox="0 0 64 64" focusable="false" aria-hidden="true">
+    <ellipse cx="11" cy="26" rx="6.2" ry="8.2" transform="rotate(-26 11 26)"/>
+    <ellipse cx="24" cy="16" rx="5.8" ry="8"/>
+    <ellipse cx="40" cy="16" rx="5.8" ry="8"/>
+    <ellipse cx="53" cy="26" rx="6.2" ry="8.2" transform="rotate(26 53 26)"/>
+    <path d="M32 31c10.6 0 19 8.7 19 17.5 0 7.6-8.5 10.6-19 10.6s-19-3-19-10.6C13 39.7 21.4 31 32 31Z"/>
+  </svg>
+}
+function KittyEntrance({tone,visible,complete}:ThemeEntranceProps){
+  const settled=useRef(false)
+  const palette=entrancePalettes[tone]??entrancePalettes.light
+  const finish=(skip:boolean)=>{if(settled.current)return;settled.current=true;complete(skip)}
+  useLayoutEffect(()=>{
+    settled.current=false
+    // 弱动效、高对比和强制配色下直接跳过，避免整段过渡变成闪烁。
+    const blocked=['(prefers-reduced-motion: reduce)','(prefers-contrast: more)','(forced-colors: active)'].some(query=>matchMedia(query).matches)
+    if(blocked||!visible){finish(true);return}
+    const timer=window.setTimeout(()=>finish(false),entranceDuration)
+    return()=>window.clearTimeout(timer)
+  },[])
+  if(!visible)return null
+  return <div className="kitty-entrance" aria-hidden="true" style={paletteStyle(palette)}>
+    <style>{entranceCss}</style>
+    {entrancePrints.map(print=><span className="kitty-entrance-print" key={print.delay} style={printStyle(print)}><EntrancePaw/></span>)}
+    <span className="kitty-entrance-flood"/>
+  </div>
+}
+function KittyHandoff({tone,entrance}:{tone:ThemeTone;entrance?:{key:number;complete:()=>void}}){
+  const complete=entrance?.complete
+  const key=entrance?.key
+  useEffect(()=>{
+    if(!complete)return
+    const timer=window.setTimeout(()=>complete(),handoffDuration+60)
+    return()=>window.clearTimeout(timer)
+  },[key])
+  if(!entrance)return null
+  const palette=entrancePalettes[tone]??entrancePalettes.light
+  return <div className="kitty-handoff" aria-hidden="true" style={paletteStyle(palette)}>
+    <style>{entranceCss}</style>
+    {entrancePrints.map(print=><span className="kitty-handoff-print" key={print.delay} style={printStyle(print)}><EntrancePaw/></span>)}
+  </div>
+}
+
+function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeSceneProps){
   const sceneRef=useRef<HTMLDivElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
   const resetInteractionRef=useRef<()=>void>(()=>{})
@@ -247,12 +333,17 @@ export function KittyScene({visible,videoActive,layoutKey}:ThemeSceneProps){
   },[])
   useEffect(()=>{refreshRef.current()},[visible,videoActive,layoutKey])
   useEffect(()=>{if(!visible)resetInteractionRef.current()},[visible])
-  return <div ref={sceneRef} className="kitty-scene" aria-hidden="true" data-visible={visible} data-scene-motion={motion?'running':'still'}>
-    {placements.map(placement=><div className={`kitty-decoration kitty-${placement.kind}`} key={placement.key}
-      data-pose={placement.kind==='nest'?pose:'resting'}
-      style={{left:placement.left,top:placement.top,width:placement.width,height:placement.height}}><Cat nest={placement.kind==='nest'}/></div>)}
-    {pawPrints.map(print=><div key={print.id} className="kitty-click-mark" style={{left:print.left,top:print.top,transform:`translate(-50%,-50%) rotate(${print.angle}deg)`}}>
-      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><ellipse cx="6" cy="12" rx="3.3" ry="4.4" transform="rotate(-24 6 12)"/><ellipse cx="12.5" cy="7" rx="3.1" ry="4.3"/><ellipse cx="20" cy="7" rx="3.1" ry="4.3"/><ellipse cx="26" cy="12" rx="3.3" ry="4.4" transform="rotate(24 26 12)"/><path d="M7 24c0-4 4-9 9-9s9 5 9 9c0 4-5 5-9 3-4 2-9 1-9-3Z"/></svg>
-    </div>)}
-  </div>
+  return <>
+    <div ref={sceneRef} className="kitty-scene" aria-hidden="true" data-visible={visible} data-scene-motion={motion?'running':'still'}>
+      {placements.map(placement=><div className={`kitty-decoration kitty-${placement.kind}`} key={placement.key}
+        data-pose={placement.kind==='nest'?pose:'resting'}
+        style={{left:placement.left,top:placement.top,width:placement.width,height:placement.height}}><Cat nest={placement.kind==='nest'}/></div>)}
+      {pawPrints.map(print=><div key={print.id} className="kitty-click-mark" style={{left:print.left,top:print.top,transform:`translate(-50%,-50%) rotate(${print.angle}deg)`}}>
+        <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><ellipse cx="6" cy="12" rx="3.3" ry="4.4" transform="rotate(-24 6 12)"/><ellipse cx="12.5" cy="7" rx="3.1" ry="4.3"/><ellipse cx="20" cy="7" rx="3.1" ry="4.3"/><ellipse cx="26" cy="12" rx="3.3" ry="4.4" transform="rotate(24 26 12)"/><path d="M7 24c0-4 4-9 9-9s9 5 9 9c0 4-5 5-9 3-4 2-9 1-9-3Z"/></svg>
+      </div>)}
+    </div>
+    <KittyHandoff tone={tone} entrance={entrance}/>
+  </>
 }
+
+export const KittyScene:ThemeSceneComponent=Object.assign(KittySceneBase,{Entrance:KittyEntrance})

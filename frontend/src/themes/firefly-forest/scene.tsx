@@ -13,7 +13,10 @@ const geometry=`
 .firefly-host>img{z-index:0;object-fit:cover;object-position:center;filter:saturate(.78) contrast(1.01);opacity:var(--forest-image-opacity)}
 .firefly-host::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(180deg,rgb(0 9 4 / .12),transparent 42%,rgb(0 10 5 / .24)),radial-gradient(ellipse at 50% 42%,transparent 34%,rgb(0 7 3 / .16) 100%)}
 .firefly-host>canvas{z-index:2}
-.app-shell.theme-light .firefly-host::after{background:linear-gradient(180deg,rgb(255 255 255 / .04),transparent 48%,rgb(30 84 39 / .08)),radial-gradient(ellipse at 50% 42%,transparent 38%,rgb(24 76 39 / .06) 100%)}
+.app-shell.theme-dark .firefly-host>img{filter:saturate(1.08) contrast(1.03)}
+.app-shell.theme-dark .firefly-host::after{background:linear-gradient(180deg,rgb(0 9 4 / .03),transparent 54%,rgb(0 10 5 / .07)),radial-gradient(ellipse at 50% 42%,transparent 46%,rgb(0 7 3 / .04) 100%)}
+.app-shell.theme-light .firefly-host>img{filter:saturate(1.18) contrast(1.06)}
+.app-shell.theme-light .firefly-host::after{background:linear-gradient(180deg,rgb(255 255 255 / 0),transparent 64%,rgb(30 84 39 / .01)),radial-gradient(ellipse at 50% 42%,transparent 56%,rgb(24 76 39 / .01) 100%)}
 .firefly-host[data-cover="true"]>img{opacity:.82}
 .firefly-host[data-phase="reveal"]{animation:forest-handoff .7s ease-out both}
 @keyframes forest-handoff{from{opacity:1}to{opacity:0}}
