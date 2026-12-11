@@ -1,0 +1,229 @@
+{
+  "workspaceDeviceMonitorPanel": {
+    "base": {
+      "padding": "12px"
+    }
+  },
+  "dialogBackdrop": {
+    "base": {
+      "padding": "24px",
+      "background": "rgba(7,9,15,.66)"
+    },
+    "light": {
+      "background": "rgba(41,52,70,.38)"
+    }
+  },
+  "dialog": {
+    "base": {
+      "padding": "22px",
+      "border": "1px solid #3a435c",
+      "borderRadius": "8px",
+      "shadow": "0 24px 70px rgba(0,0,0,.48)"
+    },
+    "light": {
+      "borderColor": "#cbd5e3",
+      "shadow": "0 24px 70px rgba(44,60,88,.24)"
+    }
+  },
+  "dialogIcon": {
+    "base": {
+      "marginBottom": "15px",
+      "borderRadius": "8px",
+      "background": "#29314b",
+      "text": "#9ca8ff"
+    },
+    "light": {
+      "background": "#e5ebf7",
+      "text": "#5876bf"
+    }
+  },
+  "dialogHeadingH": {
+    "base": {
+      "text": "#eef1ff"
+    },
+    "light": {
+      "text": "#26374d"
+    }
+  },
+  "dialogHeadingP": {
+    "base": {
+      "margin": "8px 0 18px",
+      "text": "#8994ad"
+    }
+  },
+  "dialogActions": {
+    "base": {
+      "gap": "8px",
+      "marginTop": "20px"
+    }
+  },
+  "promptSave": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "templateTrigger": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "templateMenu": {
+    "base": {
+      "padding": "5px"
+    }
+  },
+  "templateMenuButton": {
+    "base": {
+      "gap": "9px",
+      "padding": "8px 9px"
+    }
+  },
+  "assigneeMenu": {
+    "base": {
+      "padding": "5px",
+      "border": "1px solid #3a435e",
+      "borderRadius": "8px",
+      "background": "#1b2131",
+      "shadow": "0 12px 30px rgba(0,0,0,.34)"
+    },
+    "light": {
+      "borderColor": "#cbd6e5",
+      "shadow": "0 12px 30px rgba(53,72,104,.18)"
+    }
+  },
+  "assigneeMenuButton": {
+    "base": {
+      "gap": "8px",
+      "padding": "7px 8px"
+    }
+  },
+  "assigneeMenuButtonSpan": {
+    "base": {
+      "gap": "2px"
+    }
+  },
+  "assigneeMenuSvg": {
+    "base": {
+      "text": "#75d7a5"
+    }
+  },
+  "assigneeEmpty": {
+    "base": {
+      "padding": "18px 10px"
+    }
+  },
+  "reportLayout": {
+    "base": {
+      "gap": "22px",
+      "padding": "18px 22px 0"
+    }
+  },
+  "uploadOption": {
+    "base": {
+      "gap": "14px",
+      "text": "#aeb7ce"
+    },
+    "light": {
+      "text": "#344760"
+    }
+  },
+  "uploadOptionI": {
+    "base": {
+      "borderRadius": "11px",
+      "background": "#353d54"
+    },
+    "light": {
+      "background": "#c7d0dd"
+    }
+  },
+  "uploadOptionIAfter": {
+    "base": {
+      "background": "#b8c0d3"
+    },
+    "light": {
+      "background": "#fff"
+    }
+  },
+  "timelineLabels": {
+    "base": {
+      "marginTop": "4px",
+      "text": "#68748f"
+    }
+  },
+  "windowTitlebar": {
+    "base": {
+      "gap": "12px",
+      "padding": "0 12px 0 18px",
+      "borderBottom": "1px solid var(--df-ui-border)",
+      "background": "rgba(18,23,34,.32)",
+      "text": "#eef1ff",
+      "paddingBlock": "8px"
+    },
+    "light": {
+      "background": "rgba(251,252,253,.38)",
+      "text": "#26374d"
+    }
+  },
+  "windowTitlebarDiv": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "windowTitlebarDivSpan": {
+    "base": {
+      "borderRadius": "6px",
+      "background": "#29314b",
+      "text": "#9ca8ff"
+    },
+    "light": {
+      "background": "#e5ebf7",
+      "text": "#5876bf"
+    }
+  },
+  "windowTitlebarButton": {
+    "base": {
+      "border": "1px solid transparent"
+    }
+  },
+  "windowTitlebarButtonHoverDisabled": {
+    "base": {
+      "borderColor": "#3a435c",
+      "background": "#272e43",
+      "text": "#f2f4ff"
+    },
+    "light": {
+      "borderColor": "#cbd5e3",
+      "background": "#e5ecf7",
+      "text": "#294d80"
+    }
+  },
+  "reportBody": {
+    "base": {
+      "padding": "18px 18px 12px"
+    }
+  },
+  "reportActions": {
+    "base": {
+      "padding": "12px 22px 12px",
+      "borderTop": "1px solid var(--df-ui-border)"
+    }
+  },
+  "dialogReport": {
+    "base": {
+      "compactDesktop": {
+        "padding": "16px"
+      }
+    }
+  },
+  "panel": {
+    "base": {
+      "monitorTitleColor": "#edf0fa"
+    }
+  },
+  "cleanupOption": {
+    "base": {
+      "gap": "8px",
+      "text": "#8994ad"
+    }
+  }
+}

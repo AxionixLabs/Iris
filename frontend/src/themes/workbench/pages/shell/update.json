@@ -1,0 +1,106 @@
+{
+  "updateDialogBackdrop": {
+    "base": {
+      "padding": "24px",
+      "background": "rgba(5,8,14,.68)",
+      "phoneWidth": {
+        "padding": "14px"
+      }
+    },
+    "light": {
+      "background": "rgba(38,50,69,.4)"
+    }
+  },
+  "updateDialog": {
+    "base": {
+      "border": "1px solid var(--df-line-strong)",
+      "borderRadius": "8px",
+      "shadow": "0 26px 80px rgba(0,0,0,.46)"
+    }
+  },
+  "updateDialogHeader": {
+    "base": {
+      "gap": "13px",
+      "padding": "22px 22px 13px"
+    }
+  },
+  "updateDialogIcon": {
+    "base": {
+      "borderRadius": "8px"
+    }
+  },
+  "updateDialogHeaderP": {
+    "base": {
+      "margin": "4px 0 0"
+    }
+  },
+  "updateDialogBody": {
+    "base": {
+      "padding": "5px 22px 4px"
+    }
+  },
+  "updateVersionFlow": {
+    "base": {
+      "gap": "10px",
+      "padding": "11px 13px",
+      "borderRadius": "8px"
+    }
+  },
+  "updateVersionFlowSpan": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "updateVersionFlowEm": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "updateReleaseNotes": {
+    "base": {
+      "padding": "18px 2px 8px"
+    }
+  },
+  "updateReleaseNotesB": {
+    "base": {
+      "marginBottom": "10px"
+    }
+  },
+  "updateReleaseNotesUl": {
+    "base": {
+      "gap": "8px",
+      "paddingLeft": "19px"
+    }
+  },
+  "updateVerification": {
+    "base": {
+      "gap": "11px",
+      "padding": "18px 2px 8px",
+      "text": "#5fcf94"
+    }
+  },
+  "updateVerificationDiv": {
+    "base": {
+      "gap": "4px"
+    }
+  },
+  "updateRestartWarning": {
+    "base": {
+      "margin": "5px 22px 0",
+      "gap": "9px",
+      "padding": "10px 12px",
+      "borderRadius": "7px"
+    }
+  },
+  "updateRestartWarningSvg": {
+    "base": {
+      "marginTop": "1px"
+    }
+  },
+  "updateDialogFooter": {
+    "base": {
+      "gap": "8px",
+      "padding": "10px 22px 20px"
+    }
+  }
+}

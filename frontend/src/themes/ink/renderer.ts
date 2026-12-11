@@ -14,9 +14,8 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
   const context=canvas.getContext('2d',{alpha:true})
   if(!context)throw Error('Ink pointer canvas unavailable')
   const ctx=context
-  type Blob={x:number;y:number;vx:number;vy:number;radius:number;life:number;max:number;opacity:number;phase:number}
+  type Blob={x:number;y:number;vx:number;vy:number;radius:number;age:number;max:number;opacity:number;phase:number}
   let width=1,height=1,frame=0,last=0,active=false,enabled=true,disposed=false
-  let decayUntil=0
   let lastX=0,lastY=0,hasPointer=false
   let pendingX=0,pendingY=0,pendingVx=0,pendingVy=0,pendingDistance=0,pending=false
   let blobs:Blob[]=[]
@@ -37,17 +36,14 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
   const draw=(now:number)=>{
     if(disposed)return
     const dt=Math.min(.05,last?(now-last)/1000:0);last=now
-    // PixelFlow keeps density in the field and lets dissipation do the work;
-    // use a restrained wash here instead of erasing the layer in hard steps.
-    ctx.save();ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=Math.min(1,dt*.95);ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);ctx.restore()
+    // Recompose the transparent layer every frame. Each blob is evaluated
+    // from its own age, so older strokes disappear before newer strokes.
+    ctx.clearRect(0,0,width,height)
     if(enabled&&pending){
       // Coalesce high-frequency pointer events. Only the animation frame
       // creates pigment, keeping input handlers free of canvas work.
       const distance=pendingDistance
-      blobs.push({x:pendingX,y:pendingY,vx:pendingVx,vy:pendingVy,radius:14+Math.random()*17+Math.min(distance,36)*.12,life:1.25+Math.random()*.9,max:1.25+Math.random()*.9,opacity:.20+Math.random()*.12,phase:Math.random()*Math.PI*2})
-      // Keep scheduling decay frames after the last input event. The canvas
-      // itself still contains low-density pigment after the blob expires.
-      decayUntil=Math.max(decayUntil,now+2600)
+      blobs.push({x:pendingX,y:pendingY,vx:pendingVx,vy:pendingVy,radius:14+Math.random()*17+Math.min(distance,36)*.12,age:0,max:1.25+Math.random()*.9,opacity:.20+Math.random()*.12,phase:Math.random()*Math.PI*2})
       if(blobs.length>96)blobs=blobs.slice(-96)
       pending=false
     }
@@ -55,13 +51,13 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
       ctx.save();ctx.globalCompositeOperation='source-over'
       const [r,g,b]=rgb(ink)
       for(const blob of blobs){
-        blob.life-=dt
+        blob.age+=dt
         blob.x+=blob.vx*dt;blob.y+=blob.vy*dt
         blob.vx*=Math.pow(.18,dt);blob.vy*=Math.pow(.18,dt)
-        const life=Math.max(0,Math.min(1,blob.life/blob.max)),fade=Math.min(1,life*3.5,(1-life)*8)
+        const progress=Math.max(0,Math.min(1,blob.age/blob.max)),fade=Math.min(1,progress*8,(1-progress)*1.6)
         if(fade<=0)continue
         const wobble=1+Math.sin(now*.002+blob.phase)*.08
-        const radius=blob.radius*(.75+life*.32)*wobble
+        const radius=blob.radius*(.78+progress*.32)*wobble
         const gradient=ctx.createRadialGradient(blob.x,blob.y,radius*.06,blob.x,blob.y,radius)
         // The reference injects a low density value (then mixes it with the
         // existing field), so overlapping passes should build a grey wash,
@@ -73,16 +69,12 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
         ctx.fillStyle=gradient;ctx.beginPath();ctx.ellipse(blob.x,blob.y,radius*stretch,radius*(.78+Math.min(0.28,Math.abs(blob.vy)*.001)),Math.atan2(blob.vy,blob.vx),0,Math.PI*2);ctx.fill()
       }
       ctx.restore()
-      blobs=blobs.filter(blob=>blob.life>0)
+      blobs=blobs.filter(blob=>blob.age<blob.max)
     }
     canvas.dataset.pointerInkCount=String(blobs.length)
-    if(active&&(blobs.length||pending||now<decayUntil))frame=requestAnimationFrame(draw)
+    if(active&&(blobs.length||pending))frame=requestAnimationFrame(draw)
     else {
-      // destination-out gradually lowers alpha but cannot guarantee a zero
-      // byte after the last fade step. Clear the surface once the density
-      // field has fully dissipated so no ghost wash remains until the next
-      // pointer event.
-      if(!pending&&now>=decayUntil){
+      if(!pending){
         ctx.clearRect(0,0,width,height)
         canvas.dataset.pointerInkCount='0'
         canvas.dataset.pointerInkActive='false'
@@ -99,10 +91,10 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
       pendingX=x;pendingY=y;pendingVx=vx;pendingVy=vy;pendingDistance=hasPointer?Math.hypot(x-lastX,y-lastY):0;pending=true
       lastX=x;lastY=y;hasPointer=true;canvas.dataset.pointerInkActive='true';wake()
     },
-    reset(){blobs=[];hasPointer=false;pending=false;decayUntil=0;canvas.dataset.pointerInkActive='false';ctx.clearRect(0,0,width,height)},
+    reset(){blobs=[];hasPointer=false;pending=false;canvas.dataset.pointerInkActive='false';ctx.clearRect(0,0,width,height)},
     setPalette(next:InkPalette){ink=next.near},
-    setMotion(next:boolean){enabled=next;if(!next){active=false;cancelAnimationFrame(frame);blobs=[];pending=false;decayUntil=0;ctx.clearRect(0,0,width,height)}},
-    dispose(){disposed=true;active=false;cancelAnimationFrame(frame);blobs=[];pending=false;decayUntil=0;ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
+    setMotion(next:boolean){enabled=next;if(!next){active=false;cancelAnimationFrame(frame);blobs=[];pending=false;ctx.clearRect(0,0,width,height)}},
+    dispose(){disposed=true;active=false;cancelAnimationFrame(frame);blobs=[];pending=false;ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
   }
 }
 
