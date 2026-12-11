@@ -4,7 +4,7 @@
   "name": "工作台",
   "description": "工作台 · 书本与笔",
   "version": "1.0.0",
-  "format": "deskflow-theme",
+  "format": "iris-theme",
   "assets": {
     "logo": "./assets/logo.ico"
   }
