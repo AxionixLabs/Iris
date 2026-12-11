@@ -1,5 +1,5 @@
 param(
-    [string]$Config = (Join-Path $PSScriptRoot '..\gitlab-release.json'),
+    [string]$Config = (Join-Path $PSScriptRoot '..\github-release.json'),
     [switch]$Build,
     [Alias('Version')]
     [string]$VersionOverride = '',
@@ -96,9 +96,9 @@ function Import-LocalEnvironment {
     Write-Host "Loaded local environment: $Path"
 }
 
-function Invoke-GitLabJson {
+function Invoke-GitHubJson {
     param(
-        [ValidateSet('GET','POST','PUT','DELETE')][string]$Method,
+        [ValidateSet('GET','POST','PATCH','DELETE')][string]$Method,
         [string]$Uri,
         [hashtable]$Headers,
         [object]$Body,
@@ -121,51 +121,51 @@ function Invoke-GitLabJson {
         $status = Get-HttpStatusCode $_
         if ($AllowNotFound -and $status -eq 404) { return $null }
         $detail = Get-HttpErrorDetail $_
-        throw "GitLab API request failed: $Method $Uri (HTTP $status) $detail"
+        throw "GitHub API request failed: $Method $Uri (HTTP $status) $detail"
     }
 }
 
-function Get-RemoteChecksum {
-    param([string]$Uri, [hashtable]$Headers)
-    try {
-        $response = Invoke-WebRequest -Method Head -Uri $Uri -Headers $Headers -UseBasicParsing
-        return [string]$response.Headers['X-Checksum-SHA256']
-    }
-    catch {
-        $status = Get-HttpStatusCode $_
-        if ($status -eq 404) { return $null }
-        $detail = Get-HttpErrorDetail $_
-        throw "Unable to inspect existing package file: HEAD $Uri (HTTP $status) $detail"
-    }
-}
-
-function Send-PackageFile {
+function Send-ReleaseAsset {
     param(
         [System.IO.FileInfo]$File,
-        [string]$Uri,
+        [string]$UploadName,
+        [string]$LocalSha256,
+        [object[]]$ExistingAssets,
+        [string]$ApiBase,
+        [string]$Repository,
+        [string]$UploadBase,
         [hashtable]$Headers,
         [switch]$ForceUpload
     )
-    $localHash = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    $remoteHash = Get-RemoteChecksum -Uri $Uri -Headers $Headers
-    if (-not [string]::IsNullOrWhiteSpace($remoteHash)) {
-        if ($remoteHash.Trim().ToLowerInvariant() -eq $localHash) {
-            Write-Host "Already uploaded: $($File.Name)"
+    $existing = $ExistingAssets | Where-Object { $_.name -eq $UploadName } | Select-Object -First 1
+    if ($null -ne $existing) {
+        $remoteDigest = if ($null -eq $existing.digest) { '' } else { [string]$existing.digest }
+        if ($remoteDigest.Trim().ToLowerInvariant() -eq ("sha256:$LocalSha256")) {
+            Write-Host "Already uploaded: $UploadName"
             return
         }
         if (-not $ForceUpload) {
-            throw "A different file already exists for $($File.Name). Bump version.json or rerun with -Force if duplicate package files are enabled in GitLab."
+            throw "An asset named '$UploadName' already exists on this release with a different or unknown digest. Bump version.json or rerun with -Force to replace it."
         }
+        $assetId = [string]$existing.id
+        if ($assetId -notmatch '^[0-9]+$') {
+            throw "Unexpected GitHub asset identifier for ${UploadName}: '$assetId'"
+        }
+        Invoke-GitHubJson -Method DELETE -Uri "$ApiBase/repos/$Repository/releases/assets/$assetId" -Headers $Headers | Out-Null
+        Write-Host "Deleted existing asset: $UploadName"
     }
+
+    $nameSegment = ConvertTo-UrlSegment $UploadName
+    $uploadUri = "$uploadBase`?name=$nameSegment"
     try {
-        Invoke-WebRequest -Method Put -Uri $Uri -Headers $Headers -InFile $File.FullName `
+        Invoke-WebRequest -Method Post -Uri $uploadUri -Headers $Headers -InFile $File.FullName `
             -ContentType 'application/octet-stream' -UseBasicParsing | Out-Null
-        Write-Host "Uploaded: $($File.Name)"
+        Write-Host "Uploaded: $UploadName"
     }
     catch {
         $status = Get-HttpStatusCode $_
         $detail = Get-HttpErrorDetail $_
-        throw "Package upload failed: $($File.Name) (HTTP $status) $detail"
+        throw "Asset upload failed: $UploadName (HTTP $status) $detail"
     }
 }
 
@@ -188,13 +188,18 @@ if ($source -ne 'local') { throw "This publisher only accepts source=local, rece
 if ($target -ne 'release') { throw "This publisher only accepts target=release, received: $target" }
 if ($artifactType -notin @('all','installer','update')) { throw "Unsupported artifactType: $artifactType" }
 
-$gitlabUrl = (Get-RequiredText $settings.gitlabUrl 'gitlabUrl').TrimEnd('/')
-$project = Get-RequiredText $settings.project 'project'
-$ref = Get-RequiredText $settings.ref 'ref'
-$packageName = Get-RequiredText $settings.packageName 'packageName'
+$githubApiUrl = (Get-RequiredText $settings.githubApiUrl 'githubApiUrl').TrimEnd('/')
+$githubWebUrl = (Get-RequiredText $settings.githubWebUrl 'githubWebUrl').TrimEnd('/')
+$repository = (Get-RequiredText $settings.repository 'repository').Trim('/')
+if ($repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+    throw "Invalid GitHub repository format (expected owner/repo): $repository"
+}
+$targetCommitish = Get-RequiredText $settings.targetCommitish 'targetCommitish'
 $tagPrefix = if ($null -eq $settings.tagPrefix) { 'v' } else { [string]$settings.tagPrefix }
+$stableInstallerAssetName = if ($null -eq $settings.stableInstallerAssetName) { '' } else { ([string]$settings.stableInstallerAssetName).Trim() }
+$isDraft = [bool]$settings.draft
+$isPrerelease = [bool]$settings.prerelease
 $tokenVariable = Get-RequiredText $settings.tokenEnvironmentVariable 'tokenEnvironmentVariable'
-$tokenHeader = Get-RequiredText $settings.tokenHeader 'tokenHeader'
 $artifactRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot (Get-RequiredText $settings.artifactDirectory 'artifactDirectory')))
 $versionPath = [IO.Path]::GetFullPath((Join-Path $repoRoot (Get-RequiredText $settings.versionFile 'versionFile')))
 
@@ -210,10 +215,10 @@ if (($Build -or [bool]$settings.buildBeforeUpload) -and -not $DryRun) {
 }
 $artifactDirectory = Resolve-ArtifactDirectory -Root $artifactRoot -Version $version
 $updateMetadataPath = Join-Path $artifactDirectory 'Version.json'
-$metadata = $null
-if (Test-Path -LiteralPath $updateMetadataPath -PathType Leaf) {
-    $metadata = Read-JsonFile -Path $updateMetadataPath
+if (-not (Test-Path -LiteralPath $updateMetadataPath -PathType Leaf)) {
+    throw "Update metadata is missing: $updateMetadataPath"
 }
+$metadata = Read-JsonFile -Path $updateMetadataPath
 $tag = $tagPrefix + $version
 if ($version -ne $sourceVersion) {
     Write-Host "Local artifact version override: source $sourceVersion -> package $version"
@@ -221,15 +226,17 @@ if ($version -ne $sourceVersion) {
 
 $allArtifacts = @(Get-ChildItem -LiteralPath $artifactDirectory -File | Sort-Object Name)
 if (-not $allArtifacts.Count) { throw "No local artifacts found in $artifactDirectory" }
-$updateArchiveName = if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.downloadUrl)) {
+$updateArchiveName = if (-not [string]::IsNullOrWhiteSpace([string]$metadata.downloadUrl)) {
     [string]$metadata.downloadUrl
 } else {
     "Iris-$version-win-x64.zip"
 }
-$installerName = if ($null -ne $metadata -and -not [string]::IsNullOrWhiteSpace([string]$metadata.installerFileName)) {
+$escapedVersion = [Regex]::Escape($version)
+$installerName = if (-not [string]::IsNullOrWhiteSpace([string]$metadata.installerFileName)) {
     [string]$metadata.installerFileName
 } else {
-    'Iris.exe'
+    $matchedInstaller = $allArtifacts | Where-Object { $_.Name -match "^Iris-$escapedVersion-[0-9a-f]{6}\.exe$" } | Select-Object -First 1
+    if ($null -ne $matchedInstaller) { $matchedInstaller.Name } else { 'Iris.exe' }
 }
 if ($artifactType -ne 'update' -and -not ($allArtifacts | Where-Object Name -EQ $installerName)) {
     throw "Installer referenced by Version.json is missing: $installerName"
@@ -241,20 +248,16 @@ $artifacts = switch ($artifactType) {
 }
 if (-not $artifacts.Count) { throw "No artifacts matched artifactType=$artifactType" }
 
-if ($null -ne $metadata) {
-    if ([string]$metadata.latestVersion -ne $version) {
-        throw "Version.json latestVersion '$($metadata.latestVersion)' does not match package version '$version'"
-    }
-    $updateArchivePath = Join-Path $artifactDirectory ([string]$metadata.downloadUrl)
-    if (-not (Test-Path -LiteralPath $updateArchivePath -PathType Leaf)) { throw "Update package referenced by Version.json is missing: $updateArchivePath" }
-    $archive = Get-Item -LiteralPath $updateArchivePath
-    $archiveHash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($archiveHash -ne ([string]$metadata.sha256).ToLowerInvariant()) { throw 'Version.json SHA-256 does not match the update package' }
-    if ([long]$metadata.size -ne $archive.Length) { throw 'Version.json size does not match the update package' }
+if ([string]$metadata.latestVersion -ne $version) {
+    throw "Version.json latestVersion '$($metadata.latestVersion)' does not match package version '$version'"
 }
-else {
-    throw "Update metadata is missing: $updateMetadataPath"
-}
+$updateArchivePath = Join-Path $artifactDirectory ([string]$metadata.downloadUrl)
+if (-not (Test-Path -LiteralPath $updateArchivePath -PathType Leaf)) { throw "Update package referenced by Version.json is missing: $updateArchivePath" }
+$archive = Get-Item -LiteralPath $updateArchivePath
+$archiveHash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($archiveHash -ne ([string]$metadata.sha256).ToLowerInvariant()) { throw 'Version.json SHA-256 does not match the update package' }
+if ([long]$metadata.size -ne $archive.Length) { throw 'Version.json size does not match the update package' }
+
 $metadataReleaseNotes = @($metadata.releaseNotes | ForEach-Object {
     if (-not [string]::IsNullOrWhiteSpace([string]$_)) { ([string]$_).Trim() }
 })
@@ -274,13 +277,27 @@ if ([bool]$settings.generateChecksums) {
     }
 }
 
-$projectSegment = ConvertTo-UrlSegment $project
-$packageSegment = ConvertTo-UrlSegment $packageName
-$versionSegment = ConvertTo-UrlSegment $version
-$apiBase = "$gitlabUrl/api/v4"
-$packageBase = "$apiBase/projects/$projectSegment/packages/generic/$packageSegment/$versionSegment"
-$releaseBase = "$apiBase/projects/$projectSegment/releases"
-$tagSegment = ConvertTo-UrlSegment $tag
+$uploadEntries = @()
+foreach ($file in $artifacts) {
+    $fileHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $uploadEntries += [pscustomobject]@{
+        File = $file
+        UploadName = $file.Name
+        Sha256 = $fileHash
+    }
+}
+if ($artifactType -ne 'update' -and -not [string]::IsNullOrWhiteSpace($stableInstallerAssetName) -and $stableInstallerAssetName -ne $installerName) {
+    $installerFile = $artifacts | Where-Object Name -EQ $installerName | Select-Object -First 1
+    if ($null -ne $installerFile) {
+        $installerHash = (Get-FileHash -LiteralPath $installerFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $uploadEntries += [pscustomobject]@{
+            File = $installerFile
+            UploadName = $stableInstallerAssetName
+            Sha256 = $installerHash
+        }
+    }
+}
+
 $releaseName = (Get-RequiredText $settings.releaseName 'releaseName').Replace('{tag}', $tag).Replace('{version}', $version)
 $description = (Get-RequiredText $settings.releaseDescription 'releaseDescription').Replace('{tag}', $tag).Replace('{version}', $version)
 $description += "`n`n## Release notes`n"
@@ -288,90 +305,93 @@ foreach ($note in $metadataReleaseNotes) {
     $description += "`n- $note"
 }
 $description += "`n`n## Artifacts`n"
-foreach ($file in $artifacts) {
-    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    $description += "`n- ``$($file.Name)`` ($($file.Length) bytes, SHA-256 ``$hash``)"
+foreach ($entry in $uploadEntries) {
+    $description += "`n- ``$($entry.UploadName)`` ($($entry.File.Length) bytes, SHA-256 ``$($entry.Sha256)``)"
 }
 
+$releasePageUrl = "$githubWebUrl/$repository/releases/tag/$tag"
 Write-Host "Source: $source"
 Write-Host "Target: $target"
 Write-Host "Artifact type: $artifactType"
-Write-Host "Project: $project"
+Write-Host "Repository: $repository"
+Write-Host "Target commitish: $targetCommitish"
 Write-Host "Version: $version"
 Write-Host "Tag: $tag"
-Write-Host "Artifacts: $($artifacts.Count)"
-foreach ($file in $artifacts) { Write-Host "  - $($file.Name) ($($file.Length) bytes)" }
+Write-Host "Release URL: $releasePageUrl"
+Write-Host "Upload assets: $($uploadEntries.Count)"
+foreach ($entry in $uploadEntries) {
+    if ($entry.UploadName -eq $entry.File.Name) {
+        Write-Host "  - $($entry.UploadName) ($($entry.File.Length) bytes)"
+    } else {
+        Write-Host "  - $($entry.UploadName) <- $($entry.File.Name) ($($entry.File.Length) bytes)"
+    }
+}
 
 if ($DryRun) {
-    Write-Host 'Dry run complete. No GitLab packages, tags, releases, or links were changed. The local checksum manifest was refreshed.'
+    Write-Host 'Dry run complete. No GitHub releases, tags, or assets were changed. The local checksum manifest was refreshed.'
     exit 0
 }
 
 $token = [Environment]::GetEnvironmentVariable($tokenVariable)
 if ([string]::IsNullOrWhiteSpace($token)) {
-    throw "Environment variable $tokenVariable is not set. Store a GitLab access token with api scope in that variable."
+    throw "Environment variable $tokenVariable is not set. Store a GitHub access token with contents:write / repo scope in that variable."
 }
-$headers = @{ $tokenHeader = $token }
-
-foreach ($file in $artifacts) {
-    $fileSegment = ConvertTo-UrlSegment $file.Name
-    Send-PackageFile -File $file -Uri "$packageBase/$fileSegment" -Headers $headers -ForceUpload:$Force
+$headers = @{
+    Authorization = "Bearer $token"
+    Accept = 'application/vnd.github+json'
+    'X-GitHub-Api-Version' = '2022-11-28'
+    'User-Agent' = 'Iris-Release-Publisher'
 }
 
-$releaseUri = "$releaseBase/$tagSegment"
-$release = Invoke-GitLabJson -Method GET -Uri $releaseUri -Headers $headers -AllowNotFound
+$releasesBase = "$githubApiUrl/repos/$repository/releases"
+$tagSegment = ConvertTo-UrlSegment $tag
+$release = Invoke-GitHubJson -Method GET -Uri "$releasesBase/tags/$tagSegment" -Headers $headers -AllowNotFound
+if ($null -eq $release -and $isDraft) {
+    $allReleases = @(Invoke-GitHubJson -Method GET -Uri "$releasesBase`?per_page=100" -Headers $headers | ForEach-Object { $_ })
+    $release = $allReleases | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+}
+
+$releaseBody = [ordered]@{
+    tag_name = $tag
+    target_commitish = $targetCommitish
+    name = $releaseName
+    body = $description
+    draft = $isDraft
+    prerelease = $isPrerelease
+}
 if ($null -eq $release) {
-    $release = Invoke-GitLabJson -Method POST -Uri $releaseBase -Headers $headers -Body ([ordered]@{
-        name = $releaseName
-        tag_name = $tag
-        description = $description
-        ref = $ref
-    })
+    $release = Invoke-GitHubJson -Method POST -Uri $releasesBase -Headers $headers -Body $releaseBody
     Write-Host "Created release: $tag"
 }
 else {
-    $release = Invoke-GitLabJson -Method PUT -Uri $releaseUri -Headers $headers -Body ([ordered]@{
-        name = $releaseName
-        description = $description
-    })
+    $releaseId = [string]$release.id
+    if ($releaseId -notmatch '^[0-9]+$') {
+        throw "Unexpected GitHub release identifier for ${tag}: '$releaseId'"
+    }
+    $release = Invoke-GitHubJson -Method PATCH -Uri "$releasesBase/$releaseId" -Headers $headers -Body $releaseBody
     Write-Host "Updated release: $tag"
 }
 
-$linksUri = "$releaseUri/assets/links"
-# Invoke-RestMethod emits a JSON array as one object, so ForEach-Object is required
-# to flatten it; otherwise a single element holding the whole array is returned.
-$existingLinks = @(Invoke-GitLabJson -Method GET -Uri $linksUri -Headers $headers | ForEach-Object { $_ })
-$directPrefix = (Get-RequiredText $settings.directAssetPathPrefix 'directAssetPathPrefix').TrimEnd('/')
-if (-not $directPrefix.StartsWith('/')) { $directPrefix = '/' + $directPrefix }
-foreach ($file in $artifacts) {
-    $fileSegment = ConvertTo-UrlSegment $file.Name
-    $fileUri = "$packageBase/$fileSegment"
-    # Keep the latest-installer permalink stable while the downloaded filename
-    # identifies the exact installer content and version.
-    $directFileName = if ($file.Name -eq $installerName) { 'Iris.exe' } else { $file.Name }
-    $directAssetPath = "$directPrefix/$directFileName"
-    $linkBody = [ordered]@{
-        name = $file.Name
-        url = $fileUri
-        direct_asset_path = $directAssetPath
-        link_type = 'package'
-    }
-    $existing = $existingLinks | Where-Object {
-        $_.name -eq $file.Name -or ($file.Name -eq $installerName -and
-            ($_.name -eq 'Iris.exe' -or ([string]$_.direct_asset_url).EndsWith($directAssetPath)))
-    } | Select-Object -First 1
-    if ($null -eq $existing) {
-        Invoke-GitLabJson -Method POST -Uri $linksUri -Headers $headers -Body $linkBody | Out-Null
-        Write-Host "Created release link: $($file.Name)"
-    }
-    else {
-        $linkId = [string]$existing.id
-        if ($linkId -notmatch '^[0-9]+$') {
-            throw "Unexpected release link identifier for $($file.Name): '$linkId'"
-        }
-        Invoke-GitLabJson -Method PUT -Uri "$linksUri/$linkId" -Headers $headers -Body $linkBody | Out-Null
-        Write-Host "Updated release link: $($file.Name)"
-    }
+$uploadUrlTemplate = if ($null -eq $release.upload_url) { '' } else { [string]$release.upload_url }
+$uploadBase = if (-not [string]::IsNullOrWhiteSpace($uploadUrlTemplate)) {
+    ($uploadUrlTemplate -replace '\{\?.*\}$', '')
+} else {
+    "https://uploads.github.com/repos/$repository/releases/$($release.id)/assets"
+}
+$existingAssets = @()
+if ($null -ne $release.assets) {
+    $existingAssets = @($release.assets | ForEach-Object { $_ })
 }
 
-Write-Host "Published release: $gitlabUrl/$project/-/releases/$tag"
+foreach ($entry in $uploadEntries) {
+    Send-ReleaseAsset -File $entry.File -UploadName $entry.UploadName -LocalSha256 $entry.Sha256 `
+        -ExistingAssets $existingAssets -ApiBase $githubApiUrl -Repository $repository `
+        -UploadBase $uploadBase -Headers $headers -ForceUpload:$Force
+}
+
+$publishedUrl = if ($null -ne $release.html_url -and -not [string]::IsNullOrWhiteSpace([string]$release.html_url)) {
+    [string]$release.html_url
+} else {
+    $releasePageUrl
+}
+Write-Host "Published release: $publishedUrl"

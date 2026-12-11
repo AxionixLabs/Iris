@@ -132,7 +132,7 @@ Iris 由 React/Vite 前端和 WinForms/WebView2 原生宿主组成：
 
 ## 打包与发布协议约束
 
-- 修改 `native-host/package.ps1`、`scripts/publish-gitlab-release.ps1`、版本清单、校验清单或下载链接时，必须遵守已确认的客户端和服务端协议，不能把本地脚本需要的信息自行扩展成发布字段。
+- 修改 `native-host/package.ps1`、`scripts/publish-github-release.ps1`、版本清单、校验清单或下载链接时，必须遵守已确认的客户端和服务端协议，不能把本地脚本需要的信息自行扩展成发布字段。
 - **模型不得未经用户明确授权新增发布或更新字段。** “打正式包”“发布到线上”“文件名或文件夹带哈希”等任务，不代表授权扩展协议。删除、重命名字段，改变字段类型、含义或必填规则，也按协议变更处理。
 - 发布产物中的更新清单 `Version.json` 当前字段契约为 `updateAvailable`、`latestVersion`、`downloadUrl`、`sha256`、`size`、`mandatory`、`releaseNotes`。该清单与程序目录中的运行时 `version.json` 是不同契约，不得混用字段；例如不能为了定位安装器就自行向更新清单加入 `installerFileName`。
 - 版本号、文件哈希、文件名、目录和更新日志的常规调整，应通过既有字段、脚本参数及文件命名约定完成。确需新增或调整字段时，先说明字段名、用途、消费方、兼容影响及验证方式，获得用户对该协议变更的明确授权后再实施。
