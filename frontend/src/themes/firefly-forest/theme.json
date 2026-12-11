@@ -4,7 +4,7 @@
   "name": "萤火之森",
   "description": "深林夜色、柔和萤光与苔绿材质的自然工作台主题",
   "version": "1.0.0",
-  "format": "deskflow-theme",
+  "format": "iris-theme",
   "assets": {
     "logo": "./assets/logo.svg"
   }
