@@ -39,6 +39,8 @@ export type ThemeRuntime = {
 }
 export type ThemePackageSummary = Pick<ThemeManifest,'id'|'name'|'description'|'version'> & {
   preview:Record<ThemeTone,string>
+  /** 主题包带 assets/mark.svg 时，构建期预览图才有主题标记，宿主摘要不再覆盖。 */
+  mark?:boolean
   bundle?:{hash:string;entry:string;styles:string[]}
 }
 export type ThemePackageDefinition = Omit<ThemeRuntime,'Scene'> & {

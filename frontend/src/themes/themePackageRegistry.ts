@@ -33,7 +33,7 @@ export async function refreshThemeCatalog(force=false){
   present.add(item.id)
   if(installed.get(item.id)===item.bundle.hash)continue
   const bundle=item.bundle
-  themeCatalog[item.id]=item
+  themeCatalog[item.id]={...item,preview:catalog[item.id]?.mark?catalog[item.id].preview:item.preview}
   themePackageLoader.register(item.id,async()=>{
    const sheets:HTMLLinkElement[]=[]
    try{
