@@ -1,0 +1,23 @@
+{
+  "enabled": true,
+  "dark": {
+    "fur": "#e9b47b",
+    "cream": "#fff0d7",
+    "stripe": "#c4874e",
+    "ink": "#4a3427",
+    "cheek": "#de8b76",
+    "cushion": "#58483c",
+    "stitch": "#a88b70",
+    "paw": "#9d7e60"
+  },
+  "light": {
+    "fur": "#efbd85",
+    "cream": "#fff4df",
+    "stripe": "#cb8f58",
+    "ink": "#62432e",
+    "cheek": "#e99b88",
+    "cushion": "#ead8c0",
+    "stitch": "#bc9470",
+    "paw": "#b28b63"
+  }
+}

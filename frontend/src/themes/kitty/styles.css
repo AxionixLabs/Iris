@@ -1,0 +1,70 @@
+html[data-theme-package="kitty"] .app-shell:not(.dialog-shell):not(.clipboard-popup) {
+  position:relative;
+  isolation:isolate;
+}
+html[data-theme-package="kitty"] .sidebar {
+  border-right:1px dashed color-mix(in srgb,var(--df-color-border) 70%,transparent);
+  background-image:repeating-linear-gradient(135deg,rgb(122 92 60 / .026) 0 1px,transparent 1px 4px);
+}
+@media(forced-colors:active) {
+  html[data-theme-package="kitty"] .sidebar {background-image:none}
+}
+html[data-theme-package="kitty"] .kitty-scene {
+  position:absolute;
+  inset:0;
+  z-index:2;
+  pointer-events:none;
+  overflow:clip;
+  contain:layout style;
+}
+html[data-theme-package="kitty"] .kitty-scene[data-visible="false"] {visibility:hidden}
+html[data-theme-package="kitty"] .kitty-decoration {position:absolute;pointer-events:none}
+html[data-theme-package="kitty"] .kitty-decoration svg {display:block;width:100%;height:100%;overflow:visible}
+html[data-theme-package="kitty"] .kitty-cushion {fill:var(--df-kitty-cushion)}
+html[data-theme-package="kitty"] .kitty-seam {fill:none;stroke:var(--df-kitty-stitch);stroke-width:1.5;stroke-dasharray:3 4}
+html[data-theme-package="kitty"] .kitty-fur {fill:var(--df-kitty-fur);stroke:var(--df-kitty-ink);stroke-width:2.5;stroke-linejoin:round}
+html[data-theme-package="kitty"] .kitty-cream {fill:var(--df-kitty-cream)}
+html[data-theme-package="kitty"] .kitty-stripe {fill:var(--df-kitty-stripe)}
+html[data-theme-package="kitty"] .kitty-stripe-line {fill:none;stroke:var(--df-kitty-stripe);stroke-width:3;stroke-linecap:round}
+html[data-theme-package="kitty"] :is(.kitty-ear,.kitty-blush) {fill:var(--df-kitty-cheek)}
+html[data-theme-package="kitty"] .kitty-eyes {fill:var(--df-kitty-ink);opacity:0}
+html[data-theme-package="kitty"] :is(.kitty-sleep,.kitty-face) {fill:none;stroke:var(--df-kitty-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+html[data-theme-package="kitty"] .kitty-paws {stroke:var(--df-kitty-ink);stroke-width:1.8}
+html[data-theme-package="kitty"] .kitty-tail {transform-origin:142px 131px}
+html[data-theme-package="kitty"] :is(.kitty-tail-outline,.kitty-tail-fill) {fill:none;stroke-linecap:round}
+html[data-theme-package="kitty"] .kitty-tail-outline {stroke:var(--df-kitty-ink);stroke-width:13}
+html[data-theme-package="kitty"] .kitty-tail-fill {stroke:var(--df-kitty-fur);stroke-width:8}
+html[data-theme-package="kitty"] .kitty-paw-trail {fill:var(--df-kitty-paw);opacity:.14}
+html[data-theme-package="kitty"] .kitty-pose {transition:opacity .22s ease,transform .22s ease;transform-origin:90px 150px}
+html[data-theme-package="kitty"] .kitty-sitting {opacity:0;transform:translateY(8px)}
+html[data-theme-package="kitty"] .kitty-stretching {opacity:0;transform:translateY(7px) scale(.97)}
+html[data-theme-package="kitty"] .kitty-nest:not([data-pose="resting"]) .kitty-resting {opacity:0;transform:translateY(8px) scaleY(.92)}
+html[data-theme-package="kitty"] .kitty-nest[data-pose="sitting"] .kitty-sitting {opacity:1;transform:none;animation:kitty-wake .52s ease-out}
+html[data-theme-package="kitty"] .kitty-nest[data-pose="stretching"] .kitty-stretching {opacity:1;transform:none;animation:kitty-stretch-in .7s cubic-bezier(.25,.9,.35,1)}
+html[data-theme-package="kitty"] .kitty-nest:not([data-pose="resting"]) .kitty-paw-trail {opacity:0}
+html[data-theme-package="kitty"] .kitty-alert-eyes {fill:var(--df-kitty-ink);transform-box:fill-box;transform-origin:center}
+html[data-theme-package="kitty"] .kitty-alert-tail {transform-origin:112px 142px}
+html[data-theme-package="kitty"] .kitty-scene[data-scene-motion="running"] .kitty-alert-eyes {animation:kitty-alert-blink 5s ease infinite}
+html[data-theme-package="kitty"] .kitty-scene[data-scene-motion="running"] .kitty-alert-tail {animation:kitty-alert-sway 4s ease-in-out infinite}
+html[data-theme-package="kitty"] .kitty-click-mark {position:absolute;width:30px;height:30px;pointer-events:none}
+html[data-theme-package="kitty"] .kitty-click-mark svg {display:block;width:100%;height:100%;fill:var(--df-kitty-paw);animation:kitty-click-print 1.6s ease-out both}
+@keyframes kitty-wake {0%{transform:translateY(6px) scale(.94,.88)}55%{transform:translateY(-2px) scale(1.02,1.03)}100%{transform:none}}
+@keyframes kitty-stretch-in {0%{transform:scale(.82,.94) translateY(10px)}45%{transform:scale(1.06,.95)}100%{transform:none}}
+@keyframes kitty-alert-blink {0%,88%,94%,100%{transform:scaleY(1)}91%{transform:scaleY(.12)}}
+@keyframes kitty-alert-sway {0%,100%{transform:rotate(-3deg)}50%{transform:rotate(5deg)}}
+@keyframes kitty-click-print {0%{opacity:.55;transform:scale(.72)}22%{opacity:.5;transform:scale(1)}100%{opacity:0;transform:scale(1.12)}}
+html[data-theme-package="kitty"] .kitty-scene[data-scene-motion="running"] .kitty-tail {animation:kitty-tail-rest 8s ease-in-out infinite}
+html[data-theme-package="kitty"] .kitty-scene[data-scene-motion="running"] .kitty-eyes {animation:kitty-peek 12s steps(1) infinite}
+html[data-theme-package="kitty"] .kitty-scene[data-scene-motion="running"] .kitty-sleep {animation:kitty-lids 12s steps(1) infinite}
+@keyframes kitty-tail-rest {0%,55%,100%{transform:rotate(0)}65%,85%{transform:rotate(-7deg)}75%,95%{transform:rotate(3deg)}}
+@keyframes kitty-peek {0%,79%,83%,89%,100%{opacity:0}80%,84%{opacity:1}}
+@keyframes kitty-lids {0%,79%,83%,89%,100%{opacity:1}80%,84%{opacity:0}}
+@media(prefers-reduced-motion:reduce) {
+  html[data-theme-package="kitty"] .kitty-scene[data-scene-motion="running"] :is(.kitty-tail,.kitty-eyes,.kitty-sleep) {animation:none}
+  html[data-theme-package="kitty"] .kitty-pose {transition:none}
+  html[data-theme-package="kitty"] .kitty-scene :is(.kitty-alert-eyes,.kitty-alert-tail,.kitty-click-mark svg) {animation:none}
+  html[data-theme-package="kitty"] .kitty-click-mark svg {opacity:.55}
+}
+@media(forced-colors:active),(prefers-contrast:more) {
+  html[data-theme-package="kitty"] .kitty-scene {display:none}
+}

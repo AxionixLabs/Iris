@@ -1,0 +1,218 @@
+{
+  "historyPanel": {
+    "base": {
+      "gap": "10px",
+      "padding": "12px",
+      "border": "1px solid rgba(198,180,159,.45)",
+      "borderRadius": "14px",
+      "background": "rgba(35,31,27,.86)",
+      "shadow": "0 16px 42px rgba(0,0,0,.36)",
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "borderColor": "rgba(170,143,113,.42)",
+      "background": "rgba(253,251,249,.72)",
+      "shadow": "0 16px 42px rgba(77,69,61,.2)",
+      "text": "#454342"
+    }
+  },
+  "historyPanelCollapsed": {
+    "base": {
+      "padding": "5px",
+      "borderRadius": "11px"
+    }
+  },
+  "historyHeading": {
+    "base": {
+      "gap": "8px",
+      "padding": "3px 3px 11px",
+      "borderBottom": "1px solid rgba(198,180,159,.2)"
+    },
+    "light": {
+      "borderColor": "rgba(170,143,113,.22)",
+      "borderBottomColor": "#d7cbbd",
+      "background": "rgba(255,255,255,.18)"
+    }
+  },
+  "historyHeadingDiv": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "historyHeadingSvg": {
+    "base": {
+      "text": "var(--df-accent)"
+    },
+    "light": {
+      "text": "var(--df-accent)"
+    }
+  },
+  "historyHeadingSpan": {
+    "base": {
+      "marginTop": "3px",
+      "text": "#faf7f2"
+    },
+    "light": {
+      "text": "#2c2b2a"
+    }
+  },
+  "historyActions": {
+    "base": {
+      "gap": "5px"
+    }
+  },
+  "historyHeadingEm": {
+    "base": {
+      "padding": "3px 6px",
+      "border": "1px solid rgba(198,180,159,.32)",
+      "borderRadius": "6px",
+      "text": "#faf7f2"
+    },
+    "light": {
+      "borderColor": "#cab9a6",
+      "text": "#2c2b2a",
+      "padding": "4px 7px",
+      "background": "#f7f0e8",
+      "shadow": "0 1px 2px rgba(106,86,63,.12)"
+    }
+  },
+  "historyActionsButton": {
+    "base": {
+      "text": "#e1ddd7"
+    }
+  },
+  "historyActionsButtonHover": {
+    "base": {
+      "background": "rgba(167,140,109,.42)",
+      "text": "#e1ddd7"
+    }
+  },
+  "historyList": {
+    "base": {
+      "gap": "7px",
+      "padding": "1px 2px 2px 0"
+    }
+  },
+  "historyItem": {
+    "base": {
+      "gap": "12px",
+      "padding": "8px 38px 8px 8px",
+      "border": "1px solid rgba(171,145,116,.27)",
+      "borderRadius": "9px",
+      "background": "rgba(53,47,41,.7)"
+    },
+    "light": {
+      "borderColor": "#eedecc",
+      "background": "rgba(249,243,236,.88)"
+    }
+  },
+  "historyItemHover": {
+    "base": {
+      "borderColor": "rgba(198,180,159,.65)",
+      "background": "rgba(97,79,58,.82)"
+    },
+    "light": {
+      "borderColor": "#c9b8a5",
+      "background": "#f6eee4"
+    }
+  },
+  "historyItemActive": {
+    "base": {
+      "borderColor": "#d1c2b2",
+      "background": "rgba(118,95,71,.86)",
+      "shadow": "0 0 0 1px rgba(209,194,178,.2)"
+    },
+    "light": {
+      "borderColor": "#b8a188",
+      "background": "color-mix(in srgb,var(--df-accent) 13%,white)"
+    }
+  },
+  "historyThumb": {
+    "base": {
+      "borderRadius": "6px",
+      "background": "#1c1916",
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "background": "#f6ede3",
+      "text": "#454342"
+    }
+  },
+  "historyCopy": {
+    "base": {
+      "gap": "5px",
+      "paddingTop": "2px",
+      "padding": "0 2px 0 0"
+    }
+  },
+  "historyCopyB": {
+    "base": {
+      "text": "#e1ddd7"
+    }
+  },
+  "historyCopySpan": {
+    "base": {
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "text": "#454342"
+    }
+  },
+  "historyCopySmall": {
+    "base": {
+      "text": "#b9afa4",
+      "padding": "2px 6px",
+      "border": "1px solid rgba(119,220,169,.22)",
+      "borderRadius": "5px",
+      "background": "rgba(52,129,100,.2)"
+    },
+    "light": {
+      "text": "#716b65",
+      "borderColor": "#b8e2d1",
+      "background": "#e5f4ed"
+    }
+  },
+  "historyEmpty": {
+    "base": {
+      "gap": "8px",
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "text": "#454342"
+    }
+  },
+  "historyEmptySvg": {
+    "base": {
+      "text": "var(--df-accent)"
+    },
+    "light": {
+      "text": "var(--df-accent)"
+    }
+  },
+  "overlayScreenshotHistoryPanel": {
+    "base": {
+      "background": "rgba(35,31,27,.62)",
+      "borderRadius": "16px"
+    }
+  },
+  "historyHeadingB": {
+    "light": {
+      "text": "#2c2b2a"
+    }
+  },
+  "overlayScreenshotHistoryItemActive": {
+    "base": {
+      "shadow": "0 0 0 1px color-mix(in srgb,var(--df-accent) 20%,transparent)"
+    }
+  },
+  "floatingPanels": {
+    "base": {
+      "shadow": "0 18px 46px var(--df-ui-hover-shadow),inset 0 1px 0 var(--df-screenshot-control-gloss)"
+    }
+  },
+  "floatingPanelGloss": {
+    "base": {
+      "border": "1px solid var(--df-screenshot-control-gloss)"
+    }
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "formField": {
+    "base": {
+      "gap": "7px",
+      "marginBottom": "17px"
+    }
+  },
+  "formFieldSpan": {
+    "base": {
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "text": "#454342"
+    }
+  },
+  "formFieldHeading": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "formFieldSelect": {
+    "base": {
+      "padding": "0 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px",
+      "text": "#e1ddd7"
+    }
+  },
+  "formFieldSelectFocus": {
+    "base": {
+      "borderColor": "#ccbcaa"
+    }
+  },
+  "assigneeSelectInput": {
+    "base": {
+      "padding": "0 38px 0 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px",
+      "text": "#e1ddd7"
+    }
+  },
+  "assigneeSelectInputPlaceholder": {
+    "base": {
+      "text": "#b9afa4"
+    },
+    "light": {
+      "text": "#716b65"
+    }
+  },
+  "assigneeSelectInputFocus": {
+    "base": {
+      "borderColor": "#ccbcaa"
+    },
+    "light": {
+      "borderColor": "#b49c81"
+    }
+  },
+  "assigneeSelectOpenInput": {
+    "base": {
+      "borderColor": "#ccbcaa",
+      "shadow": "0 0 0 3px var(--df-accent-soft)"
+    },
+    "light": {
+      "borderColor": "#b49c81",
+      "shadow": "0 0 0 3px rgba(180,156,129,.12)"
+    }
+  },
+  "assigneeSelectButtonHoverDisabled": {
+    "base": {
+      "background": "#39332d",
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "background": "#f5ece2",
+      "text": "#454342"
+    }
+  },
+  "zentaoFields": {
+    "base": {
+      "gap": "12px"
+    }
+  },
+  "uploadOptionInputCheckedI": {
+    "base": {
+      "background": "#baa48b"
+    },
+    "light": {
+      "background": "#b49c81"
+    }
+  },
+  "uploadOptionInputCheckedIAfter": {
+    "base": {
+      "background": "#ffffff"
+    }
+  },
+  "timelineField": {
+    "base": {
+      "padding": "13px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "7px"
+    }
+  },
+  "timelineFieldDivFirst": {
+    "base": {
+      "marginBottom": "10px"
+    }
+  },
+  "timelineFieldOutput": {
+    "base": {
+      "text": "#b9afa4"
+    }
+  },
+  "timelineFieldInput": {
+    "base": {
+      "accentColor": "var(--df-accent)"
+    }
+  },
+  "reportFields": {
+    "base": {
+      "compactDesktop": {
+        "marginTop": "16px"
+      }
+    }
+  },
+  "windowAssigneeSelectOpenInput": {
+    "base": {
+      "shadow": "0 0 0 3px color-mix(in srgb,var(--df-accent) 18%,transparent)"
+    }
+  },
+  "cleanupOptionInputChecked": {
+    "base": {
+      "text": "#e1ddd7"
+    },
+    "light": {
+      "text": "#454342"
+    }
+  }
+}

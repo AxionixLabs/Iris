@@ -1,0 +1,76 @@
+{
+  "dark": {
+    "radius": "11px",
+    "borderWidth": "1px",
+    "base": {
+      "background": "var(--df-color-inset)",
+      "text": "var(--df-text-feature-body)",
+      "icon": "var(--df-ui-accent-icon)",
+      "border": "var(--df-color-border)",
+      "shadow": "none",
+      "opacity": "1"
+    },
+    "states": {
+      "hover": {
+        "border": "var(--df-color-muted)"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "inset 0 0 0 1px var(--df-focus)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "readOnly": {
+        "background": "var(--df-color-surface-raised)",
+        "text": "var(--df-text-feature-body)"
+      },
+      "error": {
+        "border": "var(--df-color-danger)",
+        "shadow": "inset 0 0 0 1px var(--df-color-danger)"
+      }
+    }
+  },
+  "light": {
+    "radius": "11px",
+    "borderWidth": "1px",
+    "base": {
+      "background": "var(--df-color-inset)",
+      "text": "var(--df-text-feature-body)",
+      "icon": "var(--df-ui-accent-icon)",
+      "border": "var(--df-color-border)",
+      "shadow": "none",
+      "opacity": "1"
+    },
+    "states": {
+      "hover": {
+        "border": "var(--df-color-muted)"
+      },
+      "focus": {
+        "border": "var(--df-focus)",
+        "shadow": "inset 0 0 0 1px var(--df-focus)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "readOnly": {
+        "background": "var(--df-color-surface-raised)",
+        "text": "var(--df-text-feature-body)"
+      },
+      "error": {
+        "border": "var(--df-color-danger)",
+        "shadow": "inset 0 0 0 1px var(--df-color-danger)"
+      }
+    }
+  }
+}

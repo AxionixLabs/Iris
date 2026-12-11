@@ -1,0 +1,172 @@
+{
+  "root": {
+    "base": {
+      "submissionWarning": "#e5ad46",
+      "colorPage": "#201e1c",
+      "colorRootText": "#f5f1ea",
+      "colorControl": "#322d28",
+      "colorSurface": "#2b2724",
+      "colorSurfaceRaised": "#332e29",
+      "colorInset": "#221f1c",
+      "colorBorder": "#6d5d4d",
+      "colorBorderSubtle": "#443a31",
+      "colorText": "#e3ddd4",
+      "colorBody": "#e3ddd4",
+      "colorStrong": "#fbf7f1",
+      "colorMuted": "#b3a89a",
+      "colorSuccess": "#8ecfa7",
+      "colorWarning": "#eec27f",
+      "colorDanger": "#f0999d",
+      "colorDangerIcon": "#f0999d",
+      "colorScrollTrack": "#221f1c",
+      "colorScrollThumb": "#6f5b47",
+      "colorScrollThumbHover": "#efb87f",
+      "buttonSizeCompact": "28px",
+      "buttonSizeIcon": "30px",
+      "buttonSizeDefault": "34px",
+      "buttonSizeDialog": "36px",
+      "buttonSizeNav": "40px",
+      "buttonSizeToolbar": "48px",
+      "buttonPaddingInline": "12px",
+      "buttonPaddingCompact": "8px",
+      "buttonPaddingDialog": "16px",
+      "buttonMinWidth": "88px",
+      "buttonDialogMinWidth": "112px"
+    }
+  },
+  "surface": {
+    "base": {
+      "background": "var(--df-color-page)",
+      "border": "1px solid var(--df-ui-border-subtle)",
+      "borderRadius": "20px",
+      "shadow": "0 20px 56px rgba(8,7,6,.26),0 1px 0 rgba(255,255,255,.045) inset",
+      "accentHover": "color-mix(in srgb,var(--df-accent) 84%,white)",
+      "line": "color-mix(in srgb,var(--df-accent) 9%,#453e37)",
+      "lineStrong": "color-mix(in srgb,var(--df-accent) 30%,#5e4d39)",
+      "elevatedShadow": "0 1px 0 rgba(255,255,255,.03) inset,0 6px 18px rgba(9,8,7,.1)",
+      "controlShadow": "0 1px 2px rgba(9,8,7,.18)",
+      "uiHoverShadow": "rgba(10,9,7,.12)"
+    },
+    "light": {
+      "text": "#45403a",
+      "background": "var(--df-color-page)",
+      "scrollbarColor": "#dccdbd #f8f1e8",
+      "borderColor": "var(--df-ui-border-subtle)",
+      "shadow": "0 20px 56px rgba(96,72,48,.11),0 1px 0 rgba(255,255,255,.92) inset",
+      "lineStrong": "color-mix(in srgb,var(--df-accent) 28%,#e6dccf)",
+      "elevatedShadow": "0 1px 0 rgba(255,255,255,.8) inset,0 6px 18px rgba(84,66,48,.055)",
+      "controlShadow": "0 1px 2px rgba(84,66,48,.09)",
+      "uiHoverShadow": "rgba(84,66,48,.12)"
+    }
+  },
+  "appShellMain": {
+    "light": {
+      "scrollbarColor": "color-mix(in srgb,var(--df-accent) 42%,#c9b69f) transparent"
+    }
+  },
+  "windowSurface": {
+    "light": {
+      "background": "var(--df-color-page)"
+    }
+  },
+  "topbar": {
+    "light": {
+      "borderColor": "#f0e2d1",
+      "background": "#fff9f0"
+    }
+  },
+  "brandMark": {
+    "light": {
+      "background": "#f7ecdf",
+      "shadow": "none"
+    }
+  },
+  "eyebrow": {
+    "light": {
+      "text": "#2b2723"
+    }
+  },
+  "subheading": {
+    "light": {
+      "text": "#6f675f"
+    }
+  },
+  "sectionRow": {
+    "light": {
+      "text": "#45403a"
+    }
+  },
+  "muted": {
+    "light": {
+      "text": "#6f675f"
+    }
+  },
+  "versionPill": {
+    "light": {
+      "borderColor": "#ded0c1",
+      "text": "#45403a",
+      "background": "color-mix(in srgb,var(--df-accent) 8%,#fbf3e9)"
+    }
+  },
+  "toast": {
+    "light": {
+      "borderColor": "#ded0c1",
+      "background": "#fbf2e7",
+      "text": "#45403a",
+      "shadow": "0 10px 30px rgba(93,75,56,.16)"
+    }
+  },
+  "toastSvg": {
+    "light": {
+      "text": "var(--df-accent)"
+    }
+  },
+  "themeSwitch": {
+    "light": {
+      "borderColor": "#f0dfcc"
+    }
+  },
+  "appShell": {
+    "native": {
+      "background": "var(--df-color-page)"
+    }
+  },
+  "appShellTopbar": {
+    "native": {
+      "background": "#2a2623",
+      "borderColor": "rgba(125,101,76,.4)"
+    }
+  },
+  "appShellThemeLight": {
+    "lightNative": {
+      "background": "var(--df-color-page)",
+      "borderColor": "rgba(214,200,184,.5)"
+    }
+  },
+  "appShellThemeLightTopbar": {
+    "lightNative": {
+      "background": "#fff9f0",
+      "borderColor": "rgba(222,206,190,.5)"
+    }
+  },
+  "hostAppShellThemeLightTopbar": {
+    "lightNative": {
+      "background": "#fff9f0"
+    }
+  },
+  "themeAccentPickerButtonSpan": {
+    "light": {
+      "shadow": "0 0 0 1px rgba(50,45,39,.18),0 2px 7px rgba(71,63,55,.16)"
+    }
+  },
+  "themeAccentPickerButtonActiveSpan": {
+    "light": {
+      "shadow": "0 0 0 2px var(--df-ui-surface),0 0 0 4px var(--theme-accent-swatch),0 3px 9px rgba(71,63,55,.2)"
+    }
+  },
+  "windowVersionPill": {
+    "light": {
+      "borderColor": "color-mix(in srgb,var(--df-accent) 28%,#f2e3d2)"
+    }
+  }
+}

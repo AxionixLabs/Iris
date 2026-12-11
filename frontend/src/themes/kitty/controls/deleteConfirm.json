@@ -1,0 +1,86 @@
+{
+  "dark": {
+    "states": {
+      "default": {
+        "background": "var(--df-color-danger)",
+        "border": "transparent",
+        "text": "var(--df-text-feature-body)",
+        "icon": "#24211d"
+      },
+      "hover": {
+        "background": "color-mix(in srgb,var(--df-color-danger) 85%,var(--df-color-strong))",
+        "border": "transparent"
+      },
+      "pressed": {
+        "background": "color-mix(in srgb,var(--df-color-danger) 78%,var(--df-color-page))",
+        "border": "transparent"
+      },
+      "focus": {
+        "border": "var(--df-color-danger)",
+        "shadow": "inset 0 0 0 1px var(--df-color-danger)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "selected": {
+        "background": "var(--df-color-danger)",
+        "border": "transparent"
+      }
+    }
+  },
+  "light": {
+    "states": {
+      "default": {
+        "background": "var(--df-color-danger)",
+        "border": "transparent",
+        "text": "var(--df-text-feature-body)",
+        "icon": "#ffffff"
+      },
+      "hover": {
+        "background": "color-mix(in srgb,var(--df-color-danger) 85%,var(--df-color-strong))",
+        "border": "transparent"
+      },
+      "pressed": {
+        "background": "color-mix(in srgb,var(--df-color-danger) 78%,var(--df-color-page))",
+        "border": "transparent"
+      },
+      "focus": {
+        "border": "var(--df-color-danger)",
+        "shadow": "inset 0 0 0 1px var(--df-color-danger)"
+      },
+      "disabled": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "loading": {
+        "background": "var(--df-disabled-background)",
+        "text": "var(--df-text-feature-body)",
+        "icon": "var(--df-disabled-text)",
+        "border": "var(--df-color-border-subtle)",
+        "opacity": "0.65",
+        "shadow": "none"
+      },
+      "selected": {
+        "background": "var(--df-color-danger)",
+        "border": "transparent"
+      }
+    }
+  }
+}
