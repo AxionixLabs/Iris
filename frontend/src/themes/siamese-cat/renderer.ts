@@ -12,18 +12,22 @@ import {
   drawButterflyProp,
   drawCarrierBack,
   drawCarrierFront,
+  drawControlItem,
   drawDaySkyBackdrop,
   drawFishProp,
   drawLaserProp,
   drawLeafProp,
   drawNightSkyBackdrop,
   drawSunbeamProp,
+  drawSummonBell,
   drawYarnProp,
+  getWandFeatherOffset,
   type BoxEntity,
   type ButterflyEntity,
   type FishEntity,
   type LaserEntity,
   type LeafEntity,
+  type PerchedItemKind,
   type SunbeamEntity,
   type YarnEntity,
 } from './decorations'
@@ -43,6 +47,13 @@ export interface SiameseRect{
   height:number
 }
 
+export interface SiameseItemAnchor{
+  x:number
+  y:number
+  width:number
+  height:number
+}
+
 export interface SiameseLayout{
   width:number
   height:number
@@ -52,10 +63,11 @@ export interface SiameseLayout{
   mainRect?:SiameseRect
   occluders?:SiameseRect[]
   mediaRects?:SiameseRect[]
+  itemAnchors?:SiameseItemAnchor[]
 }
 
-export type SiameseHitTarget='cat'|'bowl'|'carrier'|'yarn'|'box'|'fish'|'butterfly'|'leaf'|'sunbeam'|null
-export type SiameseCursorMode='default'|'pointer'|'mouse-toy'|'grabbing'
+export type SiameseHitTarget='cat'|'bowl'|'carrier'|'bell'|'item'|'yarn'|'box'|'fish'|'butterfly'|'leaf'|'sunbeam'|null
+export type SiameseCursorMode='default'|'pointer'|'mouse-toy'|'grab'|'grabbing'
 
 export interface SiameseCarryUpdate{
   phase:'carrying'|'stashed'|'returning'|'cleared'
@@ -66,6 +78,7 @@ export interface SiameseCarryUpdate{
 
 export interface SiameseRendererOptions{
   startSleeping?:boolean
+  companionEnabled?:boolean
   entrancePrelude?:{
     onCovered:()=>void
   }
@@ -79,6 +92,7 @@ export interface SiameseRenderer{
   setPointer:(x:number,y:number,inside:boolean,overUi:boolean)=>void
   cancelChase:()=>void
   hitTest:(x:number,y:number)=>SiameseHitTarget
+  hitTestItem:(x:number,y:number)=>boolean
   petCat:(x:number,y:number)=>void
   startHoldPet:(x:number,y:number)=>void
   endHoldPet:()=>void
@@ -86,8 +100,14 @@ export interface SiameseRenderer{
   moveDragCat:(x:number,y:number)=>void
   endDragCat:()=>void
   isDraggingCat:()=>boolean
-  interactProp:(target:Exclude<SiameseHitTarget,'cat'|'bowl'|'carrier'|null>,x:number,y:number)=>void
+  startDragItem:(x:number,y:number)=>boolean
+  moveDragItem:(x:number,y:number)=>void
+  endDragItem:()=>void
+  isDraggingItem:()=>boolean
+  interactProp:(target:Exclude<SiameseHitTarget,'cat'|'bowl'|'carrier'|'bell'|'item'|null>,x:number,y:number)=>void
   clickCarrier:()=>void
+  toggleCompanion:()=>boolean
+  isCompanionEnabled:()=>boolean
   notifyActivity:()=>void
   canStartSteal:()=>boolean
   isStealingActive:()=>boolean
@@ -174,6 +194,11 @@ type CatState=
   |'caged'
   |'caged-escape'
   |'carrier-guard'
+  |'treat-follow'
+  |'wand-play'
+  |'catnip-bliss'
+  |'companion-off'
+  |'exit-run'
 
 interface Particle{
   kind:'heart'|'sparkle'|'purr'|'crumb'|'paw'|'alert'|'zzz'|'scratch'|'feather'|'question'|'pop'|'moon'
@@ -538,7 +563,49 @@ export function createSiameseRenderer(
     targetBreakoutAttempt:3,
     tearAccum:0,
     guardHeartAccum:0,
+    comfortTimer:0,
   }
+
+  // Randomly perched interactive cat items on UI controls (小鱼干/猫条/逗猫棒/猫薄荷叶/铃铛毛球)
+  interface PerchedItem{
+    id:number
+    kind:PerchedItemKind
+    x:number
+    y:number
+    alpha:number
+    phase:number
+  }
+  interface HeldItem{
+    kind:PerchedItemKind
+    x:number
+    y:number
+    prevX:number
+    prevY:number
+    vx:number
+    vy:number
+    swingAngle:number
+    swingVel:number
+    progress:number
+    lickAccum:number
+    swatCooldown:number
+  }
+  interface GroundItem{
+    kind:'treat'|'catnip'
+    x:number
+    y:number
+    progress:number
+    timer:number
+  }
+  let nextItemId=1
+  const perchedItems:PerchedItem[]=[]
+  let hoveredItemId:number|null=null
+  let heldItem:HeldItem|null=null
+  let groundItem:GroundItem|null=null
+  let itemRespawnTimer=2.2
+
+  // Dynamic single/dual cat toggle (default: 1 cat; click hand-drawn summon bell to call/dismiss 2nd cat)
+  let companionEnabled=Boolean(options?.companionEnabled)
+  const summonBell={angle:0,vel:0}
 
   const isNight=()=>tone==='dark'
   const sleepDurationForTone=(cat:CatAgent)=>{
@@ -579,6 +646,26 @@ export function createSiameseRenderer(
     return{x:clamp(168*s,140,layout.width-160),y:Math.max(layout.topbarBottom+120,fTop-18)}
   }
 
+  // Hanging branch + summon bell anchored on the left edge of the sidebar between nav and carrier
+  const bellPosition=()=>{
+    const s=baseScale()
+    const u=0.78*s
+    const sb=layout.sidebar
+    const cPos=carrierPosition()
+    if(sb&&sb.width>=68&&sb.height>=160){
+      const topLimit=sb.navBottom+26*s
+      const bottomLimit=cPos?(cPos.y-106*s):(Math.min(layout.footerTop,sb.top+sb.height)-96*s)
+      if(bottomLimit<topLimit+18*s)return null
+      const branchY=clamp(lerp(topLimit,bottomLimit,0.62),topLimit,bottomLimit)
+      const branchStartX=sb.left
+      const x=sb.left+clamp(sb.width*0.44,44*s,82*s)
+      return{x,y:branchY+29*u,branchStartX,branchY}
+    }
+    const fTop=layout.footerTop>0?layout.footerTop:layout.height-28
+    const branchY=clamp(fTop-195*s,layout.topbarBottom+46*s,fTop-110*s)
+    return{x:58*s,y:branchY+29*u,branchStartX:0,branchY}
+  }
+
   const feedTarget=(id:CatId=0)=>{
     const bowl=bowlPosition()
     if(!bowl)return homePoint(id)
@@ -599,6 +686,9 @@ export function createSiameseRenderer(
     if(isPrelude){
       initState='entry-peek'
       initDuration=1.24
+    }else if(id===1&&!companionEnabled){
+      initState='companion-off'
+      initDuration=0
     }else if(options?.startSleeping){
       if(id===0){
         initState='sleeping'
@@ -728,21 +818,38 @@ export function createSiameseRenderer(
     ?[createCat(0,'siamese')]
     :[createCat(0,'siamese'),createCat(1,'ginger')]
 
-  const getSibling=(cat:CatAgent):CatAgent|null=>{
-    if(cats.length<2)return null
-    return cats[cat.id===0?1:0]
-  }
-
-  const isCatHidden=(cat:CatAgent)=>cat.state==='entry-wait'
+  const isCatHidden=(cat:CatAgent)=>cat.state==='entry-wait'||cat.state==='companion-off'
   const isCatInEntry=(cat:CatAgent)=>
     cat.state==='entry-wait'||cat.state==='entry-peek'||cat.state==='entry-run'||
-    cat.state==='entry-settle'||cat.state==='entry-ripple'
+    cat.state==='entry-settle'||cat.state==='entry-ripple'||cat.state==='companion-off'||cat.state==='exit-run'
+  const getSibling=(cat:CatAgent):CatAgent|null=>{
+    if(cats.length<2)return null
+    const sib=cats[cat.id===0?1:0]
+    if(isCatHidden(sib)||sib.state==='exit-run')return null
+    return sib
+  }
+  const activeCatCount=()=>cats.filter(c=>!isCatHidden(c)&&c.state!=='exit-run').length
   const isRestingState=(cat:CatAgent)=>cat.state==='sleeping'||cat.state==='loaf-love'
   const isCatAwakeIdle=(cat:CatAgent)=>!isPrelude&&!isCatInEntry(cat)&&(
     cat.state==='sit-calm'||cat.state==='sit-meow'||cat.state==='yawn'||cat.state==='groom'||
     cat.state==='head-tilt'||cat.state==='chase-tail'||cat.state==='loaf-happy'||cat.state==='knead'||
     cat.state==='belly-roll'||cat.state==='stretch'||cat.state==='scratch'||cat.state==='stroll'
   )
+  // User-initiated items (wand/treat/fish/catnip/bellball) can also attract a cat currently guarding the carrier;
+  // once the play/feeding finishes, stepTwoCatCoordinator returns it to carrier-guard automatically.
+  const canRespondToUserItem=(cat:CatAgent)=>
+    (isCatAwakeIdle(cat)||cat.state==='carrier-guard')&&!cat.dragActive&&!cat.holdPetActive
+
+  const closestItemResponderTo=(px:number,py:number):CatAgent|null=>{
+    let best:CatAgent|null=null
+    let bestD=Infinity
+    for(const c of cats){
+      if(!canRespondToUserItem(c))continue
+      const d=Math.hypot(px-c.x,py-c.y)
+      if(d<bestD){bestD=d;best=c}
+    }
+    return best
+  }
 
   const enterState=(cat:CatAgent,next:CatState,duration=0)=>{
     cat.state=next
@@ -770,11 +877,13 @@ export function createSiameseRenderer(
     const catClickable=hover==='cat'&&hoveredCat!==null&&!isRestingState(hoveredCat)&&!isCatHidden(hoveredCat)
     const carrierClickable=hover==='carrier'&&carrier.occupantId!==null
     const propClickable=hover==='yarn'||hover==='box'||hover==='fish'||hover==='butterfly'||hover==='leaf'||hover==='sunbeam'
-    const next:SiameseCursorMode=anyCatDragging()
+    const next:SiameseCursorMode=(anyCatDragging()||heldItem!==null)
       ?'grabbing'
-      :anyCatChasing()
-        ?'mouse-toy'
-        :(hover==='bowl'||carrierClickable||catClickable||propClickable)?'pointer':'default'
+      :hover==='item'
+        ?'grab'
+        :anyCatChasing()
+          ?'mouse-toy'
+          :(hover==='bowl'||hover==='bell'||carrierClickable||catClickable||propClickable)?'pointer':'default'
     if(next!==cursorMode){
       cursorMode=next
       onCursorChange?.(next)
@@ -1166,10 +1275,87 @@ export function createSiameseRenderer(
     }
   }
 
+  const ALL_PERCHED_KINDS:PerchedItemKind[]=['fish','treat','wand','catnip','bellball']
+
+  const pickNextItemKind=():PerchedItemKind=>{
+    const hasFood=perchedItems.some(i=>i.kind==='fish'||i.kind==='treat')
+    if(!hasFood)return Math.random()<0.52?'fish':'treat'
+    const existing=new Set(perchedItems.map(i=>i.kind))
+    const unused=ALL_PERCHED_KINDS.filter(k=>!existing.has(k))
+    const pool=unused.length>0?unused:ALL_PERCHED_KINDS
+    // Slightly favor food snacks while keeping toys & catnip lively
+    if(pool.includes('fish')&&Math.random()<0.28)return 'fish'
+    if(pool.includes('treat')&&Math.random()<0.28)return 'treat'
+    return pool[Math.floor(Math.random()*pool.length)]
+  }
+
+  const spawnOnePerchedItem=():boolean=>{
+    if(isPrelude)return false
+    const anchors=layout.itemAnchors
+    if(!anchors||anchors.length===0)return false
+    const maxItems=Math.min(3,anchors.length)
+    if(perchedItems.length>=maxItems)return false
+    const cPos=carrierPosition()
+    const bPos=bowlPosition()
+    const bellPos=bellPosition()
+    const candidates=anchors.filter(a=>{
+      if(perchedItems.some(p=>Math.hypot(p.x-a.x,p.y-a.y)<84))return false
+      if(cPos&&Math.hypot(cPos.x-a.x,cPos.y-a.y)<96)return false
+      if(bPos&&Math.hypot(bPos.x-a.x,bPos.y-a.y)<72)return false
+      if(bellPos&&Math.hypot(bellPos.x-a.x,bellPos.y-a.y)<56)return false
+      return true
+    })
+    if(candidates.length===0)return false
+    const chosen=candidates[Math.floor(Math.random()*candidates.length)]
+    perchedItems.push({
+      id:nextItemId++,
+      kind:pickNextItemKind(),
+      x:chosen.x,
+      y:chosen.y,
+      alpha:0,
+      phase:Math.random()*Math.PI*2,
+    })
+    return true
+  }
+
+  const syncPerchedItemsToAnchors=()=>{
+    if(isPrelude)return
+    const anchors=layout.itemAnchors??[]
+    if(anchors.length===0){
+      perchedItems.length=0
+      hoveredItemId=null
+      return
+    }
+    const usedIdx=new Set<number>()
+    for(let i=perchedItems.length-1;i>=0;i--){
+      const item=perchedItems[i]
+      let bestIdx=-1
+      let bestDist=54
+      for(let j=0;j<anchors.length;j++){
+        if(usedIdx.has(j))continue
+        const d=Math.hypot(anchors[j].x-item.x,anchors[j].y-item.y)
+        if(d<bestDist){bestDist=d;bestIdx=j}
+      }
+      if(bestIdx>=0){
+        usedIdx.add(bestIdx)
+        item.x=anchors[bestIdx].x
+        item.y=anchors[bestIdx].y
+      }else{
+        if(hoveredItemId===item.id)hoveredItemId=null
+        perchedItems.splice(i,1)
+      }
+    }
+    const targetInitial=Math.min(3,anchors.length)
+    while(perchedItems.length<targetInitial&&!heldItem){
+      if(!spawnOnePerchedItem())break
+    }
+  }
+
   const resize=(nextLayout:SiameseLayout)=>{
     const prevHomes=cats.map(c=>homePoint(c.id))
     layout=nextLayout
     applySize()
+    syncPerchedItemsToAnchors()
     if(!initializedPos){
       for(const cat of cats){
         const h=homePoint(cat.id)
@@ -1178,7 +1364,7 @@ export function createSiameseRenderer(
           cat.x=layout.width+84*u0
           cat.y=h.y
           cat.entryRunStartDist=Math.max(120,cat.x-h.x)
-        }else if(cat.state==='entry-wait'){
+        }else if(cat.state==='entry-wait'||cat.state==='companion-off'){
           cat.x=layout.width+84*u0
           cat.y=h.y
           cat.entryRunStartDist=Math.max(140,cat.x-h.x)
@@ -1199,7 +1385,7 @@ export function createSiameseRenderer(
           }else{
             cat.y=nextH.y
           }
-        }else if(cat.state==='entry-wait'){
+        }else if(cat.state==='entry-wait'||cat.state==='companion-off'){
           cat.x=layout.width+84*catU(cat)
           cat.y=nextH.y
         }else if(cat.state==='caged'||cat.state==='caged-escape'){
@@ -1253,6 +1439,11 @@ export function createSiameseRenderer(
       hoveredCatId=null
       return 'bowl'
     }
+    const bell=bellPosition()
+    if(bell&&Math.hypot(px-bell.x,py-bell.y)<=26*u){
+      hoveredCatId=null
+      return 'bell'
+    }
     if(yarn.phase!=='none'&&Math.hypot(px-yarn.x,py-yarn.y)<=yarn.radius*u+16){hoveredCatId=null;return 'yarn'}
     if(fish.phase==='landed'&&Math.hypot(px-fish.x,py-fish.y)<=26*u){hoveredCatId=null;return 'fish'}
     if(butterfly.phase==='flutter'&&Math.hypot(px-butterfly.x,py-butterfly.y)<=26*u){hoveredCatId=null;return 'butterfly'}
@@ -1274,12 +1465,31 @@ export function createSiameseRenderer(
     return null
   }
 
+  const hitTestItem=(px:number,py:number):boolean=>{
+    if(isPrelude||heldItem!==null){
+      hoveredItemId=null
+      return false
+    }
+    const u=0.78*baseScale()
+    const hitR=26*u
+    for(let i=perchedItems.length-1;i>=0;i--){
+      const item=perchedItems[i]
+      if(item.alpha>0.35&&Math.hypot(px-item.x,py-item.y)<=hitR){
+        hoveredItemId=item.id
+        return true
+      }
+    }
+    hoveredItemId=null
+    return false
+  }
+
   const setHover=(target:SiameseHitTarget)=>{
     if(target!=='cat')hoveredCatId=null
+    if(target!=='item')hoveredItemId=null
     if(hover!==target){
       hover=target
       syncCursor()
-    }else if(target==='cat'){
+    }else if(target==='cat'||target==='item'){
       syncCursor()
     }
   }
@@ -1311,7 +1521,7 @@ export function createSiameseRenderer(
   }
 
   const canStartSteal=()=>{
-    if(isPrelude||steal.active||stealCooldown>0||pourTimer>0||foodLevel>0.02||anyCatChasing()||anyCatDragging())return false
+    if(isPrelude||steal.active||stealCooldown>0||pourTimer>0||foodLevel>0.02||anyCatChasing()||anyCatDragging()||heldItem!==null)return false
     return cats.some(c=>isCatAwakeIdle(c)&&!c.holdPetActive)
   }
 
@@ -1627,7 +1837,328 @@ export function createSiameseRenderer(
     syncCursor()
   }
 
-  const interactProp=(target:Exclude<SiameseHitTarget,'cat'|'bowl'|'carrier'|null>,px:number,py:number)=>{
+  const isDraggingItem=()=>heldItem!==null
+
+  const comfortCagedCat=(kind:'fish'|'treat'|'catnip')=>{
+    if(carrier.occupantId===null)return false
+    const cPos=carrierPosition()
+    if(!cPos)return false
+    const uBase=0.78*baseScale()
+    carrier.comfortTimer=kind==='fish'?5.5:6.8
+    carrier.nextAttemptAt=Math.max(carrier.nextAttemptAt,carrier.trappedTime+10.5)
+    carrier.shake=3.4
+    carrier.doorOpen=0.45
+    carrier.doorHoldTimer=0.48
+    for(let i=0;i<4;i++){
+      spawnParticle({
+        kind:i%2===0?'heart':(kind==='fish'?'crumb':'sparkle'),
+        x:cPos.x+(Math.random()-0.5)*34*uBase,
+        y:cPos.y-54*uBase-Math.random()*14*uBase,
+        vx:(Math.random()-0.5)*26,
+        vy:-24-Math.random()*18,
+        maxLife:1.1+Math.random()*0.35,
+        size:i%2===0?9.5:6.5,
+        rot:(Math.random()-0.5)*0.3,
+        vrot:0.6,
+      })
+    }
+    return true
+  }
+
+  const startDragItem=(px:number,py:number):boolean=>{
+    if(isPrelude||heldItem!==null||anyCatDragging())return false
+    const u=0.78*baseScale()
+    const hitR=28*u
+    let hitIdx=-1
+    for(let i=perchedItems.length-1;i>=0;i--){
+      const item=perchedItems[i]
+      if(item.alpha>0.35&&Math.hypot(px-item.x,py-item.y)<=hitR){
+        hitIdx=i
+        break
+      }
+    }
+    if(hitIdx<0)return false
+    const item=perchedItems.splice(hitIdx,1)[0]
+    hoveredItemId=null
+    inactivityTimer=0
+    if(anyCatChasing())cancelChase()
+    startleBird()
+    heldItem={
+      kind:item.kind,
+      x:px,
+      y:py,
+      prevX:px,
+      prevY:py,
+      vx:0,
+      vy:0,
+      swingAngle:0,
+      swingVel:0,
+      progress:1,
+      lickAccum:0,
+      swatCooldown:0,
+    }
+    spawnParticle({kind:'pop',x:item.x,y:item.y,vx:0,vy:0,maxLife:0.42,size:9,rot:0.2,vrot:0})
+    spawnParticle({kind:'sparkle',x:item.x,y:item.y-8,vx:(Math.random()-0.5)*18,vy:-18,maxLife:0.55,size:6.5,rot:0.3,vrot:1.6})
+    itemRespawnTimer=Math.min(itemRespawnTimer,14+Math.random()*6)
+
+    // Immediately alert awake idle (and carrier-guarding) cats when pulling out a cat treat or feather wand!
+    if(item.kind==='treat'||item.kind==='wand'){
+      const targetState:CatState=item.kind==='treat'?'treat-follow':'wand-play'
+      for(const c of cats){
+        if(canRespondToUserItem(c)){
+          spawnParticle({kind:'sparkle',x:c.x,y:c.y-82*catU(c),vx:0,vy:-18,maxLife:0.55,size:7,rot:0.2,vrot:1.6})
+          enterState(c,targetState,0)
+        }
+      }
+    }
+    syncCursor()
+    return true
+  }
+
+  const moveDragItem=(px:number,py:number)=>{
+    if(!heldItem)return
+    inactivityTimer=0
+    heldItem.x=clamp(px,22,Math.max(22,layout.width-22))
+    heldItem.y=clamp(py,layout.topbarBottom+10,Math.max(layout.topbarBottom+10,layout.footerTop-8))
+  }
+
+  const findNearestFreeCat=(px:number,py:number,maxDist:number):CatAgent|null=>{
+    let best:CatAgent|null=null
+    let bestD=maxDist
+    for(const c of cats){
+      if(isCatHidden(c)||isCatInEntry(c)||c.dragActive||c.state==='caged'||c.state==='caged-escape')continue
+      const d=Math.hypot(px-c.x,py-(c.y-36*catU(c)))
+      if(d<=bestD){bestD=d;best=c}
+    }
+    return best
+  }
+
+  const endDragItem=()=>{
+    if(!heldItem)return
+    const item=heldItem
+    heldItem=null
+    const s=baseScale()
+    const uBase=0.78*s
+    const cPos=carrierPosition()
+    const nearCarrier=Boolean(
+      cPos&&carrier.occupantId!==null&&
+      Math.hypot(item.x-cPos.x,item.y-(cPos.y-44*uBase))<=92*s,
+    )
+    const minDropY=Math.max(layout.topbarBottom+78,128)
+    const maxDropY=Math.max(minDropY,layout.footerTop-14)
+    const dropX=clamp(item.x,44,Math.max(44,layout.width-44))
+    const dropY=clamp(item.y,minDropY,maxDropY)
+
+    if(item.kind==='fish'){
+      if(nearCarrier){
+        comfortCagedCat('fish')
+      }else{
+        const directCat=findNearestFreeCat(item.x,item.y,84*s)
+        if(directCat&&directCat.state!=='eating'&&directCat.state!=='walk-to-bowl'){
+          if(directCat.deepSleep)popSleepBubble(directCat,false)
+          if(directCat.state==='box-inside'){box.phase='fade';boxOwnerId=null}
+          const cu=catU(directCat)
+          fish.phase='landed'
+          fish.x=clamp(directCat.x+directCat.facing*28*cu,40,layout.width-40)
+          fish.y=directCat.y-4
+          fish.groundY=directCat.y-4
+          fish.rot=0.05
+          fish.squash=0.76
+          fish.timer=0
+          fish.bites=0
+          directCat.squashX=1.08
+          directCat.squashY=0.92
+          spawnPetBurst(directCat.x,directCat.y-52*cu)
+          enterState(directCat,'fish-eat',2.6)
+        }else{
+          // Drop fish on the 2D plane -> BOTH awake cats race to eat it!
+          fish.phase='landed'
+          fish.x=dropX
+          fish.y=dropY
+          fish.groundY=dropY
+          fish.rot=0.05
+          fish.squash=0.72
+          fish.timer=0
+          fish.bites=0
+          spawnParticle({kind:'sparkle',x:dropX,y:dropY-10,vx:0,vy:-18,maxLife:0.55,size:7.5,rot:0.2,vrot:1.8})
+          for(const c of cats){
+            if(canRespondToUserItem(c)){
+              enterState(c,'fish-approach',0)
+            }
+          }
+        }
+      }
+    }else if(item.kind==='treat'){
+      if(nearCarrier){
+        comfortCagedCat('treat')
+        for(const c of cats){
+          if(c.state==='treat-follow')enterState(c,'loaf-happy',2.4)
+        }
+      }else if(item.progress>0.14){
+        groundItem={kind:'treat',x:dropX,y:dropY,progress:item.progress,timer:0}
+        spawnParticle({kind:'sparkle',x:dropX,y:dropY-8,vx:0,vy:-16,maxLife:0.5,size:6.5,rot:0.2,vrot:1.6})
+        for(const c of cats){
+          if(c.state==='treat-follow'||canRespondToUserItem(c)){
+            enterState(c,'treat-follow',0)
+          }
+        }
+      }else{
+        for(const c of cats){
+          if(c.state==='treat-follow')enterState(c,'knead',2.8)
+        }
+      }
+    }else if(item.kind==='wand'){
+      spawnParticle({kind:'sparkle',x:item.x,y:item.y,vx:0,vy:-16,maxLife:0.5,size:7,rot:0.2,vrot:1.6})
+      for(const c of cats){
+        if(c.state==='wand-play')enterState(c,'loaf-happy',2.8)
+      }
+    }else if(item.kind==='catnip'){
+      if(nearCarrier){
+        comfortCagedCat('catnip')
+      }else{
+        const directCat=findNearestFreeCat(item.x,item.y,88*s)
+        if(directCat&&directCat.state!=='eating'&&directCat.state!=='walk-to-bowl'){
+          if(directCat.deepSleep)popSleepBubble(directCat,false)
+          if(directCat.state==='box-inside'){box.phase='fade';boxOwnerId=null}
+          directCat.squashX=1.10
+          directCat.squashY=0.90
+          spawnPetBurst(directCat.x,directCat.y-46*catU(directCat))
+          enterState(directCat,'catnip-bliss',4.8)
+        }else{
+          groundItem={kind:'catnip',x:dropX,y:dropY,progress:1,timer:0}
+          spawnParticle({kind:'sparkle',x:dropX,y:dropY-8,vx:0,vy:-16,maxLife:0.55,size:7,rot:0.2,vrot:1.8})
+          const sniffer=closestItemResponderTo(dropX,dropY)
+          if(sniffer)enterState(sniffer,'treat-follow',0)
+        }
+      }
+    }else if(item.kind==='bellball'){
+      // Flick-launch the jingle yarn ball into the real two-cat yarn passing game!
+      const b=propBounds()
+      yarn.phase='rolling'
+      yarn.x=clamp(dropX,b.minX,b.maxX)
+      yarn.y=clamp(dropY,b.minY,b.maxY)
+      const rawVx=item.vx*0.72
+      yarn.vx=Math.abs(rawVx)>45?clamp(rawVx,-340,340):(dropX>layout.width*0.5?-215:215)
+      yarn.rot=0
+      yarn.radius=14
+      yarn.timer=0
+      yarn.bats=0
+      yarn.trailX.length=0
+      yarn.trailY.length=0
+      yarnLastBatter=null
+      for(let i=0;i<3;i++){
+        spawnParticle({
+          kind:'sparkle',x:yarn.x+(Math.random()-0.5)*16,y:yarn.y-8,
+          vx:(Math.random()-0.5)*36,vy:-20-Math.random()*16,maxLife:0.55,size:7,rot:0.2,vrot:2.0,
+        })
+      }
+      const chaser=closestItemResponderTo(yarn.x,yarn.y)
+      if(chaser)enterState(chaser,'yarn-chase',0)
+    }
+    syncCursor()
+  }
+
+  const isCompanionEnabled=()=>companionEnabled
+
+  const toggleCompanion=()=>{
+    if(isPrelude||cats.length<2)return companionEnabled
+    inactivityTimer=0
+    const s=baseScale()
+    const uBase=0.78*s
+    const bell=bellPosition()
+    summonBell.vel=companionEnabled?-13.5:14.5
+    if(bell){
+      for(let i=0;i<3;i++){
+        spawnParticle({
+          kind:i===0?'purr':'sparkle',
+          x:bell.x+(Math.random()-0.5)*24*uBase,
+          y:bell.y+(Math.random()-0.5)*14*uBase,
+          vx:(Math.random()-0.5)*28,
+          vy:-20-Math.random()*14,
+          maxLife:0.75,
+          size:i===0?10:6.5,
+          rot:(Math.random()-0.5)*0.3,
+          vrot:1.4,
+        })
+      }
+    }
+
+    const c0=cats[0]
+    const c1=cats[1]
+    if(!companionEnabled){
+      // 1 -> 2: Summon ginger kitten from right edge!
+      companionEnabled=true
+      const h1=homePoint(1)
+      const u1=catU(c1)
+      c1.x=layout.width+84*u1
+      c1.y=h1.y
+      c1.facing=-1
+      c1.facingScale=1
+      c1.catOnForeground=false
+      c1.dragActive=false
+      c1.chaseActive=false
+      c1.holdPetActive=false
+      c1.deepSleep=false
+      c1.sleepBubbleRadius=0
+      c1.jumpOffsetY=0
+      c1.entryRunStartDist=Math.max(140,c1.x-h1.x)
+      enterState(c1,'entry-peek',1.12)
+      if(isCatAwakeIdle(c0)&&!c0.dragActive&&!c0.holdPetActive){
+        c0.facing=1
+        c0.squashX=0.94
+        c0.squashY=1.08
+        spawnParticle({kind:'sparkle',x:c0.x+16*catU(c0),y:c0.y-84*catU(c0),vx:8,vy:-18,maxLife:0.65,size:7.5,rot:0.2,vrot:1.6})
+      }
+    }else{
+      // 2 -> 1: Gently dismiss ginger kitten off the right edge!
+      companionEnabled=false
+      if(draggedCatId===1){draggedCatId=null;c1.dragActive=false}
+      if(holdPetCatId===1){holdPetCatId=null;c1.holdPetActive=false}
+      if(steal.active&&steal.catId===1)releaseStolenControl(true)
+      if(box.phase==='occupied'&&boxOwnerId===1){box.phase='fade';box.shake=4;boxOwnerId=null}
+      if(c1.deepSleep)popSleepBubble(c1,false)
+      if(c1.chaseActive){c1.chaseActive=false;c1.nearCatTimer=0}
+      if(carrier.occupantId===1){
+        const cPos=carrierPosition()
+        carrier.occupantId=null
+        carrier.trappedTime=0
+        carrier.attempts=0
+        carrier.comfortTimer=0
+        carrier.doorOpen=1
+        carrier.doorHoldTimer=1.0
+        carrier.shake=4.2
+        if(cPos){
+          c1.x=clamp(cPos.x+92*s,64,layout.width-80)
+          c1.y=cPos.y
+        }
+      }
+      // Cleanly detach Siamese from any pair interaction with ginger kitten
+      if(
+        c0.state==='pair-groomer'||c0.state==='pair-groomee'||c0.state==='pair-groom-approach'||
+        c0.state==='pair-cuddle-approach'||c0.state==='pair-tag-runner'||c0.state==='pair-tag-chaser'||
+        c0.state==='sibling-watch'||c0.state==='box-watch'||c0.state==='carrier-guard'
+      ){
+        enterState(c0,'sit-calm',2.4)
+      }
+      if(isCatHidden(c1)){
+        c1.state='companion-off'
+        c1.x=layout.width+92*catU(c1)
+      }else{
+        c1.catOnForeground=false
+        c1.dropPlayTimer=0
+        c1.pendingReturnHome=false
+        c1.facing=-1
+        c1.squashX=1.08
+        c1.squashY=0.92
+        spawnParticle({kind:'heart',x:c1.x,y:c1.y-68*catU(c1),vx:0,vy:-22,maxLife:1.15,size:9.5,rot:0,vrot:0.4})
+        enterState(c1,'exit-run',0.48)
+      }
+    }
+    syncCursor()
+    return companionEnabled
+  }
+
+  const interactProp=(target:Exclude<SiameseHitTarget,'cat'|'bowl'|'carrier'|'bell'|'item'|null>,px:number,py:number)=>{
     inactivityTimer=0
     const u=0.78*baseScale()
     const responder=closestIdleCatTo(px,py)??cats[0]
@@ -2206,11 +2737,11 @@ export function createSiameseRenderer(
     const s=baseScale()
     const u=catU(cat)
     const st=cat.state
-    if(st==='caged')return 'sad'
+    if(st==='caged')return carrier.comfortTimer>0?'enjoy':'sad'
     if(st==='caged-escape')return 'pout'
     if(st==='carrier-guard')return 'wide'
-    if(st==='loaf-happy'||st==='satisfied'||st==='caught'||st==='scratch'||st==='leaf-catch'||st==='steal-guard')return 'happy'
-    if(st==='enjoy'||st==='rubbing'||st==='stretch'||st==='yawn'||st==='groom'||st==='knead'||st==='hold-pet'||st==='belly-roll'||st==='pair-groomer'||st==='pair-groomee')return 'enjoy'
+    if(st==='loaf-happy'||st==='satisfied'||st==='caught'||st==='scratch'||st==='leaf-catch'||st==='steal-guard'||st==='treat-follow'||(st==='exit-run'&&cat.stateTimer<cat.stateDuration))return 'happy'
+    if(st==='enjoy'||st==='rubbing'||st==='stretch'||st==='yawn'||st==='groom'||st==='knead'||st==='hold-pet'||st==='belly-roll'||st==='pair-groomer'||st==='pair-groomee'||st==='catnip-bliss')return 'enjoy'
     if(st==='eating'&&cat.feedDragAwayCount>6&&pointer.inside&&Math.hypot(pointer.x-cat.x,pointer.y-(cat.y-34*u))<155*s)return 'pout'
     if(st==='loaf-love'||st==='eating'||st==='fish-eat'||st==='sleeping'||st==='entry-ripple')return 'closed'
     if(st==='entry-settle')return cat.stateTimer>0.14?'closed':'enjoy'
@@ -2224,6 +2755,7 @@ export function createSiameseRenderer(
       st==='chase-tail'||st==='head-tilt'||st==='hop-to-front'||st==='hop-to-back'||
       st==='steal-approach'||st==='steal-grab'||st==='steal-carry'||st==='steal-return'||
       st==='sibling-watch'||st==='box-watch'||st==='pair-tag-chaser'||st==='pair-tag-runner'||
+      st==='wand-play'||
       (st==='walk-to-bowl'&&cat.feedDragAwayCount>3)
     )return 'wide'
     return 'calm'
@@ -2234,7 +2766,12 @@ export function createSiameseRenderer(
     const u=catU(cat)
     const sib=getSibling(cat)
     let lookTarget:{x:number;y:number}|null=null
-    if(cat.state==='sibling-watch'&&sib){
+    if(cat.state==='wand-play'&&heldItem&&heldItem.kind==='wand'){
+      const fOff=getWandFeatherOffset(heldItem.swingAngle,0.78*baseScale())
+      lookTarget={x:heldItem.x+fOff.fx,y:heldItem.y+fOff.fy}
+    }else if(cat.state==='treat-follow'&&heldItem&&heldItem.kind==='treat'){
+      lookTarget={x:heldItem.x,y:heldItem.y}
+    }else if(cat.state==='sibling-watch'&&sib){
       lookTarget={x:sib.x,y:sib.y-sib.jumpOffsetY-56*catU(sib)}
     }else if(cat.state==='carrier-guard'){
       const cPos=carrierPosition()
@@ -2379,14 +2916,19 @@ export function createSiameseRenderer(
       cPos&&draggedCat&&carrier.occupantId===null&&
       Math.hypot(draggedCat.x-cPos.x,(draggedCat.y-36*catU(draggedCat))-(cPos.y-44*uDraw))<=86*baseScale(),
     )
+    const carrierSnackReady=Boolean(
+      cPos&&heldItem&&(heldItem.kind==='fish'||heldItem.kind==='treat'||heldItem.kind==='catnip')&&
+      carrier.occupantId!==null&&
+      Math.hypot(heldItem.x-cPos.x,heldItem.y-(cPos.y-44*uDraw))<=92*baseScale(),
+    )
     const carrierRenderState=cPos?{
       x:cPos.x,
       y:cPos.y,
       shake:carrier.shake,
       doorOpen:carrier.doorOpen,
-      highlighted:hover==='carrier'&&carrier.occupantId!==null,
+      highlighted:(hover==='carrier'&&carrier.occupantId!==null)||carrierSnackReady,
       occupied:carrier.occupantId!==null,
-      dropReady:carrierDropReady,
+      dropReady:carrierDropReady||carrierSnackReady,
     }:null
     const cagedCat=carrier.occupantId!==null?cats[carrier.occupantId]:null
 
@@ -2398,6 +2940,18 @@ export function createSiameseRenderer(
       }
       const bowl=bowlPosition()
       if(bowl)drawBowl(bowl.x,bowl.y)
+      const bell=bellPosition()
+      if(bell){
+        drawSummonBell(ctx,{
+          x:bell.x,
+          y:bell.y,
+          branchStartX:bell.branchStartX,
+          branchY:bell.branchY,
+          active:companionEnabled,
+          hovered:hover==='bell',
+          ringAngle:summonBell.angle,
+        },uDraw,time,palette)
+      }
       // Draw space-capsule carrier back -> caged cat inside dome -> carrier front rim & transparent bubble hatch
       if(carrierRenderState){
         drawCarrierBack(ctx,carrierRenderState,uDraw,palette)
@@ -2441,14 +2995,55 @@ export function createSiameseRenderer(
       }
     }
 
-    if(fgCats.length>0&&fgCtx){
+    const hasFgItems=!isPrelude&&(perchedItems.length>0||heldItem!==null||groundItem!==null)
+    if((fgCats.length>0||hasFgItems)&&fgCtx){
       ctx=fgCtx
       ctx.setTransform(dpr,0,0,dpr,0,0)
       ctx.clearRect(0,0,layout.width,layout.height)
-      drawPropsBack(boxOnFg)
-      for(const c of fgCats)renderCat(c)
-      drawPropsFront(boxOnFg)
-      drawParticles()
+      if(fgCats.length>0){
+        drawPropsBack(boxOnFg)
+        for(const c of fgCats)renderCat(c)
+        drawPropsFront(boxOnFg)
+        drawParticles()
+      }
+      if(!isPrelude){
+        for(const item of perchedItems){
+          drawControlItem(ctx,{
+            kind:item.kind,
+            x:item.x,
+            y:item.y,
+            held:false,
+            hovered:hover==='item'&&hoveredItemId===item.id,
+            alpha:item.alpha,
+            progress:1,
+            swingAngle:0,
+          },uDraw,time,palette)
+        }
+        if(groundItem){
+          drawControlItem(ctx,{
+            kind:groundItem.kind,
+            x:groundItem.x,
+            y:groundItem.y,
+            held:false,
+            hovered:false,
+            alpha:1,
+            progress:groundItem.progress,
+            swingAngle:0,
+          },uDraw,time,palette)
+        }
+        if(heldItem){
+          drawControlItem(ctx,{
+            kind:heldItem.kind,
+            x:heldItem.x,
+            y:heldItem.y,
+            held:true,
+            hovered:false,
+            alpha:1,
+            progress:heldItem.progress,
+            swingAngle:heldItem.swingAngle,
+          },uDraw,time,palette)
+        }
+      }
       fgDirty=true
       ctx=bgCtx
     }else if(fgCtx&&fgDirty){
@@ -2620,7 +3215,48 @@ export function createSiameseRenderer(
 
     const st=cat.state
 
-    if(st==='dragged'){
+    if(st==='companion-off'){
+      cat.x=layout.width+92*u
+      cat.y=home.y
+      return
+    }else if(st==='exit-run'){
+      cat.catOnForeground=false
+      if(cat.stateTimer<cat.stateDuration){
+        // Cute brief goodbye wave/meow before trotting off right edge
+        targetSit=1
+        const p=cat.stateTimer/Math.max(0.01,cat.stateDuration)
+        targetMouthOpen=Math.sin(p*Math.PI)*0.82
+        targetBlushBoost=0.9
+        targetHeadTilt=Math.sin(p*Math.PI*2)*0.12
+        targetTailWagAmp=0.45
+        tailSpeed=7.8
+      }else{
+        cat.facing=1
+        targetSit=0.5
+        targetWalk=1
+        targetRun=1
+        targetTailWagAmp=0.46
+        tailSpeed=8.8
+        const exitTargetX=layout.width+96*u
+        const stepDist=198*dt
+        cat.x+=stepDist
+        cat.y=damp(cat.y,home.y,3.2,dt)
+        cat.pawCycles+=stepDist/(104*s*cat.scaleMul)
+        cat.pawPrintDist+=stepDist
+        if(cat.pawPrintDist>=30){
+          cat.pawPrintDist=0
+          spawnParticle({kind:'paw',x:cat.x,y:cat.y+2,vx:0,vy:0,maxLife:0.85,size:3.2,rot:0,vrot:0})
+        }
+        if(cat.x>=exitTargetX){
+          cat.state='companion-off'
+          cat.stateTimer=0
+          cat.walkBlend=0
+          cat.runBlend=0
+          syncCursor()
+          return
+        }
+      }
+    }else if(st==='dragged'){
       cat.catOnForeground=true
       cat.x=damp(cat.x,cat.dragTargetX,22,dt)
       cat.y=damp(cat.y,cat.dragTargetY,22,dt)
@@ -2691,26 +3327,45 @@ export function createSiameseRenderer(
         cat.facing=-1
         cat.catOnForeground=false
         targetSit=1
-        targetEarFold=0.56
-        targetHeadDrop=0.14
-        targetHeadTilt=Math.sin(time*1.5)*0.11-0.06
-        targetTailWagAmp=0.05
-        tailSpeed=1.4
-        carrier.trappedTime+=dt
-        carrier.tearAccum+=dt
-        if(carrier.tearAccum>=2.4){
-          carrier.tearAccum=0
-          spawnParticle({
-            kind:Math.random()>0.45?'purr':'sparkle',
-            x:cPos.x+(Math.random()-0.5)*28*uBase,
-            y:cPos.y-66*uBase,
-            vx:(Math.random()-0.5)*10,vy:-16,maxLife:1.0,size:7.5,rot:0,vrot:0.4,
-          })
-        }
-        // Long confinement -> cat attempts to break out of the space-capsule carrier!
-        if(carrier.trappedTime>=carrier.nextAttemptAt){
-          carrier.tearAccum=0
-          enterState(cat,'caged-escape',1.45)
+        if(carrier.comfortTimer>0){
+          targetEarFold=0.28
+          targetBlushBoost=0.95
+          targetHeadDrop=0.04
+          targetHeadTilt=Math.sin(time*3.2)*0.09
+          targetTailWagAmp=0.26
+          tailSpeed=4.8
+          carrier.tearAccum+=dt
+          if(carrier.tearAccum>=0.9){
+            carrier.tearAccum=0
+            spawnParticle({
+              kind:Math.random()>0.35?'heart':'purr',
+              x:cPos.x+(Math.random()-0.5)*26*uBase,
+              y:cPos.y-66*uBase,
+              vx:(Math.random()-0.5)*10,vy:-18,maxLife:1.05,size:8.5,rot:(Math.random()-0.5)*0.3,vrot:0.4,
+            })
+          }
+        }else{
+          targetEarFold=0.56
+          targetHeadDrop=0.14
+          targetHeadTilt=Math.sin(time*1.5)*0.11-0.06
+          targetTailWagAmp=0.05
+          tailSpeed=1.4
+          carrier.trappedTime+=dt
+          carrier.tearAccum+=dt
+          if(carrier.tearAccum>=2.4){
+            carrier.tearAccum=0
+            spawnParticle({
+              kind:Math.random()>0.45?'purr':'sparkle',
+              x:cPos.x+(Math.random()-0.5)*28*uBase,
+              y:cPos.y-66*uBase,
+              vx:(Math.random()-0.5)*10,vy:-16,maxLife:1.0,size:7.5,rot:0,vrot:0.4,
+            })
+          }
+          // Long confinement -> cat attempts to break out of the space-capsule carrier!
+          if(carrier.trappedTime>=carrier.nextAttemptAt){
+            carrier.tearAccum=0
+            enterState(cat,'caged-escape',1.45)
+          }
         }
       }
     }else if(st==='caged-escape'){
@@ -3559,7 +4214,7 @@ export function createSiameseRenderer(
           if(canPass&&sib&&yarn.bats<4){
             enterState(cat,'sit-calm',2.2)
             enterState(sib,'yarn-chase',0)
-          }else if(yarn.bats>=(cats.length>1?3:2)){
+          }else if(yarn.bats>=(activeCatCount()>1?3:2)){
             yarn.phase='exit'
             yarn.vx=batDir*230
             enterState(cat,'sit-calm',2.6)
@@ -3731,7 +4386,7 @@ export function createSiameseRenderer(
       if(sunbeam.phase==='none'||sunbeam.phase==='fade'||isNight()){
         enterState(cat,'sit-calm',2.4)
       }else{
-        const offset=cats.length>1?(cat.id===0?30*s:-34*s):0
+        const offset=activeCatCount()>1?(cat.id===0?30*s:-34*s):0
         const tx=sunbeam.x+offset
         const ty=sunbeam.y-2+(cat.id===1?-10*s:4*s)
         const dx=tx-cat.x
@@ -3758,6 +4413,11 @@ export function createSiameseRenderer(
     }else if(st==='fish-approach'){
       if(fish.phase==='none'||fish.phase==='eaten'){
         enterState(cat,'sit-calm',2.4)
+      }else if(sib&&sib.state==='fish-eat'){
+        // Sibling won the dried fish race! Slower cat tilts head with a cute '?'
+        cat.facing=sib.x<cat.x?-1:1
+        spawnParticle({kind:'question',x:cat.x+cat.facing*14*u,y:cat.y-96*u,vx:0,vy:-14,maxLife:1.15,size:13,rot:0.08,vrot:0})
+        enterState(cat,'head-tilt',2.2)
       }else{
         const targetX=fish.x+(cat.x>=fish.x?34*u:-34*u)
         const targetY=fish.groundY+4
@@ -3804,6 +4464,155 @@ export function createSiameseRenderer(
         cat.squashX=1.08
         cat.squashY=0.92
         enterState(cat,'knead',2.8)
+      }
+    }else if(st==='treat-follow'){
+      const activeHeld=heldItem&&heldItem.kind==='treat'?heldItem:null
+      const activeGround=!activeHeld?groundItem:null
+      if(!activeHeld&&!activeGround){
+        enterState(cat,'loaf-happy',2.4)
+      }else{
+        const targetX=activeHeld?activeHeld.x:activeGround!.x
+        const targetY=activeHeld?activeHeld.y:activeGround!.y
+        const sideOffset=activeCatCount()>1?(cat.id===0?42*s:-42*s):32*s
+        const desiredX=clamp(targetX+(activeGround?.kind==='catnip'?0:sideOffset),48,Math.max(48,layout.width-48))
+        const desiredY=clamp(targetY+(activeHeld?46*u:10*u),Math.max(layout.topbarBottom+96*u,134),Math.max(layout.topbarBottom+96*u,layout.footerTop-12))
+        const dx=desiredX-cat.x
+        const dy=desiredY-cat.y
+        const dist=Math.hypot(dx,dy)
+        cat.facing=targetX<cat.x?-1:1
+        if(dist>22*s){
+          targetWalk=1
+          targetRun=dist>120*s?1:0
+          targetSit=0.5
+          targetEarFold=-0.18
+          targetTailWagAmp=0.45
+          tailSpeed=7.5
+          const spd=targetRun>0?152:108
+          const stepDist=Math.min(dist,spd*dt)
+          cat.x+=(dx/dist)*stepDist
+          cat.y+=(dy/dist)*stepDist
+          cat.pawCycles+=stepDist/((targetRun>0?108:64)*s*cat.scaleMul)
+        }else if(activeGround&&activeGround.kind==='catnip'){
+          // Reached dropped catnip leaf -> blissed-out rolling!
+          groundItem=null
+          cat.squashX=1.10
+          cat.squashY=0.90
+          spawnPetBurst(cat.x,cat.y-46*u)
+          enterState(cat,'catnip-bliss',4.8)
+        }else{
+          // Licking the cat treat happily!
+          targetSit=1
+          cat.eatPhase+=dt*9.2
+          const lickDip=(Math.sin(cat.eatPhase)+1)*0.5
+          targetHeadDrop=activeHeld?(targetY<cat.y-66*u?-0.12:0.12+lickDip*0.14):(0.38+lickDip*0.24)
+          targetHeadTilt=Math.sin(cat.eatPhase*0.6)*0.09
+          targetMouthOpen=Math.max(0,Math.sin(cat.eatPhase*1.5))*0.72
+          targetBlushBoost=1.0
+          targetTailWagAmp=0.48
+          tailSpeed=8.2
+          if(activeHeld){
+            activeHeld.progress=Math.max(0,activeHeld.progress-dt*0.24)
+          }else if(activeGround){
+            activeGround.progress=Math.max(0,activeGround.progress-dt*0.32)
+            if(activeGround.progress<=0){
+              groundItem=null
+              cat.squashX=1.08
+              cat.squashY=0.92
+              spawnPetBurst(cat.x,cat.y-46*u)
+              enterState(cat,'knead',2.8)
+            }
+          }
+          cat.eatSpawnAccum+=dt
+          if(cat.eatSpawnAccum>=0.46){
+            cat.eatSpawnAccum=0
+            spawnParticle({
+              kind:Math.random()>0.38?'heart':'purr',
+              x:cat.x+cat.facing*14*u+(Math.random()-0.5)*16,
+              y:cat.y-64*u,
+              vx:(Math.random()-0.5)*14,vy:-22,maxLife:1.05,size:9,rot:(Math.random()-0.5)*0.3,vrot:0.4,
+            })
+          }
+        }
+      }
+    }else if(st==='wand-play'){
+      if(!heldItem||heldItem.kind!=='wand'){
+        enterState(cat,'loaf-happy',2.6)
+      }else{
+        const uBase=0.78*s
+        const fOff=getWandFeatherOffset(heldItem.swingAngle,uBase)
+        const fx=heldItem.x+fOff.fx
+        const fy=heldItem.y+fOff.fy
+        cat.facing=fx<cat.x?-1:1
+        const sideOffset=activeCatCount()>1?(cat.id===0?48*s:-48*s):34*s
+        const tx=clamp(fx+sideOffset,48,Math.max(48,layout.width-48))
+        const ty=clamp(fy+62*u,Math.max(layout.topbarBottom+96*u,134),Math.max(layout.topbarBottom+96*u,layout.footerTop-12))
+        const dx=tx-cat.x
+        const dy=ty-cat.y
+        const dist=Math.hypot(dx,dy)
+        const featherDist=Math.hypot(fx-cat.x,fy-(cat.y-46*u))
+        if(dist>78*s){
+          targetWalk=1
+          targetRun=dist>135*s?1:0
+          targetSit=0.5
+          targetEarFold=-0.24
+          targetTailWagAmp=0.52
+          tailSpeed=9.2
+          const spd=targetRun>0?176:124
+          const stepDist=Math.min(dist,spd*dt)
+          cat.x+=(dx/dist)*stepDist
+          cat.y+=(dy/dist)*stepDist
+          cat.pawCycles+=stepDist/((targetRun>0?106:64)*s*cat.scaleMul)
+        }else{
+          targetSit=1
+          cat.laserWigglePhase+=dt*13.5
+          targetHeadDrop=0.08
+          targetRubX=Math.sin(cat.laserWigglePhase)*3.8
+          targetEarFold=-0.26
+          targetTailWagAmp=0.55
+          tailSpeed=9.8
+          if(featherDist<=112*s&&heldItem.swatCooldown<=0){
+            heldItem.swatCooldown=0.62
+            heldItem.swingVel+=cat.facing*5.6
+            cat.jumpOffsetY=Math.max(cat.jumpOffsetY,34*u)
+            cat.swatExtend=1
+            cat.squashX=0.88
+            cat.squashY=1.16
+            for(let i=0;i<2;i++){
+              spawnParticle({
+                kind:i===0?'feather':'sparkle',
+                x:fx+(Math.random()-0.5)*14,y:fy+(Math.random()-0.5)*12,
+                vx:(Math.random()-0.5)*36,vy:-18-Math.random()*16,
+                maxLife:0.75+Math.random()*0.3,size:6.5,rot:Math.random()*Math.PI,vrot:1.8,
+              })
+            }
+          }
+        }
+      }
+    }else if(st==='catnip-bliss'){
+      targetSit=0
+      targetBelly=1
+      cat.bellyPhase+=dt*8.4
+      targetHeadTilt=Math.sin(cat.bellyPhase*0.72)*0.28
+      targetEarFold=0.38
+      targetBlushBoost=1.25
+      targetTailWagAmp=0.52
+      tailSpeed=8.2
+      cat.loveSpawnAccum+=dt
+      if(cat.loveSpawnAccum>=0.46){
+        cat.loveSpawnAccum=0
+        const r=Math.random()
+        spawnParticle({
+          kind:r<0.4?'sparkle':(r<0.75?'heart':'purr'),
+          x:cat.x+(Math.random()-0.5)*46*u,
+          y:cat.y-52*u-Math.random()*18*u,
+          vx:(Math.random()-0.5)*22,vy:-22-Math.random()*12,
+          maxLife:1.15,size:9,rot:(Math.random()-0.5)*0.4,vrot:0.7,
+        })
+      }
+      if(cat.stateTimer>=cat.stateDuration){
+        cat.squashX=1.08
+        cat.squashY=0.92
+        enterState(cat,'knead',3.0)
       }
     }else if(st==='sit-meow'){
       targetSit=1
@@ -4398,7 +5207,7 @@ export function createSiameseRenderer(
     const u=0.78*s
 
     // 1) Mouse-toy chase arbitration: ONLY the single closest awake idle cat lingers & chases!
-    if(!anyCatChasing()&&pointer.inside&&!pointer.overUi&&hover!=='cat'&&hover!=='bowl'&&hover!=='carrier'&&!anyCatDragging()){
+    if(!anyCatChasing()&&pointer.inside&&!pointer.overUi&&hover!=='cat'&&hover!=='bowl'&&hover!=='carrier'&&hover!=='bell'&&hover!=='item'&&!anyCatDragging()&&heldItem===null){
       let best:CatAgent|null=null
       let bestDist=320*s
       for(const c of cats){
@@ -4436,7 +5245,7 @@ export function createSiameseRenderer(
       }
     }
 
-    if(cats.length<2)return
+    if(cats.length<2||!companionEnabled)return
     const c0=cats[0]
     const c1=cats[1]
     if(isCatInEntry(c0)||isCatInEntry(c1))return
@@ -4448,13 +5257,18 @@ export function createSiameseRenderer(
       enterState(c0,'sibling-watch',0)
     }else if(carrier.occupantId!==null){
       const freeCat=cats[carrier.occupantId===0?1:0]
-      if(freeCat&&isCatAwakeIdle(freeCat)&&pourTimer<=0&&foodLevel<=0.02&&!freeCat.chaseActive&&!freeCat.holdPetActive){
+      if(
+        freeCat&&isCatAwakeIdle(freeCat)&&
+        pourTimer<=0&&foodLevel<=0.02&&
+        heldItem===null&&groundItem===null&&fish.phase==='none'&&yarn.phase==='none'&&
+        !freeCat.chaseActive&&!freeCat.holdPetActive
+      ){
         enterState(freeCat,'carrier-guard',0)
       }
     }
 
     // 3) Periodic exclusive pair interactions (cuddle-sleep, mutual grooming, playful tag chase!)
-    if(!steal.active&&!anyCatDragging()&&!anyCatChasing()&&pourTimer<=0&&foodLevel<=0.02&&!hasActiveRandomEvent()){
+    if(!steal.active&&!anyCatDragging()&&heldItem===null&&groundItem===null&&!anyCatChasing()&&pourTimer<=0&&foodLevel<=0.02&&!hasActiveRandomEvent()){
       pairCooldown-=dt
       if(pairCooldown<=0){
         const bothIdle=isCatAwakeIdle(c0)&&isCatAwakeIdle(c1)
@@ -4525,7 +5339,20 @@ export function createSiameseRenderer(
     time+=dt
     if(stealCooldown>0)stealCooldown=Math.max(0,stealCooldown-dt)
 
-    // Space-capsule carrier door & shake physics
+    // Summon bell chime damped spring
+    if(Math.abs(summonBell.angle)>0.002||Math.abs(summonBell.vel)>0.01){
+      const bellAcc=-summonBell.angle*165-summonBell.vel*7.8
+      summonBell.vel+=bellAcc*dt
+      summonBell.angle=clamp(summonBell.angle+summonBell.vel*dt,-0.52,0.52)
+    }else{
+      summonBell.angle=0
+      summonBell.vel=0
+    }
+
+    // Space-capsule carrier door, comfort timer & shake physics
+    if(carrier.comfortTimer>0){
+      carrier.comfortTimer=Math.max(0,carrier.comfortTimer-dt)
+    }
     if(carrier.doorHoldTimer>0){
       carrier.doorHoldTimer=Math.max(0,carrier.doorHoldTimer-dt)
     }
@@ -4535,7 +5362,12 @@ export function createSiameseRenderer(
       cPosNow&&dragCatNow&&carrier.occupantId===null&&
       Math.hypot(dragCatNow.x-cPosNow.x,(dragCatNow.y-36*catU(dragCatNow))-(cPosNow.y-44*0.78*baseScale()))<=86*baseScale(),
     )
-    const targetDoorOpen=carrier.doorHoldTimer>0?1:(dropReadyNow?0.55:0)
+    const snackReadyNow=Boolean(
+      cPosNow&&heldItem&&(heldItem.kind==='fish'||heldItem.kind==='treat'||heldItem.kind==='catnip')&&
+      carrier.occupantId!==null&&
+      Math.hypot(heldItem.x-cPosNow.x,heldItem.y-(cPosNow.y-44*0.78*baseScale()))<=92*baseScale(),
+    )
+    const targetDoorOpen=carrier.doorHoldTimer>0?1:(dropReadyNow||snackReadyNow?0.55:0)
     carrier.doorOpen=damp(carrier.doorOpen,targetDoorOpen,9.5,dt)
     if(carrier.occupantId===null||cats[carrier.occupantId]?.state!=='caged-escape'){
       carrier.shake=damp(carrier.shake,0,9.5,dt)
@@ -4800,6 +5632,73 @@ export function createSiameseRenderer(
         if(fish.timer>10.5)fish.phase='none'
       }
 
+      // Perched, held & ground interactive control items physics
+      for(const pItem of perchedItems){
+        pItem.alpha=damp(pItem.alpha,1,5.2,dt)
+      }
+      const maxPerched=Math.min(3,layout.itemAnchors?.length??0)
+      if(perchedItems.length<maxPerched&&heldItem===null){
+        itemRespawnTimer-=dt
+        if(itemRespawnTimer<=0){
+          spawnOnePerchedItem()
+          itemRespawnTimer=14+Math.random()*6
+        }
+      }
+      if(heldItem){
+        const instVx=(heldItem.x-heldItem.prevX)/Math.max(dt,0.008)
+        const instVy=(heldItem.y-heldItem.prevY)/Math.max(dt,0.008)
+        heldItem.vx=damp(heldItem.vx,instVx,14,dt)
+        heldItem.vy=damp(heldItem.vy,instVy,14,dt)
+        heldItem.prevX=heldItem.x
+        heldItem.prevY=heldItem.y
+        const targetSwing=clamp(-heldItem.vx*0.0014,-0.68,0.68)
+        const swingAcc=(targetSwing-heldItem.swingAngle)*44-heldItem.swingVel*6.5
+        heldItem.swingVel+=swingAcc*dt
+        heldItem.swingAngle=clamp(heldItem.swingAngle+heldItem.swingVel*dt,-0.82,0.82)
+        if(heldItem.swatCooldown>0)heldItem.swatCooldown=Math.max(0,heldItem.swatCooldown-dt)
+
+        if(heldItem.kind==='treat'){
+          if(snackReadyNow&&cPosNow){
+            heldItem.progress=Math.max(0,heldItem.progress-dt*0.36)
+            carrier.comfortTimer=Math.max(carrier.comfortTimer,3.6)
+            carrier.nextAttemptAt=Math.max(carrier.nextAttemptAt,carrier.trappedTime+9.5)
+            heldItem.lickAccum+=dt
+            if(heldItem.lickAccum>=0.42){
+              heldItem.lickAccum=0
+              spawnParticle({
+                kind:'heart',x:cPosNow.x+(Math.random()-0.5)*28*u,y:cPosNow.y-58*u,
+                vx:(Math.random()-0.5)*14,vy:-22,maxLife:1.05,size:9,rot:(Math.random()-0.5)*0.3,vrot:0.4,
+              })
+            }
+          }
+          for(const c of cats){
+            if(canRespondToUserItem(c))enterState(c,'treat-follow',0)
+          }
+          if(heldItem.progress<=0){
+            for(const c of cats){
+              if(c.state==='treat-follow'){
+                spawnPetBurst(c.x,c.y-50*catU(c))
+                enterState(c,'knead',2.8)
+              }
+            }
+            heldItem=null
+            syncCursor()
+          }
+        }else if(heldItem.kind==='wand'){
+          for(const c of cats){
+            if(canRespondToUserItem(c))enterState(c,'wand-play',0)
+          }
+        }
+      }
+      if(groundItem){
+        groundItem.timer+=dt
+        if(!cats.some(c=>c.state==='treat-follow')){
+          const c=closestItemResponderTo(groundItem.x,groundItem.y)
+          if(c)enterState(c,'treat-follow',0)
+        }
+        if(groundItem.timer>12||groundItem.progress<=0)groundItem=null
+      }
+
       // Daytime warm sunbeam physics (both cats can share sunbathing!)
       if(sunbeam.phase==='appear'){
         sunbeam.timer+=dt
@@ -4826,9 +5725,12 @@ export function createSiameseRenderer(
       }
     }
 
-    // Step two-cat arbitration & pair coordinator, then each CatAgent
+    // Step two-cat arbitration & pair coordinator, then each active CatAgent
     stepTwoCatCoordinator(dt)
-    for(const cat of cats)stepCat(cat,dt)
+    for(const cat of cats){
+      if(cat.state==='companion-off')continue
+      stepCat(cat,dt)
+    }
 
     for(let i=particles.length-1;i>=0;i--){
       const p=particles[i]
@@ -4853,8 +5755,15 @@ export function createSiameseRenderer(
     carrier.doorHoldTimer=0
     carrier.trappedTime=0
     carrier.attempts=0
+    carrier.comfortTimer=0
     draggedCatId=null
     holdPetCatId=null
+    heldItem=null
+    groundItem=null
+    hoveredItemId=null
+    perchedItems.length=0
+    summonBell.angle=0
+    summonBell.vel=0
     clearTransientProps()
     if(fgCtx){
       fgCtx.setTransform(dpr,0,0,dpr,0,0)
@@ -4863,6 +5772,7 @@ export function createSiameseRenderer(
     }
     for(const cat of cats){
       const h=homePoint(cat.id)
+      const hiddenCompanion=cat.id===1&&!companionEnabled
       cat.dragActive=false
       cat.dragSwingAngle=0
       cat.dropPlayTimer=0
@@ -4879,9 +5789,9 @@ export function createSiameseRenderer(
       cat.deepSleep=false
       cat.sleepBubbleRadius=0
       cat.holdPetActive=false
-      cat.x=h.x
+      cat.x=hiddenCompanion?(layout.width+92*catU(cat)):h.x
       cat.y=h.y
-      cat.state=cat.id===0?'loaf-happy':'sit-calm'
+      cat.state=hiddenCompanion?'companion-off':(cat.id===0?'loaf-happy':'sit-calm')
       cat.sitBlend=cat.id===0?0:1
       cat.walkBlend=0
       cat.runBlend=0
@@ -4920,8 +5830,15 @@ export function createSiameseRenderer(
     carrier.doorHoldTimer=0
     carrier.trappedTime=0
     carrier.attempts=0
+    carrier.comfortTimer=0
     draggedCatId=null
     holdPetCatId=null
+    heldItem=null
+    groundItem=null
+    hoveredItemId=null
+    perchedItems.length=0
+    summonBell.angle=0
+    summonBell.vel=0
     for(const cat of cats){
       cat.dragActive=false
       cat.chaseActive=false
@@ -4939,6 +5856,7 @@ export function createSiameseRenderer(
     setPointer,
     cancelChase,
     hitTest,
+    hitTestItem,
     petCat,
     startHoldPet,
     endHoldPet,
@@ -4946,8 +5864,14 @@ export function createSiameseRenderer(
     moveDragCat,
     endDragCat,
     isDraggingCat,
+    startDragItem,
+    moveDragItem,
+    endDragItem,
+    isDraggingItem,
     interactProp,
     clickCarrier,
+    toggleCompanion,
+    isCompanionEnabled,
     notifyActivity,
     canStartSteal,
     isStealingActive,

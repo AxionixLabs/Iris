@@ -78,6 +78,14 @@ export interface SiameseCanvasPalette{
   carrierDome:string
   carrierRim:string
   carrierLatch:string
+  treatTubeFill:string
+  treatTubeStripe:string
+  treatPuree:string
+  catnipFill:string
+  catnipVein:string
+  wandStick:string
+  wandFeather:string
+  bellGold:string
 }
 
 export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
@@ -144,6 +152,14 @@ export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
     carrierDome:'rgba(214, 232, 252, 0.34)',
     carrierRim:'#f0e5dd',
     carrierLatch:'#8d96cb',
+    treatTubeFill:'#fff3ee',
+    treatTubeStripe:'#f4b6be',
+    treatPuree:'#e8b892',
+    catnipFill:'#a8d8ae',
+    catnipVein:'#6ea076',
+    wandStick:'#cfa882',
+    wandFeather:'#f4c6cf',
+    bellGold:'#f2cb6b',
   },
   dark:{
     outline:'#8e9bb8',
@@ -208,6 +224,14 @@ export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
     carrierDome:'rgba(168, 194, 248, 0.24)',
     carrierRim:'#3a466e',
     carrierLatch:'#c9d4fa',
+    treatTubeFill:'#473c58',
+    treatTubeStripe:'#cf8da2',
+    treatPuree:'#d9ad86',
+    catnipFill:'#7eb898',
+    catnipVein:'#b5e6c8',
+    wandStick:'#a8896d',
+    wandFeather:'#d99ab2',
+    bellGold:'#f0cf78',
   },
 }
 

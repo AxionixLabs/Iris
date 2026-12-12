@@ -40,6 +40,10 @@ html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>.siamese-sc
 html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="pointer"] {
   cursor:pointer;
 }
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="grab"],
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="grab"] * {
+  cursor:grab !important;
+}
 html[data-theme-package="siamese-cat"] .app-shell[data-siamese-cursor="grabbing"] {
   cursor:grabbing !important;
 }

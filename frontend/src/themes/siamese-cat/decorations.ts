@@ -1118,3 +1118,592 @@ export function drawCarrierFront(
 
   ctx.restore()
 }
+
+export type PerchedItemKind='fish'|'treat'|'wand'|'catnip'|'bellball'
+
+export interface ControlItemDrawState{
+  kind:PerchedItemKind
+  x:number
+  y:number
+  alpha:number
+  hovered:boolean
+  held:boolean
+  progress:number
+  swingAngle:number
+}
+
+export function getWandFeatherOffset(swingAngle:number,u:number){
+  const tipX=-26*u
+  const tipY=-18*u
+  const fx=tipX+Math.sin(swingAngle)*36*u
+  const fy=tipY+Math.cos(swingAngle)*44*u
+  return{fx,fy,tipX,tipY}
+}
+
+export function drawControlItem(
+  ctx:CanvasRenderingContext2D,
+  item:ControlItemDrawState,
+  u:number,
+  time:number,
+  palette:SiameseCanvasPalette,
+){
+  if(item.alpha<=0.02)return
+  const lift=item.hovered&&!item.held?-3.5*u:0
+  const wiggle=item.hovered&&!item.held?Math.sin(time*9.5)*0.11:Math.sin(time*2.2+item.x*0.03)*0.035
+  const scale=item.held?1.08:(item.hovered?1.12:0.96)
+  const strokeCol=item.hovered?palette.bowlHoverOutline:palette.outline
+
+  ctx.save()
+  ctx.globalAlpha*=item.alpha
+  ctx.translate(item.x,item.y+lift)
+
+  // Soft hover aura or perch shadow
+  if(item.hovered&&!item.held){
+    const aura=ctx.createRadialGradient(0,0,2*u,0,0,24*u)
+    aura.addColorStop(0,palette.bowlHoverTint)
+    aura.addColorStop(1,'rgba(0,0,0,0)')
+    ctx.fillStyle=aura
+    ctx.beginPath()
+    ctx.arc(0,0,24*u,0,Math.PI*2)
+    ctx.fill()
+  }else if(!item.held){
+    ctx.fillStyle=palette.shadow
+    ctx.beginPath()
+    ctx.ellipse(0,9*u,14*u,3.4*u,0,0,Math.PI*2)
+    ctx.fill()
+  }
+
+  ctx.scale(scale,scale)
+
+  if(item.kind==='fish'){
+    ctx.rotate(-0.16+wiggle+(item.held?item.swingAngle*0.45:0))
+    // Tail fin
+    ctx.beginPath()
+    ctx.moveTo(11*u,0)
+    ctx.lineTo(19*u,-7*u)
+    ctx.quadraticCurveTo(16.5*u,0,19*u,7*u)
+    ctx.closePath()
+    ctx.fillStyle=palette.fishShade
+    ctx.fill()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.0*u
+    ctx.lineJoin='round'
+    ctx.stroke()
+
+    // Plump dried fish body
+    ctx.beginPath()
+    ctx.ellipse(-2*u,0,14*u,7.4*u,0,0,Math.PI*2)
+    ctx.fillStyle=palette.fishFill
+    ctx.fill()
+    ctx.save()
+    ctx.clip()
+    ctx.fillStyle=palette.fishShade
+    ctx.beginPath()
+    ctx.ellipse(-2*u,4.6*u,14*u,4.8*u,0,0,Math.PI*2)
+    ctx.fill()
+    ctx.restore()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.1*u
+    ctx.stroke()
+
+    // Eye & tiny gill/rib strokes
+    ctx.fillStyle=strokeCol
+    ctx.beginPath()
+    ctx.arc(-9.5*u,-1.4*u,1.5*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.lineWidth=1.4*u
+    ctx.lineCap='round'
+    ctx.beginPath()
+    ctx.moveTo(-4*u,-3.8*u)
+    ctx.quadraticCurveTo(-2.5*u,0,-4*u,3.8*u)
+    ctx.moveTo(1.5*u,-3.2*u)
+    ctx.quadraticCurveTo(2.8*u,0,1.5*u,3.2*u)
+    ctx.stroke()
+  }else if(item.kind==='treat'){
+    // Cozy torn-top cat treat squeeze tube (visibly flattens from bottom up as progress drops!)
+    const prog=Math.min(1,Math.max(0.08,item.progress))
+    ctx.rotate((item.held?-0.48:-0.26)+wiggle+(item.held?item.swingAngle*0.35:0))
+    const tw=14.5*u
+    const fullH=32*u
+    const activeH=fullH*(0.36+0.64*prog)
+    const topY=-16*u
+
+    // Creamy puree dollop emerging from torn top when held or full
+    if(prog>0.12){
+      ctx.fillStyle=palette.treatPuree
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.7*u
+      ctx.beginPath()
+      ctx.ellipse(0,topY-3.2*u,4.8*u,4.2*u,0,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }
+
+    // Rolled/crimped empty bottom tail as cat licks it down
+    if(prog<0.95){
+      const crimpH=fullH-activeH
+      ctx.fillStyle=palette.treatTubeStripe
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.6*u
+      ctx.beginPath()
+      ctx.roundRect(-tw*0.44,topY+activeH-2*u,tw*0.88,Math.max(4*u,crimpH*0.55),2.5*u)
+      ctx.fill()
+      ctx.stroke()
+    }
+
+    // Main plump treat packet body
+    ctx.fillStyle=palette.treatTubeFill
+    ctx.beginPath()
+    ctx.roundRect(-tw*0.5,topY,tw,activeH,4.2*u)
+    ctx.fill()
+
+    // Pastel accent band & tiny heart emblem
+    ctx.save()
+    ctx.clip()
+    ctx.fillStyle=palette.treatTubeStripe
+    ctx.fillRect(-tw*0.5,topY+activeH*0.30,tw,activeH*0.36)
+    ctx.restore()
+
+    // Torn-top crimp zig + outer hand-drawn outline
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.0*u
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+    ctx.beginPath()
+    ctx.roundRect(-tw*0.5,topY,tw,activeH,4.2*u)
+    ctx.stroke()
+
+    ctx.fillStyle=palette.heartFill
+    ctx.beginPath()
+    ctx.arc(0,topY+activeH*0.48,2.5*u,0,Math.PI*2)
+    ctx.fill()
+  }else if(item.kind==='wand'){
+    if(!item.held){
+      // Compact perched teaser wand tucked neatly on the control corner
+      ctx.rotate(wiggle)
+      ctx.strokeStyle=palette.wandStick
+      ctx.lineWidth=3.6*u
+      ctx.lineCap='round'
+      ctx.beginPath()
+      ctx.moveTo(14*u,10*u)
+      ctx.lineTo(-10*u,-12*u)
+      ctx.stroke()
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.5*u
+      ctx.stroke()
+
+      // Short curled string + golden bell + pastel feather
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.3*u
+      ctx.beginPath()
+      ctx.moveTo(-10*u,-12*u)
+      ctx.quadraticCurveTo(-17*u,-2*u,-12*u,6*u)
+      ctx.stroke()
+
+      ctx.fillStyle=palette.wandFeather
+      ctx.beginPath()
+      ctx.ellipse(-10*u,10*u,7.5*u,4.0*u,0.45,0,Math.PI*2)
+      ctx.fill()
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.6*u
+      ctx.stroke()
+
+      ctx.fillStyle=palette.bellGold
+      ctx.beginPath()
+      ctx.arc(-12*u,5.5*u,3.4*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }else{
+      // Full interactive handheld teaser wand with live pendulum string & twin feathers!
+      const {fx,fy,tipX,tipY}=getWandFeatherOffset(item.swingAngle,u)
+      // Wooden wand stick extending up-left from user's hand at (0, 0)
+      ctx.strokeStyle=palette.wandStick
+      ctx.lineWidth=4.2*u
+      ctx.lineCap='round'
+      ctx.beginPath()
+      ctx.moveTo(12*u,8*u)
+      ctx.lineTo(tipX,tipY)
+      ctx.stroke()
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.6*u
+      ctx.stroke()
+
+      // Flexible curved string
+      const ctrlX=(tipX+fx)*0.5+Math.sin(item.swingAngle)*10*u
+      const ctrlY=(tipY+fy)*0.5+6*u
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.5*u
+      ctx.beginPath()
+      ctx.moveTo(tipX,tipY)
+      ctx.quadraticCurveTo(ctrlX,ctrlY,fx,fy)
+      ctx.stroke()
+
+      // Twin fluffy feathers + golden bell at the dangling tip
+      ctx.save()
+      ctx.translate(fx,fy)
+      ctx.rotate(-item.swingAngle*0.75)
+      ctx.fillStyle=palette.butterflyWing
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.7*u
+      ctx.beginPath()
+      ctx.ellipse(-4*u,9*u,5.2*u,10.5*u,0.28,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+
+      ctx.fillStyle=palette.wandFeather
+      ctx.beginPath()
+      ctx.ellipse(4*u,10*u,5.4*u,11.2*u,-0.22,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+
+      ctx.fillStyle=palette.bellGold
+      ctx.beginPath()
+      ctx.arc(0,0,4.2*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
+  }else if(item.kind==='catnip'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.4:0))
+    // Slender stem
+    ctx.strokeStyle=palette.catnipVein
+    ctx.lineWidth=2.1*u
+    ctx.lineCap='round'
+    ctx.beginPath()
+    ctx.moveTo(0,11*u)
+    ctx.quadraticCurveTo(1*u,2*u,-1*u,-6*u)
+    ctx.stroke()
+
+    // Two plump minty catnip leaves
+    const drawMiniLeaf=(lx:number,ly:number,rot:number,sz:number)=>{
+      ctx.save()
+      ctx.translate(lx,ly)
+      ctx.rotate(rot)
+      ctx.beginPath()
+      ctx.moveTo(0,sz)
+      ctx.bezierCurveTo(-sz*0.95,sz*0.2,-sz*0.85,-sz*0.8,0,-sz)
+      ctx.bezierCurveTo(sz*0.85,-sz*0.8,sz*0.95,sz*0.2,0,sz)
+      ctx.closePath()
+      ctx.fillStyle=palette.catnipFill
+      ctx.fill()
+      ctx.strokeStyle=strokeCol
+      ctx.lineWidth=1.8*u
+      ctx.stroke()
+      ctx.strokeStyle=palette.catnipVein
+      ctx.lineWidth=1.3*u
+      ctx.beginPath()
+      ctx.moveTo(0,sz*0.65)
+      ctx.lineTo(0,-sz*0.55)
+      ctx.stroke()
+      ctx.restore()
+    }
+    drawMiniLeaf(-6.5*u,-2*u,-0.55,9.5*u)
+    drawMiniLeaf(6.5*u,-3.5*u,0.52,10.5*u)
+
+    // Subtle aroma sparkle dot
+    const pulse=0.45+0.55*Math.sin(time*3.2)
+    ctx.globalAlpha*=pulse
+    ctx.fillStyle=palette.sparkle
+    ctx.beginPath()
+    ctx.arc(0,-13*u,2.0*u,0,Math.PI*2)
+    ctx.fill()
+  }else if(item.kind==='bellball'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.6:0))
+    const r=11.5*u
+    ctx.beginPath()
+    ctx.arc(0,1*u,r,0,Math.PI*2)
+    ctx.fillStyle=palette.yarnFill
+    ctx.fill()
+    ctx.save()
+    ctx.clip()
+    ctx.fillStyle=palette.yarnShade
+    ctx.beginPath()
+    ctx.arc(r*0.35,r*0.38,r*0.82,0,Math.PI*2)
+    ctx.fill()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=1.5*u
+    ctx.beginPath()
+    ctx.arc(-r*0.3,0,r*0.82,-0.8,1.5)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(r*0.3,0,r*0.82,1.6,3.9)
+    ctx.stroke()
+    ctx.restore()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.1*u
+    ctx.beginPath()
+    ctx.arc(0,1*u,r,0.2,Math.PI*1.88)
+    ctx.stroke()
+
+    // Golden jingle bell perched on top of the yarn ball
+    ctx.fillStyle=palette.bellGold
+    ctx.beginPath()
+    ctx.arc(0,-r+1.5*u,4.2*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.lineWidth=1.6*u
+    ctx.stroke()
+    ctx.fillStyle=strokeCol
+    ctx.beginPath()
+    ctx.arc(0,-r+2.2*u,1.1*u,0,Math.PI*2)
+    ctx.fill()
+  }
+
+  ctx.restore()
+}
+
+export interface SummonBellRenderState{
+  x:number
+  y:number
+  branchStartX:number
+  branchY:number
+  active:boolean
+  hovered:boolean
+  ringAngle:number
+}
+
+// Narrative hand-drawn tree branch extending from the left edge of the sidebar with a hanging summon bell
+export function drawSummonBell(
+  ctx:CanvasRenderingContext2D,
+  bell:SummonBellRenderState,
+  u:number,
+  time:number,
+  palette:SiameseCanvasPalette,
+){
+  const strokeCol=bell.hovered?palette.bowlHoverOutline:palette.outline
+  const breeze=Math.sin(time*1.55)*0.032
+  const hoverWiggle=bell.hovered?Math.sin(time*7.8)*0.11:0
+  const tilt=bell.ringAngle+breeze+hoverWiggle
+  const leafSway=Math.sin(time*1.9)*0.06
+
+  ctx.save()
+  ctx.lineCap='round'
+  ctx.lineJoin='round'
+
+  // 1) Narrative hand-drawn wooden branch growing from the left edge of the sidebar
+  const bx0=bell.branchStartX-2
+  const by0=bell.branchY-5*u
+  const kx=bell.x
+  const ky=bell.branchY
+  const tipX=kx+22*u
+  const tipY=ky-3.5*u
+
+  // Main tapered branch body (outer hand-drawn stroke + warm wood inner stroke)
+  const traceMainBranch=()=>{
+    ctx.beginPath()
+    ctx.moveTo(bx0,by0)
+    ctx.bezierCurveTo(
+      bx0+(kx-bx0)*0.38,by0+7.5*u,
+      kx-16*u,ky+2.5*u,
+      kx,ky,
+    )
+    ctx.quadraticCurveTo(kx+12*u,ky-1.2*u,tipX,tipY)
+  }
+  ctx.strokeStyle=palette.outline
+  ctx.lineWidth=6.2*u
+  traceMainBranch()
+  ctx.stroke()
+
+  ctx.strokeStyle=palette.wandStick
+  ctx.lineWidth=3.2*u
+  traceMainBranch()
+  ctx.stroke()
+
+  // Small upward secondary twig fork
+  const forkX=bx0+(kx-bx0)*0.54
+  const forkY=by0+4.2*u
+  const forkTipX=forkX+15*u
+  const forkTipY=forkY-13*u
+  ctx.strokeStyle=palette.outline
+  ctx.lineWidth=3.8*u
+  ctx.beginPath()
+  ctx.moveTo(forkX,forkY)
+  ctx.quadraticCurveTo(forkX+6*u,forkY-8*u,forkTipX,forkTipY)
+  ctx.stroke()
+  ctx.strokeStyle=palette.wandStick
+  ctx.lineWidth=1.8*u
+  ctx.stroke()
+
+  // Helper for soft hand-drawn leaves on the branch
+  const drawBranchLeaf=(lx:number,ly:number,rot:number,len:number)=>{
+    ctx.save()
+    ctx.translate(lx,ly)
+    ctx.rotate(rot+leafSway)
+    const traceLeaf=()=>{
+      ctx.beginPath()
+      ctx.moveTo(0,0)
+      ctx.quadraticCurveTo(len*0.42,-len*0.46,len,0)
+      ctx.quadraticCurveTo(len*0.42,len*0.46,0,0)
+      ctx.closePath()
+    }
+    traceLeaf()
+    ctx.fillStyle=palette.catnipFill
+    ctx.fill()
+    ctx.strokeStyle=palette.outline
+    ctx.lineWidth=1.6*u
+    ctx.stroke()
+    ctx.strokeStyle=palette.catnipVein
+    ctx.lineWidth=1.15*u
+    ctx.beginPath()
+    ctx.moveTo(len*0.16,0)
+    ctx.lineTo(len*0.76,0)
+    ctx.stroke()
+    ctx.restore()
+  }
+  drawBranchLeaf(forkTipX-1*u,forkTipY+1*u,-0.62,12.5*u)
+  drawBranchLeaf(forkTipX-6*u,forkTipY+4.5*u,-2.05,9.8*u)
+  drawBranchLeaf(tipX-2*u,tipY+0.5*u,-0.32,11.5*u)
+
+  // Tiny twine wrap tied around the branch at the hanging knot
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=2.0*u
+  ctx.beginPath()
+  ctx.moveTo(kx-2.2*u,ky-3.2*u)
+  ctx.lineTo(kx-1.4*u,ky+3.2*u)
+  ctx.moveTo(kx+1.4*u,ky-3.2*u)
+  ctx.lineTo(kx+2.2*u,ky+3.2*u)
+  ctx.stroke()
+
+  // 2) Hanging pendulum bell pivoting naturally from the branch knot (kx, ky)
+  ctx.save()
+  ctx.translate(kx,ky+1.5*u)
+  ctx.rotate(tilt)
+
+  // Soft warm hover glow behind the hanging bell
+  if(bell.hovered){
+    ctx.save()
+    ctx.globalAlpha=0.24
+    ctx.fillStyle=bell.active?palette.treatTubeStripe:palette.bellGold
+    ctx.beginPath()
+    ctx.arc(0,28*u,21*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Hanging twine string
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=1.7*u
+  ctx.beginPath()
+  ctx.moveTo(0,0)
+  ctx.lineTo(0,14.5*u)
+  ctx.stroke()
+
+  // Top metal eyelet loop of the bell
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=1.8*u
+  ctx.beginPath()
+  ctx.arc(0,16.5*u,2.8*u,0,Math.PI*2)
+  ctx.stroke()
+
+  // Classic flared hanging bell body (re-traced cleanly after clip so outline never drifts!)
+  const traceBellCup=()=>{
+    ctx.beginPath()
+    ctx.moveTo(0,18.2*u)
+    ctx.bezierCurveTo(7.2*u,18.2*u,9.4*u,24.8*u,10.8*u,31.2*u)
+    ctx.quadraticCurveTo(12.2*u,35.6*u,14.2*u,37.8*u)
+    ctx.quadraticCurveTo(14.8*u,39.4*u,12.2*u,39.6*u)
+    ctx.quadraticCurveTo(0,41.4*u,-12.2*u,39.6*u)
+    ctx.quadraticCurveTo(-14.8*u,39.4*u,-14.2*u,37.8*u)
+    ctx.quadraticCurveTo(-12.2*u,35.6*u,-10.8*u,31.2*u)
+    ctx.bezierCurveTo(-9.4*u,24.8*u,-7.2*u,18.2*u,0,18.2*u)
+    ctx.closePath()
+  }
+
+  // Hollow underside bell opening & swinging golden clapper pearl underneath
+  ctx.fillStyle='rgba(88, 66, 52, 0.34)'
+  ctx.beginPath()
+  ctx.ellipse(0,39.2*u,11.6*u,3.2*u,0,0,Math.PI*2)
+  ctx.fill()
+
+  const clapperDx=-Math.sin(tilt)*5.5*u
+  ctx.fillStyle=palette.bellGold
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=1.7*u
+  ctx.beginPath()
+  ctx.arc(clapperDx,41.8*u,3.3*u,0,Math.PI*2)
+  ctx.fill()
+  ctx.stroke()
+
+  // Fill bell cup with soft pale gold (1 cat) or rich radiant gold (2 cats)
+  traceBellCup()
+  ctx.fillStyle=bell.active?palette.bellGold:palette.sunCore
+  ctx.fill()
+
+  // Subtle inner metallic crescent shade (clipped cleanly inside bell cup)
+  ctx.save()
+  traceBellCup()
+  ctx.clip()
+  ctx.fillStyle=bell.active?'rgba(196, 134, 42, 0.28)':palette.bowlShade
+  ctx.beginPath()
+  ctx.ellipse(7.5*u,29*u,9*u,15*u,0.16,0,Math.PI*2)
+  ctx.fill()
+  // Soft warm rim band along lower bell skirt
+  ctx.strokeStyle=bell.active?'rgba(196, 134, 42, 0.34)':'rgba(148, 128, 114, 0.24)'
+  ctx.lineWidth=2.0*u
+  ctx.beginPath()
+  ctx.moveTo(-12.5*u,36.2*u)
+  ctx.quadraticCurveTo(0,38.0*u,12.5*u,36.2*u)
+  ctx.stroke()
+  ctx.restore()
+
+  // Crisp hand-drawn outline around the exact bell cup path!
+  traceBellCup()
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=2.0*u
+  ctx.stroke()
+
+  // Glossy curved specular highlight on left cheek of bell
+  ctx.strokeStyle=palette.bubbleShine
+  ctx.lineWidth=2.1*u
+  ctx.beginPath()
+  ctx.moveTo(-5.8*u,23.5*u)
+  ctx.quadraticCurveTo(-7.2*u,28.5*u,-8.2*u,33.2*u)
+  ctx.stroke()
+
+  // Ribbon bow tied at the top of the bell:
+  // 1 cat = calm slate-blue bow (Siamese eyes); 2 cats = warm ginger bow + fluttering tails (Ginger kitten!)
+  const bowFill=bell.active?palette.treatTubeStripe:palette.eye
+  if(bell.active){
+    ctx.strokeStyle=bowFill
+    ctx.lineWidth=2.2*u
+    ctx.beginPath()
+    ctx.moveTo(-2*u,17.2*u)
+    ctx.quadraticCurveTo(-7.5*u,21.5*u,-6.2*u,25.5*u)
+    ctx.moveTo(2*u,17.2*u)
+    ctx.quadraticCurveTo(7.5*u,21.5*u,6.2*u,25.5*u)
+    ctx.stroke()
+  }
+  ctx.fillStyle=bowFill
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=1.5*u
+  ctx.beginPath()
+  ctx.ellipse(-4.6*u,15.6*u,4.4*u,2.5*u,-0.28,0,Math.PI*2)
+  ctx.fill()
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.ellipse(4.6*u,15.6*u,4.4*u,2.5*u,0.28,0,Math.PI*2)
+  ctx.fill()
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(0,15.8*u,2.1*u,0,Math.PI*2)
+  ctx.fill()
+  ctx.stroke()
+
+  // Ringing sound-wave arcs when actively chiming (or gently on hover)
+  const ringMag=Math.min(1,Math.abs(bell.ringAngle)*3.2)
+  if(ringMag>0.12){
+    ctx.save()
+    ctx.globalAlpha=ringMag*0.88
+    ctx.strokeStyle=palette.sparkle
+    ctx.lineWidth=1.8*u
+    ctx.beginPath()
+    ctx.arc(-16*u,31*u,6.2*u,Math.PI*0.72,Math.PI*1.28)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(16*u,31*u,6.2*u,-Math.PI*0.28,Math.PI*0.28)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  ctx.restore()
+  ctx.restore()
+}

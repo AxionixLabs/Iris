@@ -6,13 +6,31 @@
  *   支持悬停蹭鼠标、点击抚摸/打断睡觉、老鼠追逐、小鸟掉落事件与侧边栏猫粮碗互动。
  */
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseLayout,type SiameseRect} from './renderer'
+import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseItemAnchor,type SiameseLayout,type SiameseRect} from './renderer'
 import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps} from '../types'
 
 const INTERACTIVE_SELECTOR='button,a,input,textarea,select,[role="button"],[role="option"],[role="tab"],[role="menuitem"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"],[data-control="dropdownOption"],.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay'
 const STEALABLE_SELECTOR='[data-control="button"]:not([data-variant="iconQuiet"]),[data-control="dropdown"],[data-control="listItem"]'
+const ITEM_ANCHOR_SELECTOR='[data-control="card"],[data-scene-region="panel"],[data-control="button"]:not([data-variant="iconQuiet"]),[data-control="dropdown"],[data-control="field"]'
 const OCCLUDER_SELECTOR='[data-scene-region="panel"],[data-control="card"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"]'
 const PROTECTED_MEDIA_SELECTOR='[data-scene-region="media"],[data-scene-region="overlay"]'
+const COMPANION_STORAGE_KEY='iris.siameseCat.companionEnabled'
+
+function readCompanionEnabled():boolean{
+  try{
+    return window.localStorage.getItem(COMPANION_STORAGE_KEY)==='1'
+  }catch{
+    return false
+  }
+}
+
+function writeCompanionEnabled(enabled:boolean){
+  try{
+    window.localStorage.setItem(COMPANION_STORAGE_KEY,enabled?'1':'0')
+  }catch{
+    // ignore storage errors
+  }
+}
 
 // Prelude 挂载在旧主题包激活期间，需自带最小作用域几何样式以覆盖在窗口最上层（不拦截鼠标事件）。
 const entranceStyles=`
@@ -72,6 +90,7 @@ function measureLayout(root:HTMLElement):SiameseLayout{
 
   const occluders:SiameseRect[]=[]
   const mediaRects:SiameseRect[]=[]
+  const itemAnchors:SiameseItemAnchor[]=[]
   let mainRectOut:SiameseRect|undefined
   const mainEl=root.querySelector<HTMLElement>('main')
   if(mainEl){
@@ -107,9 +126,24 @@ function measureLayout(root:HTMLElement):SiameseLayout{
       const r=clipToMain(el.getBoundingClientRect())
       if(r&&getComputedStyle(el).visibility!=='hidden')occluders.push(r)
     }
+    for(const el of mainEl.querySelectorAll<HTMLElement>(ITEM_ANCHOR_SELECTOR)){
+      if(el.closest(`${PROTECTED_MEDIA_SELECTOR},.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay,[data-control="dropdownPopup"]`))continue
+      if(el.matches(':disabled,[aria-disabled="true"],[aria-hidden="true"]'))continue
+      const b=el.getBoundingClientRect()
+      if(b.width<64||b.height<26)continue
+      if(b.left<mainRect.left+6||b.right>mainRect.right-6||b.top<mainRect.top+14||b.bottom>mainRect.bottom-10)continue
+      const cs=getComputedStyle(el)
+      if(cs.visibility==='hidden'||cs.display==='none'||Number.parseFloat(cs.opacity)<0.2)continue
+      const ax=(b.right-rootRect.left-18)*scaleX
+      const ay=(b.top-rootRect.top-2)*scaleY
+      if(mediaRects.some(m=>ax>=m.x-18&&ax<=m.x+m.width+18&&ay>=m.y-18&&ay<=m.y+m.height+18))continue
+      if(itemAnchors.some(a=>Math.hypot(a.x-ax,a.y-ay)<110))continue
+      itemAnchors.push({x:ax,y:ay,width:b.width*scaleX,height:b.height*scaleY})
+      if(itemAnchors.length>=14)break
+    }
   }
 
-  return{width,height,sidebar,topbarBottom,footerTop,mainRect:mainRectOut,occluders,mediaRects}
+  return{width,height,sidebar,topbarBottom,footerTop,mainRect:mainRectOut,occluders,mediaRects,itemAnchors}
 }
 
 function shouldSkipMotion(){
@@ -274,6 +308,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     try{
       renderer=createSiameseRenderer(canvas,latest.current.tone,applyCursor,{
         startSleeping:Boolean(latest.current.entrance),
+        companionEnabled:readCompanionEnabled(),
         foregroundCanvas:fgCanvasRef.current,
       })
     }catch{
@@ -456,6 +491,25 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         event.stopPropagation()
         return
       }
+      // 捕获阶段优先检测挂在控件角上的互动小物（小鱼干/猫条/逗猫棒/猫薄荷/铃铛球），防止误触底层按钮
+      if(event.type==='pointerdown'&&event instanceof PointerEvent&&event.button===0&&!draggingCat&&!draggingItem){
+        const state=latest.current
+        if(state.visible&&!state.videoActive&&!state.highContrast&&!state.reducedMotion&&!isDragRegion(event.target)){
+          const {x,y}=toLocalCoords(event)
+          if(renderer.startDragItem(x,y)){
+            event.preventDefault()
+            event.stopPropagation()
+            draggingItem=true
+            hoveredControlEl=null
+            hoveredControlSince=0
+            renderer.setHover(null)
+            root.dataset.siameseDragging='true'
+            armDragClickSuppress()
+            window.getSelection()?.removeAllRanges()
+            return
+          }
+        }
+      }
       if(!(event.target instanceof Node))return
       // 拦截救援点击（含正在弹回中的那一次 click），防止误触发按钮原业务动作
       if(returningEl&&event.type==='click'&&returningEl.contains(event.target)){
@@ -475,6 +529,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let holdTimer=0
     let holdTriggered=false
     let draggingCat=false
+    let draggingItem=false
     let dragSuppressClick=false
     let dragSuppressTimer=0
     let pendingCatDown:{x:number;y:number}|null=null
@@ -497,9 +552,18 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       renderer.endDragCat()
     }
 
+    const endDragItem=(suppressClick=false)=>{
+      if(!draggingItem)return
+      draggingItem=false
+      delete root.dataset.siameseDragging
+      if(suppressClick)armDragClickSuppress()
+      renderer.endDragItem()
+    }
+
     const cancelHold=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
       if(draggingCat)endDrag(false)
+      if(draggingItem)endDragItem(false)
       if(holdTriggered){
         holdTriggered=false
         renderer.endHoldPet()
@@ -519,12 +583,23 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onSelectStart=(event:Event)=>{
-      if(draggingCat||pendingCatDown||holdTriggered){
+      if(draggingCat||draggingItem||pendingCatDown||holdTriggered){
         event.preventDefault()
       }
     }
 
     const onPointerMove=(event:PointerEvent)=>{
+      if(draggingItem){
+        const state=latest.current
+        if(!state.visible||state.videoActive||state.highContrast||(event.buttons&1)===0||!renderer.isDraggingItem()){
+          endDragItem(false)
+          return
+        }
+        renderer.notifyActivity()
+        const {x,y}=toLocalCoords(event)
+        renderer.moveDragItem(x,y)
+        return
+      }
       if(draggingCat){
         const state=latest.current
         if(!state.visible||state.videoActive||state.highContrast||(event.buttons&1)===0){
@@ -573,6 +648,12 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
           holdOrigin=null
         }
       }
+      if(inMainArea&&!state.reducedMotion&&renderer.hitTestItem(x,y)){
+        hoveredControlEl=null
+        hoveredControlSince=0
+        renderer.setHover('item')
+        return
+      }
       if(!stolenEl&&!state.reducedMotion){
         const candidate=findStealableControl(event.target)
         if(candidate!==hoveredControlEl){
@@ -615,6 +696,10 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       if(hit==='bowl'){
         renderer.triggerPour()
         if(state.reducedMotion)renderer.renderStatic()
+      }else if(hit==='bell'){
+        const nextEnabled=renderer.toggleCompanion()
+        writeCompanionEnabled(nextEnabled)
+        if(state.reducedMotion)renderer.renderStatic()
       }else if(hit==='carrier'){
         renderer.clickCarrier()
         if(state.reducedMotion)renderer.renderStatic()
@@ -633,7 +718,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
           renderer.startHoldPet(x,y)
           if(latest.current.reducedMotion)renderer.renderStatic()
         },280)
-      }else if(hit){
+      }else if(hit&&hit!=='item'){
         renderer.interactProp(hit,x,y)
         if(state.reducedMotion)renderer.renderStatic()
       }
@@ -642,7 +727,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     const onPointerUp=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
       holdOrigin=null
-      if(draggingCat){
+      if(draggingItem){
+        endDragItem(true)
+      }else if(draggingCat){
         endDrag(true)
       }else if(holdTriggered){
         holdTriggered=false
