@@ -17,7 +17,6 @@ import {
   type FishEntity,
   type LaserEntity,
   type LeafEntity,
-  type ShootingStarEntity,
   type SunbeamEntity,
   type YarnEntity,
 } from './decorations'
@@ -57,7 +56,7 @@ export interface SiameseCarryUpdate{
 }
 
 export type SiameseHitTarget='cat'|'bowl'|'yarn'|'box'|'fish'|'butterfly'|'leaf'|'sunbeam'|null
-export type SiameseCursorMode='default'|'pointer'|'mouse-toy'
+export type SiameseCursorMode='default'|'pointer'|'mouse-toy'|'grabbing'
 
 export interface SiameseRendererOptions{
   startSleeping?:boolean
@@ -82,6 +81,10 @@ export interface SiameseRenderer{
   petCat(x:number,y:number):void
   startHoldPet(x:number,y:number):void
   endHoldPet():void
+  startDragCat(x:number,y:number):boolean
+  moveDragCat(x:number,y:number):void
+  endDragCat():void
+  isDraggingCat():boolean
   interactProp(target:Exclude<SiameseHitTarget,'cat'|'bowl'|null>,x:number,y:number):void
   notifyActivity():void
   canStartSteal():boolean
@@ -142,6 +145,8 @@ type CatState=
   |'steal-carry'
   |'steal-guard'
   |'steal-return'
+  |'dragged'
+  |'drag-fall'
   |'entry-peek'
   |'entry-run'
   |'entry-settle'
@@ -447,6 +452,20 @@ export function createSiameseRenderer(
     onUpdate:null as ((update:SiameseCarryUpdate)=>void)|null,
   }
 
+  // Scruff-drag & gravity-drop physics state
+  let dragActive=false
+  let dragTargetX=0
+  let dragTargetY=0
+  let dragPrevX=0
+  let dragSwingAngle=0
+  let dragSwingVel=0
+  let dragKickPhase=0
+  let fallVy=0
+  let fallTargetX=0
+  let fallTargetY=0
+  let dropPlayTimer=0
+  let pendingReturnHome=false
+
   let tone:ThemeTone=initialTone
   let palette:SiameseCanvasPalette=siamesePalettes[tone]
   let layout:SiameseLayout={width:960,height:720,sidebar:null,topbarBottom:54,footerTop:692}
@@ -578,10 +597,6 @@ export function createSiameseRenderer(
   const sunbeam:SunbeamEntity={
     phase:'none',x:0,y:0,rx:68,ry:18,alpha:0,timer:0,motePhase:0,
   }
-  let shootingStarCooldown=10+Math.random()*8
-  const shootingStar:ShootingStarEntity={
-    active:false,x:0,y:0,vx:0,vy:0,life:0,maxLife:0.85,
-  }
   const yarn:YarnEntity={
     phase:'none',x:0,y:0,vx:0,rot:0,radius:14,timer:0,bats:0,trailX:[],trailY:[],
   }
@@ -626,7 +641,7 @@ export function createSiameseRenderer(
   const syncCursor=()=>{
     const catClickable=hover==='cat'&&!isRestingState()
     const propClickable=hover==='yarn'||hover==='box'||hover==='fish'||hover==='butterfly'||hover==='leaf'||hover==='sunbeam'
-    const next:SiameseCursorMode=chaseActive?'mouse-toy':(hover==='bowl'||catClickable||propClickable)?'pointer':'default'
+    const next:SiameseCursorMode=dragActive?'grabbing':chaseActive?'mouse-toy':(hover==='bowl'||catClickable||propClickable)?'pointer':'default'
     if(next!==cursorMode){
       cursorMode=next
       onCursorChange?.(next)
@@ -819,7 +834,7 @@ export function createSiameseRenderer(
     const side=x>b.minX+200?-1:1
     sunbeam.phase='appear'
     sunbeam.x=clamp(x+side*(115+Math.random()*55),b.minX+56,b.maxX-56)
-    sunbeam.y=homePoint().y+2
+    sunbeam.y=clamp(y+(Math.random()-0.5)*32,b.minY+16,b.maxY)+2
     sunbeam.rx=72
     sunbeam.ry=18
     sunbeam.alpha=0
@@ -829,11 +844,12 @@ export function createSiameseRenderer(
 
   const spawnYarn=()=>{
     const s=baseScale()
+    const b=propBounds()
     const fromLeft=x>layout.width*0.52
     const startX=fromLeft?(layout.sidebar?layout.sidebar.left+layout.sidebar.width+22:22):layout.width-20
     yarn.phase='rolling'
     yarn.x=startX
-    yarn.y=clamp(homePoint().y-10*s,layout.topbarBottom+110,layout.footerTop-18)
+    yarn.y=clamp(y-10*s+(Math.random()-0.5)*28,b.minY+12,b.maxY)
     yarn.vx=(fromLeft?1:-1)*(165+Math.random()*45)
     yarn.rot=0
     yarn.radius=14
@@ -851,7 +867,7 @@ export function createSiameseRenderer(
     leaf.y=layout.topbarBottom+16
     leaf.vx=(Math.random()-0.5)*16
     leaf.vy=38+Math.random()*14
-    leaf.groundY=homePoint().y-4
+    leaf.groundY=clamp(y-4+(Math.random()-0.5)*28,b.minY+18,b.maxY)
     leaf.rot=Math.random()*Math.PI
     leaf.swayPhase=Math.random()*Math.PI*2
     leaf.timer=0
@@ -862,7 +878,7 @@ export function createSiameseRenderer(
     const side=x>b.minX+180?-1:1
     laser.phase='active'
     laser.x=clamp(x+side*(115+Math.random()*75),b.minX,b.maxX)
-    laser.y=clamp(homePoint().y-(6+Math.random()*22),b.minY,b.maxY)
+    laser.y=clamp(y-(6+Math.random()*22)+(Math.random()-0.5)*46,b.minY+12,b.maxY)
     laser.timer=0
     laser.jumpsLeft=2
     laser.pounceCount=0
@@ -874,7 +890,7 @@ export function createSiameseRenderer(
     const side=x>b.minX+210?-1:1
     box.phase='appear'
     box.x=clamp(x+side*(135+Math.random()*55),b.minX+36,b.maxX-36)
-    box.y=homePoint().y
+    box.y=clamp(y+(Math.random()-0.5)*30,b.minY+18,b.maxY)
     box.alpha=0
     box.scale=0.72
     box.shake=0
@@ -889,7 +905,7 @@ export function createSiameseRenderer(
     fish.x=clamp(x+side*(105+Math.random()*65),b.minX,b.maxX)
     fish.y=layout.topbarBottom+16
     fish.vy=55
-    fish.groundY=homePoint().y-4
+    fish.groundY=clamp(y-4+(Math.random()-0.5)*26,b.minY+18,b.maxY)
     fish.rot=-0.25+Math.random()*0.5
     fish.squash=1
     fish.timer=0
@@ -950,9 +966,9 @@ export function createSiameseRenderer(
     if(!changed||isPrelude||!initializedPos)return
     const u=0.78*baseScale()
     const busy=
-      chaseActive||pourTimer>0||holdPetActive||steal.active||
+      chaseActive||pourTimer>0||holdPetActive||steal.active||dragActive||
       state==='eating'||state==='walk-to-bowl'||state==='alert'||
-      state==='hop-to-front'||state==='hop-to-back'||state==='tsundere-swat'
+      state==='hop-to-front'||state==='hop-to-back'||state==='tsundere-swat'||state==='dragged'||state==='drag-fall'
 
     if(nextTone==='dark'){
       // Day -> Night: clear daytime props, yawn & curl up into peaceful night sleep
@@ -1143,6 +1159,95 @@ export function createSiameseRenderer(
     }
   }
 
+  const isDraggingCat=()=>dragActive
+
+  const startDragCat=(px:number,py:number)=>{
+    if(isPrelude)return false
+    inactivityTimer=0
+    if(steal.active)releaseStolenControl(false)
+    if(chaseActive)cancelChase()
+    if(holdPetActive)holdPetActive=false
+    if(deepSleep)popSleepBubble(false)
+    if(box.phase==='occupied'){box.phase='fade';box.shake=4}
+    startleBird()
+
+    const u=0.78*baseScale()
+    dragActive=true
+    catOnForeground=true
+    foregroundTimer=0
+    uncoveredTimer=0
+    dropPlayTimer=0
+    pendingReturnHome=false
+    // Clear stale action blends & keep sitBlend=1 so release transitions seamlessly into drawSitCat without pose flashing
+    sitBlend=1
+    walkBlend=0
+    runBlend=0
+    stretchBlend=0
+    bellyBlend=0
+    scratchBlend=0
+    groomBlend=0
+    kneadBlend=0
+    swatExtend=0
+    rubOffsetX=0
+    rubOffsetY=0
+    headDrop=0
+    headTilt=0
+    dragTargetX=clamp(px,46,Math.max(46,layout.width-46))
+    dragTargetY=clamp(py+123*u,layout.topbarBottom+132*u,Math.max(layout.topbarBottom+132*u,layout.footerTop-6))
+    dragPrevX=x
+    dragSwingAngle=0
+    dragSwingVel=0
+    squashX=0.90
+    squashY=1.14
+    enterState('dragged',0)
+    syncCursor()
+    return true
+  }
+
+  const moveDragCat=(px:number,py:number)=>{
+    if(!dragActive)return
+    inactivityTimer=0
+    const u=0.78*baseScale()
+    dragTargetX=clamp(px,46,Math.max(46,layout.width-46))
+    dragTargetY=clamp(py+123*u,layout.topbarBottom+132*u,Math.max(layout.topbarBottom+132*u,layout.footerTop-6))
+  }
+
+  const endDragCat=()=>{
+    if(!dragActive)return
+    dragActive=false
+    const s=baseScale()
+    const u=0.78*s
+    const home=homePoint()
+    const feed=feedTarget()
+    const hasFood=foodLevel>0.02||pourTimer>0
+
+    if(hasFood&&bowlPosition()&&Math.hypot(x-feed.x,y-feed.y)<=105*s){
+      // Shortcut: released right beside the filled food bowl -> settle at bowl & eat!
+      fallTargetX=feed.x
+      fallTargetY=feed.y
+    }else{
+      // Stay on the exact 2D planar drop spot (only nudging out of sidebar / protected media regions)
+      const sbRight=layout.sidebar?layout.sidebar.left+layout.sidebar.width+68*s:68*s
+      const minSafeX=Math.min(sbRight,layout.width-90)
+      const maxSafeX=Math.max(minSafeX+20,layout.width-74*s)
+      const minSafeY=Math.max(layout.topbarBottom+104*u,138)
+      const maxSafeY=Math.max(minSafeY,layout.footerTop-10)
+      let safeX=clamp(x,minSafeX,maxSafeX)
+      let safeY=clamp(y,minSafeY,maxSafeY)
+      const testBox:SiameseRect={x:safeX-46*u,y:safeY-76*u,width:92*u,height:72*u}
+      if(computeRectCoverage(testBox,layout.mediaRects)>0){
+        safeX=home.x
+        safeY=home.y
+      }
+      fallTargetX=safeX
+      fallTargetY=safeY
+    }
+
+    fallVy=45
+    enterState('drag-fall',0)
+    syncCursor()
+  }
+
   const interactProp=(target:Exclude<SiameseHitTarget,'cat'|'bowl'|null>,px:number,py:number)=>{
     inactivityTimer=0
     const u=0.78*baseScale()
@@ -1198,7 +1303,7 @@ export function createSiameseRenderer(
   }
 
   const canStartSteal=()=>{
-    if(isPrelude||steal.active||stealCooldown>0||chaseActive||pourTimer>0||holdPetActive||!fgCtx)return false
+    if(isPrelude||steal.active||stealCooldown>0||chaseActive||pourTimer>0||holdPetActive||dragActive||!fgCtx)return false
     return(
       state==='sit-calm'||state==='sit-meow'||state==='yawn'||state==='groom'||
       state==='head-tilt'||state==='loaf-happy'||state==='knead'||state==='belly-roll'||
@@ -2573,6 +2678,208 @@ export function createSiameseRenderer(
     ctx.restore()
   }
 
+  // Scruff-picked dangling Siamese kitten pose — matches drawSitCat's exact 0.90 scale, 3/4 silhouette, ears, fluff ticks, face & plush snowball tail!
+  const drawDraggedCat=(u:number,lw:number)=>{
+    ctx.save()
+    // Pivot at neck scruff (0, -95*u) matching drawSitCat's (80*u, 18*u) at 0.90 scale so pickup has zero size/shape pop
+    ctx.translate(0,-95*u)
+    ctx.rotate(dragSwingAngle*(facingScale>=0?1:-1))
+    ctx.scale(0.90,0.90)
+    ctx.translate(-80*u,-18*u)
+
+    const kickA=Math.sin(dragKickPhase)*6.5*u
+    const kickB=Math.sin(dragKickPhase+Math.PI)*6.5*u
+    const wag=Math.sin(dragKickPhase*0.72)*0.15
+
+    // Two chubby dangling hind paws peeking & kicking gently below the elongated mochi tummy (stays cleanly above planar shadow!)
+    drawSoftPawBun(54*u+kickA*0.35,128*u+Math.max(0,kickA)*0.28,14.0*u,11.5*u,lw*0.92,u,false)
+    drawSoftPawBun(94*u+kickB*0.35,129*u+Math.max(0,kickB)*0.28,14.0*u,11.5*u,lw*0.92,u,false)
+
+    // Main pear-mochi silhouette: exact drawSitCat head/ears/cheeks (y=9..78), softly elongated downward by gravity (y=78..131)
+    ctx.beginPath()
+    ctx.moveTo(48*u,129*u)
+    ctx.bezierCurveTo(33*u,124*u,27*u,110*u,25*u,91*u)
+    ctx.bezierCurveTo(23*u,78*u,16*u,65*u,17*u,52*u)
+    ctx.bezierCurveTo(18*u,41*u,26*u,35*u,33*u,28*u)
+    ctx.bezierCurveTo(37*u,16*u,45*u,9*u,53*u,9*u)
+    ctx.bezierCurveTo(61*u,9*u,69*u,16*u,80*u,17*u)
+    ctx.bezierCurveTo(89*u,18*u,97*u,25*u,107*u,26*u)
+    ctx.bezierCurveTo(118*u,26*u,127*u,29*u,127*u,40*u)
+    ctx.bezierCurveTo(127*u,51*u,124*u,63*u,124*u,76*u)
+    ctx.bezierCurveTo(125*u,92*u,127*u,108*u,122*u,120*u)
+    ctx.bezierCurveTo(115*u,131*u,96*u,134*u,74*u,132*u)
+    ctx.bezierCurveTo(60*u,132*u,54*u,131*u,48*u,129*u)
+    ctx.closePath()
+    ctx.fillStyle=palette.body
+    ctx.fill()
+
+    // Exact signature Siamese mocha airbrush points (left ear, right temple/ear, soft tummy/paw points)
+    ctx.save()
+    ctx.clip()
+    drawSoftShade(53*u,22*u,23*u,20*u,-0.18,0.86)
+    drawSoftShade(108*u,40*u,32*u,25*u,0.25,1.0)
+    drawSoftShade(44*u,114*u,19*u,14*u,0,0.58)
+    drawSoftShade(76*u,118*u,18*u,14*u,0,0.52)
+    ctx.restore()
+
+    // Exact warm-taupe broken hand-drawn outline matching drawSitCat
+    ctx.strokeStyle=palette.outline
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+    ctx.lineWidth=lw
+
+    // Left ear arch
+    ctx.beginPath()
+    ctx.moveTo(32*u,30*u)
+    ctx.bezierCurveTo(36*u,16*u,45*u,9*u,53*u,9*u)
+    ctx.bezierCurveTo(60*u,9*u,65*u,13*u,68*u,16*u)
+    ctx.stroke()
+
+    // Forehead / scruff pinch stroke
+    ctx.lineWidth=lw*0.96
+    ctx.beginPath()
+    ctx.moveTo(75*u,18*u)
+    ctx.quadraticCurveTo(82*u,17*u,91*u,22*u)
+    ctx.stroke()
+
+    // Right ear curved dome
+    ctx.lineWidth=lw
+    ctx.beginPath()
+    ctx.moveTo(99*u,27*u)
+    ctx.bezierCurveTo(109*u,25*u,124*u,26*u,127*u,36*u)
+    ctx.quadraticCurveTo(128*u,45*u,125*u,54*u)
+    ctx.stroke()
+
+    // Upper-left cheek fluff ticks + round C-cheek + lower-left fluff ticks
+    drawCatFluffTicks(32*u,34*u,0.65,2,lw*0.70,0.68*u)
+    ctx.lineWidth=lw
+    ctx.beginPath()
+    ctx.moveTo(26*u,39*u)
+    ctx.bezierCurveTo(16*u,44*u,15*u,58*u,23*u,66*u)
+    ctx.stroke()
+    drawCatFluffTicks(22*u,74*u,0.28,2,lw*0.68,0.65*u)
+
+    // Gently elongated left flank & soft bottom belly curve
+    ctx.lineWidth=lw
+    ctx.beginPath()
+    ctx.moveTo(25*u,86*u)
+    ctx.bezierCurveTo(25*u,104*u,31*u,120*u,44*u,127*u)
+    ctx.stroke()
+    ctx.lineWidth=lw*0.94
+    ctx.beginPath()
+    ctx.moveTo(64*u,131*u)
+    ctx.quadraticCurveTo(79*u,133*u,94*u,131*u)
+    ctx.stroke()
+
+    // Right flank organic broken strokes
+    ctx.lineWidth=lw*0.90
+    ctx.beginPath()
+    ctx.moveTo(124*u,63*u)
+    ctx.quadraticCurveTo(123*u,72*u,125*u,80*u)
+    ctx.stroke()
+    ctx.lineWidth=lw*0.95
+    ctx.beginPath()
+    ctx.moveTo(126*u,90*u)
+    ctx.bezierCurveTo(127*u,101*u,125*u,112*u,120*u,120*u)
+    ctx.stroke()
+
+    // Two dangling plump front marshmallow paws tucked forward & paddling gently
+    drawSoftPawBun(39*u+kickB*0.32,107*u+kickB*0.32,14.5*u,13.0*u,lw*0.94,u,false)
+    drawSoftPawBun(74*u+kickA*0.32,111*u+kickA*0.32,14.5*u,13.0*u,lw*0.94,u,false)
+
+    // Plush curved tail-stem bridge + huge ultra-round snowball tail drooping gently behind right hip
+    ctx.beginPath()
+    ctx.moveTo(118*u,96*u)
+    ctx.bezierCurveTo(132*u,98*u,139*u,108*u,136*u,121*u)
+    ctx.bezierCurveTo(133*u,130*u,122*u,134*u,111*u,125*u)
+    ctx.closePath()
+    ctx.fillStyle=palette.body
+    ctx.fill()
+
+    ctx.strokeStyle=palette.outline
+    ctx.lineWidth=lw
+    ctx.beginPath()
+    ctx.moveTo(129*u,98*u)
+    ctx.bezierCurveTo(138*u,107*u,138*u,119*u,130*u,127*u)
+    ctx.stroke()
+
+    ctx.save()
+    ctx.translate(107*u,122*u)
+    ctx.rotate(0.28+wag)
+    const dragTailRx=26.0*u
+    const dragTailRy=23.0*u
+    ctx.beginPath()
+    ctx.ellipse(0,0,dragTailRx,dragTailRy,0,0,Math.PI*2)
+    ctx.fillStyle=palette.body
+    ctx.fill()
+    ctx.save()
+    ctx.clip()
+    drawSoftShade(0,2.0*u,23.0*u,20.5*u,0,0.98)
+    ctx.restore()
+    ctx.strokeStyle=palette.outline
+    ctx.lineWidth=lw
+    ctx.lineCap='round'
+    ctx.beginPath()
+    ctx.ellipse(0,0,dragTailRx,dragTailRy,0,0.68*Math.PI,1.74*Math.PI)
+    ctx.stroke()
+    drawEllipseTailTufts(dragTailRx,dragTailRy,0.50*Math.PI,0.11*Math.PI,u,lw)
+    ctx.beginPath()
+    ctx.ellipse(0,0,dragTailRx,dragTailRy,0,-0.02*Math.PI,0.31*Math.PI)
+    ctx.stroke()
+    ctx.restore()
+
+    // Exact drawSitCat tilted Siamese face (same position 57*u, 52*u, same eye tilt & blushes!)
+    ctx.save()
+    ctx.translate(57*u,52*u)
+    drawSoftBlush(-22*u,-1*u,11.5*u,8.5*u,-0.1,0.94)
+    drawSoftBlush(24*u,6*u,12.0*u,9.0*u,0.1,0.94)
+
+    const hungryNow=foodLevel>0.02||pourTimer>0
+    const bowlPos=bowlPosition()
+    const swingDir=facingScale>=0?1:-1
+    let lx=clamp(dragSwingAngle*swingDir*5.5,-2.4,2.4)*u
+    let ly=0.8*u
+    if(hungryNow&&bowlPos){
+      lx=clamp((bowlPos.x-x)*facingScale*0.015,-2.6,2.6)*u
+      ly=clamp((bowlPos.y-(y-56*u))*0.014,-1.8,2.2)*u
+    }
+    ctx.fillStyle=palette.eye
+    const eScale=isNight()?1.10:1
+    ctx.beginPath()
+    ctx.ellipse(-13.2*u+lx,-6*u+ly,4.3*u*eScale,3.2*u*eScale,0.55,0,Math.PI*2)
+    ctx.ellipse(14.5*u+lx,0.3*u+ly,4.3*u*eScale,3.2*u*eScale,-0.18,0,Math.PI*2)
+    ctx.fill()
+
+    // Mouth: cute surprised pink bean mouth when swung fast or hungry, else signature tiny 'w'
+    if(hungryNow||Math.abs(dragSwingAngle)>0.15){
+      const mw=5.2*u
+      const mh=5.8*u
+      const my=3.2*u
+      ctx.beginPath()
+      ctx.moveTo(-mw,my-mh*0.65)
+      ctx.quadraticCurveTo(-mw*0.45,my-mh*0.25,-0.5*u,my-mh*0.6)
+      ctx.quadraticCurveTo(mw*0.45,my-mh*0.2,mw,my-mh*0.52)
+      ctx.bezierCurveTo(mw*1.38,my+mh*0.52,mw*0.75,my+mh*1.22,-0.8*u,my+mh*1.16)
+      ctx.bezierCurveTo(-mw*0.85,my+mh*1.12,-mw*1.35,my+mh*0.4,-mw,my-mh*0.65)
+      ctx.closePath()
+      ctx.fillStyle=palette.mouthFill
+      ctx.fill()
+      ctx.strokeStyle=palette.outline
+      ctx.lineWidth=2.55*u
+      ctx.stroke()
+    }else{
+      ctx.strokeStyle=palette.outline
+      ctx.lineWidth=2.55*u
+      ctx.beginPath()
+      ctx.moveTo(-5.5*u,-1.5*u)
+      ctx.quadraticCurveTo(-3.0*u,2.0*u,-0.5*u,-1.0*u)
+      ctx.quadraticCurveTo(2.0*u,2.2*u,4.5*u,-0.8*u)
+      ctx.stroke()
+    }
+    ctx.restore()
+    ctx.restore()
+  }
+
   // 3) Stretching Siamese Cat (tucked +20% thicker articulated feline hind limbs!)
   const drawStretchCat=(u:number,lw:number)=>{
     ctx.save()
@@ -2956,22 +3263,23 @@ export function createSiameseRenderer(
       state==='steal-approach'||state==='steal-grab'||state==='steal-carry'||state==='steal-return'
     )eyeMode='wide'
 
-    const isMoving=walkBlend>=0.45
+    const isDragged=state==='dragged'||(state==='drag-fall'&&jumpOffsetY>14*u)
+    const isMoving=!isDragged&&walkBlend>=0.45
     const isRunning=isMoving&&runBlend>=0.5
-    const isStretching=!isMoving&&stretchBlend>=0.35
-    const isBelly=!isMoving&&!isStretching&&bellyBlend>=0.45
-    const isSitting=!isMoving&&!isStretching&&!isBelly&&sitBlend>=0.5
+    const isStretching=!isDragged&&!isMoving&&stretchBlend>=0.35
+    const isBelly=!isDragged&&!isMoving&&!isStretching&&bellyBlend>=0.45
+    const isSitting=!isDragged&&!isMoving&&!isStretching&&!isBelly&&sitBlend>=0.5
 
     ctx.save()
     ctx.translate(x,y)
 
-    // Smoothly interpolated ground contact shadow (shrinks softly during hops/leaps)
+    // Smoothly interpolated planar contact shadow directly underneath cat on the 2D layout plane
     const runShadow=sampleGaitPose(pawCycles).shadow
     const idleShadow=lerp(62,48,sitBlend)
     const restShadow=lerp(lerp(idleShadow,74,stretchBlend),60,bellyBlend)
     const moveShadow=lerp(54,runShadow,runBlend)
-    const jumpScale=clamp(1-jumpOffsetY/(140*u),0.55,1)
-    const shadowRx=lerp(restShadow,moveShadow,walkBlend)*u*jumpScale
+    const jumpScale=clamp(1-jumpOffsetY/(140*u),0.52,1)
+    const shadowRx=(isDragged?48:lerp(restShadow,moveShadow,walkBlend))*u*jumpScale
 
     if(state!=='box-inside'){
       ctx.fillStyle=palette.shadow
@@ -2980,7 +3288,7 @@ export function createSiameseRenderer(
       ctx.fill()
     }
 
-    // Lift cat above ground during hops, startle jumps, butterfly swats & laser pounces
+    // Lift cat slightly off the 2D plane during drag, hops, startle jumps, butterfly swats & laser pounces
     if(jumpOffsetY>0.1)ctx.translate(0,-jumpOffsetY)
     // Peek height inside cardboard box (C3 clicks make cat pop slightly higher!)
     if(state==='box-inside')ctx.translate(0,-(10+box.peekBoost*14)*u)
@@ -2988,7 +3296,10 @@ export function createSiameseRenderer(
     // Continuous posture-bridge squash/stretch easing so sit <-> loaf <-> walk <-> stretch flow seamlessly across blend thresholds
     let poseScaleX=1
     let poseScaleY=1
-    if(isRunning){
+    if(isDragged){
+      poseScaleX=1
+      poseScaleY=1
+    }else if(isRunning){
       const ease=clamp((walkBlend-0.45)/0.55,0,1)
       poseScaleX=lerp(1.06,1,ease)
       poseScaleY=lerp(0.94,1,ease)
@@ -3019,7 +3330,9 @@ export function createSiameseRenderer(
 
     ctx.scale(facingScale*squashX*poseScaleX*hopDepthScale,squashY*poseScaleY*hopDepthScale)
 
-    if(isRunning){
+    if(isDragged){
+      drawDraggedCat(u,lw)
+    }else if(isRunning){
       drawRunCat(u,lw,eyeMode)
     }else if(isMoving){
       drawStrollCat(u,lw,eyeMode)
@@ -3214,7 +3527,7 @@ export function createSiameseRenderer(
       ctx.clip()
       fillSiamesePaper(ctx,layout.width,layout.height,palette)
       if(isNight()){
-        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette,shootingStar)
+        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette)
       }else{
         drawDaySkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette)
       }
@@ -3266,12 +3579,14 @@ export function createSiameseRenderer(
     const drawInFg=!isPrelude&&catOnForeground&&fgCtx!==null
     if(!isPrelude){
       if(isNight()){
-        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette,shootingStar)
+        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette)
       }else{
         drawDaySkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette)
       }
       const bowl=bowlPosition()
       if(bowl)drawBowl(bowl.x,bowl.y)
+    }
+    const drawPropsBack=()=>{
       drawSunbeamProp(ctx,sunbeam,uDraw,palette)
       drawBoxBack(ctx,box,uDraw,palette)
       drawLaserProp(ctx,laser,uDraw,palette)
@@ -3280,12 +3595,14 @@ export function createSiameseRenderer(
       drawYarnProp(ctx,yarn,uDraw,palette)
       drawBird()
     }
+    const drawPropsFront=()=>{
+      drawBoxFront(ctx,box,uDraw,palette)
+      drawButterflyProp(ctx,butterfly,uDraw,palette)
+    }
     if(!drawInFg){
+      if(!isPrelude)drawPropsBack()
       drawCat()
-      if(!isPrelude){
-        drawBoxFront(ctx,box,uDraw,palette)
-        drawButterflyProp(ctx,butterfly,uDraw,palette)
-      }
+      if(!isPrelude)drawPropsFront()
       drawParticles()
       if(fgCtx&&fgDirty){
         fgCtx.setTransform(dpr,0,0,dpr,0,0)
@@ -3293,12 +3610,12 @@ export function createSiameseRenderer(
         fgDirty=false
       }
     }else{
-      drawBoxFront(ctx,box,uDraw,palette)
-      drawButterflyProp(ctx,butterfly,uDraw,palette)
       ctx=fgCtx
       ctx.setTransform(dpr,0,0,dpr,0,0)
       ctx.clearRect(0,0,layout.width,layout.height)
+      drawPropsBack()
       drawCat()
+      drawPropsFront()
       drawParticles()
       fgDirty=true
       ctx=bgCtx
@@ -3388,32 +3705,6 @@ export function createSiameseRenderer(
 
     if(!isPrelude){
       inactivityTimer+=dt
-      // Occasional delicate shooting star across the starry night sky
-      if(isNight()){
-        if(shootingStar.active){
-          shootingStar.life+=dt
-          shootingStar.x+=shootingStar.vx*dt
-          shootingStar.y+=shootingStar.vy*dt
-          if(shootingStar.life>=shootingStar.maxLife){
-            shootingStar.active=false
-            shootingStarCooldown=14+Math.random()*12
-          }
-        }else{
-          shootingStarCooldown-=dt
-          if(shootingStarCooldown<=0){
-            const sStar=baseScale()
-            shootingStar.active=true
-            shootingStar.x=layout.width*(0.35+Math.random()*0.48)
-            shootingStar.y=layout.topbarBottom+(18+Math.random()*58)*sStar
-            shootingStar.vx=-(240+Math.random()*95)*sStar
-            shootingStar.vy=(85+Math.random()*45)*sStar
-            shootingStar.life=0
-            shootingStar.maxLife=0.78+Math.random()*0.22
-          }
-        }
-      }else{
-        shootingStar.active=false
-      }
 
       // C4: Long inactivity triggers deep sleep + breathing snot bubble (faster at night: 35s vs day: 75s)
       if(state==='sleeping'&&inactivityTimer>=deepSleepThreshold()&&!deepSleep){
@@ -3426,7 +3717,7 @@ export function createSiameseRenderer(
       // Occlusion check: if covered by UI panels/controls >= 5s (and NOT over protected media), hop cleanly to foreground!
       if(stealCooldown>0)stealCooldown=Math.max(0,stealCooldown-dt)
       if(hopCooldown>0)hopCooldown=Math.max(0,hopCooldown-dt)
-      if(fgCtx&&!steal.active&&state!=='hop-to-front'&&state!=='hop-to-back'&&state!=='steal-return'){
+      if(fgCtx&&!steal.active&&!dragActive&&state!=='hop-to-front'&&state!=='hop-to-back'&&state!=='steal-return'&&state!=='dragged'&&state!=='drag-fall'){
         const catBox:SiameseRect={x:x-46*u,y:y-76*u,width:92*u,height:72*u}
         const overMedia=computeRectCoverage(catBox,layout.mediaRects)>0
         const coverRatio=overMedia?0:computeRectCoverage(catBox,layout.occluders)
@@ -3472,10 +3763,7 @@ export function createSiameseRenderer(
           }
         }else{
           foregroundTimer+=dt
-          if(state==='box-approach'||state==='box-inside'){
-            // Keep cardboard box front flap occlusion accurate
-            catOnForeground=false
-          }else if(overMedia){
+          if(overMedia){
             hopApexSwitched=false
             hopLanded=false
             hopCooldown=6.0
@@ -3494,6 +3782,20 @@ export function createSiameseRenderer(
               hopCooldown=9.0
               enterState('hop-to-back',0.84)
             }
+          }
+        }
+      }
+
+      // Post-drop play timer: after playing at the drop spot for a bit, naturally walk back to home corner!
+      if(pendingReturnHome&&!dragActive&&!steal.active&&!chaseActive&&pourTimer<=0&&!holdPetActive){
+        if(dropPlayTimer>0){
+          dropPlayTimer=Math.max(0,dropPlayTimer-dt)
+        }else if(
+          state==='sit-calm'||state==='loaf-happy'||state==='groom'||state==='head-tilt'||state==='sleeping'
+        ){
+          pendingReturnHome=false
+          if(Math.hypot(homePoint().x-x,homePoint().y-y)>72){
+            enterState('walk-home',0)
           }
         }
       }
@@ -3805,7 +4107,74 @@ export function createSiameseRenderer(
     const home=homePoint()
     const feed=feedTarget()
 
-    if(state==='steal-approach'){
+    if(state==='dragged'){
+      // Lifted slightly above the 2D layout plane: follow pointer smoothly with damped pendulum inertia swing!
+      catOnForeground=true
+      x=damp(x,dragTargetX,22,dt)
+      y=damp(y,dragTargetY,22,dt)
+      targetJumpY=28*u
+      const vx=(x-dragPrevX)/Math.max(0.008,dt)
+      dragPrevX=x
+      // Canvas +Y points down: positive clockwise rotation trails the hanging body LEFT when moving RIGHT (vx > 0)
+      const targetSwing=clamp(vx*0.00075,-0.42,0.42)
+      dragSwingVel+=(targetSwing-dragSwingAngle)*42*dt
+      dragSwingVel*=Math.exp(-7.5*dt)
+      dragSwingAngle=clamp(dragSwingAngle+dragSwingVel*dt,-0.46,0.46)
+      const hungryNow=foodLevel>0.02||pourTimer>0
+      dragKickPhase+=dt*(hungryNow?11.5:5.8)
+      targetSit=1
+      targetWalk=0
+      targetRun=0
+    }else if(state==='drag-fall'){
+      // Soft in-place planar set-down onto the released spot (no vertical drop to bottom of screen!)
+      fallVy=Math.min(480,fallVy+1400*dt)
+      jumpOffsetY=Math.max(0,jumpOffsetY-fallVy*dt)
+      targetJumpY=jumpOffsetY
+      x=damp(x,fallTargetX,14,dt)
+      y=damp(y,fallTargetY,14,dt)
+      dragSwingAngle=damp(dragSwingAngle,0,16,dt)
+      dragKickPhase+=dt*7.5
+      targetSit=1
+      targetWalk=0
+      targetRun=0
+      if(jumpOffsetY<=0.1){
+        jumpOffsetY=0
+        targetJumpY=0
+        x=fallTargetX
+        y=fallTargetY
+        dragSwingAngle=0
+        squashX=1.18
+        squashY=0.84
+        spawnParticle({kind:'sparkle',x:x-18*u,y:y-10*u,vx:-16,vy:-18,maxLife:0.55,size:6.5,rot:0.2,vrot:1.6})
+        spawnParticle({kind:'sparkle',x:x+18*u,y:y-10*u,vx:16,vy:-18,maxLife:0.55,size:6.5,rot:0.5,vrot:-1.6})
+
+        const hasFood=foodLevel>0.02||pourTimer>0
+        if(hasFood&&bowl){
+          if(Math.hypot(x-feed.x,y-feed.y)<=105*s){
+            // Released right beside filled bowl -> start eating immediately!
+            x=feed.x
+            y=feed.y
+            facing=-1
+            catOnForeground=false
+            dropPlayTimer=0
+            pendingReturnHome=false
+            enterState('eating',0)
+          }else{
+            // Released elsewhere on the plane while bowl still has food -> walk across plane to bowl!
+            facing=feed.x<x?-1:1
+            dropPlayTimer=0
+            pendingReturnHome=false
+            spawnParticle({kind:'alert',x,y:y-88*u,vx:0,vy:-16,maxLife:0.55,size:10.5,rot:0,vrot:0})
+            enterState('alert',0.35)
+          }
+        }else{
+          // Normal drop: stay & play right at this planar spot for 7–11s, then walk back to corner!
+          dropPlayTimer=7.0+Math.random()*4.0
+          pendingReturnHome=true
+          enterState('sit-calm',2.8)
+        }
+      }
+    }else if(state==='steal-approach'){
       // Stage 1: Dash briskly in foreground toward the hovered control!
       catOnForeground=true
       const side=x>=steal.origCx?1:-1
@@ -4448,6 +4817,7 @@ export function createSiameseRenderer(
       if(butterfly.phase!=='flutter'){
         enterState('sit-calm',2.4)
       }else{
+        const b=propBounds()
         targetSit=1
         facing=butterfly.x<x?-1:1
         targetEarFold=-0.24
@@ -4455,11 +4825,18 @@ export function createSiameseRenderer(
         targetTailWagAmp=0.48
         tailSpeed=8.2
         const dx=butterfly.x-x
-        if(Math.abs(dx)>64*s){
+        const desiredY=clamp(butterfly.baseY+72*s,b.minY+12,b.maxY)
+        const dy=desiredY-y
+        const dist=Math.hypot(dx,dy)
+        if(Math.abs(dx)>64*s||Math.abs(dy)>34*s){
           targetWalk=1
           targetRun=0
-          x+=Math.sign(dx)*Math.min(Math.abs(dx)-52*s,108*dt)
-          pawCycles+=1.8*dt
+          const stepDist=Math.min(dist,108*dt)
+          if(dist>1){
+            x+=(dx/dist)*stepDist
+            y+=(dy/dist)*stepDist
+          }
+          pawCycles+=stepDist/(64*s)
         }else{
           const swatIdx=Math.floor(stateTimer/1.15)
           const sub=stateTimer%1.15
@@ -4477,20 +4854,22 @@ export function createSiameseRenderer(
         if(stateTimer>=stateDuration)enterState('sit-calm',2.8)
       }
     }else if(state==='yarn-chase'){
-      // B2: Running to yarn ball & batting it playfully
+      // B2: Running in 2D plane to yarn ball & batting it playfully
       if(yarn.phase==='none'||yarn.phase==='exit'){
         enterState('sit-calm',2.5)
       }else{
         const dx=yarn.x-x
-        const dist=Math.abs(dx)
-        facing=dx<0?-1:1
+        const dy=(yarn.y+10*s)-y
+        const dist=Math.hypot(dx,dy)
+        if(Math.abs(dx)>4)facing=dx<0?-1:1
         if(dist>48*s){
           targetWalk=1
           targetRun=dist>105*s?1:0
           targetSit=0.5
           const spd=targetRun>0?158:106
-          const stepDist=Math.min(dist-40*s,spd*dt)
-          x+=Math.sign(dx)*stepDist
+          const stepDist=Math.min(Math.max(0,dist-40*s),spd*dt)
+          x+=(dx/dist)*stepDist
+          y+=(dy/dist)*stepDist
           pawCycles+=stepDist/(targetRun>0?108*s:66*s)
         }else{
           targetSit=1
@@ -4508,18 +4887,21 @@ export function createSiameseRenderer(
         }
       }
     }else if(state==='leaf-catch'){
-      // B3: Tracking falling leaf & catching it proudly under paw
+      // B3: Tracking falling leaf in 2D plane & catching it proudly under paw
       if(leaf.phase==='none'||leaf.phase==='blow'){
         enterState('sit-calm',2.4)
       }else if(leaf.phase==='falling'){
         const dx=leaf.x-x
-        facing=dx<0?-1:1
-        if(Math.abs(dx)>28*s){
+        const dy=(leaf.groundY+4)-y
+        const dist=Math.hypot(dx,dy)
+        if(Math.abs(dx)>4)facing=dx<0?-1:1
+        if(dist>28*s){
           targetWalk=1
           targetRun=0
           targetSit=0.5
-          const stepDist=Math.min(Math.abs(dx)-18*s,112*dt)
-          x+=Math.sign(dx)*stepDist
+          const stepDist=Math.min(Math.max(0,dist-18*s),112*dt)
+          x+=(dx/dist)*stepDist
+          y+=(dy/dist)*stepDist
           pawCycles+=stepDist/(64*s)
         }else{
           targetSit=1
@@ -4561,21 +4943,26 @@ export function createSiameseRenderer(
         }
       }
     }else if(state==='laser-pounce'){
-      // B4b: Pouncing toward the red dot -> dot teleports or vanishes!
+      // B4b: Pouncing in 2D plane toward the red dot -> dot teleports or vanishes!
       if(laser.phase!=='active'){
         enterState('sit-calm',2.4)
       }else{
         const dx=laser.x-x
-        facing=dx<0?-1:1
+        const dy=(laser.y+8*s)-y
+        const dist=Math.hypot(dx,dy)
+        if(Math.abs(dx)>4)facing=dx<0?-1:1
         targetWalk=1
         targetRun=1
         targetSit=0.5
         const p=clamp(stateTimer/Math.max(0.01,stateDuration),0,1)
         targetJumpY=Math.sin(p*Math.PI)*24*u
-        const stepDist=Math.min(Math.abs(dx),220*dt)
-        x+=Math.sign(dx)*stepDist
+        const stepDist=Math.min(dist,220*dt)
+        if(dist>1){
+          x+=(dx/dist)*stepDist
+          y+=(dy/dist)*stepDist
+        }
         pawCycles+=stepDist/(100*s)
-        if(Math.abs(laser.x-x)<34*s||stateTimer>=stateDuration){
+        if(Math.hypot(laser.x-x,(laser.y+8*s)-y)<34*s||stateTimer>=stateDuration){
           squashX=1.16
           squashY=0.85
           if(laser.jumpsLeft>0){
@@ -4583,7 +4970,7 @@ export function createSiameseRenderer(
             const b=propBounds()
             const side=x>b.minX+180?-1:1
             laser.x=clamp(x+side*(105+Math.random()*75),b.minX,b.maxX)
-            laser.y=clamp(home.y-(8+Math.random()*20),b.minY,b.maxY)
+            laser.y=clamp(y+(Math.random()-0.5)*90,b.minY+12,b.maxY)
             laserWigglePhase=0
             enterState('laser-stalk',0.62)
           }else{
@@ -4615,19 +5002,21 @@ export function createSiameseRenderer(
       }
       if(stateTimer>=stateDuration)enterState('sit-calm',2.8)
     }else if(state==='box-approach'){
-      // B5a: Trotting curiously to the cardboard box & hopping inside
+      // B5a: Trotting curiously in 2D plane to the cardboard box & hopping inside
       if(box.phase==='none'||box.phase==='fade'){
         enterState('sit-calm',2.4)
       }else{
         const dx=box.x-x
-        facing=dx<0?-1:1
-        if(Math.abs(dx)>14){
+        const dy=box.y-y
+        const dist=Math.hypot(dx,dy)
+        if(Math.abs(dx)>4)facing=dx<0?-1:1
+        if(dist>14){
           targetWalk=1
           targetRun=0
           targetSit=0.5
-          const stepDist=Math.min(Math.abs(dx),102*dt)
-          x+=Math.sign(dx)*stepDist
-          y=damp(y,box.y,6,dt)
+          const stepDist=Math.min(dist,102*dt)
+          x+=(dx/dist)*stepDist
+          y+=(dy/dist)*stepDist
           pawCycles+=stepDist/(64*s)
         }else{
           x=box.x
@@ -4678,19 +5067,21 @@ export function createSiameseRenderer(
         enterState(isNight()?'loaf-happy':'sit-calm',2.6)
       }
     }else if(state==='sunbeam-approach'){
-      // Daytime: happily trot into the warm sunlit patch and flop belly-up to sunbathe!
+      // Daytime: happily trot in 2D plane into the warm sunlit patch and flop belly-up to sunbathe!
       if(sunbeam.phase==='none'||sunbeam.phase==='fade'||isNight()){
         enterState('sit-calm',2.4)
       }else{
         const dx=sunbeam.x-x
-        facing=dx<0?-1:1
-        if(Math.abs(dx)>14){
+        const dy=(sunbeam.y-2)-y
+        const dist=Math.hypot(dx,dy)
+        if(Math.abs(dx)>4)facing=dx<0?-1:1
+        if(dist>14){
           targetWalk=1
           targetRun=0
           targetSit=0.5
-          const stepDist=Math.min(Math.abs(dx),104*dt)
-          x+=Math.sign(dx)*stepDist
-          y=damp(y,sunbeam.y-2,6,dt)
+          const stepDist=Math.min(dist,104*dt)
+          x+=(dx/dist)*stepDist
+          y+=(dy/dist)*stepDist
           pawCycles+=stepDist/(64*s)
         }else{
           x=sunbeam.x
@@ -4703,21 +5094,24 @@ export function createSiameseRenderer(
         }
       }
     }else if(state==='fish-approach'){
-      // B6a: Sniffing & happily trotting over to dropped dried fish
+      // B6a: Sniffing & happily trotting in 2D plane over to dropped dried fish
       if(fish.phase==='none'||fish.phase==='eaten'){
         enterState('sit-calm',2.4)
       }else{
         const targetX=fish.x+(x>=fish.x?34*u:-34*u)
+        const targetY=fish.groundY+4
         const dx=targetX-x
+        const dy=targetY-y
+        const dist=Math.hypot(dx,dy)
         facing=fish.x<x?-1:1
-        if(Math.abs(dx)>10){
+        if(dist>10){
           targetWalk=1
-          targetRun=Math.abs(dx)>90*s?1:0
+          targetRun=dist>90*s?1:0
           targetSit=0.5
           const spd=targetRun>0?148:106
-          const stepDist=Math.min(Math.abs(dx),spd*dt)
-          x+=Math.sign(dx)*stepDist
-          y=damp(y,fish.groundY+4,6,dt)
+          const stepDist=Math.min(dist,spd*dt)
+          x+=(dx/dist)*stepDist
+          y+=(dy/dist)*stepDist
           pawCycles+=stepDist/(targetRun>0?108*s:64*s)
         }else{
           facing=fish.x<x?-1:1
@@ -4949,16 +5343,19 @@ export function createSiameseRenderer(
         const sbRight=layout.sidebar?layout.sidebar.left+layout.sidebar.width+92:92
         const minStrollX=Math.min(sbRight,layout.width-120)
         const maxStrollX=Math.max(minStrollX+20,layout.width-92)
-        const distHome=Math.abs(home.x-x)
-        if(distHome>95){
+        const minStrollY=Math.max(layout.topbarBottom+104*u,138)
+        const maxStrollY=Math.max(minStrollY,layout.footerTop-12)
+        const distHome=Math.hypot(home.x-x,home.y-y)
+        if(!pendingReturnHome&&distHome>95){
           strollTargetX=home.x
+          strollTargetY=home.y
         }else{
           const step=(120+Math.random()*80)*s
           const goLeft=x-step>=minStrollX
           strollTargetX=clamp(x+(goLeft?-step:step),minStrollX,maxStrollX)
+          strollTargetY=pendingReturnHome?clamp(y+(Math.random()-0.5)*40,minStrollY,maxStrollY):home.y
         }
-        strollTargetY=home.y
-        if(Math.abs(strollTargetX-x)>36)enterState('stroll',0)
+        if(Math.hypot(strollTargetX-x,strollTargetY-y)>36)enterState('stroll',0)
         else enterState('sit-calm',3.4)
       }
     }else if(state==='stroll'){
@@ -5254,6 +5651,7 @@ export function createSiameseRenderer(
           x=feed.x
           y=feed.y
           facing=-1
+          catOnForeground=false
           squashX=1.08
           squashY=0.92
           enterState('eating',0)
@@ -5430,6 +5828,10 @@ export function createSiameseRenderer(
   const renderStatic=()=>{
     if(destroyed)return
     if(steal.active)releaseStolenControl(true)
+    dragActive=false
+    dragSwingAngle=0
+    dropPlayTimer=0
+    pendingReturnHome=false
     if(chaseActive){
       chaseActive=false
       syncCursor()
@@ -5483,6 +5885,7 @@ export function createSiameseRenderer(
   const destroy=()=>{
     destroyed=true
     if(steal.active)releaseStolenControl(true)
+    dragActive=false
     chaseActive=false
     holdPetActive=false
     clearTransientProps()
@@ -5500,6 +5903,10 @@ export function createSiameseRenderer(
     petCat,
     startHoldPet,
     endHoldPet,
+    startDragCat,
+    moveDragCat,
+    endDragCat,
+    isDraggingCat,
     interactProp,
     notifyActivity,
     canStartSteal,

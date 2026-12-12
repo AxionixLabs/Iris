@@ -1,0 +1,42 @@
+{
+  "dark": {
+    "page": "var(--df-color-page)",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "color-mix(in srgb,var(--df-color-surface) 93%,transparent)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "transparent",
+    "settingsPanel": "var(--df-region-panel)",
+    "devicePanel": "var(--df-region-panel)",
+    "nativePage": "var(--df-color-page)",
+    "nativePanel": "var(--df-region-panel)",
+    "nativeDialog": "var(--df-color-surface)",
+    "nativeMain": "transparent",
+    "clipboard": "var(--df-color-surface)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  },
+  "light": {
+    "page": "var(--df-color-page)",
+    "chrome": "transparent",
+    "sidebar": "transparent",
+    "main": "transparent",
+    "panel": "color-mix(in srgb,var(--df-color-surface) 93%,transparent)",
+    "raised": "var(--df-color-surface-raised)",
+    "control": "var(--df-color-control)",
+    "inset": "var(--df-color-inset)",
+    "dialog": "var(--df-color-surface)",
+    "footer": "transparent",
+    "settingsPanel": "var(--df-region-panel)",
+    "devicePanel": "var(--df-region-panel)",
+    "nativePage": "var(--df-color-page)",
+    "nativePanel": "var(--df-region-panel)",
+    "nativeDialog": "var(--df-color-surface)",
+    "nativeMain": "transparent",
+    "clipboard": "var(--df-color-surface)",
+    "screenshotPanel": "var(--df-screenshot-control-surface)"
+  }
+}

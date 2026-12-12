@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 5,
+  "id": "workbench",
+  "name": "工作台",
+  "description": "工作台 · 书本与笔",
+  "version": "1.0.0",
+  "format": "iris-theme",
+  "assets": {
+    "logo": "./assets/logo.ico"
+  }
+}

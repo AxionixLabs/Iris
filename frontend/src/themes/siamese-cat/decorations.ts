@@ -573,41 +573,173 @@ export function drawSunbeamProp(
   ctx.restore()
 }
 
-export interface ShootingStarEntity{
-  active:boolean
-  x:number
-  y:number
-  vx:number
-  vy:number
-  life:number
-  maxLife:number
-}
-
-interface NightStarSeed{
+interface PlanarMoteSeed{
   nx:number
   ny:number
   r:number
   phase:number
   speed:number
-  sparkle:boolean
   warm:boolean
 }
 
-const NIGHT_STARS:NightStarSeed[]=Array.from({length:30},(_,i)=>{
+const MOON_DUST_SEEDS:PlanarMoteSeed[]=Array.from({length:10},(_,i)=>{
   const h=(n:number)=>{
     const v=Math.sin(n*127.1+311.7)*43758.5453
     return v-Math.floor(v)
   }
   return{
-    nx:0.06+h(i+1)*0.88,
-    ny:0.05+h(i+37)*0.56,
-    r:1.05+h(i+73)*1.45,
-    phase:h(i+109)*Math.PI*2,
-    speed:0.75+h(i+149)*1.35,
-    sparkle:i%6===0,
-    warm:i%4===0,
+    nx:0.46+h(i+3)*0.48,
+    ny:0.06+h(i+41)*0.56,
+    r:1.0+h(i+79)*1.3,
+    phase:h(i+113)*Math.PI*2,
+    speed:0.7+h(i+151)*1.1,
+    warm:i%3===0,
   }
 })
+
+// Shared oblique 2x2 paned window light projection cast from an off-screen upper-right window onto the 2D layout plane
+function drawWindowLightProjection(
+  ctx:CanvasRenderingContext2D,
+  width:number,
+  topbarBottom:number,
+  footerTop:number,
+  time:number,
+  u:number,
+  mode:'day'|'night',
+){
+  const playTop=Math.max(0,topbarBottom)
+  const playH=Math.max(180,footerTop-playTop)
+  const projW=Math.min(width*0.46,430*u)
+  const projH=Math.min(playH*0.58,310*u)
+  const originX=width-16*u
+  const originY=playTop+14*u
+  const sway=Math.sin(time*0.32)*3.5*u
+  // Passing outdoor cloud softens the window light gently over time
+  const cloudCycle=0.5+0.5*Math.sin(time*0.18+0.7)
+  const lightIntensity=mode==='day'?(0.84+0.16*cloudCycle):(0.82+0.18*cloudCycle)
+
+  // Map normalized window coordinates (sx in [0..1] going down-left, sy in [0..1] going down-right/down) onto oblique floor parallelogram
+  const mapPt=(sx:number,sy:number):[number,number]=>[
+    originX-sx*projW-sy*projH*0.34+sway*sx*0.45,
+    originY+sx*projW*0.30+sy*projH*0.86,
+  ]
+
+  const traceQuad=(x0:number,y0:number,x1:number,y1:number)=>{
+    const p0=mapPt(x0,y0)
+    const p1=mapPt(x1,y0)
+    const p2=mapPt(x1,y1)
+    const p3=mapPt(x0,y1)
+    ctx.beginPath()
+    ctx.moveTo(p0[0],p0[1])
+    ctx.lineTo(p1[0],p1[1])
+    ctx.lineTo(p2[0],p2[1])
+    ctx.lineTo(p3[0],p3[1])
+    ctx.closePath()
+  }
+
+  ctx.save()
+  // 1) Broad feathery ambient bounce wash pooling softly across the upper-right floor plane
+  const washCenter=mapPt(0.45,0.42)
+  const washRadius=Math.max(projW,projH)*0.96
+  const wash=ctx.createRadialGradient(washCenter[0],washCenter[1],washRadius*0.05,washCenter[0],washCenter[1],washRadius)
+  if(mode==='day'){
+    wash.addColorStop(0,`rgba(255, 229, 170, ${(0.17*lightIntensity).toFixed(3)})`)
+    wash.addColorStop(0.55,`rgba(255, 236, 194, ${(0.07*lightIntensity).toFixed(3)})`)
+    wash.addColorStop(1,'rgba(255, 244, 218, 0)')
+  }else{
+    wash.addColorStop(0,`rgba(186, 206, 255, ${(0.11*lightIntensity).toFixed(3)})`)
+    wash.addColorStop(0.52,`rgba(146, 168, 232, ${(0.045*lightIntensity).toFixed(3)})`)
+    wash.addColorStop(1,'rgba(17, 22, 38, 0)')
+  }
+  ctx.fillStyle=wash
+  ctx.beginPath()
+  ctx.arc(washCenter[0],washCenter[1],washRadius,0,Math.PI*2)
+  ctx.fill()
+
+  // 2) Oblique 2x2 window-pane light projection with soft outer halo + crisp-yet-gentle pane falloff
+  const srcPt=mapPt(0,0)
+  const farPt=mapPt(1.04,1.02)
+  const paneGrad=ctx.createLinearGradient(srcPt[0],srcPt[1],farPt[0],farPt[1])
+  if(mode==='day'){
+    paneGrad.addColorStop(0,`rgba(255, 234, 176, ${(0.24*lightIntensity).toFixed(3)})`)
+    paneGrad.addColorStop(0.52,`rgba(255, 238, 194, ${(0.14*lightIntensity).toFixed(3)})`)
+    paneGrad.addColorStop(1,'rgba(255, 242, 212, 0.015)')
+  }else{
+    paneGrad.addColorStop(0,`rgba(210, 224, 255, ${(0.13*lightIntensity).toFixed(3)})`)
+    paneGrad.addColorStop(0.45,`rgba(174, 194, 248, ${(0.075*lightIntensity).toFixed(3)})`)
+    paneGrad.addColorStop(1,'rgba(140, 162, 228, 0.01)')
+  }
+
+  const panes:[number,number,number,number][]=[
+    [0.04,0.04,0.45,0.45],
+    [0.52,0.04,0.94,0.45],
+    [0.04,0.52,0.45,0.94],
+    [0.52,0.52,0.94,0.94],
+  ]
+
+  // Soft outer feathered bloom for each pane
+  ctx.save()
+  ctx.globalAlpha=0.45
+  ctx.fillStyle=paneGrad
+  for(const [x0,y0,x1,y1] of panes){
+    traceQuad(x0-0.025,y0-0.025,x1+0.025,y1+0.025)
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // Main soft window-pane light quads
+  ctx.fillStyle=paneGrad
+  for(const [x0,y0,x1,y1] of panes){
+    traceQuad(x0,y0,x1,y1)
+    ctx.fill()
+  }
+
+  // 3) Subtle breeze-swaying botanical leaf-shadow & slow passing outdoor cloud-shadow across the light patch
+  ctx.save()
+  traceQuad(0.02,0.02,0.96,0.96)
+  ctx.clip()
+
+  // Slow passing cloud shadow gliding gently across the projected window light
+  const cloudShift=((time*0.035)%1.8)-0.4
+  const cPt=mapPt(cloudShift,0.48)
+  const cloudR=projW*0.44
+  const cloudGrad=ctx.createRadialGradient(cPt[0],cPt[1],cloudR*0.08,cPt[0],cPt[1],cloudR)
+  if(mode==='day'){
+    cloudGrad.addColorStop(0,'rgba(154, 134, 120, 0.075)')
+    cloudGrad.addColorStop(0.6,'rgba(154, 134, 120, 0.032)')
+    cloudGrad.addColorStop(1,'rgba(154, 134, 120, 0)')
+  }else{
+    cloudGrad.addColorStop(0,'rgba(8, 12, 26, 0.26)')
+    cloudGrad.addColorStop(0.6,'rgba(8, 12, 26, 0.11)')
+    cloudGrad.addColorStop(1,'rgba(8, 12, 26, 0)')
+  }
+  ctx.fillStyle=cloudGrad
+  ctx.beginPath()
+  ctx.ellipse(cPt[0],cPt[1],cloudR*1.15,cloudR*0.62,-0.32,0,Math.PI*2)
+  ctx.fill()
+
+  // Gentle swaying outdoor leaf silhouettes cast onto the upper-right edge of the light patch
+  const leafSway=Math.sin(time*0.68)*0.07
+  const branchPt=mapPt(0.14,0.16)
+  ctx.save()
+  ctx.translate(branchPt[0],branchPt[1])
+  ctx.rotate(-0.42+leafSway)
+  ctx.fillStyle=mode==='day'?'rgba(152, 128, 112, 0.062)':'rgba(10, 14, 28, 0.22)'
+  const leafSpecs:[number,number,number,number,number][]=[
+    [-26*u,12*u,24*u,9*u,-0.35],
+    [-58*u,26*u,21*u,8*u,0.22],
+    [-42*u,46*u,19*u,7.5*u,-0.55],
+    [-84*u,38*u,17*u,6.8*u,0.15],
+  ]
+  for(const [lx,ly,lrx,lry,lrot] of leafSpecs){
+    ctx.beginPath()
+    ctx.ellipse(lx,ly,lrx,lry,lrot,0,Math.PI*2)
+    ctx.fill()
+  }
+  ctx.restore()
+  ctx.restore()
+  ctx.restore()
+}
 
 export function drawNightSkyBackdrop(
   ctx:CanvasRenderingContext2D,
@@ -618,143 +750,51 @@ export function drawNightSkyBackdrop(
   time:number,
   u:number,
   palette:SiameseCanvasPalette,
-  shootingStar:ShootingStarEntity,
 ){
-  const skyTop=Math.max(0,topbarBottom-8)
-  const skyHeight=Math.max(120,footerTop-skyTop)
+  const playTop=Math.max(0,topbarBottom)
+  const playH=Math.max(160,footerTop-playTop)
 
-  // 1) Twinkling stars & delicate hand-drawn 4-point starlets across the upper/mid sky
+  // 1) Oblique cool moonlight streaming through an off-screen upper-right window onto the 2D floor plane
+  drawWindowLightProjection(ctx,width,topbarBottom,footerTop,time,u,'night')
+
+  // 2) Cozy warm bedside night-light halo gently breathing in the bottom-right sleeping corner
   ctx.save()
-  for(const st of NIGHT_STARS){
-    const sx=st.nx*width
-    const sy=skyTop+st.ny*skyHeight
-    const twinkle=0.22+0.68*(0.5+0.5*Math.sin(time*st.speed+st.phase))
+  const lampX=Math.max(140,width-136*u)
+  const lampY=Math.min(height-24,footerTop-36*u)
+  const lampPulse=0.90+0.10*Math.sin(time*0.85)
+  const lampR=168*u*lampPulse
+  const lampGrad=ctx.createRadialGradient(lampX,lampY,6*u,lampX,lampY,lampR)
+  lampGrad.addColorStop(0,'rgba(255, 214, 150, 0.115)')
+  lampGrad.addColorStop(0.48,'rgba(248, 198, 134, 0.042)')
+  lampGrad.addColorStop(1,'rgba(248, 198, 134, 0)')
+  ctx.fillStyle=lampGrad
+  ctx.beginPath()
+  ctx.arc(lampX,lampY,lampR,0,Math.PI*2)
+  ctx.fill()
+  ctx.restore()
+
+  // 3) Subtle floating dust motes catching cool moonlight inside the upper-right light patch
+  ctx.save()
+  for(const st of MOON_DUST_SEEDS){
+    const sx=st.nx*width+Math.sin(time*0.35+st.phase)*8*u
+    const sy=playTop+st.ny*playH+Math.cos(time*0.28+st.phase)*6*u
+    const twinkle=0.14+0.42*(0.5+0.5*Math.sin(time*st.speed+st.phase))
     ctx.globalAlpha=twinkle
-    const col=st.warm?palette.moonColor:palette.sparkle
-    if(st.sparkle){
-      const sr=(3.4+st.r)*u
-      ctx.strokeStyle=col
-      ctx.lineWidth=1.3*u
-      ctx.lineCap='round'
-      ctx.beginPath()
-      ctx.moveTo(sx,sy-sr)
-      ctx.lineTo(sx,sy+sr)
-      ctx.moveTo(sx-sr*0.85,sy)
-      ctx.lineTo(sx+sr*0.85,sy)
-      ctx.stroke()
-      ctx.fillStyle='#ffffff'
-      ctx.beginPath()
-      ctx.arc(sx,sy,1.2*u,0,Math.PI*2)
-      ctx.fill()
-    }else{
-      ctx.fillStyle=col
-      ctx.beginPath()
-      ctx.arc(sx,sy,st.r*u,0,Math.PI*2)
-      ctx.fill()
-    }
-  }
-  ctx.restore()
-
-  // 2) Soft translucent drifting night cloud wisps
-  ctx.save()
-  ctx.fillStyle='rgba(58, 74, 122, 0.20)'
-  const drawCloudWisp=(cx:number,cy:number,scale:number)=>{
+    ctx.fillStyle=st.warm?palette.moonColor:palette.sparkle
     ctx.beginPath()
-    ctx.ellipse(cx,cy,44*scale*u,13*scale*u,0,0,Math.PI*2)
-    ctx.ellipse(cx-24*scale*u,cy+3*scale*u,26*scale*u,10*scale*u,0,0,Math.PI*2)
-    ctx.ellipse(cx+26*scale*u,cy+2*scale*u,28*scale*u,10.5*scale*u,0,0,Math.PI*2)
+    ctx.arc(sx,sy,st.r*u,0,Math.PI*2)
     ctx.fill()
   }
-  const driftA=((time*5.5)%(width+220))-110
-  const driftB=((time*3.8+width*0.55)%(width+240))-120
-  drawCloudWisp(driftA,skyTop+56*u,1.15)
-  drawCloudWisp(driftB,skyTop+108*u,0.92)
   ctx.restore()
 
-  // 3) Hand-drawn cozy crescent moon glowing gently in upper-right sky
-  const mx=Math.max(120,width-88*u)
-  const my=skyTop+56*u+Math.sin(time*0.85)*2.0*u
-  const mr=21*u
+  // 4) Ambient warm firefly motes drifting calmly across the entire planar room
   ctx.save()
-  const moonHalo=ctx.createRadialGradient(mx,my,mr*0.35,mx,my,mr*3.6)
-  moonHalo.addColorStop(0,'rgba(247, 231, 180, 0.22)')
-  moonHalo.addColorStop(0.55,'rgba(167, 184, 245, 0.08)')
-  moonHalo.addColorStop(1,'rgba(17, 22, 38, 0)')
-  ctx.fillStyle=moonHalo
-  ctx.beginPath()
-  ctx.arc(mx,my,mr*3.6,0,Math.PI*2)
-  ctx.fill()
-
-  ctx.translate(mx,my)
-  ctx.rotate(-0.24)
-  ctx.fillStyle=palette.moonColor
-  ctx.beginPath()
-  ctx.arc(0,0,mr,0.42,Math.PI*2-0.42)
-  ctx.arc(mr*0.42,-mr*0.10,mr*0.78,Math.PI*2-0.54,0.54,true)
-  ctx.closePath()
-  ctx.fill()
-
-  ctx.strokeStyle=palette.outline
-  ctx.lineWidth=2.0*u
-  ctx.lineCap='round'
-  ctx.lineJoin='round'
-  ctx.beginPath()
-  ctx.arc(0,0,mr,0.52,Math.PI*2-0.55)
-  ctx.stroke()
-
-  // Tiny hanging starlet next to the crescent moon
-  const starPulse=0.55+0.45*Math.sin(time*2.1)
-  ctx.globalAlpha=starPulse
-  ctx.strokeStyle=palette.moonColor
-  ctx.lineWidth=1.5*u
-  const hsx=mr*0.78
-  const hsy=mr*0.58
-  const hsr=4.6*u
-  ctx.beginPath()
-  ctx.moveTo(hsx,hsy-hsr)
-  ctx.lineTo(hsx,hsy+hsr)
-  ctx.moveTo(hsx-hsr*0.85,hsy)
-  ctx.lineTo(hsx+hsr*0.85,hsy)
-  ctx.stroke()
-  ctx.restore()
-
-  // 4) Occasional delicate shooting star streaking across the upper sky
-  if(shootingStar.active&&shootingStar.maxLife>0){
-    const p=Math.min(1,Math.max(0,shootingStar.life/shootingStar.maxLife))
-    const alpha=p<0.2?(p/0.2):(1-(p-0.2)/0.8)
-    const speed=Math.max(1,Math.hypot(shootingStar.vx,shootingStar.vy))
-    const tailLen=72*u*(0.5+0.5*alpha)
-    const tx=shootingStar.x-(shootingStar.vx/speed)*tailLen
-    const ty=shootingStar.y-(shootingStar.vy/speed)*tailLen
-    ctx.save()
-    ctx.globalAlpha=Math.max(0,alpha*0.88)
-    const grad=ctx.createLinearGradient(shootingStar.x,shootingStar.y,tx,ty)
-    grad.addColorStop(0,'#ffffff')
-    grad.addColorStop(0.35,palette.moonColor)
-    grad.addColorStop(1,'rgba(167, 184, 245, 0)')
-    ctx.strokeStyle=grad
-    ctx.lineWidth=2.2*u
-    ctx.lineCap='round'
-    ctx.beginPath()
-    ctx.moveTo(shootingStar.x,shootingStar.y)
-    ctx.lineTo(tx,ty)
-    ctx.stroke()
-    ctx.fillStyle='#ffffff'
-    ctx.beginPath()
-    ctx.arc(shootingStar.x,shootingStar.y,2.2*u,0,Math.PI*2)
-    ctx.fill()
-    ctx.restore()
-  }
-
-  // 5) Distant ambient warm firefly motes gently drifting near lower night horizon
-  ctx.save()
-  const horizonY=Math.min(height-24,footerTop-18)
-  for(let i=0;i<4;i++){
-    const fx=(0.24+i*0.22)*width+Math.sin(time*(0.45+i*0.12)+i*2.1)*32*u
-    const fy=horizonY-(24+i*18)*u+Math.cos(time*(0.65+i*0.1)+i*1.4)*14*u
-    const glow=0.22+0.48*(0.5+0.5*Math.sin(time*(1.6+i*0.35)+i*1.8))
+  for(let i=0;i<5;i++){
+    const fx=(0.20+i*0.18)*width+Math.sin(time*(0.42+i*0.10)+i*2.1)*34*u
+    const fy=playTop+playH*(0.24+(i%3)*0.27)+Math.cos(time*(0.58+i*0.09)+i*1.4)*18*u
+    const glow=0.20+0.46*(0.5+0.5*Math.sin(time*(1.5+i*0.32)+i*1.8))
     ctx.globalAlpha=glow
-    const fr=9*u
+    const fr=9.5*u
     const fg=ctx.createRadialGradient(fx,fy,0.8*u,fx,fy,fr)
     fg.addColorStop(0,palette.fireflyGlow)
     fg.addColorStop(1,'rgba(255, 226, 128, 0)')
@@ -780,137 +820,39 @@ export function drawDaySkyBackdrop(
   u:number,
   palette:SiameseCanvasPalette,
 ){
-  const skyTop=Math.max(0,topbarBottom-8)
-  const sx=Math.max(120,width-88*u)
-  const sy=skyTop+56*u+Math.sin(time*0.9)*1.8*u
-  const sr=20*u
+  const playTop=Math.max(0,topbarBottom)
+  const playH=Math.max(160,Math.min(height-24,footerTop)-playTop)
 
-  // 1) Gentle diagonal morning sunlight wash radiating softly from the upper-right sun
+  // 1) Warm morning/afternoon sunlight streaming through an off-screen upper-right window onto the 2D plane
+  drawWindowLightProjection(ctx,width,topbarBottom,footerTop,time,u,'day')
+
+  // 2) Gentle sunlit dust motes & pastel blossom petals drifting lazily across the sunlit planar mat
   ctx.save()
-  const rayGrad=ctx.createLinearGradient(sx,sy,sx-260*u,sy+240*u)
-  rayGrad.addColorStop(0,'rgba(255, 228, 168, 0.14)')
-  rayGrad.addColorStop(0.55,'rgba(255, 232, 182, 0.06)')
-  rayGrad.addColorStop(1,'rgba(255, 232, 182, 0)')
-  ctx.fillStyle=rayGrad
-  ctx.beginPath()
-  ctx.moveTo(sx-26*u,sy-16*u)
-  ctx.lineTo(sx+28*u,sy+18*u)
-  ctx.lineTo(sx-190*u,sy+270*u)
-  ctx.lineTo(sx-310*u,sy+190*u)
-  ctx.closePath()
-  ctx.fill()
-  ctx.restore()
-
-  // 2) Soft fluffy hand-drawn daytime clouds drifting lazily across upper sky
-  ctx.save()
-  const drawDayCloud=(cx:number,cy:number,scale:number)=>{
-    ctx.fillStyle=palette.cloudFill
-    ctx.beginPath()
-    ctx.ellipse(cx,cy,42*scale*u,14*scale*u,0,0,Math.PI*2)
-    ctx.ellipse(cx-24*scale*u,cy+3*scale*u,25*scale*u,11*scale*u,0,0,Math.PI*2)
-    ctx.ellipse(cx+24*scale*u,cy+2*scale*u,27*scale*u,11.5*scale*u,0,0,Math.PI*2)
-    ctx.ellipse(cx-4*scale*u,cy-8*scale*u,22*scale*u,11*scale*u,0,0,Math.PI*2)
-    ctx.fill()
-    // Subtle broken warm-taupe hand-drawn lower cloud line
-    ctx.strokeStyle=palette.cloudStroke
-    ctx.lineWidth=1.7*u
-    ctx.lineCap='round'
-    ctx.beginPath()
-    ctx.moveTo(cx-36*scale*u,cy+11*scale*u)
-    ctx.quadraticCurveTo(cx-8*scale*u,cy+15*scale*u,cx+16*scale*u,cy+12*scale*u)
-    ctx.moveTo(cx+24*scale*u,cy+11*scale*u)
-    ctx.quadraticCurveTo(cx+36*scale*u,cy+10*scale*u,cx+42*scale*u,cy+6*scale*u)
-    ctx.stroke()
-  }
-  const driftA=((time*6.2+width*0.18)%(width+240))-120
-  const driftB=((time*4.1+width*0.64)%(width+260))-130
-  drawDayCloud(driftA,skyTop+54*u,1.08)
-  drawDayCloud(driftB,skyTop+106*u,0.86)
-  ctx.restore()
-
-  // 3) Hand-drawn cozy warm sun in upper-right sky (mirrors the dark-mode crescent moon!)
-  ctx.save()
-  const halo=ctx.createRadialGradient(sx,sy,sr*0.35,sx,sy,sr*3.8)
-  halo.addColorStop(0,palette.sunHalo)
-  halo.addColorStop(0.55,'rgba(252, 214, 198, 0.10)')
-  halo.addColorStop(1,'rgba(253, 251, 249, 0)')
-  ctx.fillStyle=halo
-  ctx.beginPath()
-  ctx.arc(sx,sy,sr*3.8,0,Math.PI*2)
-  ctx.fill()
-
-  ctx.translate(sx,sy)
-  // Softly rotating hand-drawn short sunbeam ticks
-  const rayCount=9
-  const rayRot=time*0.14
-  ctx.strokeStyle=palette.outline
-  ctx.lineWidth=1.8*u
-  ctx.lineCap='round'
-  ctx.globalAlpha=0.52
-  for(let i=0;i<rayCount;i++){
-    const a=rayRot+(i/rayCount)*Math.PI*2
-    const inner=sr+6.5*u
-    const outer=sr+(i%2===0?13.5:10.5)*u
-    ctx.beginPath()
-    ctx.moveTo(Math.cos(a)*inner,Math.sin(a)*inner)
-    ctx.lineTo(Math.cos(a)*outer,Math.sin(a)*outer)
-    ctx.stroke()
-  }
-
-  // Warm sun orb with delicate broken hand-drawn rim
-  ctx.globalAlpha=0.92
-  ctx.fillStyle=palette.sunCore
-  ctx.beginPath()
-  ctx.arc(0,0,sr,0,Math.PI*2)
-  ctx.fill()
-  ctx.strokeStyle=palette.outline
-  ctx.lineWidth=1.9*u
-  ctx.globalAlpha=0.58
-  ctx.beginPath()
-  ctx.arc(0,0,sr,0.28,Math.PI*1.86)
-  ctx.stroke()
-  ctx.restore()
-
-  // 4) Distant minimalist hand-drawn sky birds gliding calmly across the far upper sky
-  ctx.save()
-  ctx.strokeStyle=palette.cloudStroke
-  ctx.lineWidth=1.55*u
-  ctx.lineCap='round'
-  ctx.lineJoin='round'
-  const birdTravel=((time*14+width*0.35)%(width+180))-90
-  for(let b=0;b<2;b++){
-    const bx=birdTravel-b*26*u
-    const by=skyTop+(74+b*18)*u+Math.sin(time*2.2+b*1.6)*3.5*u
-    const flap=Math.sin(time*4.5+b*1.8)*3.2*u
-    const span=(7.5-b*1.4)*u
-    ctx.beginPath()
-    ctx.moveTo(bx-span,by-flap)
-    ctx.quadraticCurveTo(bx-span*0.4,by-4.2*u,bx,by)
-    ctx.quadraticCurveTo(bx+span*0.4,by-4.2*u,bx+span,by-flap)
-    ctx.stroke()
-  }
-  ctx.restore()
-
-  // 5) Gentle sunlit dust motes & pastel blossom flecks drifting lazily in warm daylight
-  ctx.save()
-  const horizonY=Math.min(height-26,footerTop-20)
-  for(let i=0;i<5;i++){
-    const mx=(0.18+i*0.18)*width+Math.sin(time*(0.42+i*0.09)+i*1.9)*28*u
-    const my=skyTop+90*u+((time*(7+i*1.5)+i*95)%Math.max(120,horizonY-skyTop-100*u))
-    const alpha=0.22+0.36*(0.5+0.5*Math.sin(time*(1.2+i*0.3)+i))
+  for(let i=0;i<7;i++){
+    const mx=(0.22+i*0.115)*width+Math.sin(time*(0.38+i*0.08)+i*1.9)*28*u
+    const my=playTop+24*u+((time*(6.5+i*1.2)+i*88)%Math.max(120,playH-40*u))
+    const alpha=0.20+0.34*(0.5+0.5*Math.sin(time*(1.15+i*0.26)+i))
     ctx.globalAlpha=alpha
-    if(i%2===0){
-      ctx.fillStyle=palette.sunCore
+    if(i%3!==1){
+      const mr=6.5*u
+      const mg=ctx.createRadialGradient(mx,my,0.6*u,mx,my,mr)
+      mg.addColorStop(0,palette.sunCore)
+      mg.addColorStop(1,'rgba(255, 228, 160, 0)')
+      ctx.fillStyle=mg
       ctx.beginPath()
-      ctx.arc(mx,my,2.2*u,0,Math.PI*2)
+      ctx.arc(mx,my,mr,0,Math.PI*2)
+      ctx.fill()
+      ctx.fillStyle='#fffaf0'
+      ctx.beginPath()
+      ctx.arc(mx,my,1.4*u,0,Math.PI*2)
       ctx.fill()
     }else{
       ctx.save()
       ctx.translate(mx,my)
-      ctx.rotate(time*0.6+i)
+      ctx.rotate(time*0.45+i*1.1)
       ctx.fillStyle=palette.mouthFill
       ctx.beginPath()
-      ctx.ellipse(0,0,3.4*u,1.9*u,0,0,Math.PI*2)
+      ctx.ellipse(0,0,3.6*u,2.0*u,0,0,Math.PI*2)
       ctx.fill()
       ctx.restore()
     }

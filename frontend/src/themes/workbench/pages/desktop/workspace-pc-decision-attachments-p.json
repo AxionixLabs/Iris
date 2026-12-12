@@ -1,0 +1,106 @@
+{
+  "pcDecisionAttachmentsP": {
+    "base": {
+      "margin": "10px 0 0"
+    }
+  },
+  "pcDecisionAssignee": {
+    "base": {
+      "gap": "7px",
+      "marginTop": "17px",
+      "paddingTop": "14px",
+      "borderTop": "1px solid var(--df-line)"
+    }
+  },
+  "pcDecisionAssigneeSelect": {
+    "base": {
+      "padding": "7px 10px",
+      "border": "1px solid var(--df-ui-border)",
+      "borderRadius": "6px"
+    }
+  },
+  "pcDecisionAssigneeSelectFocusVisible": {
+    "base": {
+      "outline": "2px solid var(--df-accent)"
+    }
+  },
+  "pcDecisionAssigneeSmallPcDecisionReviewError": {
+    "base": {
+      "text": "#e57882"
+    }
+  },
+  "assigneeValidation": {
+    "base": {
+      "text": "#a52e42"
+    }
+  },
+  "pcDecisionTarget": {
+    "base": {
+      "marginTop": "17px",
+      "paddingTop": "14px",
+      "borderTop": "1px solid var(--df-line)"
+    }
+  },
+  "pcDecisionTargetDiv": {
+    "base": {
+      "gap": "10px"
+    }
+  },
+  "pcDecisionTargetDivSpanMismatch": {
+    "base": {
+      "text": "#e57882"
+    }
+  },
+  "themeLightPcDecisionTargetDivSpanMismatch": {
+    "base": {
+      "text": "#a52e42"
+    }
+  },
+  "pcDecisionTargetDl": {
+    "base": {
+      "gap": "12px",
+      "margin": "10px 0 0"
+    }
+  },
+  "pcDecisionTargetDlDiv": {
+    "base": {
+      "gap": "3px"
+    }
+  },
+  "pcDecisionStepList": {
+    "base": {
+      "gap": "8px"
+    }
+  },
+  "pcDecisionStepRow": {
+    "base": {
+      "gap": "7px"
+    }
+  },
+  "pcDecisionStepRowSpan": {
+    "base": {
+      "paddingTop": "8px"
+    }
+  },
+  "pcDecisionStepRowButton": {
+    "base": {
+      "border": "1px solid transparent"
+    }
+  },
+  "pcDecisionStepListButtonTextareaFocusVisible": {
+    "base": {
+      "outline": "2px solid var(--df-accent)"
+    }
+  },
+  "pcDecisionSaveError": {
+    "base": {
+      "margin": "10px 0 0",
+      "text": "#e57882"
+    }
+  },
+  "themeLightPcDecisionSaveError": {
+    "base": {
+      "text": "#a52e42"
+    }
+  }
+}
