@@ -71,6 +71,15 @@ export interface CatPoseInput{
   peekLookX:number
   peekLookY:number
   sleepBubbleRadius:number
+  // 3-layer lifelike micro-motion inputs (attention layer / tactile press / sigh / purr / edge cling)
+  earFocusX?:number
+  eyeGazeX?:number
+  eyeGazeY?:number
+  pupilScale?:number
+  pressOffsetY?:number
+  chestSighDrop?:number
+  purrRipplePhase?:number
+  edgeClingBlend?:number
 }
 
 export interface CatDrawEnv{
@@ -510,11 +519,12 @@ export function drawCatAgent(
     ctx.lineCap='round'
     ctx.lineJoin='round'
     ctx.lineWidth=lw
+    const earSwivel=(cat.earFocusX??0)*3.8*u
 
     ctx.beginPath()
     ctx.moveTo(32*u+rxOff*0.7,30*u+ryOff*0.5+earDip*0.4)
-    ctx.bezierCurveTo(36*u+rxOff*0.7,16*u+earDip,45*u+rxOff*0.7,9*u+earDip,53*u+rxOff*0.7,9*u+earDip)
-    ctx.bezierCurveTo(60*u+rxOff*0.7,9*u+earDip,65*u+rxOff*0.6,13*u+ryOff*0.4,68*u+rxOff*0.6,16*u+ryOff*0.4)
+    ctx.bezierCurveTo(36*u+rxOff*0.7+earSwivel*0.6,16*u+earDip,45*u+rxOff*0.7+earSwivel,9*u+earDip,53*u+rxOff*0.7+earSwivel,9*u+earDip)
+    ctx.bezierCurveTo(60*u+rxOff*0.7+earSwivel*0.5,9*u+earDip,65*u+rxOff*0.6,13*u+ryOff*0.4,68*u+rxOff*0.6,16*u+ryOff*0.4)
     ctx.stroke()
 
     ctx.lineWidth=lw*0.96
@@ -526,7 +536,7 @@ export function drawCatAgent(
     ctx.lineWidth=lw
     ctx.beginPath()
     ctx.moveTo(99*u+rxOff*0.5,27*u+earDip*0.6)
-    ctx.bezierCurveTo(109*u+rxOff*0.5,25*u+earDip,124*u+rxOff*0.4,26*u+earDip,127*u+rxOff*0.3,36*u+earDip*0.7)
+    ctx.bezierCurveTo(109*u+rxOff*0.5+earSwivel*0.5,25*u+earDip,124*u+rxOff*0.4+earSwivel,26*u+earDip,127*u+rxOff*0.3+earSwivel*0.7,36*u+earDip*0.7)
     ctx.quadraticCurveTo(128*u+rxOff*0.2,45*u+earDip*0.3,125*u,54*u)
     ctx.stroke()
 
@@ -677,27 +687,30 @@ export function drawCatAgent(
       ctx.quadraticCurveTo(14.5*u,-5.8*u,18.8*u,-3.8*u)
       ctx.stroke()
     }else if(cat.eyeMode==='wide'){
-      const lookDx=clamp((lookPt.x-cat.x)*cat.facingScale*0.014,-2.2,2.2)*u
-      const lookDy=clamp((lookPt.y-(cat.y-56*u))*0.014,-1.8,1.8)*u
-      const eScale=isNight?1.10:1
+      const lookDx=((cat.eyeGazeX!==undefined)?cat.eyeGazeX:clamp((lookPt.x-cat.x)*cat.facingScale*0.014,-2.2,2.2))*u
+      const lookDy=((cat.eyeGazeY!==undefined)?cat.eyeGazeY:clamp((lookPt.y-(cat.y-56*u))*0.014,-1.8,1.8))*u
+      const eScale=(isNight?1.10:1)*(cat.pupilScale??1)
       ctx.beginPath()
       ctx.ellipse(-13.2*u+lookDx,-6*u+lookDy,4.3*u*eScale,3.2*u*eScale,0.55,0,Math.PI*2)
       ctx.ellipse(14.5*u+lookDx,0.3*u+lookDy,4.3*u*eScale,3.2*u*eScale,-0.18,0,Math.PI*2)
       ctx.fill()
     }else{
+      const lookDx=(cat.eyeGazeX??0)*u
+      const lookDy=(cat.eyeGazeY??0)*u
+      const pScale=cat.pupilScale??1
       ctx.save()
-      ctx.translate(-13.2*u,-6*u)
+      ctx.translate(-13.2*u+lookDx,-6*u+lookDy)
       ctx.rotate(0.75)
-      ctx.scale(1,blinkScale)
+      ctx.scale(pScale,blinkScale*pScale)
       ctx.beginPath()
       ctx.ellipse(0,0,4.1*u,2.2*u,0,0,Math.PI*2)
       ctx.fill()
       ctx.restore()
 
       ctx.save()
-      ctx.translate(14.5*u,0.3*u)
+      ctx.translate(14.5*u+lookDx,0.3*u+lookDy)
       ctx.rotate(-0.18)
-      ctx.scale(1,blinkScale)
+      ctx.scale(pScale,blinkScale*pScale)
       ctx.beginPath()
       ctx.ellipse(0,0,4.2*u,2.1*u,0,0,Math.PI*2)
       ctx.fill()
@@ -766,8 +779,9 @@ export function drawCatAgent(
       ctx.restore()
     }
 
-    if(cat.swatExtend>0.04){
-      const ext=clamp(cat.swatExtend,0,1)
+    const swatOrCling=Math.max(cat.swatExtend,cat.edgeClingBlend??0)
+    if(swatOrCling>0.04){
+      const ext=clamp(swatOrCling,0,1)
       drawSoftPawBun((26-ext*28)*u,(94-ext*14)*u,15*u,12*u,lw*0.9,false)
     }
 
@@ -843,10 +857,11 @@ export function drawCatAgent(
     ctx.lineCap='round'
     ctx.lineJoin='round'
     ctx.lineWidth=lw
+    const earSwivel=(cat.earFocusX??0)*3.6*u
     ctx.beginPath()
     ctx.moveTo(17*u+rxOff*0.6,29*u+headDip*0.5)
-    ctx.bezierCurveTo(18*u+rxOff*0.6,13*u+headDip+earDip,26*u+rxOff*0.6,7*u+headDip+earDip,35*u+rxOff*0.6,7*u+headDip+earDip)
-    ctx.quadraticCurveTo(43*u+rxOff*0.6,8*u+headDip+earDip*0.5,48*u+rxOff*0.5,12*u+headDip)
+    ctx.bezierCurveTo(18*u+rxOff*0.6+earSwivel*0.6,13*u+headDip+earDip,26*u+rxOff*0.6+earSwivel,7*u+headDip+earDip,35*u+rxOff*0.6+earSwivel,7*u+headDip+earDip)
+    ctx.quadraticCurveTo(43*u+rxOff*0.6+earSwivel*0.4,8*u+headDip+earDip*0.5,48*u+rxOff*0.5,12*u+headDip)
     ctx.stroke()
 
     ctx.lineWidth=lw*0.94
@@ -858,7 +873,7 @@ export function drawCatAgent(
     ctx.lineWidth=lw
     ctx.beginPath()
     ctx.moveTo(73*u+rxOff*0.5,13*u+headDip+earDip*0.5)
-    ctx.bezierCurveTo(83*u+rxOff*0.5,10*u+headDip+earDip,97*u+rxOff*0.4,11*u+headDip+earDip,104*u+rxOff*0.3,21*u+headDip+earDip*0.5)
+    ctx.bezierCurveTo(83*u+rxOff*0.5+earSwivel*0.5,10*u+headDip+earDip,97*u+rxOff*0.4+earSwivel,11*u+headDip+earDip,104*u+rxOff*0.3+earSwivel*0.6,21*u+headDip+earDip*0.5)
     ctx.quadraticCurveTo(105*u,25*u+headDip*0.8,104*u,28*u+headDip*0.6)
     ctx.stroke()
 
@@ -963,11 +978,12 @@ export function drawCatAgent(
         ctx.quadraticCurveTo(15.6*u,-4.0*u,19.8*u,-2.2*u)
         ctx.stroke()
       }else if(cat.eyeMode==='wide'){
-        const lx=(cat.state==='entry-peek'?cat.peekLookX:clamp((lookPt.x-cat.x)*cat.facingScale*0.014,-2.2,2.2))*u
-        const ly=(cat.state==='entry-peek'?cat.peekLookY:clamp((lookPt.y-(cat.y-48*u))*0.014,-1.8,1.8))*u
+        const lx=(cat.state==='entry-peek'?cat.peekLookX:(cat.eyeGazeX!==undefined?cat.eyeGazeX:clamp((lookPt.x-cat.x)*cat.facingScale*0.014,-2.2,2.2)))*u
+        const ly=(cat.state==='entry-peek'?cat.peekLookY:(cat.eyeGazeY!==undefined?cat.eyeGazeY:clamp((lookPt.y-(cat.y-48*u))*0.014,-1.8,1.8)))*u
+        const pScale=cat.pupilScale??1
         ctx.save()
         ctx.translate(-15.5*u+lx,-3.5*u+ly)
-        ctx.scale(1,blinkScale)
+        ctx.scale(pScale,blinkScale*pScale)
         ctx.beginPath()
         ctx.ellipse(0,0,4.2*u,3.1*u,0.45,0,Math.PI*2)
         ctx.fill()
@@ -975,25 +991,28 @@ export function drawCatAgent(
 
         ctx.save()
         ctx.translate(15.5*u+lx,1.2*u+ly)
-        ctx.scale(1,blinkScale)
+        ctx.scale(pScale,blinkScale*pScale)
         ctx.beginPath()
         ctx.ellipse(0,0,4.2*u,3.1*u,-0.16,0,Math.PI*2)
         ctx.fill()
         ctx.restore()
       }else{
+        const lx=(cat.eyeGazeX??0)*u
+        const ly=(cat.eyeGazeY??0)*u
+        const pScale=cat.pupilScale??1
         ctx.save()
-        ctx.translate(-16*u,-3.5*u)
+        ctx.translate(-16*u+lx,-3.5*u+ly)
         ctx.rotate(0.70)
-        ctx.scale(1,blinkScale)
+        ctx.scale(pScale,blinkScale*pScale)
         ctx.beginPath()
         ctx.ellipse(0,0,3.8*u,2.0*u,0,0,Math.PI*2)
         ctx.fill()
         ctx.restore()
 
         ctx.save()
-        ctx.translate(15.5*u,1.5*u)
+        ctx.translate(15.5*u+lx,1.5*u+ly)
         ctx.rotate(-0.18)
-        ctx.scale(1,blinkScale)
+        ctx.scale(pScale,blinkScale*pScale)
         ctx.beginPath()
         ctx.ellipse(0,0,3.9*u,2.0*u,0,0,Math.PI*2)
         ctx.fill()
@@ -1689,6 +1708,7 @@ export function drawCatAgent(
   }
 
   if(cat.jumpOffsetY>0.1)ctx.translate(0,-cat.jumpOffsetY)
+  if(cat.pressOffsetY&&cat.pressOffsetY>0.05)ctx.translate(0,cat.pressOffsetY*u)
   if(cat.state==='box-inside')ctx.translate(0,-(10+boxPeekBoost*14)*u)
 
   let poseScaleX=1
@@ -1725,7 +1745,10 @@ export function drawCatAgent(
     poseScaleY=lerp(1,1.03,loafEase)*lerp(1,0.93,strPrep)*lerp(1,1.02,walkPrep)
   }
 
-  ctx.scale(cat.facingScale*cat.squashX*poseScaleX*cat.hopDepthScale*cageScale,cat.squashY*poseScaleY*cat.hopDepthScale*cageScale)
+  const sighDrop=cat.chestSighDrop??0
+  const sighScaleX=1+sighDrop*0.42
+  const sighScaleY=1-sighDrop
+  ctx.scale(cat.facingScale*cat.squashX*poseScaleX*sighScaleX*cat.hopDepthScale*cageScale,cat.squashY*poseScaleY*sighScaleY*cat.hopDepthScale*cageScale)
 
   if(isDragged){
     drawDraggedCat()
@@ -1744,6 +1767,26 @@ export function drawCatAgent(
   }
 
   ctx.restore()
+
+  // Ultra-subtle pure-visual concentric "purr" throat rings while hold-petting
+  if(cat.purrRipplePhase&&cat.purrRipplePhase>0.01){
+    const tx=cat.x-cat.facingScale*18*u
+    const ty=cat.y-(34+cat.sitBlend*10)*u
+    ctx.save()
+    for(let k=0;k<2;k++){
+      const ph=(cat.purrRipplePhase+k*0.5)%1
+      const r=(9+ph*22)*u
+      const alpha=Math.sin(ph*Math.PI)*0.22
+      if(alpha<=0.01)continue
+      ctx.strokeStyle=palette.rippleRing
+      ctx.lineWidth=1.4*u
+      ctx.globalAlpha=alpha
+      ctx.beginPath()
+      ctx.arc(tx,ty,r,0,Math.PI*2)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
 
   if(cat.sleepBubbleRadius>0.6&&cat.state==='sleeping'){
     const bx=cat.x-cat.facingScale*46*u

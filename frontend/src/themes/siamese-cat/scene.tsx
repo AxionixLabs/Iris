@@ -262,7 +262,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
   const [reducedMotion,setReducedMotion]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [highContrast,setHighContrast]=useState(()=>window.matchMedia('(prefers-contrast: more)').matches||window.matchMedia('(forced-colors: active)').matches)
   const [tabHidden,setTabHidden]=useState(()=>document.visibilityState==='hidden')
+  const [windowFocused,setWindowFocused]=useState(()=>document.hasFocus())
   const [revealKey,setRevealKey]=useState<number|undefined>(()=>entrance?.key)
+  const prevLayoutKeyRef=useRef(layoutKey)
 
   const latest=useRef({tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance})
   latest.current={tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance}
@@ -285,12 +287,18 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       setHighContrast(contrast.matches||forced.matches)
       setTabHidden(document.visibilityState==='hidden')
     }
+    const onFocus=()=>setWindowFocused(true)
+    const onBlur=()=>setWindowFocused(false)
     syncPrefs()
     for(const q of [reduce,contrast,forced])q.addEventListener('change',syncPrefs)
     document.addEventListener('visibilitychange',syncPrefs)
+    window.addEventListener('focus',onFocus)
+    window.addEventListener('blur',onBlur)
     return()=>{
       for(const q of [reduce,contrast,forced])q.removeEventListener('change',syncPrefs)
       document.removeEventListener('visibilitychange',syncPrefs)
+      window.removeEventListener('focus',onFocus)
+      window.removeEventListener('blur',onBlur)
     }
   },[])
 
@@ -369,6 +377,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     const mutations=new MutationObserver(scheduleLayout)
     if(mainEl)mutations.observe(mainEl,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','class','data-scene-region']})
     const onMainScroll=()=>{
+      renderer.setUserBusy(true)
+      renderer.setUserBusy(false)
       if(renderer.isStealingActive())renderer.releaseStolenControl(true)
       scheduleLayout()
     }
@@ -568,6 +578,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         holdTriggered=false
         renderer.endHoldPet()
       }
+      renderer.releasePressCat()
       pendingCatDown=null
       holdOrigin=null
     }
@@ -629,6 +640,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       renderer.setPointer(x,y,inMainArea,overUi)
       if((pendingCatDown||holdTriggered)&&holdOrigin&&Math.hypot(x-holdOrigin.x,y-holdOrigin.y)>12){
         if(!state.reducedMotion&&renderer.startDragCat(holdOrigin.x,holdOrigin.y)){
+          renderer.releasePressCat()
           renderer.moveDragCat(x,y)
           if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
           holdTriggered=false
@@ -704,11 +716,12 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         renderer.clickCarrier()
         if(state.reducedMotion)renderer.renderStatic()
       }else if(hit==='cat'){
-        if(renderer.isStealingActive()){
+        if(renderer.isThiefCatAt(x,y)){
           renderer.releaseStolenControl(false)
           return
         }
         cancelHold()
+        renderer.pressCat(x,y)
         pendingCatDown={x,y}
         holdOrigin={x,y}
         holdTimer=window.setTimeout(()=>{
@@ -727,6 +740,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     const onPointerUp=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
       holdOrigin=null
+      renderer.releasePressCat()
       if(draggingItem){
         endDragItem(true)
       }else if(draggingCat){
@@ -742,13 +756,32 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       }
     }
 
-    const onKeyActivity=()=>{
+    const onKeyActivity=(event:KeyboardEvent)=>{
       renderer.notifyActivity()
+      // 用户正在打字/输入时，猫咪保持安静不乱动
+      if(!event.ctrlKey&&!event.metaKey&&!event.altKey){
+        renderer.setUserBusy(true)
+        renderer.setUserBusy(false)
+      }
+    }
+
+    const onInputActivity=()=>{
+      renderer.notifyActivity()
+      renderer.setUserBusy(true)
+      renderer.setUserBusy(false)
+    }
+
+    const onSelectionChange=()=>{
+      const sel=window.getSelection()
+      const hasSel=Boolean(sel&&sel.toString().length>0)
+      renderer.setUserBusy(hasSel)
     }
 
     root.addEventListener('pointerdown',onCaptureRescue,true)
     root.addEventListener('click',onCaptureRescue,true)
     document.addEventListener('selectstart',onSelectStart)
+    document.addEventListener('selectionchange',onSelectionChange)
+    root.addEventListener('input',onInputActivity,{passive:true,capture:true})
     root.addEventListener('pointerenter',onPointerMove,{passive:true})
     root.addEventListener('pointermove',onPointerMove,{passive:true})
     root.addEventListener('pointerdown',onPointerDown,{passive:true})
@@ -775,6 +808,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       root.removeEventListener('pointerdown',onCaptureRescue,true)
       root.removeEventListener('click',onCaptureRescue,true)
       document.removeEventListener('selectstart',onSelectStart)
+      document.removeEventListener('selectionchange',onSelectionChange)
+      root.removeEventListener('input',onInputActivity,{capture:true})
       root.removeEventListener('pointerenter',onPointerMove)
       root.removeEventListener('pointermove',onPointerMove)
       root.removeEventListener('pointerdown',onPointerDown)
@@ -860,24 +895,56 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     layoutRef.current=measured
     renderer.cancelChase()
     renderer.resize(measured)
+    const switched=prevLayoutKeyRef.current!==layoutKey
+    prevLayoutKeyRef.current=layoutKey
     if(!visible||videoActive||reducedMotion||highContrast||tabHidden){
       renderer.renderStatic()
+      return
+    }
+    if(switched){
+      // 切页时让新页面面板先就位（160ms），猫咪再跑/跳到避开可点击控件的新落点
+      const timer=window.setTimeout(()=>{
+        if(!root.isConnected)return
+        const updated=measureLayout(root)
+        layoutRef.current=updated
+        renderer.resize(updated)
+        renderer.onPageSwitch()
+      },160)
+      return()=>window.clearTimeout(timer)
     }
   },[layoutKey,visible,videoActive,reducedMotion,highContrast,tabHidden])
 
   useEffect(()=>{
     const renderer=rendererRef.current
     if(!renderer)return
-    if(!visible||videoActive||reducedMotion||highContrast||tabHidden){
+    if(!visible||videoActive||highContrast||tabHidden){
       renderer.cancelChase()
       renderer.renderStatic()
       return
+    }
+    // prefers-reduced-motion：仅保留 3.2s 轻呼吸，关闭所有位移与互动动画
+    if(reducedMotion){
+      renderer.cancelChase()
+      renderer.renderStatic()
+      let raf=0
+      let lastDraw=performance.now()
+      const tickBreath=(now:number)=>{
+        raf=requestAnimationFrame(tickBreath)
+        const elapsed=now-lastDraw
+        if(elapsed<95)return
+        const dt=Math.min(Math.max(elapsed/1000,0.001),0.12)
+        lastDraw=now
+        renderer.stepBreathOnly(dt)
+      }
+      raf=requestAnimationFrame(tickBreath)
+      return()=>cancelAnimationFrame(raf)
     }
     let raf=0
     let lastDraw=performance.now()
     let lastScreenX=window.screenX
     let lastScreenY=window.screenY
-    const minFrameMs=28 // 约 36 FPS，避免高刷屏 120–144Hz 全屏重绘占满合成队列
+    // 窗口失焦时立刻降帧至 ~4 FPS，聚焦时约 36 FPS
+    const minFrameMs=windowFocused?28:250
     const tick=(now:number)=>{
       raf=requestAnimationFrame(tick)
       // 检测到窗口正在拖动位移时跳过画布重绘，停拖后 160ms 自动恢复
@@ -901,7 +968,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
     raf=requestAnimationFrame(tick)
     return()=>cancelAnimationFrame(raf)
-  },[visible,videoActive,reducedMotion,highContrast,tabHidden])
+  },[visible,videoActive,reducedMotion,highContrast,tabHidden,windowFocused])
 
   return <>
     <div ref={hostRef} className="siamese-scene-host" aria-hidden="true">
