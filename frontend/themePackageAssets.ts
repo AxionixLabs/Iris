@@ -25,6 +25,10 @@ export function themePackageAssets():Plugin {
     let value=manifest.regions[tone].page
     for(let i=0;i<20&&value.includes('var(');i++)value=value.replace(/var\((--[\w-]+)\)/g,(match,key)=>variables[key]??match)
     const background=value.includes('var(')?manifest.window.background[tone]:value
+    // Themes may drop assets/mark.svg next to the logo to put their own glyph
+    // on the style swatch; the swatch keeps the page colour underneath.
+    const mark=resolve(root,manifest.id,'assets/mark.svg')
+    if(existsSync(mark))return `url("data:image/svg+xml;base64,${readFileSync(mark).toString('base64')}") center / 14px 14px no-repeat ${background}`
     // A flat paper colour cannot identify a pictorial theme. Embed its SVG
     // brand in the generated preview without loading the package runtime.
     if(manifest.assets.logo.endsWith('.svg')&&existsSync(resolve(root,manifest.id,manifest.assets.logo))&&!/(?:gradient|url)\(/i.test(background)){
@@ -59,6 +63,7 @@ export function themePackageAssets():Plugin {
     for(const manifest of packages)this.addWatchFile(resolve(root,manifest.id,manifest.assets.logo))
     const catalog=Object.fromEntries(packages.map(manifest=>[manifest.id,{
       id:manifest.id,name:manifest.name,description:manifest.description,version:manifest.version,
+      mark:existsSync(resolve(root,manifest.id,'assets/mark.svg')),
       preview:{dark:preview(manifest,'dark'),light:preview(manifest,'light')},
     }]))
     return 'export default '+JSON.stringify(catalog)
