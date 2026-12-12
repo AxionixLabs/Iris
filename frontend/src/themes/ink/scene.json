@@ -1,16 +1,16 @@
 {
   "enabled": true,
   "dark": {
-    "paper": "#191919",
-    "entryInk": "#111214",
-    "entryRipple": "#929292",
-    "far": "#707070",
-    "middle": "#888888",
-    "near": "#b2b2b2",
-    "mist": "#191919",
-    "cloud": "#1d1d1d",
-    "water": "#202020",
-    "sunlight": "#d8d8d8"
+    "paper": "#171717",
+    "entryInk": "#0b0b0b",
+    "entryRipple": "#6f6f6f",
+    "far": "#494949",
+    "middle": "#666666",
+    "near": "#8d8d8d",
+    "mist": "#171717",
+    "cloud": "#252525",
+    "water": "#1d1d1d",
+    "sunlight": "#c9c9c9"
   },
   "light": {
     "paper": "#f3f3f3",

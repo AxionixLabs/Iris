@@ -1,5 +1,20 @@
 import type {ThemeTone} from '../types'
 
+export type CatBreed='siamese'|'ginger'
+
+export interface CatCoatPalette{
+  outline:string
+  body:string
+  shade:string
+  shadeSoft:string
+  eye:string
+  blush:string
+  blushSoft:string
+  mouthFill:string
+  tongue:string
+  tabbyStripe?:string
+}
+
 export interface SiameseCanvasPalette{
   outline:string
   body:string
@@ -56,6 +71,13 @@ export interface SiameseCanvasPalette{
   sunHalo:string
   cloudFill:string
   cloudStroke:string
+  carrierShell:string
+  carrierShade:string
+  carrierInterior:string
+  carrierCushion:string
+  carrierDome:string
+  carrierRim:string
+  carrierLatch:string
 }
 
 export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
@@ -115,6 +137,13 @@ export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
     sunHalo:'rgba(255, 224, 152, 0.30)',
     cloudFill:'rgba(255, 253, 251, 0.82)',
     cloudStroke:'rgba(176, 162, 155, 0.28)',
+    carrierShell:'#fffaf5',
+    carrierShade:'#eadfd7',
+    carrierInterior:'#dfd4cc',
+    carrierCushion:'#f5d6d9',
+    carrierDome:'rgba(214, 232, 252, 0.34)',
+    carrierRim:'#f0e5dd',
+    carrierLatch:'#8d96cb',
   },
   dark:{
     outline:'#8e9bb8',
@@ -172,5 +201,55 @@ export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
     sunHalo:'rgba(255, 224, 152, 0.18)',
     cloudFill:'rgba(58, 74, 122, 0.20)',
     cloudStroke:'rgba(142, 155, 184, 0.18)',
+    carrierShell:'#2a3352',
+    carrierShade:'#1f2740',
+    carrierInterior:'#182036',
+    carrierCushion:'#4b4266',
+    carrierDome:'rgba(168, 194, 248, 0.24)',
+    carrierRim:'#3a466e',
+    carrierLatch:'#c9d4fa',
   },
+}
+
+const gingerCatCoats:Record<ThemeTone,CatCoatPalette>={
+  light:{
+    outline:'#9e887e',
+    body:'#fffaf3',
+    shade:'rgba(232, 162, 102, 0.62)',
+    shadeSoft:'rgba(232, 162, 102, 0.0)',
+    eye:'#c98c44',
+    blush:'rgba(250, 184, 178, 0.74)',
+    blushSoft:'rgba(250, 184, 178, 0.0)',
+    mouthFill:'#f9cfd4',
+    tongue:'#eb9aa6',
+    tabbyStripe:'rgba(204, 134, 78, 0.68)',
+  },
+  dark:{
+    outline:'#9a93ac',
+    body:'#e5dfd8',
+    shade:'rgba(196, 136, 94, 0.56)',
+    shadeSoft:'rgba(196, 136, 94, 0.0)',
+    eye:'#e8b86b',
+    blush:'rgba(232, 152, 166, 0.56)',
+    blushSoft:'rgba(232, 152, 166, 0.0)',
+    mouthFill:'#d896a8',
+    tongue:'#e68aa2',
+    tabbyStripe:'rgba(176, 122, 84, 0.62)',
+  },
+}
+
+export function getCatCoatPalette(tone:ThemeTone,breed:CatBreed):CatCoatPalette{
+  if(breed==='ginger')return gingerCatCoats[tone]
+  const p=siamesePalettes[tone]
+  return{
+    outline:p.outline,
+    body:p.body,
+    shade:p.shade,
+    shadeSoft:p.shadeSoft,
+    eye:p.eye,
+    blush:p.blush,
+    blushSoft:p.blushSoft,
+    mouthFill:p.mouthFill,
+    tongue:p.tongue,
+  }
 }

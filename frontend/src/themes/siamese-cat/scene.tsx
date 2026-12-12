@@ -553,7 +553,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       const inMainArea=x>=0&&x<=curLayout.width&&y>=curLayout.topbarBottom&&y<=curLayout.footerTop
       renderer.setPointer(x,y,inMainArea,overUi)
       if((pendingCatDown||holdTriggered)&&holdOrigin&&Math.hypot(x-holdOrigin.x,y-holdOrigin.y)>12){
-        if(!state.reducedMotion&&renderer.startDragCat(x,y)){
+        if(!state.reducedMotion&&renderer.startDragCat(holdOrigin.x,holdOrigin.y)){
+          renderer.moveDragCat(x,y)
           if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
           holdTriggered=false
           pendingCatDown=null
@@ -613,6 +614,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       const hit=renderer.hitTest(x,y)
       if(hit==='bowl'){
         renderer.triggerPour()
+        if(state.reducedMotion)renderer.renderStatic()
+      }else if(hit==='carrier'){
+        renderer.clickCarrier()
         if(state.reducedMotion)renderer.renderStatic()
       }else if(hit==='cat'){
         if(renderer.isStealingActive()){

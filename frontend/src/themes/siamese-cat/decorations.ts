@@ -886,3 +886,235 @@ export function drawSleepBubble(
   ctx.fill()
   ctx.restore()
 }
+
+export interface CarrierRenderState{
+  x:number
+  y:number
+  shake:number
+  doorOpen:number
+  highlighted:boolean
+  occupied:boolean
+  dropReady:boolean
+}
+
+// Back shell, cozy cushion & top handle of the hand-drawn space-capsule cat carrier
+export function drawCarrierBack(
+  ctx:CanvasRenderingContext2D,
+  carrier:CarrierRenderState,
+  u:number,
+  palette:SiameseCanvasPalette,
+){
+  const w=116*u
+  const h=88*u
+  const r=30*u
+  const portY=-44*u
+  const portR=33.5*u
+  const tilt=carrier.shake*0.022
+  const strokeCol=(carrier.highlighted||carrier.dropReady)?palette.bowlHoverOutline:palette.outline
+
+  ctx.save()
+  ctx.translate(carrier.x,carrier.y)
+
+  // Ground contact shadow
+  ctx.fillStyle=palette.shadow
+  ctx.beginPath()
+  ctx.ellipse(0,3.5*u,w*0.54,7.4*u,0,0,Math.PI*2)
+  ctx.fill()
+
+  ctx.rotate(tilt)
+
+  // Top rounded carry handle
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=3.6*u
+  ctx.lineCap='round'
+  ctx.lineJoin='round'
+  ctx.beginPath()
+  ctx.moveTo(-20*u,-h+2*u)
+  ctx.bezierCurveTo(-19*u,-h-14*u,19*u,-h-14*u,20*u,-h+2*u)
+  ctx.stroke()
+
+  // Main rounded space-capsule shell
+  ctx.beginPath()
+  ctx.roundRect(-w*0.5,-h,w,h,r)
+  ctx.fillStyle=palette.carrierShell
+  ctx.fill()
+
+  // Soft interior crescent shade
+  ctx.save()
+  ctx.clip()
+  ctx.fillStyle=palette.carrierShade
+  ctx.beginPath()
+  ctx.ellipse(w*0.28,-h*0.28,w*0.44,h*0.52,-0.15,0,Math.PI*2)
+  ctx.fill()
+  ctx.restore()
+
+  // Recessed dark cozy circular cabin interior behind the cat
+  ctx.beginPath()
+  ctx.arc(0,portY,portR+1.5*u,0,Math.PI*2)
+  ctx.fillStyle=palette.carrierInterior
+  ctx.fill()
+
+  // Soft pastel pillow cushion at the bottom of the cabin
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(0,portY,portR+0.5*u,0,Math.PI*2)
+  ctx.clip()
+  ctx.fillStyle=palette.carrierCushion
+  ctx.beginPath()
+  ctx.ellipse(0,portY+portR*0.76,portR*0.92,portR*0.42,0,0,Math.PI*2)
+  ctx.fill()
+  ctx.strokeStyle=palette.outline
+  ctx.lineWidth=1.6*u
+  ctx.beginPath()
+  ctx.arc(0,portY+portR*0.78,portR*0.86,Math.PI*1.18,Math.PI*1.82)
+  ctx.stroke()
+  ctx.restore()
+
+  ctx.restore()
+}
+
+// Front mask rim, transparent space-bubble dome hatch, vent holes & latch drawn IN FRONT of the caged cat
+export function drawCarrierFront(
+  ctx:CanvasRenderingContext2D,
+  carrier:CarrierRenderState,
+  u:number,
+  palette:SiameseCanvasPalette,
+){
+  const w=116*u
+  const h=88*u
+  const r=30*u
+  const portY=-44*u
+  const portR=33.5*u
+  const tilt=carrier.shake*0.022
+  const activeHover=carrier.highlighted||carrier.dropReady
+  const strokeCol=activeHover?palette.bowlHoverOutline:palette.outline
+
+  ctx.save()
+  ctx.translate(carrier.x,carrier.y)
+  ctx.rotate(tilt)
+
+  // Front shell ring with circular porthole cut out (keeps caged cat cleanly framed inside!)
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(-w*0.5,-h,w,h,r)
+  ctx.moveTo(portR,portY)
+  ctx.arc(0,portY,portR,0,Math.PI*2,true)
+  ctx.fillStyle=palette.carrierShell
+  ctx.fill('evenodd')
+  ctx.restore()
+
+  // Subtle right-side shell shading on front frame
+  ctx.save()
+  ctx.beginPath()
+  ctx.roundRect(-w*0.5,-h,w,h,r)
+  ctx.moveTo(portR,portY)
+  ctx.arc(0,portY,portR,0,Math.PI*2,true)
+  ctx.clip('evenodd')
+  ctx.fillStyle=palette.carrierShade
+  ctx.beginPath()
+  ctx.ellipse(w*0.30,-h*0.26,w*0.42,h*0.50,-0.15,0,Math.PI*2)
+  ctx.fill()
+  ctx.restore()
+
+  // Hover / drop-target soft outer aura matching the food bowl highlight language
+  if(activeHover){
+    ctx.strokeStyle=carrier.dropReady?palette.rippleRing:palette.bowlHoverTint
+    ctx.lineWidth=(carrier.dropReady?5.2:4.6)*u
+    ctx.lineCap='round'
+    ctx.beginPath()
+    ctx.roundRect(-w*0.5,-h,w,h,r)
+    ctx.stroke()
+  }
+
+  // Cozy broken hand-drawn capsule outline
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=2.6*u
+  ctx.lineCap='round'
+  ctx.lineJoin='round'
+  ctx.beginPath()
+  ctx.roundRect(-w*0.5,-h,w,h,r)
+  ctx.stroke()
+
+  // Subtle double-ring porthole collar trim
+  ctx.strokeStyle=palette.carrierRim
+  ctx.lineWidth=4.2*u
+  ctx.beginPath()
+  ctx.arc(0,portY,portR+1.6*u,0,Math.PI*2)
+  ctx.stroke()
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=2.3*u
+  ctx.beginPath()
+  ctx.arc(0,portY,portR+3.4*u,0.18,Math.PI*1.90)
+  ctx.stroke()
+
+  // Cute round ventilation holes on left & right shell sides
+  ctx.fillStyle=palette.carrierInterior
+  for(const side of [-1,1]){
+    for(let i=0;i<3;i++){
+      const vx=side*(w*0.40)
+      const vy=-h*0.70+i*10.5*u
+      ctx.beginPath()
+      ctx.arc(vx,vy,2.5*u,0,Math.PI*2)
+      ctx.fill()
+    }
+  }
+
+  // Translucent glossy acrylic space-bubble hatch (swings open on left hinge when doorOpen > 0!)
+  const openAmt=Math.min(1,Math.max(0,carrier.doorOpen))
+  ctx.save()
+  ctx.translate(-portR,portY)
+  const scaleX=1-openAmt*0.76
+  ctx.scale(scaleX,1)
+  ctx.translate(portR,0)
+
+  // Translucent bubble glass dome fill
+  const domeGrad=ctx.createRadialGradient(-portR*0.28,-portR*0.30,portR*0.08,0,0,portR)
+  domeGrad.addColorStop(0,'rgba(255, 255, 255, 0.28)')
+  domeGrad.addColorStop(0.55,palette.carrierDome)
+  domeGrad.addColorStop(1,'rgba(160, 190, 235, 0.14)')
+  ctx.fillStyle=domeGrad
+  ctx.beginPath()
+  ctx.arc(0,0,portR-0.6*u,0,Math.PI*2)
+  ctx.fill()
+
+  // Crisp glossy curved bubble specular highlight on upper-left of acrylic dome
+  ctx.strokeStyle=palette.bubbleShine
+  ctx.lineWidth=3.0*u
+  ctx.lineCap='round'
+  ctx.beginPath()
+  ctx.arc(0,0,portR*0.74,Math.PI*1.08,Math.PI*1.44)
+  ctx.stroke()
+  ctx.fillStyle=palette.bubbleShine
+  ctx.beginPath()
+  ctx.arc(-portR*0.32,portR*0.58,2.1*u,0,Math.PI*2)
+  ctx.fill()
+
+  // Dome door inner rim stroke
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=2.0*u
+  ctx.beginPath()
+  ctx.arc(0,0,portR-0.8*u,0.08,Math.PI*1.92)
+  ctx.stroke()
+
+  // Cute round space-latch button on the right edge of the dome door
+  ctx.fillStyle=palette.carrierLatch
+  ctx.strokeStyle=strokeCol
+  ctx.lineWidth=1.7*u
+  ctx.beginPath()
+  ctx.roundRect(portR-5.5*u,-5.2*u,9.5*u,10.4*u,4.2*u)
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+
+  // Tiny paw-print emblem near bottom-right corner
+  ctx.fillStyle=palette.carrierLatch
+  ctx.globalAlpha=0.58
+  ctx.beginPath()
+  ctx.arc(w*0.38,-14*u,2.4*u,0,Math.PI*2)
+  ctx.arc(w*0.38-3.0*u,-17.5*u,1.1*u,0,Math.PI*2)
+  ctx.arc(w*0.38,-18.6*u,1.1*u,0,Math.PI*2)
+  ctx.arc(w*0.38+3.0*u,-17.5*u,1.1*u,0,Math.PI*2)
+  ctx.fill()
+
+  ctx.restore()
+}
