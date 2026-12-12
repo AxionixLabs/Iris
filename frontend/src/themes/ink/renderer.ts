@@ -14,90 +14,85 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
   const context=canvas.getContext('2d',{alpha:true})
   if(!context)throw Error('Ink pointer canvas unavailable')
   const ctx=context
-  type Blob={x:number;y:number;vx:number;vy:number;radius:number;age:number;max:number;opacity:number;phase:number}
-  let width=1,height=1,frame=0,last=0,active=false,enabled=true,disposed=false
-  let lastX=0,lastY=0,hasPointer=false
-  let pendingX=0,pendingY=0,pendingVx=0,pendingVy=0,pendingDistance=0,pending=false
-  let blobs:Blob[]=[]
+  const simulation=document.createElement('canvas'),simCtx=simulation.getContext('2d',{alpha:true})
+  if(!simCtx)throw Error('Ink fluid surface unavailable')
+  let width=1,height=1,gridWidth=1,gridHeight=1,frame=0,last=0,active=false,enabled=true,disposed=false
+  let density=new Float32Array(0),nextDensity=new Float32Array(0),velocityX=new Float32Array(0),velocityY=new Float32Array(0)
+  let pendingX=0,pendingY=0,pendingVx=0,pendingVy=0,pending=false
   let ink=palette.near
   const rgb=(hex:string)=>[0,2,4].map(index=>parseInt(hex.slice(index+1,index+3),16))
+  const index=(x:number,y:number)=>y*gridWidth+x
+  const sample=(values:Float32Array,x:number,y:number)=>{
+    x=Math.max(0,Math.min(gridWidth-1,x));y=Math.max(0,Math.min(gridHeight-1,y))
+    const x0=Math.floor(x),y0=Math.floor(y),x1=Math.min(gridWidth-1,x0+1),y1=Math.min(gridHeight-1,y0+1),fx=x-x0,fy=y-y0
+    return values[index(x0,y0)]*(1-fx)*(1-fy)+values[index(x1,y0)]*fx*(1-fy)+values[index(x0,y1)]*(1-fx)*fy+values[index(x1,y1)]*fx*fy
+  }
   const resize=(nextWidth:number,nextHeight:number)=>{
     width=Math.max(1,Math.round(nextWidth));height=Math.max(1,Math.round(nextHeight))
-    // Pointer pigment is a soft secondary layer; keep it below full device
-    // resolution so a large window does not turn every wake into a full-size
-    // raster pass.
     const ratio=Math.min(devicePixelRatio||1,1,Math.sqrt(360_000/(width*height)))
     const pixelWidth=Math.max(1,Math.round(width*ratio)),pixelHeight=Math.max(1,Math.round(height*ratio))
     if(canvas.width!==pixelWidth)canvas.width=pixelWidth
     if(canvas.height!==pixelHeight)canvas.height=pixelHeight
     ctx.setTransform(pixelWidth/width,0,0,pixelHeight/height,0,0)
+    const scale=Math.min(8,Math.max(5,Math.sqrt((width*height)/16_000)))
+    const nextGridWidth=Math.max(48,Math.min(180,Math.round(width/scale))),nextGridHeight=Math.max(32,Math.min(120,Math.round(height/scale)))
+    if(nextGridWidth!==gridWidth||nextGridHeight!==gridHeight){
+      gridWidth=nextGridWidth;gridHeight=nextGridHeight
+      density=new Float32Array(gridWidth*gridHeight);nextDensity=new Float32Array(density.length);velocityX=new Float32Array(density.length);velocityY=new Float32Array(density.length)
+      simulation.width=gridWidth;simulation.height=gridHeight
+      simCtx.imageSmoothingEnabled=true
+    }
     canvas.dataset.pointerInkWidth=String(width);canvas.dataset.pointerInkHeight=String(height)
   }
   const draw=(now:number)=>{
     if(disposed)return
-    const dt=Math.min(.05,last?(now-last)/1000:0);last=now
-    // Recompose the transparent layer every frame. Each blob is evaluated
-    // from its own age, so older strokes disappear before newer strokes.
-    ctx.clearRect(0,0,width,height)
+    const dt=Math.min(.035,last?(now-last)/1000:.016);last=now
     if(enabled&&pending){
-      // Coalesce high-frequency pointer events. Only the animation frame
-      // creates pigment, keeping input handlers free of canvas work.
-      const distance=pendingDistance
-      blobs.push({x:pendingX,y:pendingY,vx:pendingVx,vy:pendingVy,radius:14+Math.random()*17+Math.min(distance,36)*.12,age:0,max:1.25+Math.random()*.9,opacity:.20+Math.random()*.12,phase:Math.random()*Math.PI*2})
-      if(blobs.length>96)blobs=blobs.slice(-96)
+      const gx=pendingX/Math.max(1,width)*(gridWidth-1),gy=pendingY/Math.max(1,height)*(gridHeight-1)
+      const radius=Math.max(2.2,Math.min(6.5,Math.hypot(pendingVx,pendingVy)*.0025+2.5))
+      const forceX=Math.max(-7,Math.min(7,pendingVx*.012)),forceY=Math.max(-7,Math.min(7,pendingVy*.012))
+      for(let y=Math.max(1,Math.floor(gy-radius));y<=Math.min(gridHeight-2,Math.ceil(gy+radius));y++)for(let x=Math.max(1,Math.floor(gx-radius));x<=Math.min(gridWidth-2,Math.ceil(gx+radius));x++){
+        const distance=Math.hypot(x-gx,y-gy)/radius,weight=Math.max(0,1-distance*distance)
+        const at=index(x,y);density[at]=Math.min(1,density[at]+weight*.22);velocityX[at]+=forceX*weight;velocityY[at]+=forceY*weight
+      }
       pending=false
     }
-    if(enabled&&blobs.length){
-      ctx.save();ctx.globalCompositeOperation='source-over'
-      const [r,g,b]=rgb(ink)
-      for(const blob of blobs){
-        blob.age+=dt
-        blob.x+=blob.vx*dt;blob.y+=blob.vy*dt
-        blob.vx*=Math.pow(.18,dt);blob.vy*=Math.pow(.18,dt)
-        const progress=Math.max(0,Math.min(1,blob.age/blob.max)),fade=Math.min(1,progress*8,(1-progress)*1.6)
-        if(fade<=0)continue
-        const wobble=1+Math.sin(now*.002+blob.phase)*.08
-        const radius=blob.radius*(.78+progress*.32)*wobble
-        const gradient=ctx.createRadialGradient(blob.x,blob.y,radius*.06,blob.x,blob.y,radius)
-        // The reference injects a low density value (then mixes it with the
-        // existing field), so overlapping passes should build a grey wash,
-        // rather than stamp opaque black circles.
-        gradient.addColorStop(0,`rgba(${r},${g},${b},${blob.opacity*fade*.16})`)
-        gradient.addColorStop(.52,`rgba(${r},${g},${b},${blob.opacity*fade*.055})`)
-        gradient.addColorStop(1,`rgba(${r},${g},${b},0)`)
-        const stretch=Math.min(2.35,1.15+Math.hypot(blob.vx,blob.vy)*.0018)
-        ctx.fillStyle=gradient;ctx.beginPath();ctx.ellipse(blob.x,blob.y,radius*stretch,radius*(.78+Math.min(0.28,Math.abs(blob.vy)*.001)),Math.atan2(blob.vy,blob.vx),0,Math.PI*2);ctx.fill()
-      }
-      ctx.restore()
-      blobs=blobs.filter(blob=>blob.age<blob.max)
+    let total=0
+    const damping=Math.pow(.988,dt*60),velocityDamping=Math.pow(.86,dt*60)
+    for(let y=1;y<gridHeight-1;y++)for(let x=1;x<gridWidth-1;x++){
+      const at=index(x,y),vx=velocityX[at],vy=velocityY[at]
+      const backX=x-vx*dt*9,backY=y-vy*dt*9
+      const advected=sample(density,backX,backY)
+      const neighbor=(density[index(x-1,y)]+density[index(x+1,y)]+density[index(x,y-1)]+density[index(x,y+1)])*.25
+      nextDensity[at]=Math.min(1,(advected*.82+neighbor*.18)*damping)
+      velocityX[at]=(velocityX[index(x-1,y)]+velocityX[index(x+1,y)]+velocityX[index(x,y-1)]+velocityX[index(x,y+1)])*.05+vx*velocityDamping*.8
+      velocityY[at]=(velocityY[index(x-1,y)]+velocityY[index(x+1,y)]+velocityY[index(x,y-1)]+velocityY[index(x,y+1)])*.05+vy*velocityDamping*.8
+      total+=nextDensity[at]
     }
-    canvas.dataset.pointerInkCount=String(blobs.length)
-    if(active&&(blobs.length||pending))frame=requestAnimationFrame(draw)
-    else {
-      if(!pending){
-        ctx.clearRect(0,0,width,height)
-        canvas.dataset.pointerInkCount='0'
-        canvas.dataset.pointerInkActive='false'
-      }
-      active=false
+    const swap=density;density=nextDensity;nextDensity=swap
+    ctx.clearRect(0,0,width,height)
+    const [r,g,b]=rgb(ink),pixels=simCtx.createImageData(gridWidth,gridHeight)
+    for(let y=0;y<gridHeight;y++)for(let x=0;x<gridWidth;x++){
+      const value=Math.max(0,Math.min(1,density[index(x,y)])),grain=.82+.18*Math.sin(x*12.73+y*7.91)
+      const alpha=Math.min(180,Math.round(value*255*grain))
+      const at=(y*gridWidth+x)*4;pixels.data[at]=r;pixels.data[at+1]=g;pixels.data[at+2]=b;pixels.data[at+3]=alpha
     }
+    simCtx.putImageData(pixels,0,0);ctx.drawImage(simulation,0,0,width,height)
+    const alive=total>0.025||pending
+    canvas.dataset.pointerInkCount=String(Math.round(total*100));canvas.dataset.pointerInkActive=String(alive)
+    if(active&&alive)frame=requestAnimationFrame(draw)
+    else {active=false;if(!alive){ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkCount='0';canvas.dataset.pointerInkActive='false'}}
   }
   const wake=()=>{if(disposed||!enabled)return;if(!active){active=true;last=performance.now();frame=requestAnimationFrame(draw)}}
   return {
     resize,
-    move(x:number,y:number,velocityX:number,velocityY:number){
-      if(disposed||!enabled||!Number.isFinite(x)||!Number.isFinite(y))return
-      const vx=Math.max(-520,Math.min(520,velocityX*1.7)),vy=Math.max(-520,Math.min(520,velocityY*1.7))
-      pendingX=x;pendingY=y;pendingVx=vx;pendingVy=vy;pendingDistance=hasPointer?Math.hypot(x-lastX,y-lastY):0;pending=true
-      lastX=x;lastY=y;hasPointer=true;canvas.dataset.pointerInkActive='true';wake()
-    },
-    reset(){blobs=[];hasPointer=false;pending=false;canvas.dataset.pointerInkActive='false';ctx.clearRect(0,0,width,height)},
+    move(x:number,y:number,velocityX:number,velocityY:number){if(disposed||!enabled||!Number.isFinite(x)||!Number.isFinite(y))return;pendingX=x;pendingY=y;pendingVx=velocityX;pendingVy=velocityY;pending=true;canvas.dataset.pointerInkActive='true';wake()},
+    reset(){density.fill(0);nextDensity.fill(0);velocityX.fill(0);velocityY.fill(0);pending=false;active=false;cancelAnimationFrame(frame);ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
     setPalette(next:InkPalette){ink=next.near},
-    setMotion(next:boolean){enabled=next;if(!next){active=false;cancelAnimationFrame(frame);blobs=[];pending=false;ctx.clearRect(0,0,width,height)}},
-    dispose(){disposed=true;active=false;cancelAnimationFrame(frame);blobs=[];pending=false;ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
+    setMotion(next:boolean){enabled=next;if(!next){active=false;cancelAnimationFrame(frame);density.fill(0);nextDensity.fill(0);velocityX.fill(0);velocityY.fill(0);pending=false;ctx.clearRect(0,0,width,height)}},
+    dispose(){disposed=true;active=false;cancelAnimationFrame(frame);density=new Float32Array(0);nextDensity=new Float32Array(0);velocityX=new Float32Array(0);velocityY=new Float32Array(0);ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
   }
 }
-
 // A transient 2D surface stays above the scene background through the theme
 // commit. It uses no terrain/brush textures and stops as soon as ink fills it.
 export function createInkEntryRenderer(canvas:HTMLCanvasElement,palette:InkPalette,onFilled:()=>void){

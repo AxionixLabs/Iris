@@ -450,6 +450,12 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onCaptureRescue=(event:Event)=>{
+      if(dragSuppressClick&&event.type==='click'){
+        dragSuppressClick=false
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if(!(event.target instanceof Node))return
       // 拦截救援点击（含正在弹回中的那一次 click），防止误触发按钮原业务动作
       if(returningEl&&event.type==='click'&&returningEl.contains(event.target)){
@@ -468,15 +474,38 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
 
     let holdTimer=0
     let holdTriggered=false
+    let draggingCat=false
+    let dragSuppressClick=false
+    let dragSuppressTimer=0
     let pendingCatDown:{x:number;y:number}|null=null
+    let holdOrigin:{x:number;y:number}|null=null
+
+    const armDragClickSuppress=()=>{
+      dragSuppressClick=true
+      if(dragSuppressTimer)window.clearTimeout(dragSuppressTimer)
+      dragSuppressTimer=window.setTimeout(()=>{
+        dragSuppressTimer=0
+        dragSuppressClick=false
+      },120)
+    }
+
+    const endDrag=(suppressClick=false)=>{
+      if(!draggingCat)return
+      draggingCat=false
+      delete root.dataset.siameseDragging
+      if(suppressClick)armDragClickSuppress()
+      renderer.endDragCat()
+    }
 
     const cancelHold=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+      if(draggingCat)endDrag(false)
       if(holdTriggered){
         holdTriggered=false
         renderer.endHoldPet()
       }
       pendingCatDown=null
+      holdOrigin=null
     }
 
     const clearPointer=()=>{
@@ -489,7 +518,24 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       delete root.dataset.siameseCursor
     }
 
+    const onSelectStart=(event:Event)=>{
+      if(draggingCat||pendingCatDown||holdTriggered){
+        event.preventDefault()
+      }
+    }
+
     const onPointerMove=(event:PointerEvent)=>{
+      if(draggingCat){
+        const state=latest.current
+        if(!state.visible||state.videoActive||state.highContrast||(event.buttons&1)===0){
+          endDrag(false)
+          return
+        }
+        renderer.notifyActivity()
+        const {x,y}=toLocalCoords(event)
+        renderer.moveDragCat(x,y)
+        return
+      }
       if(isDragRegion(event.target)){
         hoveredControlEl=null
         renderer.setHover(null)
@@ -506,9 +552,25 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       const overUi=isUiTarget(event.target)
       const inMainArea=x>=0&&x<=curLayout.width&&y>=curLayout.topbarBottom&&y<=curLayout.footerTop
       renderer.setPointer(x,y,inMainArea,overUi)
-      if(pendingCatDown&&Math.hypot(x-pendingCatDown.x,y-pendingCatDown.y)>24){
-        if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
-        pendingCatDown=null
+      if((pendingCatDown||holdTriggered)&&holdOrigin&&Math.hypot(x-holdOrigin.x,y-holdOrigin.y)>12){
+        if(!state.reducedMotion&&renderer.startDragCat(x,y)){
+          if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+          holdTriggered=false
+          pendingCatDown=null
+          holdOrigin=null
+          draggingCat=true
+          hoveredControlEl=null
+          hoveredControlSince=0
+          renderer.setHover(null)
+          root.dataset.siameseDragging='true'
+          window.getSelection()?.removeAllRanges()
+          return
+        }
+        if(pendingCatDown&&Math.hypot(x-pendingCatDown.x,y-pendingCatDown.y)>24){
+          if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+          pendingCatDown=null
+          holdOrigin=null
+        }
       }
       if(!stolenEl&&!state.reducedMotion){
         const candidate=findStealableControl(event.target)
@@ -559,6 +621,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         }
         cancelHold()
         pendingCatDown={x,y}
+        holdOrigin={x,y}
         holdTimer=window.setTimeout(()=>{
           holdTimer=0
           holdTriggered=true
@@ -574,7 +637,10 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
 
     const onPointerUp=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
-      if(holdTriggered){
+      holdOrigin=null
+      if(draggingCat){
+        endDrag(true)
+      }else if(holdTriggered){
         holdTriggered=false
         renderer.endHoldPet()
       }else if(pendingCatDown){
@@ -591,6 +657,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
 
     root.addEventListener('pointerdown',onCaptureRescue,true)
     root.addEventListener('click',onCaptureRescue,true)
+    document.addEventListener('selectstart',onSelectStart)
     root.addEventListener('pointerenter',onPointerMove,{passive:true})
     root.addEventListener('pointermove',onPointerMove,{passive:true})
     root.addEventListener('pointerdown',onPointerDown,{passive:true})
@@ -603,6 +670,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
 
     return()=>{
       cancelHold()
+      if(dragSuppressTimer)window.clearTimeout(dragSuppressTimer)
       checkHoverStealRef.current=()=>{}
       if(returnCleanupTimer)window.clearTimeout(returnCleanupTimer)
       clearCarriedStyle(stolenEl)
@@ -615,6 +683,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       observer.disconnect()
       root.removeEventListener('pointerdown',onCaptureRescue,true)
       root.removeEventListener('click',onCaptureRescue,true)
+      document.removeEventListener('selectstart',onSelectStart)
       root.removeEventListener('pointerenter',onPointerMove)
       root.removeEventListener('pointermove',onPointerMove)
       root.removeEventListener('pointerdown',onPointerDown)
@@ -624,6 +693,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       root.removeEventListener('pointerleave',clearPointer)
       window.removeEventListener('blur',clearPointer)
       window.removeEventListener('resize',syncLayout)
+      delete root.dataset.siameseDragging
       delete root.dataset.siameseCursor
       renderer.destroy()
       rendererRef.current=null
