@@ -51,8 +51,10 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
       const gx=pendingX/Math.max(1,width)*(gridWidth-1),gy=pendingY/Math.max(1,height)*(gridHeight-1)
       const radius=Math.max(2.2,Math.min(6.5,Math.hypot(pendingVx,pendingVy)*.0025+2.5))
       const forceX=Math.max(-7,Math.min(7,pendingVx*.012)),forceY=Math.max(-7,Math.min(7,pendingVy*.012))
+      const forceLength=Math.hypot(forceX,forceY),axisX=forceLength>.001?forceX/forceLength:1,axisY=forceLength>.001?forceY/forceLength:0
       for(let y=Math.max(1,Math.floor(gy-radius));y<=Math.min(gridHeight-2,Math.ceil(gy+radius));y++)for(let x=Math.max(1,Math.floor(gx-radius));x<=Math.min(gridWidth-2,Math.ceil(gx+radius));x++){
-        const distance=Math.hypot(x-gx,y-gy)/radius,weight=Math.max(0,1-distance*distance)
+        const dx=x-gx,dy=y-gy,along=dx*axisX+dy*axisY,across=dx*axisY-dy*axisX
+        const distance=Math.sqrt((along/(radius*(1+Math.min(1.8,forceLength*.34))))**2+(across/radius)**2),weight=Math.max(0,1-distance*distance)
         const at=index(x,y);density[at]=Math.min(1,density[at]+weight*.22*pendingStrength);velocityX[at]+=forceX*weight*pendingStrength;velocityY[at]+=forceY*weight*pendingStrength
       }
       pending=false
@@ -74,7 +76,7 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
     ctx.clearRect(0,0,width,height)
     const [r,g,b]=rgb(ink),pixels=pixelBuffer??(pixelBuffer=simCtx.createImageData(gridWidth,gridHeight))
     for(let y=0;y<gridHeight;y++)for(let x=0;x<gridWidth;x++){
-      const value=Math.max(0,Math.min(1,density[index(x,y)])),grain=.82+.18*Math.sin(x*12.73+y*7.91)
+      const value=Math.max(0,Math.min(1,density[index(x,y)])),grain=.79+.16*Math.sin(x*12.73+y*7.91)+.05*Math.sin(x*31.7-y*18.2)
       const alpha=Math.min(180,Math.round(value*255*grain))
       const at=(y*gridWidth+x)*4;pixels.data[at]=r;pixels.data[at+1]=g;pixels.data[at+2]=b;pixels.data[at+3]=alpha
     }
@@ -260,7 +262,7 @@ uniform sampler2D sailBrush,fishingBrush;
 uniform vec2 resolution,size;
 uniform vec4 terrainBounds,captureBounds,sceneMountain;
 uniform vec4 sceneSlice;
-uniform float time,seed,fieldBlend,paintProgress,layoutMist,pineOcclusionFog;
+uniform float time,seed,fieldBlend,paintProgress,layoutMist,pineOcclusionFog,nightMode;
 uniform vec3 companionPaint;
 uniform int mountainCount,pineMask,boatCount;
 uniform ivec2 pineKinds;
@@ -484,7 +486,11 @@ void main(){
   // The red sun sits at the top right of the chrome. Its light catches only
   // the upper/right cloud edges; the underside retains a quiet ink wash.
   vec2 cloudNormal=normalize(vec2(dFdx(edge),-dFdy(edge))+vec2(.0001));
-  float facing=max(dot(cloudNormal,normalize(vec2(.76,-.65))),0.);
+  // Light comes from the red sun in light mode and from a cooler, opposite
+  // moon direction in dark mode. The direction change keeps night clouds from
+  // looking like a flat inverted daytime scene.
+  vec2 lightDirection=mix(vec2(.76,-.65),vec2(-.62,-.78),nightMode);
+  float facing=max(dot(cloudNormal,normalize(lightDirection)),0.);
   float lightBreak=smoothstep(.37,.65,wash.g)*smoothstep(.32,.64,wash.b)*openings;
   float silver=rim*facing*lightBreak*.10;
   result=mix(result,sunlightColor,silver);
@@ -529,6 +535,8 @@ export function createInkRenderer(canvas:HTMLCanvasElement,palette:InkPalette){
       const color=next[key].slice(1)
       gl.uniform3f(gl.getUniformLocation(program!,`${key}Color`),...([0,2,4].map(i=>parseInt(color.slice(i,i+2),16)/255) as [number,number,number]))
     }
+    const paper=next.paper.slice(1);const paperLuma=(parseInt(paper.slice(0,2),16)*.299+parseInt(paper.slice(2,4),16)*.587+parseInt(paper.slice(4,6),16)*.114)/255
+    gl.uniform1f(gl.getUniformLocation(program!,'nightMode'),paperLuma<.5?1:0)
   }
   const release=()=>{
     cancelAnimationFrame(frame)

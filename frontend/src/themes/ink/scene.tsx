@@ -118,6 +118,7 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
       if(x<0||y<0||x>canvas.clientWidth||y>canvas.clientHeight)return
       const previousX=Number(canvas.dataset.pointerInkX||x),previousY=Number(canvas.dataset.pointerInkY||y)
       canvas.dataset.pointerInkX=String(x);canvas.dataset.pointerInkY=String(y)
+      if(Math.hypot(x-previousX,y-previousY)<1.5)return
       const target=document.elementFromPoint(event.clientX,event.clientY)
       const surface=target?.closest<HTMLElement>('[data-control],[data-scene-region="chrome"],.sidebar,.topbar,.app-footer')
       const strength=surface?.dataset.control==='card'?.18:surface?.matches('[data-control]')?.32:surface?.matches('.sidebar,.topbar,.app-footer')?.45:1

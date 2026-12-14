@@ -7,7 +7,7 @@
  */
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createEmptyOutfit,type AccessorySlot,type CatOutfit} from './decoration-atlas'
-import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseItemAnchor,type SiameseLayout,type SiameseRect} from './renderer'
+import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseItemAnchor,type SiameseLayout,type SiamesePetTarget,type SiameseRect,type SiameseRestSpot,type SiameseWornAccessory} from './renderer'
 import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps} from '../types'
 
 const INTERACTIVE_SELECTOR='button,a,input,textarea,select,[role="button"],[role="option"],[role="tab"],[role="menuitem"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"],[data-control="dropdownOption"],.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay'
@@ -17,6 +17,7 @@ const OCCLUDER_SELECTOR='[data-scene-region="panel"],[data-control="card"],[data
 const PROTECTED_MEDIA_SELECTOR='[data-scene-region="media"],[data-scene-region="overlay"]'
 const COMPANION_STORAGE_KEY='iris.siameseCat.companionEnabled'
 const OUTFITS_STORAGE_KEY='iris.siameseCat.outfits'
+const REST_SPOTS_STORAGE_KEY='iris.siameseCat.restSpots'
 
 function sanitizeOutfit(raw:unknown):CatOutfit{
   const out=createEmptyOutfit()
@@ -24,10 +25,9 @@ function sanitizeOutfit(raw:unknown):CatOutfit{
   const rec=raw as Record<string,unknown>
   if(rec.head==='hat-beret'||rec.head==='hat-crown')out.head=rec.head
   if(rec.face==='face-glasses')out.face=rec.face
-  if(rec.neck==='neck-bow'||rec.neck==='neck-scarf')out.neck=rec.neck
-  if(rec.back==='back-cape')out.back=rec.back
+  if(rec.neck==='neck-bow'||rec.neck==='neck-scarf'||rec.neck==='neck-moon-bell')out.neck=rec.neck
   const rawOrder=Array.isArray(rec.order)?rec.order:[]
-  const validSlots:AccessorySlot[]=['head','face','neck','back']
+  const validSlots:AccessorySlot[]=['head','face','neck']
   const seen=new Set<AccessorySlot>()
   for(const s of rawOrder){
     if(typeof s==='string'&&validSlots.includes(s as AccessorySlot)&&out[s as AccessorySlot]!==null&&!seen.has(s as AccessorySlot)){
@@ -62,6 +62,32 @@ function readSavedOutfits():Partial<Record<0|1,CatOutfit>>{
 function writeSavedOutfits(outfits:Record<0|1,CatOutfit>){
   try{
     window.localStorage.setItem(OUTFITS_STORAGE_KEY,JSON.stringify(outfits))
+  }catch{
+    // ignore storage errors
+  }
+}
+
+function readSavedRestSpots():Partial<Record<0|1,SiameseRestSpot>>{
+  try{
+    const raw=window.localStorage.getItem(REST_SPOTS_STORAGE_KEY)
+    if(!raw)return{}
+    const parsed=JSON.parse(raw) as Record<string,unknown>|null
+    const spots:Partial<Record<0|1,SiameseRestSpot>>={}
+    for(const id of [0,1] as const){
+      const value=parsed?.[id]
+      if(!value||typeof value!=='object')continue
+      const {x,y}=value as Partial<SiameseRestSpot>
+      if(typeof x==='number'&&typeof y==='number'&&x>=0&&x<=1&&y>=0&&y<=1)spots[id]={x,y}
+    }
+    return spots
+  }catch{
+    return{}
+  }
+}
+
+function writeSavedRestSpots(spots:Partial<Record<0|1,SiameseRestSpot>>){
+  try{
+    window.localStorage.setItem(REST_SPOTS_STORAGE_KEY,JSON.stringify(spots))
   }catch{
     // ignore storage errors
   }
@@ -247,6 +273,7 @@ function SiameseCatEntrance({tone,visible,complete}:ThemeEntranceProps){
 
     try{
       renderer=createSiameseRenderer(canvas,latest.current.tone,undefined,{
+        initialOutfits:readSavedOutfits(),
         entrancePrelude:{onCovered:()=>finish(false)},
       })
     }catch{
@@ -338,8 +365,20 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       setHighContrast(contrast.matches||forced.matches)
       setTabHidden(document.visibilityState==='hidden')
     }
-    const onFocus=()=>setWindowFocused(true)
-    const onBlur=()=>setWindowFocused(false)
+    let blurredAt:number|null=null
+    const onFocus=()=>{
+      setWindowFocused(true)
+      const away=blurredAt===null?0:performance.now()-blurredAt
+      blurredAt=null
+      const state=latest.current
+      if(away>=12000&&state.visible&&!state.videoActive&&!state.reducedMotion&&!state.highContrast&&document.visibilityState==='visible'){
+        rendererRef.current?.greetOnFocus()
+      }
+    }
+    const onBlur=()=>{
+      blurredAt=performance.now()
+      setWindowFocused(false)
+    }
     syncPrefs()
     for(const q of [reduce,contrast,forced])q.addEventListener('change',syncPrefs)
     document.addEventListener('visibilitychange',syncPrefs)
@@ -370,6 +409,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         companionEnabled:readCompanionEnabled(),
         initialOutfits:readSavedOutfits(),
         onOutfitsChange:writeSavedOutfits,
+        initialRestSpots:readSavedRestSpots(),
+        onRestSpotsChange:writeSavedRestSpots,
         foregroundCanvas:fgCanvasRef.current,
       })
     }catch{
@@ -554,21 +595,26 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         event.stopPropagation()
         return
       }
-      // 捕获阶段优先检测挂在控件角上的互动小物（小鱼干/猫条/逗猫棒/猫薄荷/铃铛球），防止误触底层按钮
+      // 画布小物和穿戴配饰在捕获阶段接管按下事件，避免触发后方控件。
       if(event.type==='pointerdown'&&event instanceof PointerEvent&&event.button===0&&!draggingCat&&!draggingItem){
-        const state=latest.current
-        if(state.visible&&!state.videoActive&&!state.highContrast&&!state.reducedMotion&&!isDragRegion(event.target)){
+        if(!wornAccessoryPress&&canDragItems()&&!isDragRegion(event.target)){
           const {x,y}=toLocalCoords(event)
-          if(renderer.startDragItem(x,y)){
+          const started=renderer.startDragItem(x,y)
+          const accessory=started||!event.isPrimary?null:renderer.hitTestWornAccessory(x,y,isUiTarget(event.target))
+          if(started||accessory){
             event.preventDefault()
             event.stopPropagation()
-            draggingItem=true
             hoveredControlEl=null
             hoveredControlSince=0
-            renderer.setHover(null)
-            root.dataset.siameseDragging='true'
             armDragClickSuppress()
-            window.getSelection()?.removeAllRanges()
+            if(accessory){
+              wornAccessoryPress={accessory,pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY}
+              root.setPointerCapture(event.pointerId)
+              renderer.notifyActivity()
+              renderer.setHover('item')
+            }else{
+              beginDragItem()
+            }
             return
           }
         }
@@ -595,8 +641,14 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let draggingItem=false
     let dragSuppressClick=false
     let dragSuppressTimer=0
-    let pendingCatDown:{x:number;y:number}|null=null
-    let holdOrigin:{x:number;y:number}|null=null
+    let wornAccessoryPress:{accessory:SiameseWornAccessory;pointerId:number;clientX:number;clientY:number}|null=null
+    let pendingCatDown:{x:number;y:number;target:SiamesePetTarget}|null=null
+    let holdOrigin:{x:number;y:number;target:SiamesePetTarget}|null=null
+
+    const canDragItems=()=>{
+      const state=latest.current
+      return state.visible&&!state.videoActive&&!state.highContrast&&!state.reducedMotion&&!state.tabHidden
+    }
 
     const armDragClickSuppress=()=>{
       dragSuppressClick=true
@@ -607,26 +659,44 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       },120)
     }
 
-    const endDrag=(suppressClick=false)=>{
+    const endDrag=(commit=false)=>{
       if(!draggingCat)return
       draggingCat=false
       delete root.dataset.siameseDragging
-      if(suppressClick)armDragClickSuppress()
-      renderer.endDragCat()
+      if(commit)armDragClickSuppress()
+      renderer.endDragCat(commit)
     }
 
-    const endDragItem=(suppressClick=false)=>{
+    const beginDragItem=()=>{
+      draggingItem=true
+      renderer.setHover(null)
+      root.dataset.siameseDragging='true'
+      window.getSelection()?.removeAllRanges()
+    }
+
+    const endDragItem=(suppressClick=false,commit=true)=>{
       if(!draggingItem)return
       draggingItem=false
       delete root.dataset.siameseDragging
       if(suppressClick)armDragClickSuppress()
-      renderer.endDragItem()
+      renderer.endDragItem(commit)
+    }
+
+    const finishWornAccessory=(commit:boolean)=>{
+      if(!wornAccessoryPress)return
+      const {pointerId}=wornAccessoryPress
+      wornAccessoryPress=null
+      endDragItem(false,commit)
+      renderer.setHover(null)
+      armDragClickSuppress()
+      if(!commit&&root.hasPointerCapture(pointerId))root.releasePointerCapture(pointerId)
     }
 
     const cancelHold=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
       if(draggingCat)endDrag(false)
-      if(draggingItem)endDragItem(false)
+      if(wornAccessoryPress)finishWornAccessory(false)
+      else if(draggingItem)endDragItem(false)
       if(holdTriggered){
         holdTriggered=false
         renderer.endHoldPet()
@@ -647,12 +717,32 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onSelectStart=(event:Event)=>{
-      if(draggingCat||draggingItem||pendingCatDown||holdTriggered){
+      if(draggingCat||draggingItem||wornAccessoryPress||pendingCatDown||holdTriggered){
         event.preventDefault()
       }
     }
 
     const onPointerMove=(event:PointerEvent)=>{
+      if(wornAccessoryPress){
+        if(event.pointerId!==wornAccessoryPress.pointerId)return
+        if(!canDragItems()||(event.buttons&1)===0){
+          finishWornAccessory(false)
+          return
+        }
+        if(!draggingItem){
+          const {accessory,clientX,clientY}=wornAccessoryPress
+          if(Math.hypot(event.clientX-clientX,event.clientY-clientY)<6)return
+          const {x,y}=toLocalCoords(event)
+          if(!renderer.startDragWornAccessory(accessory,x,y)){
+            finishWornAccessory(false)
+            return
+          }
+          beginDragItem()
+        }else if(!renderer.isDraggingItem()){
+          finishWornAccessory(false)
+          return
+        }
+      }
       if(draggingItem){
         const state=latest.current
         if(!state.visible||state.videoActive||state.highContrast||(event.buttons&1)===0||!renderer.isDraggingItem()){
@@ -692,7 +782,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       const inMainArea=x>=0&&x<=curLayout.width&&y>=curLayout.topbarBottom&&y<=curLayout.footerTop
       renderer.setPointer(x,y,inMainArea,overUi)
       if((pendingCatDown||holdTriggered)&&holdOrigin&&Math.hypot(x-holdOrigin.x,y-holdOrigin.y)>12){
-        if(!state.reducedMotion&&renderer.startDragCat(holdOrigin.x,holdOrigin.y)){
+        if(!state.reducedMotion&&renderer.startDragCat(holdOrigin.x,holdOrigin.y,holdOrigin.target)){
           renderer.releasePressCat()
           renderer.moveDragCat(x,y)
           if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
@@ -713,7 +803,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
           holdOrigin=null
         }
       }
-      if(inMainArea&&!state.reducedMotion&&renderer.hitTestItem(x,y)){
+      if(inMainArea&&canDragItems()&&(renderer.hitTestItem(x,y)||renderer.hitTestWornAccessory(x,y,overUi))){
         hoveredControlEl=null
         hoveredControlSince=0
         renderer.setHover('item')
@@ -774,14 +864,15 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
           return
         }
         cancelHold()
-        renderer.pressCat(x,y)
-        pendingCatDown={x,y}
-        holdOrigin={x,y}
+        const target=renderer.pressCat(x,y)
+        if(!target)return
+        pendingCatDown={x,y,target}
+        holdOrigin=pendingCatDown
         holdTimer=window.setTimeout(()=>{
           holdTimer=0
           holdTriggered=true
           pendingCatDown=null
-          renderer.startHoldPet(x,y)
+          renderer.startHoldPet(x,y,target)
           if(latest.current.reducedMotion)renderer.renderStatic()
         },280)
       }else if(hit&&hit!=='item'){
@@ -790,7 +881,17 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       }
     }
 
-    const onPointerUp=()=>{
+    const onPointerUp=(event:PointerEvent)=>{
+      if(wornAccessoryPress){
+        if(event.pointerId!==wornAccessoryPress.pointerId)return
+        const {x,y}=toLocalCoords(event)
+        const {width,topbarBottom,footerTop}=layoutRef.current
+        const dropTarget=document.elementFromPoint(event.clientX,event.clientY)
+        const commit=draggingItem&&canDragItems()&&x>=0&&x<=width&&y>=topbarBottom&&y<=footerTop&&!isUiTarget(dropTarget)
+        if(commit)renderer.moveDragItem(x,y)
+        finishWornAccessory(commit)
+        return
+      }
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
       holdOrigin=null
       renderer.releasePressCat()
@@ -804,12 +905,24 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       }else if(pendingCatDown){
         const pt=pendingCatDown
         pendingCatDown=null
-        renderer.petCat(pt.x,pt.y)
+        renderer.petCat(pt.x,pt.y,pt.target)
         if(latest.current.reducedMotion)renderer.renderStatic()
       }
     }
 
+    const onLostPointerCapture=(event:PointerEvent)=>{
+      if(wornAccessoryPress?.pointerId===event.pointerId)finishWornAccessory(false)
+    }
+
+    const onPointerCancel=(event:PointerEvent)=>{
+      if(!wornAccessoryPress||wornAccessoryPress.pointerId===event.pointerId)cancelHold()
+    }
+
     const onKeyActivity=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'&&wornAccessoryPress){
+        finishWornAccessory(false)
+        return
+      }
       renderer.notifyActivity()
       // 用户正在打字/输入时，猫咪保持安静不乱动
       if(!event.ctrlKey&&!event.metaKey&&!event.altKey){
@@ -838,8 +951,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     root.addEventListener('pointerenter',onPointerMove,{passive:true})
     root.addEventListener('pointermove',onPointerMove,{passive:true})
     root.addEventListener('pointerdown',onPointerDown,{passive:true})
+    root.addEventListener('lostpointercapture',onLostPointerCapture,{passive:true})
     window.addEventListener('pointerup',onPointerUp,{passive:true})
-    window.addEventListener('pointercancel',cancelHold,{passive:true})
+    window.addEventListener('pointercancel',onPointerCancel,{passive:true})
     window.addEventListener('keydown',onKeyActivity,{passive:true})
     root.addEventListener('pointerleave',clearPointer,{passive:true})
     window.addEventListener('blur',clearPointer)
@@ -866,8 +980,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       root.removeEventListener('pointerenter',onPointerMove)
       root.removeEventListener('pointermove',onPointerMove)
       root.removeEventListener('pointerdown',onPointerDown)
+      root.removeEventListener('lostpointercapture',onLostPointerCapture)
       window.removeEventListener('pointerup',onPointerUp)
-      window.removeEventListener('pointercancel',cancelHold)
+      window.removeEventListener('pointercancel',onPointerCancel)
       window.removeEventListener('keydown',onKeyActivity)
       root.removeEventListener('pointerleave',clearPointer)
       window.removeEventListener('blur',clearPointer)
@@ -1024,7 +1139,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         remaining-=sliceDt
         const isLast=remaining<=0.0001
         if(isLast)remaining=0
-        renderer.step(sliceDt,isLast)
+        renderer.step(sliceDt,isLast,windowFocused)
       }
     }
     raf=requestAnimationFrame(tick)

@@ -52,6 +52,31 @@ namespace Iris.Native
             if (String.IsNullOrEmpty(path) || path.Length > 240 || path.StartsWith("/") || Regex.IsMatch(path, @"[\\\x00-\x1f:]")) return false;
             return path.Split('/').All(part => part != "" && part != "." && part != ".." && !part.EndsWith(".") && !part.EndsWith(" ") && !Regex.IsMatch(part, @"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)", RegexOptions.IgnoreCase));
         }
+        private static Dictionary<string, object> BuildPreview(Dictionary<string, object> background, Dictionary<string, object> interaction, string logo, IEnumerable<string> paths, string baseUrl)
+        {
+            string logoName = logo.StartsWith("./assets/", StringComparison.Ordinal) ? logo.Substring("./assets/".Length) : "";
+            string[] images = { "mark.svg", logoName };
+            foreach (string name in images)
+            {
+                if (!Regex.IsMatch(name, @"^[a-z0-9_.-]+\.(svg|ico|png|jpg|jpeg|webp|avif|gif)$", RegexOptions.IgnoreCase)) continue;
+                string extension = Path.GetExtension(name);
+                string stem = Path.GetFileNameWithoutExtension(name);
+                string path = paths.FirstOrDefault(file => Regex.IsMatch(file, "^runtime/assets/" + Regex.Escape(stem) + "(-[a-z0-9_-]+)?" + Regex.Escape(extension) + "$", RegexOptions.IgnoreCase));
+                if (path == null) continue;
+                string image = "url(\"" + baseUrl + "runtime/assets/" + Uri.EscapeDataString(Path.GetFileName(path)) + "\") center / 14px 14px no-repeat, ";
+                var preview = new Dictionary<string, object>();
+                foreach (string tone in new[] { "dark", "light" })
+                {
+                    object colors;
+                    string accent = interaction.TryGetValue(tone, out colors) ? Text(Map(colors), "accent") : "";
+                    string plate = extension.Equals(".ico", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(accent, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)
+                        ? "linear-gradient(" + accent + ", " + accent + ") center / 18px 16px no-repeat, " : "";
+                    preview[tone] = image + plate + Text(background, tone);
+                }
+                return preview;
+            }
+            return background;
+        }
         private Dictionary<string, object> Read(string file,byte[] snapshot=null)
         {
             byte[] bytes = snapshot??Bytes(file);
@@ -119,9 +144,11 @@ namespace Iris.Native
                     if (!File.Exists(target) || Hash(File.ReadAllBytes(target)) != Hash(pair.Value)) { Directory.CreateDirectory(Path.GetDirectoryName(target)); File.WriteAllBytes(target, pair.Value); }
                 }
                 string baseUrl = "https://iris-themes.local/" + relative + "/";
+                string logo = theme.TryGetValue("assets", out value) ? Text(Map(value), "logo") : "";
+                var interaction = theme.TryGetValue("interaction", out value) ? Map(value) : new Dictionary<string, object>();
                 return new Dictionary<string, object> {
                     {"id", id}, {"name", Text(theme,"name")}, {"description",Text(theme,"description")}, {"version",Text(theme,"version")},
-                    {"preview", Map(window["background"])}, {"bundle",new Dictionary<string,object>{{"hash",archiveHash},{"entry",baseUrl+"runtime/index.js"},{"styles",styles.Select(path=>baseUrl+path).ToArray()}}},
+                    {"preview", BuildPreview(Map(window["background"]), interaction, logo, entries.Keys, baseUrl)}, {"bundle",new Dictionary<string,object>{{"hash",archiveHash},{"entry",baseUrl+"runtime/index.js"},{"styles",styles.Select(path=>baseUrl+path).ToArray()}}},
                     {"theme",theme},{"bundleFile",file},{"manifestPath",Path.Combine(directory,"compiled","theme.json")}
                 };
             }

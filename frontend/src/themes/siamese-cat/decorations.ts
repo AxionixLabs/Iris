@@ -2,7 +2,7 @@
  * 暹罗猫主题的随机事件手绘道具与装饰渲染：
  * 蝴蝶、毛线球、飘落树叶、激光红点、可钻入纸箱（前后分层）、小鱼干与熟睡鼻涕泡。
  */
-import type {SiameseCanvasPalette} from './palette'
+import type {CatCoatPalette,SiameseCanvasPalette} from './palette'
 
 export interface ButterflyEntity{
   phase:'none'|'flutter'|'flee'
@@ -72,7 +72,6 @@ export interface BoxEntity{
   scale:number
   shake:number
   timer:number
-  peekBoost:number
 }
 
 export interface FishEntity{
@@ -343,6 +342,14 @@ export function drawLaserProp(
   ctx.restore()
 }
 
+const BOX_HALF_WIDTH=48
+const BOX_HEIGHT=48
+
+export function getBoxRim(box:BoxEntity,u:number){
+  const unit=u*box.scale
+  return {x:box.x+box.shake*u,y:box.y-BOX_HEIGHT*unit,halfWidth:BOX_HALF_WIDTH*unit,unit}
+}
+
 export function drawBoxBack(
   ctx:CanvasRenderingContext2D,
   box:BoxEntity,
@@ -350,8 +357,8 @@ export function drawBoxBack(
   palette:SiameseCanvasPalette,
 ){
   if(box.phase==='none'||box.alpha<=0.01)return
-  const bw=96*u
-  const bh=48*u
+  const bw=BOX_HALF_WIDTH*2*u
+  const bh=BOX_HEIGHT*u
   ctx.save()
   ctx.globalAlpha*=box.alpha
   ctx.translate(box.x+box.shake*u,box.y)
@@ -393,8 +400,8 @@ export function drawBoxFront(
   palette:SiameseCanvasPalette,
 ){
   if(box.phase==='none'||box.alpha<=0.01)return
-  const bw=96*u
-  const bh=48*u
+  const bw=BOX_HALF_WIDTH*2*u
+  const bh=BOX_HEIGHT*u
   ctx.save()
   ctx.globalAlpha*=box.alpha
   ctx.translate(box.x+box.shake*u,box.y)
@@ -452,6 +459,39 @@ export function drawBoxFront(
     ctx.arc(ox*u,-bh*0.42+oy*u,2.3*u,0,Math.PI*2)
     ctx.fill()
   }
+  ctx.restore()
+}
+
+export function drawBoxPaw(
+  ctx:CanvasRenderingContext2D,
+  box:BoxEntity,
+  u:number,
+  coat:CatCoatPalette,
+  side:-1|1,
+  reach:number,
+){
+  if(box.phase!=='occupied'||reach<0.03)return
+  const {x,y,unit}=getBoxRim(box,u)
+  ctx.save()
+  ctx.globalAlpha*=box.alpha
+  ctx.translate(x+side*(21+13*reach)*unit,y+(5-9*reach)*unit)
+  ctx.rotate(side*0.38)
+  ctx.scale(0.72+0.28*reach,reach)
+  ctx.fillStyle=coat.body
+  ctx.strokeStyle=coat.outline
+  ctx.lineWidth=2.2*unit
+  ctx.lineCap='round'
+  ctx.beginPath()
+  ctx.ellipse(0,0,8*unit,5.5*unit,0,0,Math.PI*2)
+  ctx.fill()
+  ctx.stroke()
+  ctx.lineWidth=1.2*unit
+  ctx.beginPath()
+  ctx.moveTo(-2.1*unit,1.2*unit)
+  ctx.lineTo(-2.4*unit,3.4*unit)
+  ctx.moveTo(2.1*unit,1.2*unit)
+  ctx.lineTo(2.4*unit,3.4*unit)
+  ctx.stroke()
   ctx.restore()
 }
 
@@ -1119,6 +1159,65 @@ export function drawCarrierFront(
   ctx.restore()
 }
 
+const moonBellPaths={
+  collar:new Path2D('M -17 -3 Q -10 -0.1 -2 0.2 Q 7 1.4 17 -3'),
+  stitch:new Path2D('M -16 -4 Q -8 -1.6 -2 -1 Q 6 0.5 15 -3.4'),
+  clasp:new Path2D('M -3 -1.6 Q 0 -2.5 3 -1.6 L 2.5 2.7 Q 0 4.2 -2.5 2.7 Z'),
+  loop:new Path2D('M 0 3 C -2.1 3 -2.1 6 0 6.3 C 2 6 2 3 0 3 Z'),
+  shell:new Path2D('M -6.5 8.4 C -3.9 6.2 -0.5 6 2.3 6.4 C 6.8 7.2 9 10.3 8.7 14.3 C 8.6 19.1 5.2 21.1 1.1 21.5 C -3.5 21.9 -8.1 18.7 -8.3 14.4 C -8.45 12 -7.7 9.6 -6.5 8.4 Z'),
+  shade:new Path2D('M -7.8 14.7 Q -4.2 17.3 0.8 17.1 Q 5.9 17.1 8.3 13.8 C 8.4 18.1 5.1 20.5 1.2 20.9 C -2.6 21.2 -6.7 19.2 -7.8 14.7 Z'),
+  shine:new Path2D('M -5.65 11.8 Q -4.1 8.7 -1 8.9'),
+  seam:new Path2D('M -7.7 13.5 Q 0.1 16.4 8.0 12.9'),
+  slit:new Path2D('M -3.4 17.5 L 3.4 17.3'),
+  opening:new Path2D('M -2.1 17.45 C -2.1 15.5 2.1 15.4 2.05 17.35 C 1.95 19.3 -2 19.4 -2.1 17.45 Z'),
+}
+
+export function drawMoonBell(ctx:CanvasRenderingContext2D,u:number,palette:SiameseCanvasPalette,swing=0){
+  const {collar,stitch,clasp,loop,shell,shade,shine,seam,slit,opening}=moonBellPaths
+  ctx.save()
+  ctx.scale(u,u)
+  ctx.lineCap='round'
+  ctx.lineJoin='round'
+  ctx.strokeStyle=palette.bellOutline
+  ctx.lineWidth=6.2
+  ctx.stroke(collar)
+  ctx.strokeStyle=palette.bellCollar
+  ctx.lineWidth=4.1
+  ctx.stroke(collar)
+  ctx.strokeStyle=palette.bellCollarHighlight
+  ctx.lineWidth=0.65
+  ctx.stroke(stitch)
+  ctx.fillStyle=palette.bellGold
+  ctx.fill(clasp)
+  ctx.strokeStyle=palette.bellOutline
+  ctx.lineWidth=1.1
+  ctx.stroke(clasp)
+
+  ctx.translate(0,3.5)
+  ctx.rotate(swing)
+  ctx.translate(0,-3.5)
+  ctx.lineWidth=1.6
+  ctx.stroke(loop)
+  ctx.strokeStyle=palette.bellGold
+  ctx.lineWidth=0.7
+  ctx.stroke(loop)
+  ctx.fill(shell)
+  ctx.fillStyle=palette.bellShade
+  ctx.fill(shade)
+  ctx.strokeStyle=palette.bellHighlight
+  ctx.lineWidth=1.35
+  ctx.stroke(shine)
+  ctx.strokeStyle=palette.bellOutline
+  ctx.lineWidth=1.55
+  ctx.stroke(shell)
+  ctx.lineWidth=1
+  ctx.stroke(seam)
+  ctx.stroke(slit)
+  ctx.fillStyle=palette.bellOutline
+  ctx.fill(opening)
+  ctx.restore()
+}
+
 export type PerchedItemKind=
   |'fish'
   |'treat'
@@ -1130,7 +1229,7 @@ export type PerchedItemKind=
   |'face-glasses'
   |'neck-bow'
   |'neck-scarf'
-  |'back-cape'
+  |'neck-moon-bell'
 
 export interface ControlItemDrawState{
   kind:PerchedItemKind
@@ -1604,33 +1703,10 @@ export function drawControlItem(
     ctx.moveTo(2.8*u,7.5*u)
     ctx.lineTo(8.0*u,7.5*u)
     ctx.stroke()
-  }else if(item.kind==='back-cape'){
-    ctx.rotate(wiggle+(item.held?item.swingAngle*0.85:0.05))
-    const traceCape=()=>{
-      ctx.beginPath()
-      ctx.moveTo(-8*u,-9*u)
-      ctx.quadraticCurveTo(0,-6*u,8*u,-9*u)
-      ctx.bezierCurveTo(13*u,-1*u,15*u,7*u,12*u,11*u)
-      ctx.quadraticCurveTo(0,14*u,-12*u,11*u)
-      ctx.bezierCurveTo(-15*u,7*u,-13*u,-1*u,-8*u,-9*u)
-      ctx.closePath()
-    }
-    traceCape()
-    ctx.fillStyle=palette.eye
-    ctx.fill()
-    ctx.strokeStyle=strokeCol
-    ctx.lineWidth=2.0*u
-    ctx.stroke()
-    // Golden cape clasp & star
-    ctx.fillStyle=palette.bellGold
-    ctx.lineWidth=1.4*u
-    ctx.beginPath()
-    ctx.arc(0,-7.5*u,2.8*u,0,Math.PI*2)
-    ctx.fill()
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.arc(4.5*u,4.5*u,1.9*u,0,Math.PI*2)
-    ctx.fill()
+  }else if(item.kind==='neck-moon-bell'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.65:0.05))
+    ctx.translate(0,-5*u)
+    drawMoonBell(ctx,0.8*u,palette,item.held?-item.swingAngle*0.35:0.05)
   }
 
   ctx.restore()

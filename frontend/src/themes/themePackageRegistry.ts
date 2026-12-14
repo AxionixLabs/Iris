@@ -9,7 +9,7 @@ import type {ThemePackageSummary} from './types'
 const entries=import.meta.env.DEV?import.meta.glob<{default:ThemePackageDefinition}>('./*/index.ts'):{}
 const loaders=Object.fromEntries(Object.entries(entries).map(([path,load])=>[path.split('/')[1],load]))
 const sourceCatalog=Object.fromEntries(Object.keys(loaders).map(id=>[id,catalog[id]]))
-export const themeCatalog=catalog
+export const themeCatalog={...catalog}
 export const themePackageLoader=new ThemePackageLoader(loaders)
 const installed=new Map<string,string>(),listeners=new Set<()=>void>()
 let revision=0,request=0
@@ -33,7 +33,8 @@ export async function refreshThemeCatalog(force=false){
   present.add(item.id)
   if(installed.get(item.id)===item.bundle.hash)continue
   const bundle=item.bundle
-  themeCatalog[item.id]={...item,preview:catalog[item.id]?.mark?catalog[item.id].preview:item.preview}
+  const builtIn=catalog[item.id]
+  themeCatalog[item.id]={...item,preview:builtIn?.version===item.version&&builtIn.preview.dark.startsWith('url(')?builtIn.preview:item.preview}
   themePackageLoader.register(item.id,async()=>{
    const sheets:HTMLLinkElement[]=[]
    try{

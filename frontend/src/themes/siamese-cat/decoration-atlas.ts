@@ -2,27 +2,27 @@
  * 参数化猫咪骨骼与姿态绘制图集（支持多花色、多体型复用同一套手绘粗描边与步态关键帧）。
  */
 import type {CatBreed,CatCoatPalette,SiameseCanvasPalette} from './palette'
-import {drawSleepBubble} from './decorations'
+import {drawMoonBell,drawSleepBubble} from './decorations'
 
 export type CatEyeMode='calm'|'happy'|'enjoy'|'closed'|'wide'|'pout'|'sad'
-export type AccessorySlot='head'|'face'|'neck'|'back'
-export type CatAccessoryId='hat-beret'|'hat-crown'|'face-glasses'|'neck-bow'|'neck-scarf'|'back-cape'
-export const ALL_ACCESSORY_IDS:readonly CatAccessoryId[]=['hat-beret','hat-crown','face-glasses','neck-bow','neck-scarf','back-cape']
+export type AccessorySlot='head'|'face'|'neck'
+export type CatAccessoryId='hat-beret'|'hat-crown'|'face-glasses'|'neck-bow'|'neck-scarf'|'neck-moon-bell'
+export type CatPetArea='forehead'|'cheek'|'belly'|'tail'
+type CanvasHitTest=(x:number,y:number)=>boolean
+export const ALL_ACCESSORY_IDS:readonly CatAccessoryId[]=['hat-beret','hat-crown','face-glasses','neck-bow','neck-scarf','neck-moon-bell']
 export interface CatOutfit{
   head:'hat-beret'|'hat-crown'|null
   face:'face-glasses'|null
-  neck:'neck-bow'|'neck-scarf'|null
-  back:'back-cape'|null
+  neck:'neck-bow'|'neck-scarf'|'neck-moon-bell'|null
   order:AccessorySlot[]
 }
 export function createEmptyOutfit():CatOutfit{
-  return{head:null,face:null,neck:null,back:null,order:[]}
+  return{head:null,face:null,neck:null,order:[]}
 }
 export function getAccessorySlot(id:CatAccessoryId):AccessorySlot{
   if(id==='hat-beret'||id==='hat-crown')return 'head'
   if(id==='face-glasses')return 'face'
-  if(id==='neck-bow'||id==='neck-scarf')return 'neck'
-  return 'back'
+  return 'neck'
 }
 export function equipCatAccessory(
   outfit:CatOutfit,
@@ -33,7 +33,6 @@ export function equipCatAccessory(
     head:outfit.head,
     face:outfit.face,
     neck:outfit.neck,
-    back:outfit.back,
     order:[...outfit.order],
   }
   const current=next[slot]
@@ -113,6 +112,7 @@ export interface CatPoseInput{
   rubOffsetY:number
   earFold:number
   mouthOpen:number
+  lipLick?:number
   blushBoost:number
   squashX:number
   squashY:number
@@ -135,6 +135,8 @@ export interface CatPoseInput{
   purrRipplePhase?:number
   edgeClingBlend?:number
   outfit?:CatOutfit
+  heldAccessory?:CatAccessoryId
+  bellyTickle?:number
 }
 
 export interface CatDrawEnv{
@@ -146,7 +148,8 @@ export interface CatDrawEnv{
   lookTarget?:{x:number;y:number}|null
   bowlPos:{x:number;y:number}|null
   hasFood:boolean
-  boxPeekBoost:number
+  onAccessoryDrawn?:(id:CatAccessoryId,contains:CanvasHitTest)=>void
+  onPetAreaDrawn?:(area:CatPetArea,contains:CanvasHitTest)=>void
 }
 
 const LEG_REACH=0.88
@@ -248,11 +251,25 @@ export function drawCatAgent(
   cat:CatPoseInput,
   env:CatDrawEnv,
 ){
-  const {coat,palette,isNight,pointer,bowlPos,hasFood,boxPeekBoost}=env
+  const {coat,palette,isNight,pointer,bowlPos,hasFood}=env
   const lookPt=env.lookTarget??pointer
   const s=env.baseScale*cat.scaleMul
   const u=0.78*s
   const lw=4.2*u
+  const ellipseHitArea=(x:number,y:number,rx:number,ry:number):CanvasHitTest=>{
+    const inverse=ctx.getTransform().invertSelf()
+    return (canvasX,canvasY)=>{
+      const dx=(inverse.a*canvasX+inverse.c*canvasY+inverse.e-x*u)/(rx*u)
+      const dy=(inverse.b*canvasX+inverse.d*canvasY+inverse.f-y*u)/(ry*u)
+      return dx*dx+dy*dy<=1
+    }
+  }
+  const recordAccessory=(id:CatAccessoryId,x:number,y:number,rx:number,ry:number)=>{
+    env.onAccessoryDrawn?.(id,ellipseHitArea(x,y,rx,ry))
+  }
+  const recordPetArea=(area:CatPetArea,x:number,y:number,rx:number,ry:number)=>{
+    env.onPetAreaDrawn?.(area,ellipseHitArea(x,y,rx,ry))
+  }
 
   const drawSoftShade=(cx:number,cy:number,rx:number,ry:number,rot:number,alpha=1)=>{
     if(alpha<=0.01)return
@@ -361,48 +378,6 @@ export function drawCatAgent(
   }
 
   // Layered slot accessory renderers driven purely by pose sockets (auto-adapts to all 7 poses & breeds)
-  const drawBackSlot=(socket:CatSocket)=>{
-    if(cat.outfit?.back!=='back-cape')return
-    const flutter=Math.sin(cat.tailWagPhase*1.25)*(0.09+cat.walkBlend*0.16)
-    ctx.save()
-    ctx.translate(socket.x,socket.y)
-    ctx.rotate(socket.rot+flutter)
-    ctx.scale(socket.scale,socket.scale)
-    ctx.lineCap='round'
-    ctx.lineJoin='round'
-
-    const traceCape=()=>{
-      ctx.beginPath()
-      ctx.moveTo(-4*u,-6*u)
-      ctx.bezierCurveTo(18*u,-12*u,44*u,-4*u,54*u,14*u+flutter*24*u)
-      ctx.quadraticCurveTo(40*u,26*u,22*u,24*u)
-      ctx.quadraticCurveTo(8*u,22*u,-6*u,10*u)
-      ctx.closePath()
-    }
-    traceCape()
-    ctx.fillStyle=palette.eye
-    ctx.fill()
-    ctx.save()
-    traceCape()
-    ctx.clip()
-    ctx.fillStyle='rgba(255, 255, 255, 0.16)'
-    ctx.beginPath()
-    ctx.ellipse(22*u,-2*u,22*u,9*u,0.2,0,Math.PI*2)
-    ctx.fill()
-    ctx.restore()
-    traceCape()
-    ctx.strokeStyle=coat.outline
-    ctx.lineWidth=lw*0.76
-    ctx.stroke()
-
-    // Golden edge trim & star dot on cape corner
-    ctx.fillStyle=palette.bellGold
-    ctx.beginPath()
-    ctx.arc(38*u,12*u+flutter*14*u,2.4*u,0,Math.PI*2)
-    ctx.fill()
-    ctx.restore()
-  }
-
   const drawNeckSlot=(socket:CatSocket)=>{
     const neck=cat.outfit?.neck
     if(!neck)return
@@ -414,6 +389,21 @@ export function drawCatAgent(
     ctx.lineCap='round'
     ctx.lineJoin='round'
 
+    if(neck==='neck-moon-bell'){
+      if(env.onAccessoryDrawn){
+        const collar=ellipseHitArea(0,-0.5,20,5.5)
+        const pendant=ellipseHitArea(-10*Math.sin(sway),3.5+10*Math.cos(sway),10,9)
+        env.onAccessoryDrawn(neck,(x,y)=>collar(x,y)||pendant(x,y))
+      }
+      if(neck!==cat.heldAccessory)drawMoonBell(ctx,u,palette,sway)
+      ctx.restore()
+      return
+    }
+    recordAccessory(neck,0,3.5,neck==='neck-bow'?16.5:21,7)
+    if(neck===cat.heldAccessory){
+      ctx.restore()
+      return
+    }
     if(neck==='neck-bow'){
       // Subtle collar strap
       ctx.strokeStyle=palette.treatTubeStripe
@@ -451,6 +441,7 @@ export function drawCatAgent(
       ctx.save()
       ctx.translate(5.5*u,3.5*u)
       ctx.rotate(sway)
+      recordAccessory(neck,0,10,6,12)
       ctx.fillStyle=palette.treatTubeStripe
       ctx.strokeStyle=coat.outline
       ctx.lineWidth=lw*0.66
@@ -504,13 +495,26 @@ export function drawCatAgent(
   }
 
   const drawFaceSlot=(socket:CatSocket)=>{
-    if(cat.outfit?.face!=='face-glasses')return
+    const hasGlasses=cat.outfit?.face==='face-glasses'
+    if(!hasGlasses&&!env.onPetAreaDrawn)return
     ctx.save()
     ctx.translate(socket.x,socket.y)
     ctx.rotate(socket.rot)
     ctx.scale(socket.scale,socket.scale)
     ctx.lineCap='round'
     ctx.lineJoin='round'
+    recordPetArea('forehead',0,-15,19,12)
+    recordPetArea('cheek',-22,12,10,11)
+    recordPetArea('cheek',22,12,10,11)
+    if(!hasGlasses){
+      ctx.restore()
+      return
+    }
+    recordAccessory('face-glasses',0,0,24,11)
+    if(cat.heldAccessory==='face-glasses'){
+      ctx.restore()
+      return
+    }
 
     const r=8.2*u
     // Translucent soft glossy lenses
@@ -558,6 +562,12 @@ export function drawCatAgent(
     ctx.lineCap='round'
     ctx.lineJoin='round'
 
+    const isBeret=hat==='hat-beret'
+    recordAccessory(hat,0,isBeret?-7:-6,isBeret?22:17,13)
+    if(hat===cat.heldAccessory){
+      ctx.restore()
+      return
+    }
     if(hat==='hat-beret'){
       // Soft contact shadow right under beret brim
       ctx.fillStyle=palette.shadow
@@ -761,17 +771,17 @@ export function drawCatAgent(
       ])
     }
 
-    ctx.beginPath()
-    ctx.moveTo(left[0][0],left[0][1])
-    for(let i=1;i<left.length;i++)ctx.lineTo(left[i][0],left[i][1])
-    for(let i=0;i<capPts.length;i++)ctx.lineTo(capPts[i][0],capPts[i][1])
-    for(let i=right.length-1;i>=0;i--)ctx.lineTo(right[i][0],right[i][1])
-    ctx.closePath()
+    const limb=new Path2D()
+    limb.moveTo(left[0][0],left[0][1])
+    for(let i=1;i<left.length;i++)limb.lineTo(left[i][0],left[i][1])
+    for(let i=0;i<capPts.length;i++)limb.lineTo(capPts[i][0],capPts[i][1])
+    for(let i=right.length-1;i>=0;i--)limb.lineTo(right[i][0],right[i][1])
+    limb.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(limb)
 
     ctx.save()
-    ctx.clip()
+    ctx.clip(limb)
     drawSoftShade(pPt[0],pPt[1],ws[3]*1.55,ws[3]*1.25,Math.atan2(uy,ux),isFar?1.02:0.78)
     if(isFar)drawSoftShade(rPt[0],rPt[1]+3*u,ws[0]*1.35,ws[0]*1.35,0,0.62)
     ctx.restore()
@@ -794,6 +804,7 @@ export function drawCatAgent(
   }
 
   const drawEllipseTailTufts=(rx:number,ry:number,centerAng:number,angStep:number)=>{
+    recordPetArea('tail',rx/u*0.65,0,rx/u*0.42,ry/u*0.62)
     ctx.save()
     ctx.strokeStyle=coat.outline
     ctx.lineWidth=lw*0.84
@@ -827,12 +838,12 @@ export function drawCatAgent(
     ctx.save()
     ctx.translate(cx,cy)
     ctx.rotate(ang)
-    ctx.beginPath()
-    ctx.ellipse(0,0,rxPuff,ryPuff,0,0,Math.PI*2)
+    const puff=new Path2D()
+    puff.ellipse(0,0,rxPuff,ryPuff,0,0,Math.PI*2)
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(puff)
     ctx.save()
-    ctx.clip()
+    ctx.clip(puff)
     drawSoftShade(2.8*u,1.2*u,rxPuff*0.86,ryPuff*0.86,0,0.98)
     ctx.restore()
     ctx.strokeStyle=coat.outline
@@ -857,27 +868,26 @@ export function drawCatAgent(
     const ryOff=cat.rubOffsetY*0.65*u
 
     // Behind-body layer (magic cape flows naturally behind torso)
-    drawBackSlot({x:108*u,y:66*u,rot:0.42,scale:1.0})
 
-    ctx.beginPath()
-    ctx.moveTo(46*u,122*u)
-    ctx.bezierCurveTo(31*u,119*u,25*u,109*u,23*u,90*u)
-    ctx.bezierCurveTo(22*u,78*u,16*u+rxOff*0.5,65*u+ryOff*0.4,17*u+rxOff*0.6,52*u+ryOff*0.5)
-    ctx.bezierCurveTo(18*u+rxOff*0.7,41*u+ryOff*0.6,26*u+rxOff*0.7,35*u+ryOff*0.6,33*u+rxOff*0.7,28*u+ryOff*0.6+earDip*0.5)
-    ctx.bezierCurveTo(37*u+rxOff*0.7,16*u+earDip,45*u+rxOff*0.7,9*u+earDip,53*u+rxOff*0.7,9*u+earDip)
-    ctx.bezierCurveTo(61*u+rxOff*0.7,9*u+earDip,69*u+rxOff*0.6,17*u+ryOff*0.5,81*u+rxOff*0.5,21*u+ryOff*0.5)
-    ctx.bezierCurveTo(90*u+rxOff*0.5,24*u+ryOff*0.5,97*u+rxOff*0.5,26*u+earDip*0.5,107*u+rxOff*0.5,26*u+earDip*0.8)
-    ctx.bezierCurveTo(118*u+rxOff*0.5,26*u+earDip,127*u+rxOff*0.4,29*u+earDip,127*u+rxOff*0.3,40*u+earDip*0.5)
-    ctx.bezierCurveTo(127*u,51*u,124*u,62*u,125*u,74*u)
-    ctx.bezierCurveTo(126*u,86*u,130*u,96*u,128*u,110*u)
-    ctx.bezierCurveTo(124*u,122*u,102*u,127*u,76*u,123*u)
-    ctx.bezierCurveTo(62*u,123*u,56*u,122*u,46*u,122*u)
-    ctx.closePath()
+    const body=new Path2D()
+    body.moveTo(46*u,122*u)
+    body.bezierCurveTo(31*u,119*u,25*u,109*u,23*u,90*u)
+    body.bezierCurveTo(22*u,78*u,16*u+rxOff*0.5,65*u+ryOff*0.4,17*u+rxOff*0.6,52*u+ryOff*0.5)
+    body.bezierCurveTo(18*u+rxOff*0.7,41*u+ryOff*0.6,26*u+rxOff*0.7,35*u+ryOff*0.6,33*u+rxOff*0.7,28*u+ryOff*0.6+earDip*0.5)
+    body.bezierCurveTo(37*u+rxOff*0.7,16*u+earDip,45*u+rxOff*0.7,9*u+earDip,53*u+rxOff*0.7,9*u+earDip)
+    body.bezierCurveTo(61*u+rxOff*0.7,9*u+earDip,69*u+rxOff*0.6,17*u+ryOff*0.5,81*u+rxOff*0.5,21*u+ryOff*0.5)
+    body.bezierCurveTo(90*u+rxOff*0.5,24*u+ryOff*0.5,97*u+rxOff*0.5,26*u+earDip*0.5,107*u+rxOff*0.5,26*u+earDip*0.8)
+    body.bezierCurveTo(118*u+rxOff*0.5,26*u+earDip,127*u+rxOff*0.4,29*u+earDip,127*u+rxOff*0.3,40*u+earDip*0.5)
+    body.bezierCurveTo(127*u,51*u,124*u,62*u,125*u,74*u)
+    body.bezierCurveTo(126*u,86*u,130*u,96*u,128*u,110*u)
+    body.bezierCurveTo(124*u,122*u,102*u,127*u,76*u,123*u)
+    body.bezierCurveTo(62*u,123*u,56*u,122*u,46*u,122*u)
+    body.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(body)
 
     ctx.save()
-    ctx.clip()
+    ctx.clip(body)
     drawSoftShade(53*u+rxOff*0.7,22*u+earDip*0.7,23*u,20*u,-0.18,0.86)
     drawSoftShade(108*u+rxOff*0.5,40*u+earDip*0.6,32*u,25*u,0.25,1.0)
     drawSoftShade(36*u,108*u,19*u,14*u,0,0.66)
@@ -949,13 +959,13 @@ export function drawCatAgent(
     ctx.bezierCurveTo(130*u,94*u,129*u,101*u,126*u,107*u)
     ctx.stroke()
 
-    ctx.beginPath()
-    ctx.moveTo(122*u,83*u)
-    ctx.bezierCurveTo(135*u,85*u,141*u,94*u,139*u,106*u)
-    ctx.bezierCurveTo(137*u,116*u,127*u,122*u,115*u,114*u)
-    ctx.closePath()
+    const hip=new Path2D()
+    hip.moveTo(122*u,83*u)
+    hip.bezierCurveTo(135*u,85*u,141*u,94*u,139*u,106*u)
+    hip.bezierCurveTo(137*u,116*u,127*u,122*u,115*u,114*u)
+    hip.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(hip)
 
     ctx.strokeStyle=coat.outline
     ctx.lineWidth=lw
@@ -970,12 +980,12 @@ export function drawCatAgent(
     ctx.rotate(-0.15)
     const sitTailRx=26.5*u
     const sitTailRy=23.5*u
-    ctx.beginPath()
-    ctx.ellipse(0,0,sitTailRx,sitTailRy,0,0,Math.PI*2)
+    const tail=new Path2D()
+    tail.ellipse(0,0,sitTailRx,sitTailRy,0,0,Math.PI*2)
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(tail)
     ctx.save()
-    ctx.clip()
+    ctx.clip(tail)
     drawSoftShade(0,2.0*u,23.5*u,21.0*u,0,0.98)
     ctx.restore()
     ctx.strokeStyle=coat.outline
@@ -1091,7 +1101,15 @@ export function drawCatAgent(
       ctx.restore()
     }
 
-    if(cat.mouthOpen>0.12){
+    if(cat.lipLick&&cat.lipLick>0.04){
+      ctx.fillStyle=coat.tongue
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=1.4*u
+      ctx.beginPath()
+      ctx.ellipse((1.5+cat.lipLick)*u,0.4*u,2.8*u,(1+cat.lipLick*2.8)*u,-0.43,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }else if(cat.mouthOpen>0.12){
       const mAmt=clamp(cat.mouthOpen,0,1.55)
       const mw=lerp(5.0,7.5,clamp((mAmt-0.12)/1.43,0,1))*u
       const mh=lerp(5.5,9.5,clamp((mAmt-0.12)/1.43,0,1))*u
@@ -1193,7 +1211,6 @@ export function drawCatAgent(
     const wagY=Math.sin(cat.tailWagPhase)*cat.tailWagAmp*16*u
 
     // Behind-body layer (magic cape rests gently along back)
-    drawBackSlot({x:106*u,y:34*u,rot:0.12,scale:0.96})
 
     ctx.save()
     ctx.translate(134*u,64*u)
@@ -1203,12 +1220,12 @@ export function drawCatAgent(
     const loafRx=26.5*u
     const loafRy=22.2*u
 
-    ctx.beginPath()
-    ctx.ellipse(0,0,loafRx,loafRy,0,0,Math.PI*2)
+    const tail=new Path2D()
+    tail.ellipse(0,0,loafRx,loafRy,0,0,Math.PI*2)
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(tail)
     ctx.save()
-    ctx.clip()
+    ctx.clip(tail)
     drawSoftShade(3.0*u,1.5*u,loafRx*0.86,loafRy*0.86,0,0.98)
     ctx.restore()
 
@@ -1224,23 +1241,23 @@ export function drawCatAgent(
     ctx.stroke()
     ctx.restore()
 
-    ctx.beginPath()
-    ctx.moveTo(24*u,96*u)
-    ctx.bezierCurveTo(10*u,92*u,5*u,76*u,6*u,56*u)
-    ctx.bezierCurveTo(6*u,44*u,14*u+rxOff*0.5,34*u+ryOff*0.4,17*u+rxOff*0.6,25*u+headDip*0.5+earDip*0.4)
-    ctx.bezierCurveTo(19*u+rxOff*0.6,13*u+headDip+earDip,26*u+rxOff*0.6,7*u+headDip+earDip,35*u+rxOff*0.6,7*u+headDip+earDip)
-    ctx.bezierCurveTo(44*u+rxOff*0.6,7*u+headDip+earDip,52*u+rxOff*0.5,13*u+headDip,64*u+rxOff*0.5,15*u+headDip)
-    ctx.bezierCurveTo(73*u+rxOff*0.5,14*u+headDip,81*u+rxOff*0.5,11*u+headDip+earDip,92*u+rxOff*0.5,13*u+headDip+earDip)
-    ctx.bezierCurveTo(102*u+rxOff*0.4,15*u+headDip+earDip,108*u,22*u+headDip,118*u,29*u+headDip*0.5)
-    ctx.bezierCurveTo(132*u,37*u,141*u,49*u,141*u,66*u)
-    ctx.bezierCurveTo(141*u,86*u,128*u,98*u,106*u,99*u)
-    ctx.bezierCurveTo(78*u,100*u,42*u,99*u,24*u,96*u)
-    ctx.closePath()
+    const body=new Path2D()
+    body.moveTo(24*u,96*u)
+    body.bezierCurveTo(10*u,92*u,5*u,76*u,6*u,56*u)
+    body.bezierCurveTo(6*u,44*u,14*u+rxOff*0.5,34*u+ryOff*0.4,17*u+rxOff*0.6,25*u+headDip*0.5+earDip*0.4)
+    body.bezierCurveTo(19*u+rxOff*0.6,13*u+headDip+earDip,26*u+rxOff*0.6,7*u+headDip+earDip,35*u+rxOff*0.6,7*u+headDip+earDip)
+    body.bezierCurveTo(44*u+rxOff*0.6,7*u+headDip+earDip,52*u+rxOff*0.5,13*u+headDip,64*u+rxOff*0.5,15*u+headDip)
+    body.bezierCurveTo(73*u+rxOff*0.5,14*u+headDip,81*u+rxOff*0.5,11*u+headDip+earDip,92*u+rxOff*0.5,13*u+headDip+earDip)
+    body.bezierCurveTo(102*u+rxOff*0.4,15*u+headDip+earDip,108*u,22*u+headDip,118*u,29*u+headDip*0.5)
+    body.bezierCurveTo(132*u,37*u,141*u,49*u,141*u,66*u)
+    body.bezierCurveTo(141*u,86*u,128*u,98*u,106*u,99*u)
+    body.bezierCurveTo(78*u,100*u,42*u,99*u,24*u,96*u)
+    body.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(body)
 
     ctx.save()
-    ctx.clip()
+    ctx.clip(body)
     drawSoftShade(32*u+rxOff*0.6,20*u+headDip+earDip*0.7,22*u,18*u,-0.1,0.84)
     drawSoftShade(91*u+rxOff*0.4,30*u+headDip+earDip*0.6,30*u,24*u,0.2,1.0)
     drawSoftShade(133*u,53*u,14*u,12*u,0.3,0.46)
@@ -1475,6 +1492,7 @@ export function drawCatAgent(
     const wobble=Math.sin(cat.bellyPhase*1.6)*0.11
     ctx.translate(0,-34*u)
     ctx.rotate(wobble)
+    recordPetArea('belly',12,5,31,24)
 
     ctx.save()
     ctx.translate(64*u,10*u)
@@ -1538,8 +1556,9 @@ export function drawCatAgent(
     ctx.bezierCurveTo(-68*u,-20*u,-66*u,-32*u,-52*u,-30*u)
     ctx.stroke()
 
-    const kickA=Math.sin(cat.bellyPhase*3.4)*6*u
-    const kickB=Math.sin(cat.bellyPhase*3.4+Math.PI)*6*u
+    const kickAmp=(6+8*(cat.bellyTickle??0))*u
+    const kickA=Math.sin(cat.bellyPhase*3.4)*kickAmp
+    const kickB=Math.sin(cat.bellyPhase*3.4+Math.PI)*kickAmp
     drawSoftPawBun(-16*u+kickA*0.35,-36*u-Math.abs(kickA)*0.45,13.5*u,11.5*u,lw*0.9,false)
     drawSoftPawBun(8*u+kickB*0.35,-38*u-Math.abs(kickB)*0.45,13.0*u,11.0*u,lw*0.9,false)
     drawSoftPawBun(34*u+kickA*0.4,-33*u-Math.abs(kickA)*0.4,14.0*u,11.8*u,lw*0.9,false)
@@ -1593,30 +1612,29 @@ export function drawCatAgent(
     const kickB=Math.sin(cat.dragKickPhase+Math.PI)*6.5*u
     const wag=Math.sin(cat.dragKickPhase*0.72)*0.15
 
-    drawBackSlot({x:108*u,y:66*u,rot:0.46,scale:0.96})
 
     drawSoftPawBun(54*u+kickA*0.35,128*u+Math.max(0,kickA)*0.28,14.0*u,11.5*u,lw*0.92,false)
     drawSoftPawBun(94*u+kickB*0.35,129*u+Math.max(0,kickB)*0.28,14.0*u,11.5*u,lw*0.92,false)
 
-    ctx.beginPath()
-    ctx.moveTo(48*u,129*u)
-    ctx.bezierCurveTo(33*u,124*u,27*u,110*u,25*u,91*u)
-    ctx.bezierCurveTo(23*u,78*u,16*u,65*u,17*u,52*u)
-    ctx.bezierCurveTo(18*u,41*u,26*u,35*u,33*u,28*u)
-    ctx.bezierCurveTo(37*u,16*u,45*u,9*u,53*u,9*u)
-    ctx.bezierCurveTo(61*u,9*u,69*u,16*u,80*u,17*u)
-    ctx.bezierCurveTo(89*u,18*u,97*u,25*u,107*u,26*u)
-    ctx.bezierCurveTo(118*u,26*u,127*u,29*u,127*u,40*u)
-    ctx.bezierCurveTo(127*u,51*u,124*u,63*u,124*u,76*u)
-    ctx.bezierCurveTo(125*u,92*u,127*u,108*u,122*u,120*u)
-    ctx.bezierCurveTo(115*u,131*u,96*u,134*u,74*u,132*u)
-    ctx.bezierCurveTo(60*u,132*u,54*u,131*u,48*u,129*u)
-    ctx.closePath()
+    const body=new Path2D()
+    body.moveTo(48*u,129*u)
+    body.bezierCurveTo(33*u,124*u,27*u,110*u,25*u,91*u)
+    body.bezierCurveTo(23*u,78*u,16*u,65*u,17*u,52*u)
+    body.bezierCurveTo(18*u,41*u,26*u,35*u,33*u,28*u)
+    body.bezierCurveTo(37*u,16*u,45*u,9*u,53*u,9*u)
+    body.bezierCurveTo(61*u,9*u,69*u,16*u,80*u,17*u)
+    body.bezierCurveTo(89*u,18*u,97*u,25*u,107*u,26*u)
+    body.bezierCurveTo(118*u,26*u,127*u,29*u,127*u,40*u)
+    body.bezierCurveTo(127*u,51*u,124*u,63*u,124*u,76*u)
+    body.bezierCurveTo(125*u,92*u,127*u,108*u,122*u,120*u)
+    body.bezierCurveTo(115*u,131*u,96*u,134*u,74*u,132*u)
+    body.bezierCurveTo(60*u,132*u,54*u,131*u,48*u,129*u)
+    body.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(body)
 
     ctx.save()
-    ctx.clip()
+    ctx.clip(body)
     drawSoftShade(53*u,22*u,23*u,20*u,-0.18,0.86)
     drawSoftShade(108*u,40*u,32*u,25*u,0.25,1.0)
     drawSoftShade(44*u,114*u,19*u,14*u,0,0.58)
@@ -1793,29 +1811,28 @@ export function drawCatAgent(
     ctx.save()
     ctx.translate(0,1.2*u)
     const wag=Math.sin(cat.tailWagPhase)*cat.tailWagAmp*10
-    drawBackSlot({x:26*u,y:-66*u,rot:-0.12,scale:0.94})
     drawGaitTail(52,-58,[[4,-8],[16+wag*0.4,-26],[26+wag,-40]])
 
     drawArticulatedCatLimb([46,-34],[44,-18],[52,-8],[42,-3],[11.4,8.8,7.2],true,0)
 
-    ctx.beginPath()
-    ctx.moveTo(-56*u,-12*u)
-    ctx.bezierCurveTo(-66*u,-20*u,-67*u,-34*u,-62*u,-46*u)
-    ctx.bezierCurveTo(-58*u,-54*u,-52*u,-59*u,-47*u,-64*u)
-    ctx.bezierCurveTo(-43*u,-75*u,-35*u,-81*u,-26*u,-80*u)
-    ctx.bezierCurveTo(-17*u,-79*u,-9*u,-73*u,3*u,-71*u)
-    ctx.bezierCurveTo(12*u,-69*u,20*u,-72*u,30*u,-73*u)
-    ctx.bezierCurveTo(40*u,-74*u,48*u,-68*u,50*u,-60*u)
-    ctx.bezierCurveTo(60*u,-68*u,70*u,-62*u,70*u,-46*u)
-    ctx.bezierCurveTo(70*u,-32*u,60*u,-24*u,44*u,-24*u)
-    ctx.bezierCurveTo(18*u,-22*u,-4*u,-10*u,-30*u,-9*u)
-    ctx.bezierCurveTo(-46*u,-9*u,-52*u,-10*u,-56*u,-12*u)
-    ctx.closePath()
+    const body=new Path2D()
+    body.moveTo(-56*u,-12*u)
+    body.bezierCurveTo(-66*u,-20*u,-67*u,-34*u,-62*u,-46*u)
+    body.bezierCurveTo(-58*u,-54*u,-52*u,-59*u,-47*u,-64*u)
+    body.bezierCurveTo(-43*u,-75*u,-35*u,-81*u,-26*u,-80*u)
+    body.bezierCurveTo(-17*u,-79*u,-9*u,-73*u,3*u,-71*u)
+    body.bezierCurveTo(12*u,-69*u,20*u,-72*u,30*u,-73*u)
+    body.bezierCurveTo(40*u,-74*u,48*u,-68*u,50*u,-60*u)
+    body.bezierCurveTo(60*u,-68*u,70*u,-62*u,70*u,-46*u)
+    body.bezierCurveTo(70*u,-32*u,60*u,-24*u,44*u,-24*u)
+    body.bezierCurveTo(18*u,-22*u,-4*u,-10*u,-30*u,-9*u)
+    body.bezierCurveTo(-46*u,-9*u,-52*u,-10*u,-56*u,-12*u)
+    body.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(body)
 
     ctx.save()
-    ctx.clip()
+    ctx.clip(body)
     drawSoftShade(-27*u,-68*u,20*u,16*u,-0.15,0.84)
     drawSoftShade(32*u,-58*u,26*u,20*u,0.2,0.98)
     ctx.restore()
@@ -1900,36 +1917,35 @@ export function drawCatAgent(
     const rumpTop:Pt=[(rx+2)*u,(ry-22)*u]
     const backMid:Pt=[(neck[0]+rx*u)*0.5,(neck[1]+(ry-22)*u)*0.5+arch*u]
     // Behind-body cape billows cleanly off moving shoulders
-    drawBackSlot({x:neck[0]-4*u,y:neck[1]-2*u,rot:tilt-0.14,scale:0.94})
     const rumpBack:Pt=[(rx+22)*u,ry*u]
     const rumpBot:Pt=[(rx+6)*u,(ry+20)*u]
     const bellyY=(Math.max(shY,hipY)+6)*u
     const chest=hp(-24,24)
 
-    ctx.beginPath()
-    ctx.moveTo(chest[0],chest[1])
+    const body=new Path2D()
+    body.moveTo(chest[0],chest[1])
     const c1=hp(-36,18);const c2=hp(-42,4);const c3=hp(-38,-10)
-    ctx.bezierCurveTo(c1[0],c1[1],c2[0],c2[1],c3[0],c3[1])
+    body.bezierCurveTo(c1[0],c1[1],c2[0],c2[1],c3[0],c3[1])
     const c4=hp(-35,-20);const c5=hp(-28,-26);const c6=hp(-24,-31)
-    ctx.bezierCurveTo(c4[0],c4[1],c5[0],c5[1],c6[0],c6[1])
+    body.bezierCurveTo(c4[0],c4[1],c5[0],c5[1],c6[0],c6[1])
     const e1=hp(-20,-44);const e2=hp(-12,-50);const e3=hp(-3,-50)
-    ctx.bezierCurveTo(e1[0],e1[1],e2[0],e2[1],e3[0],e3[1])
+    body.bezierCurveTo(e1[0],e1[1],e2[0],e2[1],e3[0],e3[1])
     const e4=hp(6,-50);const e5=hp(14,-43);const e6=hp(24,-41)
-    ctx.bezierCurveTo(e4[0],e4[1],e5[0],e5[1],e6[0],e6[1])
+    body.bezierCurveTo(e4[0],e4[1],e5[0],e5[1],e6[0],e6[1])
     const r1=hp(32,-40);const r2=hp(40,-40);const r3=hp(44,-32)
-    ctx.bezierCurveTo(r1[0],r1[1],r2[0],r2[1],r3[0],r3[1])
+    body.bezierCurveTo(r1[0],r1[1],r2[0],r2[1],r3[0],r3[1])
     const r4=hp(46,-26)
-    ctx.quadraticCurveTo(r4[0],r4[1],neck[0],neck[1])
-    ctx.quadraticCurveTo(backMid[0],backMid[1],rumpTop[0],rumpTop[1])
-    ctx.bezierCurveTo(rumpTop[0]+14*u,rumpTop[1],rumpBack[0],rumpBack[1]-12*u,rumpBack[0],rumpBack[1])
-    ctx.bezierCurveTo(rumpBack[0],rumpBack[1]+12*u,rumpBot[0]+10*u,rumpBot[1],rumpBot[0],rumpBot[1])
-    ctx.bezierCurveTo((rumpBot[0]+chest[0])*0.5+10*u,bellyY+2*u,(rumpBot[0]+chest[0])*0.5-14*u,bellyY+2*u,chest[0],chest[1])
-    ctx.closePath()
+    body.quadraticCurveTo(r4[0],r4[1],neck[0],neck[1])
+    body.quadraticCurveTo(backMid[0],backMid[1],rumpTop[0],rumpTop[1])
+    body.bezierCurveTo(rumpTop[0]+14*u,rumpTop[1],rumpBack[0],rumpBack[1]-12*u,rumpBack[0],rumpBack[1])
+    body.bezierCurveTo(rumpBack[0],rumpBack[1]+12*u,rumpBot[0]+10*u,rumpBot[1],rumpBot[0],rumpBot[1])
+    body.bezierCurveTo((rumpBot[0]+chest[0])*0.5+10*u,bellyY+2*u,(rumpBot[0]+chest[0])*0.5-14*u,bellyY+2*u,chest[0],chest[1])
+    body.closePath()
     ctx.fillStyle=coat.body
-    ctx.fill()
+    ctx.fill(body)
 
     ctx.save()
-    ctx.clip()
+    ctx.clip(body)
     const shA=hp(-4,-36)
     const shB=hp(32,-26)
     drawSoftShade(shA[0],shA[1],20*u,16*u,tilt-0.15,0.84)
@@ -2184,7 +2200,7 @@ export function drawCatAgent(
 
   if(cat.jumpOffsetY>0.1)ctx.translate(0,-cat.jumpOffsetY)
   if(cat.pressOffsetY&&cat.pressOffsetY>0.05)ctx.translate(0,cat.pressOffsetY*u)
-  if(cat.state==='box-inside')ctx.translate(0,-(10+boxPeekBoost*14)*u)
+  if(cat.state==='box-inside')ctx.translate(0,-10*u)
 
   let poseScaleX=1
   let poseScaleY=1

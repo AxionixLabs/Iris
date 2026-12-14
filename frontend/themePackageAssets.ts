@@ -24,18 +24,7 @@ export function themePackageAssets():Plugin {
     const variables=resolveThemeVariables(manifest,tone) as Record<string,string>
     let value=manifest.regions[tone].page
     for(let i=0;i<20&&value.includes('var(');i++)value=value.replace(/var\((--[\w-]+)\)/g,(match,key)=>variables[key]??match)
-    const background=value.includes('var(')?manifest.window.background[tone]:value
-    // Themes may drop assets/mark.svg next to the logo to put their own glyph
-    // on the style swatch; the swatch keeps the page colour underneath.
-    const mark=resolve(root,manifest.id,'assets/mark.svg')
-    if(existsSync(mark))return `url("data:image/svg+xml;base64,${readFileSync(mark).toString('base64')}") center / 14px 14px no-repeat ${background}`
-    // A flat paper colour cannot identify a pictorial theme. Embed its SVG
-    // brand in the generated preview without loading the package runtime.
-    if(manifest.assets.logo.endsWith('.svg')&&existsSync(resolve(root,manifest.id,manifest.assets.logo))&&!/(?:gradient|url)\(/i.test(background)){
-      const logo=readFileSync(resolve(root,manifest.id,manifest.assets.logo)).toString('base64')
-      return `url("data:image/svg+xml;base64,${logo}") center / contain no-repeat ${background}`
-    }
-    return background
+    return value.includes('var(')?manifest.window.background[tone]:value
   }
   return {name:'iris-theme-packages',enforce:'pre',
   resolveId(id,importer){
@@ -60,13 +49,30 @@ export function themePackageAssets():Plugin {
     const errors=validateThemeRoot(root)
     if(errors.length)this.error('主题包校验失败：\n'+errors.join('\n'))
     const packages=manifests()
-    for(const manifest of packages)this.addWatchFile(resolve(root,manifest.id,manifest.assets.logo))
+    const imports:string[]=[]
+    const previewImages:string[]=[]
+    for(const manifest of packages){
+      const mark='assets/mark.svg'
+      const logo=manifest.assets.logo.replace(/^\.\//,'')
+      const directory=resolve(root,manifest.id)
+      const asset=existsSync(resolve(directory,mark))?mark:logo
+      if(!existsSync(resolve(directory,asset)))continue
+      const variable='swatch'+imports.length
+      imports.push('import '+variable+' from '+JSON.stringify('/src/themes/'+manifest.id+'/'+asset+'?url'))
+      const tint=asset.toLowerCase().endsWith('.ico')?{dark:manifest.interaction.dark.accent,light:manifest.interaction.light.accent}:null
+      previewImages.push('decorate('+JSON.stringify(manifest.id)+','+variable+','+JSON.stringify(tint)+')')
+    }
     const catalog=Object.fromEntries(packages.map(manifest=>[manifest.id,{
       id:manifest.id,name:manifest.name,description:manifest.description,version:manifest.version,
-      mark:existsSync(resolve(root,manifest.id,'assets/mark.svg')),
       preview:{dark:preview(manifest,'dark'),light:preview(manifest,'light')},
     }]))
-    return 'export default '+JSON.stringify(catalog)
+    return [
+      ...imports,
+      'const catalog='+JSON.stringify(catalog),
+      'function decorate(id,url,tint){for(const tone of ["light","dark"]){const plate=tint?"linear-gradient("+tint[tone]+", "+tint[tone]+") center / 18px 16px no-repeat, ":"";catalog[id].preview[tone]="url("+JSON.stringify(url)+") center / 14px 14px no-repeat, "+plate+catalog[id].preview[tone]}}',
+      ...previewImages,
+      'export default catalog',
+    ].join('\n')
   },
   handleHotUpdate({file,server}){
     if(!file.replaceAll('\\','/').startsWith(root.replaceAll('\\','/'))||!['.json','.svg'].some(extension=>file.endsWith(extension)))return

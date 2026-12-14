@@ -86,6 +86,11 @@ export interface SiameseCanvasPalette{
   wandStick:string
   wandFeather:string
   bellGold:string
+  bellCollar:string
+  bellCollarHighlight:string
+  bellOutline:string
+  bellShade:string
+  bellHighlight:string
 }
 
 export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
@@ -160,6 +165,11 @@ export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
     wandStick:'#cfa882',
     wandFeather:'#f4c6cf',
     bellGold:'#f2cb6b',
+    bellCollar:'#8d9ac7',
+    bellCollarHighlight:'#c5cee9',
+    bellOutline:'#796875',
+    bellShade:'#d5a555',
+    bellHighlight:'#fff4c4',
   },
   dark:{
     outline:'#8e9bb8',
@@ -232,6 +242,11 @@ export const siamesePalettes:Record<ThemeTone,SiameseCanvasPalette>={
     wandStick:'#a8896d',
     wandFeather:'#d99ab2',
     bellGold:'#f0cf78',
+    bellCollar:'#8e9bc8',
+    bellCollarHighlight:'#bdc7e6',
+    bellOutline:'#564c5c',
+    bellShade:'#cc9f51',
+    bellHighlight:'#fff0b3',
   },
 }
 
