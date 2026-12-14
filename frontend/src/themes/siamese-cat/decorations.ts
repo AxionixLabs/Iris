@@ -1119,7 +1119,18 @@ export function drawCarrierFront(
   ctx.restore()
 }
 
-export type PerchedItemKind='fish'|'treat'|'wand'|'catnip'|'bellball'
+export type PerchedItemKind=
+  |'fish'
+  |'treat'
+  |'wand'
+  |'catnip'
+  |'bellball'
+  |'hat-beret'
+  |'hat-crown'
+  |'face-glasses'
+  |'neck-bow'
+  |'neck-scarf'
+  |'back-cape'
 
 export interface ControlItemDrawState{
   kind:PerchedItemKind
@@ -1445,6 +1456,180 @@ export function drawControlItem(
     ctx.fillStyle=strokeCol
     ctx.beginPath()
     ctx.arc(0,-r+2.2*u,1.1*u,0,Math.PI*2)
+    ctx.fill()
+  }else if(item.kind==='hat-beret'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.75:-0.08))
+    const traceBeret=()=>{
+      ctx.beginPath()
+      ctx.moveTo(-12*u,3*u)
+      ctx.bezierCurveTo(-18*u,-1*u,-16*u,-10*u,-5*u,-12.5*u)
+      ctx.bezierCurveTo(6*u,-15*u,17*u,-10.5*u,16.5*u,-2*u)
+      ctx.bezierCurveTo(16*u,2.5*u,11*u,4.2*u,4.5*u,3.8*u)
+      ctx.closePath()
+    }
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.0*u
+    ctx.beginPath()
+    ctx.moveTo(0.8*u,-12.5*u)
+    ctx.quadraticCurveTo(2.0*u,-16*u,4.2*u,-16.2*u)
+    ctx.stroke()
+
+    traceBeret()
+    ctx.fillStyle=palette.yarnFill
+    ctx.fill()
+    ctx.save()
+    traceBeret()
+    ctx.clip()
+    ctx.fillStyle=palette.yarnShade
+    ctx.beginPath()
+    ctx.ellipse(7.5*u,-0.5*u,11*u,7.5*u,-0.12,0,Math.PI*2)
+    ctx.fill()
+    ctx.restore()
+    traceBeret()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.1*u
+    ctx.stroke()
+
+    // Brim band & golden pin
+    ctx.fillStyle=palette.yarnShade
+    ctx.beginPath()
+    ctx.roundRect(-10.5*u,2.4*u,21*u,3.2*u,1.6*u)
+    ctx.fill()
+    ctx.lineWidth=1.6*u
+    ctx.stroke()
+    ctx.fillStyle=palette.bellGold
+    ctx.beginPath()
+    ctx.arc(7.5*u,-3.5*u,2.2*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+  }else if(item.kind==='hat-crown'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.75:0.06))
+    const traceCrown=()=>{
+      ctx.beginPath()
+      ctx.moveTo(-10.5*u,6.5*u)
+      ctx.lineTo(-12.5*u,-5.5*u)
+      ctx.lineTo(-4.8*u,-0.5*u)
+      ctx.lineTo(0,-9.5*u)
+      ctx.lineTo(4.8*u,-0.5*u)
+      ctx.lineTo(12.5*u,-5.5*u)
+      ctx.lineTo(10.5*u,6.5*u)
+      ctx.quadraticCurveTo(0,8.5*u,-10.5*u,6.5*u)
+      ctx.closePath()
+    }
+    traceCrown()
+    ctx.fillStyle=palette.bellGold
+    ctx.fill()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.0*u
+    ctx.stroke()
+    ctx.fillStyle=palette.bubbleShine
+    ctx.lineWidth=1.3*u
+    for(const [px,py] of [[-12.5*u,-6.2*u],[0,-10.2*u],[12.5*u,-6.2*u]] as [number,number][]){
+      ctx.beginPath()
+      ctx.arc(px,py,1.9*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }
+    ctx.fillStyle=palette.treatTubeStripe
+    ctx.beginPath()
+    ctx.arc(0,2.2*u,2.3*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+  }else if(item.kind==='face-glasses'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.7:-0.08))
+    const r=6.4*u
+    ctx.fillStyle=palette.bubbleFill
+    ctx.beginPath()
+    ctx.arc(-8.6*u,0,r,0,Math.PI*2)
+    ctx.arc(8.6*u,0,r,0,Math.PI*2)
+    ctx.fill()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.1*u
+    ctx.beginPath()
+    ctx.arc(-8.6*u,0,r,0,Math.PI*2)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(8.6*u,0,r,0,Math.PI*2)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(-2.2*u,-0.4*u)
+    ctx.quadraticCurveTo(0,-2.6*u,2.2*u,-0.4*u)
+    ctx.stroke()
+    ctx.strokeStyle=palette.bubbleShine
+    ctx.lineWidth=1.6*u
+    ctx.beginPath()
+    ctx.arc(-8.6*u,0,r*0.6,Math.PI*1.1,Math.PI*1.45)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(8.6*u,0,r*0.6,Math.PI*1.1,Math.PI*1.45)
+    ctx.stroke()
+  }else if(item.kind==='neck-bow'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.8:0.06))
+    ctx.fillStyle=palette.treatTubeStripe
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=1.9*u
+    ctx.beginPath()
+    ctx.ellipse(-7.5*u,-1*u,7.2*u,4.6*u,-0.25,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.ellipse(7.5*u,-1*u,7.2*u,4.6*u,0.25,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(0,-1*u,3.2*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle=palette.bellGold
+    ctx.beginPath()
+    ctx.arc(0,4.5*u,2.6*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+  }else if(item.kind==='neck-scarf'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.75:-0.05))
+    ctx.fillStyle=palette.treatTubeStripe
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=1.9*u
+    ctx.beginPath()
+    ctx.roundRect(1.5*u,-2*u,7.8*u,14.5*u,3.2*u)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.roundRect(-12*u,-7*u,24*u,8.5*u,4.2*u)
+    ctx.fill()
+    ctx.stroke()
+    ctx.strokeStyle=palette.bubbleShine
+    ctx.lineWidth=1.7*u
+    ctx.beginPath()
+    ctx.moveTo(2.8*u,7.5*u)
+    ctx.lineTo(8.0*u,7.5*u)
+    ctx.stroke()
+  }else if(item.kind==='back-cape'){
+    ctx.rotate(wiggle+(item.held?item.swingAngle*0.85:0.05))
+    const traceCape=()=>{
+      ctx.beginPath()
+      ctx.moveTo(-8*u,-9*u)
+      ctx.quadraticCurveTo(0,-6*u,8*u,-9*u)
+      ctx.bezierCurveTo(13*u,-1*u,15*u,7*u,12*u,11*u)
+      ctx.quadraticCurveTo(0,14*u,-12*u,11*u)
+      ctx.bezierCurveTo(-15*u,7*u,-13*u,-1*u,-8*u,-9*u)
+      ctx.closePath()
+    }
+    traceCape()
+    ctx.fillStyle=palette.eye
+    ctx.fill()
+    ctx.strokeStyle=strokeCol
+    ctx.lineWidth=2.0*u
+    ctx.stroke()
+    // Golden cape clasp & star
+    ctx.fillStyle=palette.bellGold
+    ctx.lineWidth=1.4*u
+    ctx.beginPath()
+    ctx.arc(0,-7.5*u,2.8*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(4.5*u,4.5*u,1.9*u,0,Math.PI*2)
     ctx.fill()
   }
 

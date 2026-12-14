@@ -9,7 +9,7 @@
   "submissionDecisionBackdrop": {
     "base": {
       "padding": "24px",
-      "background": "rgba(25,22,21,.58)"
+      "background": "rgba(17,22,39,.58)"
     },
     "light": {
       "background": "rgba(61,53,50,.34)"
@@ -17,7 +17,7 @@
   },
   "submissionDecisionDialog": {
     "base": {
-      "border": "1px solid #514844",
+      "border": "1px solid #3e4a6c",
       "borderRadius": "8px",
       "shadow": "0 28px 80px rgba(0,0,0,.56)"
     },
@@ -42,7 +42,7 @@
   "submissionDecisionDialogHeaderH": {
     "base": {
       "margin": "7px 0 4px",
-      "text": "#f9f6f5"
+      "text": "#f0f4ff"
     }
   },
   "submissionDecisionContent": {
@@ -63,7 +63,7 @@
   "submissionDecisionFactsDiv": {
     "base": {
       "padding": "12px",
-      "border": "1px solid #423a36",
+      "border": "1px solid #313b5a",
       "borderRadius": "7px"
     },
     "light": {
@@ -73,7 +73,7 @@
   "submissionDecisionFactsSpan": {
     "base": {
       "marginBottom": "7px",
-      "text": "#9c8e88"
+      "text": "#8d9ab8"
     }
   },
   "submissionDecisionSteps": {
@@ -86,7 +86,7 @@
   "submissionDecisionStepsOl": {
     "base": {
       "paddingLeft": "22px",
-      "text": "#ddd0ca"
+      "text": "#c8d3ea"
     }
   },
   "submissionDecisionStepsLi": {
@@ -111,7 +111,7 @@
       "gap": "20px",
       "padding": "13px 22px 13px 24px",
       "borderTop": "1px solid var(--df-ui-border-subtle)",
-      "background": "#1f1b1a"
+      "background": "#161c2f"
     }
   },
   "submissionDecisionDialogFooterDiv": {

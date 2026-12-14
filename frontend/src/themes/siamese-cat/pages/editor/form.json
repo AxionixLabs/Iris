@@ -2,7 +2,7 @@
   "backdrop": {
     "base": {
       "padding": "16px",
-      "background": "rgba(25,22,21,.63)"
+      "background": "rgba(17,22,39,.63)"
     }
   },
   "dialog": {
@@ -99,7 +99,7 @@
       "padding": "10px 11px",
       "border": "1px solid var(--df-ui-border)",
       "borderRadius": "7px",
-      "text": "#f4efed"
+      "text": "#ebf0fd"
     }
   },
   "submissionFieldsTextareaFocus": {
@@ -112,7 +112,7 @@
   },
   "submissionFieldsTextareaReadonly": {
     "base": {
-      "text": "#b5aba7"
+      "text": "#8d9ab8"
     },
     "light": {
       "background": "#fbfaf9",
@@ -126,7 +126,7 @@
   },
   "dialogFields": {
     "base": {
-      "background": "rgba(25,22,21,.22)"
+      "background": "rgba(17,22,39,.22)"
     }
   },
   "dialogFieldsLight": {

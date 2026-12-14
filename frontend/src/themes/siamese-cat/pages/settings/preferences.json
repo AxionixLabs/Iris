@@ -3,15 +3,15 @@
     "base": {
       "margin": "24px 4px 4px",
       "padding": "12px 10px",
-      "border": "1px solid #3f3734",
+      "border": "1px solid #2e3856",
       "borderRadius": "10px",
-      "text": "#a49893"
+      "text": "#8d9ab8"
     }
   },
   "hotkeyCardKbd": {
     "base": {
       "marginTop": "8px",
-      "text": "#e4d9d5"
+      "text": "#d2dcf0"
     }
   },
   "layout": {
@@ -35,7 +35,7 @@
     "base": {
       "padding": "7px",
       "borderRadius": "8px",
-      "background": "#3a322f",
+      "background": "#2a3351",
       "text": "#9ca9e3",
       "shadow": "0 1px 0 rgba(255,255,255,.035) inset"
     }
@@ -47,7 +47,7 @@
   },
   "categorySpan": {
     "base": {
-      "text": "#92837d"
+      "text": "#8d9ab8"
     }
   },
   "title": {
@@ -94,7 +94,7 @@
   "navLabel": {
     "base": {
       "margin": "0 11px 16px",
-      "text": "#f8f6f5"
+      "text": "#f0f4ff"
     }
   },
   "navList": {
@@ -133,20 +133,20 @@
   },
   "hotkeyCaptureActionsButton": {
     "base": {
-      "border": "1px solid #564c47",
-      "text": "#b6aca8"
+      "border": "1px solid #414e71",
+      "text": "#8d9ab8"
     }
   },
   "hotkeyCaptureActionsButtonHover": {
     "base": {
       "borderColor": "#8c9bde",
-      "background": "#463e3a",
-      "text": "#faf8f7"
+      "background": "#353f5f",
+      "text": "#f0f4ff"
     }
   },
   "appShellSettingsCategoryTabs": {
     "native": {
-      "background": "rgba(31,27,26,var(--df-native-panel-alpha,.36))"
+      "background": "rgba(22,28,47,var(--df-native-panel-alpha,.36))"
     }
   },
   "pageSettingsGroup": {
@@ -183,7 +183,7 @@
   },
   "settingsCategorySvg": {
     "base": {
-      "background": "color-mix(in srgb,var(--df-accent) 14%,#3a322f)"
+      "background": "color-mix(in srgb,var(--df-accent) 14%,#2a3351)"
     }
   },
   "pageSettingsCategorySvg": {

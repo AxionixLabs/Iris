@@ -5,7 +5,7 @@
       "padding": "5px 7px",
       "border": "1px solid rgba(143,156,214,.45)",
       "borderRadius": "12px",
-      "background": "rgba(40,35,33,.94)",
+      "background": "rgba(28,36,60,.94)",
       "shadow": "0 12px 35px rgba(0,0,0,.38)"
     },
     "light": {
@@ -31,7 +31,7 @@
   },
   "overlayScreenshotToolbarFloat": {
     "base": {
-      "background": "rgba(40,35,33,.72)",
+      "background": "rgba(28,36,60,.72)",
       "borderRadius": "13px"
     }
   },

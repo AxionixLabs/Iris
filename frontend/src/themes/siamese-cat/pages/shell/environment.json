@@ -2,7 +2,7 @@
   "environmentDialogBackdrop": {
     "base": {
       "padding": "24px",
-      "background": "rgba(25,22,21,.7)"
+      "background": "rgba(17,22,39,.7)"
     },
     "light": {
       "background": "rgba(59,51,48,.42)"

@@ -17,8 +17,8 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
   const simulation=document.createElement('canvas'),simCtx=simulation.getContext('2d',{alpha:true})
   if(!simCtx)throw Error('Ink fluid surface unavailable')
   let width=1,height=1,gridWidth=1,gridHeight=1,frame=0,last=0,active=false,enabled=true,disposed=false
-  let density=new Float32Array(0),nextDensity=new Float32Array(0),velocityX=new Float32Array(0),velocityY=new Float32Array(0)
-  let pendingX=0,pendingY=0,pendingVx=0,pendingVy=0,pending=false
+  let density=new Float32Array(0),nextDensity=new Float32Array(0),velocityX=new Float32Array(0),velocityY=new Float32Array(0),pixelBuffer:ImageData|null=null
+  let pendingX=0,pendingY=0,pendingVx=0,pendingVy=0,pendingStrength=1,pending=false
   let ink=palette.near
   const rgb=(hex:string)=>[0,2,4].map(index=>parseInt(hex.slice(index+1,index+3),16))
   const index=(x:number,y:number)=>y*gridWidth+x
@@ -33,7 +33,7 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
     const pixelWidth=Math.max(1,Math.round(width*ratio)),pixelHeight=Math.max(1,Math.round(height*ratio))
     if(canvas.width!==pixelWidth)canvas.width=pixelWidth
     if(canvas.height!==pixelHeight)canvas.height=pixelHeight
-    ctx.setTransform(pixelWidth/width,0,0,pixelHeight/height,0,0)
+    ctx.setTransform(pixelWidth/width,0,0,pixelHeight/height,0,0);ctx.imageSmoothingEnabled=true
     const scale=Math.min(8,Math.max(5,Math.sqrt((width*height)/16_000)))
     const nextGridWidth=Math.max(48,Math.min(180,Math.round(width/scale))),nextGridHeight=Math.max(32,Math.min(120,Math.round(height/scale)))
     if(nextGridWidth!==gridWidth||nextGridHeight!==gridHeight){
@@ -53,7 +53,7 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
       const forceX=Math.max(-7,Math.min(7,pendingVx*.012)),forceY=Math.max(-7,Math.min(7,pendingVy*.012))
       for(let y=Math.max(1,Math.floor(gy-radius));y<=Math.min(gridHeight-2,Math.ceil(gy+radius));y++)for(let x=Math.max(1,Math.floor(gx-radius));x<=Math.min(gridWidth-2,Math.ceil(gx+radius));x++){
         const distance=Math.hypot(x-gx,y-gy)/radius,weight=Math.max(0,1-distance*distance)
-        const at=index(x,y);density[at]=Math.min(1,density[at]+weight*.22);velocityX[at]+=forceX*weight;velocityY[at]+=forceY*weight
+        const at=index(x,y);density[at]=Math.min(1,density[at]+weight*.22*pendingStrength);velocityX[at]+=forceX*weight*pendingStrength;velocityY[at]+=forceY*weight*pendingStrength
       }
       pending=false
     }
@@ -65,13 +65,14 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
       const advected=sample(density,backX,backY)
       const neighbor=(density[index(x-1,y)]+density[index(x+1,y)]+density[index(x,y-1)]+density[index(x,y+1)])*.25
       nextDensity[at]=Math.min(1,(advected*.82+neighbor*.18)*damping)
-      velocityX[at]=(velocityX[index(x-1,y)]+velocityX[index(x+1,y)]+velocityX[index(x,y-1)]+velocityX[index(x,y+1)])*.05+vx*velocityDamping*.8
-      velocityY[at]=(velocityY[index(x-1,y)]+velocityY[index(x+1,y)]+velocityY[index(x,y-1)]+velocityY[index(x,y+1)])*.05+vy*velocityDamping*.8
+      const curl=(velocityY[index(x+1,y)]-velocityY[index(x-1,y)]-velocityX[index(x,y+1)]+velocityX[index(x,y-1)])*.5
+      velocityX[at]=(velocityX[index(x-1,y)]+velocityX[index(x+1,y)]+velocityX[index(x,y-1)]+velocityX[index(x,y+1)])*.05+vx*velocityDamping*.8-curl*.035
+      velocityY[at]=(velocityY[index(x-1,y)]+velocityY[index(x+1,y)]+velocityY[index(x,y-1)]+velocityY[index(x,y+1)])*.05+vy*velocityDamping*.8+curl*.035
       total+=nextDensity[at]
     }
     const swap=density;density=nextDensity;nextDensity=swap
     ctx.clearRect(0,0,width,height)
-    const [r,g,b]=rgb(ink),pixels=simCtx.createImageData(gridWidth,gridHeight)
+    const [r,g,b]=rgb(ink),pixels=pixelBuffer??(pixelBuffer=simCtx.createImageData(gridWidth,gridHeight))
     for(let y=0;y<gridHeight;y++)for(let x=0;x<gridWidth;x++){
       const value=Math.max(0,Math.min(1,density[index(x,y)])),grain=.82+.18*Math.sin(x*12.73+y*7.91)
       const alpha=Math.min(180,Math.round(value*255*grain))
@@ -86,10 +87,10 @@ export function createInkPointerRenderer(canvas:HTMLCanvasElement,palette:InkPal
   const wake=()=>{if(disposed||!enabled)return;if(!active){active=true;last=performance.now();frame=requestAnimationFrame(draw)}}
   return {
     resize,
-    move(x:number,y:number,velocityX:number,velocityY:number){if(disposed||!enabled||!Number.isFinite(x)||!Number.isFinite(y))return;pendingX=x;pendingY=y;pendingVx=velocityX;pendingVy=velocityY;pending=true;canvas.dataset.pointerInkActive='true';wake()},
-    reset(){density.fill(0);nextDensity.fill(0);velocityX.fill(0);velocityY.fill(0);pending=false;active=false;cancelAnimationFrame(frame);ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
+    move(x:number,y:number,velocityX:number,velocityY:number,strength=1){if(disposed||!enabled||!Number.isFinite(x)||!Number.isFinite(y))return;pendingX=x;pendingY=y;pendingVx=velocityX;pendingVy=velocityY;pendingStrength=Math.max(.12,Math.min(1,strength));pending=true;canvas.dataset.pointerInkActive='true';wake()},
+    reset(){density.fill(0);nextDensity.fill(0);velocityX.fill(0);velocityY.fill(0);pending=false;pendingStrength=1;active=false;cancelAnimationFrame(frame);ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
     setPalette(next:InkPalette){ink=next.near},
-    setMotion(next:boolean){enabled=next;if(!next){active=false;cancelAnimationFrame(frame);density.fill(0);nextDensity.fill(0);velocityX.fill(0);velocityY.fill(0);pending=false;ctx.clearRect(0,0,width,height)}},
+    setMotion(next:boolean){enabled=next;if(!next){active=false;cancelAnimationFrame(frame);density.fill(0);nextDensity.fill(0);velocityX.fill(0);velocityY.fill(0);pending=false;pendingStrength=1;ctx.clearRect(0,0,width,height)}},
     dispose(){disposed=true;active=false;cancelAnimationFrame(frame);density=new Float32Array(0);nextDensity=new Float32Array(0);velocityX=new Float32Array(0);velocityY=new Float32Array(0);ctx.clearRect(0,0,width,height);canvas.dataset.pointerInkActive='false'},
   }
 }

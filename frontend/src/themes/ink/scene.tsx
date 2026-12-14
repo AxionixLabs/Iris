@@ -28,7 +28,7 @@ html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.ink-s
   pointer-events:none;
   opacity:1;
 }
-.ink-scene-host>.ink-pointer-canvas {position:absolute;inset:0;z-index:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:multiply}
+.ink-scene-host>.ink-pointer-canvas {position:absolute;inset:0;z-index:0;width:100%;height:100%;pointer-events:none;mix-blend-mode:normal}
 @media (prefers-reduced-motion:reduce),(prefers-contrast:more),(forced-colors:active) {.ink-entry-canvas {display:none}}
 `
 
@@ -118,7 +118,10 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
       if(x<0||y<0||x>canvas.clientWidth||y>canvas.clientHeight)return
       const previousX=Number(canvas.dataset.pointerInkX||x),previousY=Number(canvas.dataset.pointerInkY||y)
       canvas.dataset.pointerInkX=String(x);canvas.dataset.pointerInkY=String(y)
-      pointerRenderer.move(x,y,(x-previousX)*60,(y-previousY)*60)
+      const target=document.elementFromPoint(event.clientX,event.clientY)
+      const surface=target?.closest<HTMLElement>('[data-control],[data-scene-region="chrome"],.sidebar,.topbar,.app-footer')
+      const strength=surface?.dataset.control==='card'?.18:surface?.matches('[data-control]')?.32:surface?.matches('.sidebar,.topbar,.app-footer')?.45:1
+      pointerRenderer.move(x,y,(x-previousX)*60,(y-previousY)*60,strength)
     }
     const pointerLeave=()=>{delete canvas.dataset.pointerInkX;delete canvas.dataset.pointerInkY}
     root.addEventListener('pointermove',pointerMove,{passive:true});root.addEventListener('pointerleave',pointerLeave,{passive:true})

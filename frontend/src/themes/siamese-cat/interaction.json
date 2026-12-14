@@ -17,20 +17,20 @@
     "captureDim": "rgba(10, 14, 28, .62)"
   },
   "light": {
-    "accent": "#6b79b8",
+    "accent": "#5f6dae",
     "foreground": "#ffffff",
-    "hover": "color-mix(in srgb,var(--df-accent) 86%,black)",
+    "hover": "#525e96",
     "pressed": "color-mix(in srgb,var(--df-accent) 78%,black)",
     "soft": "color-mix(in srgb,var(--df-accent) 13%,transparent)",
     "muted": "color-mix(in srgb,var(--df-accent) 28%,transparent)",
     "border": "color-mix(in srgb,var(--df-accent) 54%,var(--df-ui-border))",
     "background": "color-mix(in srgb,var(--df-accent) 9%,var(--df-ui-control))",
-    "icon": "#6472b2",
+    "icon": "#5f6dae",
     "hoverBackground": "color-mix(in srgb,var(--df-accent) 14%,var(--df-ui-control))",
     "hoverBorder": "color-mix(in srgb,var(--df-accent) 54%,var(--df-ui-border))",
     "disabledBackground": "var(--df-color-control)",
     "disabledText": "var(--df-color-muted)",
-    "focus": "#6271b4",
+    "focus": "#525e96",
     "captureDim": "rgba(42, 34, 31, .48)"
   }
 }

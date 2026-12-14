@@ -47,7 +47,7 @@
   "clipboardSummary": {
     "base": {
       "gap": "12px",
-      "text": "#a99d97"
+      "text": "#8d9ab8"
     }
   },
   "clipGrid": {
@@ -74,7 +74,7 @@
   },
   "clipCardMetaSmall": {
     "base": {
-      "text": "#958781"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#998a84"
@@ -83,7 +83,7 @@
   "clipTypeIcon": {
     "base": {
       "borderRadius": "8px",
-      "background": "color-mix(in srgb,var(--df-accent) 14%,#433b37)",
+      "background": "color-mix(in srgb,var(--df-accent) 14%,#323c5b)",
       "text": "#9ca9e3"
     },
     "light": {
@@ -94,7 +94,7 @@
   "clipPreview": {
     "base": {
       "borderRadius": "7px",
-      "background": "#1b1816",
+      "background": "#13182a",
       "text": "#7d8cd0"
     },
     "light": {

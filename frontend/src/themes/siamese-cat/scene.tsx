@@ -6,6 +6,7 @@
  *   支持悬停蹭鼠标、点击抚摸/打断睡觉、老鼠追逐、小鸟掉落事件与侧边栏猫粮碗互动。
  */
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {createEmptyOutfit,type AccessorySlot,type CatOutfit} from './decoration-atlas'
 import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseItemAnchor,type SiameseLayout,type SiameseRect} from './renderer'
 import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps} from '../types'
 
@@ -15,6 +16,56 @@ const ITEM_ANCHOR_SELECTOR='[data-control="card"],[data-scene-region="panel"],[d
 const OCCLUDER_SELECTOR='[data-scene-region="panel"],[data-control="card"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"]'
 const PROTECTED_MEDIA_SELECTOR='[data-scene-region="media"],[data-scene-region="overlay"]'
 const COMPANION_STORAGE_KEY='iris.siameseCat.companionEnabled'
+const OUTFITS_STORAGE_KEY='iris.siameseCat.outfits'
+
+function sanitizeOutfit(raw:unknown):CatOutfit{
+  const out=createEmptyOutfit()
+  if(!raw||typeof raw!=='object')return out
+  const rec=raw as Record<string,unknown>
+  if(rec.head==='hat-beret'||rec.head==='hat-crown')out.head=rec.head
+  if(rec.face==='face-glasses')out.face=rec.face
+  if(rec.neck==='neck-bow'||rec.neck==='neck-scarf')out.neck=rec.neck
+  if(rec.back==='back-cape')out.back=rec.back
+  const rawOrder=Array.isArray(rec.order)?rec.order:[]
+  const validSlots:AccessorySlot[]=['head','face','neck','back']
+  const seen=new Set<AccessorySlot>()
+  for(const s of rawOrder){
+    if(typeof s==='string'&&validSlots.includes(s as AccessorySlot)&&out[s as AccessorySlot]!==null&&!seen.has(s as AccessorySlot)){
+      seen.add(s as AccessorySlot)
+      out.order.push(s as AccessorySlot)
+    }
+  }
+  for(const s of validSlots){
+    if(out[s]!==null&&!seen.has(s)){seen.add(s);out.order.push(s)}
+  }
+  while(out.order.length>2){
+    const evicted=out.order.shift()!
+    out[evicted]=null
+  }
+  return out
+}
+
+function readSavedOutfits():Partial<Record<0|1,CatOutfit>>{
+  try{
+    const raw=window.localStorage.getItem(OUTFITS_STORAGE_KEY)
+    if(!raw)return{}
+    const parsed=JSON.parse(raw) as Record<string,unknown>
+    return{
+      0:sanitizeOutfit(parsed['0']),
+      1:sanitizeOutfit(parsed['1']),
+    }
+  }catch{
+    return{}
+  }
+}
+
+function writeSavedOutfits(outfits:Record<0|1,CatOutfit>){
+  try{
+    window.localStorage.setItem(OUTFITS_STORAGE_KEY,JSON.stringify(outfits))
+  }catch{
+    // ignore storage errors
+  }
+}
 
 function readCompanionEnabled():boolean{
   try{
@@ -317,6 +368,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       renderer=createSiameseRenderer(canvas,latest.current.tone,applyCursor,{
         startSleeping:Boolean(latest.current.entrance),
         companionEnabled:readCompanionEnabled(),
+        initialOutfits:readSavedOutfits(),
+        onOutfitsChange:writeSavedOutfits,
         foregroundCanvas:fgCanvasRef.current,
       })
     }catch{
@@ -943,12 +996,14 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let lastDraw=performance.now()
     let lastScreenX=window.screenX
     let lastScreenY=window.screenY
-    // 窗口失焦时立刻降帧至 ~4 FPS，聚焦时约 36 FPS
-    const minFrameMs=windowFocused?28:250
+    // 窗口失焦时降帧至 ~8 FPS（120ms），聚焦时约 36 FPS（28ms）；通过时间切片保证模拟速率恒定不变慢
+    const minFrameMs=windowFocused?28:120
+    const MAX_SLICE=0.05
+    const MAX_CATCH_UP=0.25
     const tick=(now:number)=>{
       raf=requestAnimationFrame(tick)
-      // 检测到窗口正在拖动位移时跳过画布重绘，停拖后 160ms 自动恢复
-      if(window.screenX!==lastScreenX||window.screenY!==lastScreenY){
+      // 检测到窗口正在拖动位移（>=1px）时跳过画布重绘，停拖后 160ms 自动恢复
+      if(Math.abs(window.screenX-lastScreenX)>=1||Math.abs(window.screenY-lastScreenY)>=1){
         lastScreenX=window.screenX
         lastScreenY=window.screenY
         dragQuietUntilRef.current=now+160
@@ -961,10 +1016,16 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       }
       const elapsed=now-lastDraw
       if(elapsed<minFrameMs)return
-      const dt=Math.min(Math.max(elapsed/1000,0.001),0.05)
       lastDraw=now
       checkHoverStealRef.current(now)
-      renderer.step(dt)
+      let remaining=Math.min(Math.max(elapsed/1000,0.001),MAX_CATCH_UP)
+      while(remaining>0){
+        const sliceDt=Math.min(remaining,MAX_SLICE)
+        remaining-=sliceDt
+        const isLast=remaining<=0.0001
+        if(isLast)remaining=0
+        renderer.step(sliceDt,isLast)
+      }
     }
     raf=requestAnimationFrame(tick)
     return()=>cancelAnimationFrame(raf)

@@ -7,7 +7,7 @@
   },
   "formFieldSpan": {
     "base": {
-      "text": "#c4bcb8"
+      "text": "#b2bed8"
     },
     "light": {
       "text": "#514743"
@@ -23,7 +23,7 @@
       "padding": "0 10px",
       "border": "1px solid var(--df-ui-border)",
       "borderRadius": "7px",
-      "text": "#f4efed"
+      "text": "#ebf0fd"
     }
   },
   "formFieldSelectFocus": {
@@ -36,12 +36,12 @@
       "padding": "0 38px 0 10px",
       "border": "1px solid var(--df-ui-border)",
       "borderRadius": "7px",
-      "text": "#f4efed"
+      "text": "#ebf0fd"
     }
   },
   "assigneeSelectInputPlaceholder": {
     "base": {
-      "text": "#877770"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#9d908a"
@@ -67,8 +67,8 @@
   },
   "assigneeSelectButtonHoverDisabled": {
     "base": {
-      "background": "#38312e",
-      "text": "#f1ebe8"
+      "background": "#29324f",
+      "text": "#e6ecfa"
     },
     "light": {
       "background": "#f2edea",

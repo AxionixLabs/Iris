@@ -20,7 +20,7 @@
   "submissionImagePreviewStage": {
     "base": {
       "padding": "18px",
-      "background": "color-mix(in srgb,var(--df-accent) 3%,#191615)"
+      "background": "color-mix(in srgb,var(--df-accent) 3%,#111627)"
     }
   },
   "submissionImagePreviewStageImg": {

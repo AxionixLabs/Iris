@@ -5,6 +5,60 @@ import type {CatBreed,CatCoatPalette,SiameseCanvasPalette} from './palette'
 import {drawSleepBubble} from './decorations'
 
 export type CatEyeMode='calm'|'happy'|'enjoy'|'closed'|'wide'|'pout'|'sad'
+export type AccessorySlot='head'|'face'|'neck'|'back'
+export type CatAccessoryId='hat-beret'|'hat-crown'|'face-glasses'|'neck-bow'|'neck-scarf'|'back-cape'
+export const ALL_ACCESSORY_IDS:readonly CatAccessoryId[]=['hat-beret','hat-crown','face-glasses','neck-bow','neck-scarf','back-cape']
+export interface CatOutfit{
+  head:'hat-beret'|'hat-crown'|null
+  face:'face-glasses'|null
+  neck:'neck-bow'|'neck-scarf'|null
+  back:'back-cape'|null
+  order:AccessorySlot[]
+}
+export function createEmptyOutfit():CatOutfit{
+  return{head:null,face:null,neck:null,back:null,order:[]}
+}
+export function getAccessorySlot(id:CatAccessoryId):AccessorySlot{
+  if(id==='hat-beret'||id==='hat-crown')return 'head'
+  if(id==='face-glasses')return 'face'
+  if(id==='neck-bow'||id==='neck-scarf')return 'neck'
+  return 'back'
+}
+export function equipCatAccessory(
+  outfit:CatOutfit,
+  id:CatAccessoryId,
+):{next:CatOutfit;action:'equipped'|'replaced'|'removed'}{
+  const slot=getAccessorySlot(id)
+  const next:CatOutfit={
+    head:outfit.head,
+    face:outfit.face,
+    neck:outfit.neck,
+    back:outfit.back,
+    order:[...outfit.order],
+  }
+  const current=next[slot]
+  if(current===id){
+    next[slot]=null
+    next.order=next.order.filter(s=>s!==slot)
+    return{next,action:'removed'}
+  }
+  const wasOccupied=current!==null
+  ;(next as Record<AccessorySlot,CatAccessoryId|null>)[slot]=id
+  next.order=next.order.filter(s=>s!==slot)
+  next.order.push(slot)
+  // Max 2 equipped accessories simultaneously: evict oldest slot if a 3rd distinct slot is added
+  while(next.order.length>2){
+    const evicted=next.order.shift()!
+    ;(next as Record<AccessorySlot,CatAccessoryId|null>)[evicted]=null
+  }
+  return{next,action:wasOccupied?'replaced':'equipped'}
+}
+interface CatSocket{
+  x:number
+  y:number
+  rot:number
+  scale:number
+}
 
 type Pt=[number,number]
 type LimbPts=[Pt,Pt,Pt]
@@ -80,6 +134,7 @@ export interface CatPoseInput{
   chestSighDrop?:number
   purrRipplePhase?:number
   edgeClingBlend?:number
+  outfit?:CatOutfit
 }
 
 export interface CatDrawEnv{
@@ -305,6 +360,322 @@ export function drawCatAgent(
     }
   }
 
+  // Layered slot accessory renderers driven purely by pose sockets (auto-adapts to all 7 poses & breeds)
+  const drawBackSlot=(socket:CatSocket)=>{
+    if(cat.outfit?.back!=='back-cape')return
+    const flutter=Math.sin(cat.tailWagPhase*1.25)*(0.09+cat.walkBlend*0.16)
+    ctx.save()
+    ctx.translate(socket.x,socket.y)
+    ctx.rotate(socket.rot+flutter)
+    ctx.scale(socket.scale,socket.scale)
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+
+    const traceCape=()=>{
+      ctx.beginPath()
+      ctx.moveTo(-4*u,-6*u)
+      ctx.bezierCurveTo(18*u,-12*u,44*u,-4*u,54*u,14*u+flutter*24*u)
+      ctx.quadraticCurveTo(40*u,26*u,22*u,24*u)
+      ctx.quadraticCurveTo(8*u,22*u,-6*u,10*u)
+      ctx.closePath()
+    }
+    traceCape()
+    ctx.fillStyle=palette.eye
+    ctx.fill()
+    ctx.save()
+    traceCape()
+    ctx.clip()
+    ctx.fillStyle='rgba(255, 255, 255, 0.16)'
+    ctx.beginPath()
+    ctx.ellipse(22*u,-2*u,22*u,9*u,0.2,0,Math.PI*2)
+    ctx.fill()
+    ctx.restore()
+    traceCape()
+    ctx.strokeStyle=coat.outline
+    ctx.lineWidth=lw*0.76
+    ctx.stroke()
+
+    // Golden edge trim & star dot on cape corner
+    ctx.fillStyle=palette.bellGold
+    ctx.beginPath()
+    ctx.arc(38*u,12*u+flutter*14*u,2.4*u,0,Math.PI*2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  const drawNeckSlot=(socket:CatSocket)=>{
+    const neck=cat.outfit?.neck
+    if(!neck)return
+    const sway=Math.sin(cat.tailWagPhase*1.15)*(0.07+cat.walkBlend*0.14)
+    ctx.save()
+    ctx.translate(socket.x,socket.y)
+    ctx.rotate(socket.rot)
+    ctx.scale(socket.scale,socket.scale)
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+
+    if(neck==='neck-bow'){
+      // Subtle collar strap
+      ctx.strokeStyle=palette.treatTubeStripe
+      ctx.lineWidth=3.2*u
+      ctx.beginPath()
+      ctx.moveTo(-14*u,-2*u)
+      ctx.quadraticCurveTo(0,4.5*u,14*u,-1.5*u)
+      ctx.stroke()
+
+      // Puffy hand-drawn ribbon bowtie
+      ctx.fillStyle=palette.treatTubeStripe
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.64
+      ctx.beginPath()
+      ctx.ellipse(-7.5*u,2.8*u,7.2*u,4.4*u,-0.25,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.ellipse(7.5*u,2.8*u,7.2*u,4.4*u,0.25,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(0,2.8*u,3.2*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+
+      // Tiny golden charm bell beneath bow knot
+      ctx.fillStyle=palette.bellGold
+      ctx.beginPath()
+      ctx.arc(0,7.2*u,2.5*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }else if(neck==='neck-scarf'){
+      // Gently swaying vertical scarf tail first
+      ctx.save()
+      ctx.translate(5.5*u,3.5*u)
+      ctx.rotate(sway)
+      ctx.fillStyle=palette.treatTubeStripe
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.66
+      ctx.beginPath()
+      ctx.roundRect(-4.5*u,0,9.5*u,17.5*u,3.5*u)
+      ctx.fill()
+      ctx.stroke()
+      // Cozy knit stripe & fringe ticks
+      ctx.strokeStyle=palette.bubbleShine
+      ctx.lineWidth=1.7*u
+      ctx.beginPath()
+      ctx.moveTo(-3.2*u,11.5*u)
+      ctx.lineTo(3.8*u,11.5*u)
+      ctx.stroke()
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=1.4*u
+      ctx.beginPath()
+      ctx.moveTo(-2.5*u,17.5*u);ctx.lineTo(-2.8*u,20.5*u)
+      ctx.moveTo(0.2*u,17.5*u);ctx.lineTo(0.2*u,20.8*u)
+      ctx.moveTo(2.9*u,17.5*u);ctx.lineTo(3.2*u,20.5*u)
+      ctx.stroke()
+      ctx.restore()
+
+      // Plush curved neck wrap
+      const traceWrap=()=>{
+        ctx.beginPath()
+        ctx.moveTo(-19*u,-2.5*u)
+        ctx.quadraticCurveTo(0,5.2*u,19*u,-2.0*u)
+        ctx.quadraticCurveTo(21.5*u,4.0*u,16.5*u,6.5*u)
+        ctx.quadraticCurveTo(0,12.5*u,-16.5*u,6.2*u)
+        ctx.quadraticCurveTo(-21.5*u,3.8*u,-19*u,-2.5*u)
+        ctx.closePath()
+      }
+      traceWrap()
+      ctx.fillStyle=palette.treatTubeStripe
+      ctx.fill()
+      ctx.save()
+      traceWrap()
+      ctx.clip()
+      ctx.fillStyle=palette.yarnShade
+      ctx.beginPath()
+      ctx.ellipse(6*u,7*u,18*u,6*u,0,0,Math.PI*2)
+      ctx.fill()
+      ctx.restore()
+      traceWrap()
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.70
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  const drawFaceSlot=(socket:CatSocket)=>{
+    if(cat.outfit?.face!=='face-glasses')return
+    ctx.save()
+    ctx.translate(socket.x,socket.y)
+    ctx.rotate(socket.rot)
+    ctx.scale(socket.scale,socket.scale)
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+
+    const r=8.2*u
+    // Translucent soft glossy lenses
+    ctx.fillStyle=palette.bubbleFill
+    ctx.globalAlpha*=0.46
+    ctx.beginPath()
+    ctx.arc(-13.8*u,-2.6*u,r,0,Math.PI*2)
+    ctx.arc(14.0*u,1.2*u,r,0,Math.PI*2)
+    ctx.fill()
+    ctx.globalAlpha/=0.46
+
+    // Crisp vintage round wire frames + curved nose bridge
+    ctx.strokeStyle=coat.outline
+    ctx.lineWidth=2.0*u
+    ctx.beginPath()
+    ctx.arc(-13.8*u,-2.6*u,r,0,Math.PI*2)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(14.0*u,1.2*u,r,0,Math.PI*2)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(-5.8*u,-1.4*u)
+    ctx.quadraticCurveTo(0.2*u,-3.8*u,6.0*u,-0.2*u)
+    ctx.stroke()
+
+    // Tiny specular lens glints
+    ctx.strokeStyle=palette.bubbleShine
+    ctx.lineWidth=1.7*u
+    ctx.beginPath()
+    ctx.arc(-13.8*u,-2.6*u,r*0.64,Math.PI*1.08,Math.PI*1.42)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.arc(14.0*u,1.2*u,r*0.64,Math.PI*1.08,Math.PI*1.42)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  const drawHeadSlot=(socket:CatSocket)=>{
+    const hat=cat.outfit?.head
+    if(!hat)return
+    ctx.save()
+    ctx.translate(socket.x,socket.y)
+    ctx.rotate(socket.rot)
+    ctx.scale(socket.scale,socket.scale)
+    ctx.lineCap='round'
+    ctx.lineJoin='round'
+
+    if(hat==='hat-beret'){
+      // Soft contact shadow right under beret brim
+      ctx.fillStyle=palette.shadow
+      ctx.beginPath()
+      ctx.ellipse(0,2.8*u,15.5*u,3.2*u,0,0,Math.PI*2)
+      ctx.fill()
+
+      const traceBeretDome=()=>{
+        ctx.beginPath()
+        ctx.moveTo(-14.5*u,1.2*u)
+        ctx.bezierCurveTo(-22.5*u,-2.5*u,-20.5*u,-13.5*u,-6.5*u,-16.8*u)
+        ctx.bezierCurveTo(6.5*u,-19.8*u,21.5*u,-14.8*u,21.0*u,-4.6*u)
+        ctx.bezierCurveTo(20.6*u,0.6*u,14.8*u,2.8*u,6.5*u,2.2*u)
+        ctx.quadraticCurveTo(-4.0*u,1.5*u,-14.5*u,1.2*u)
+        ctx.closePath()
+      }
+
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.74
+      ctx.beginPath()
+      ctx.moveTo(0.8*u,-16.8*u)
+      ctx.quadraticCurveTo(2.2*u,-21.4*u,5.2*u,-21.6*u)
+      ctx.stroke()
+
+      traceBeretDome()
+      ctx.fillStyle=palette.yarnFill
+      ctx.fill()
+
+      ctx.save()
+      traceBeretDome()
+      ctx.clip()
+      ctx.fillStyle=palette.yarnShade
+      ctx.beginPath()
+      ctx.ellipse(9.5*u,-2.5*u,14.5*u,9.5*u,-0.12,0,Math.PI*2)
+      ctx.fill()
+      ctx.restore()
+
+      traceBeretDome()
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.78
+      ctx.stroke()
+
+      ctx.fillStyle=palette.yarnShade
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.66
+      ctx.beginPath()
+      ctx.moveTo(-13.8*u,0.8*u)
+      ctx.quadraticCurveTo(0.5*u,4.2*u,14.6*u,1.4*u)
+      ctx.quadraticCurveTo(14.0*u,4.6*u,12.2*u,4.8*u)
+      ctx.quadraticCurveTo(0.5*u,6.6*u,-12.2*u,3.8*u)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+
+      ctx.strokeStyle=palette.bubbleShine
+      ctx.lineWidth=2.0*u
+      ctx.beginPath()
+      ctx.moveTo(-12.2*u,-8.2*u)
+      ctx.quadraticCurveTo(-5.2*u,-13.4*u,3.5*u,-13.8*u)
+      ctx.stroke()
+
+      ctx.fillStyle=palette.bellGold
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=1.4*u
+      ctx.beginPath()
+      ctx.arc(9.8*u,-6.2*u,2.6*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }else if(hat==='hat-crown'){
+      // Dainty royal golden crown with 3 peaks & pastel gem
+      const traceCrown=()=>{
+        ctx.beginPath()
+        ctx.moveTo(-12.5*u,1.8*u)
+        ctx.lineTo(-14.5*u,-11.5*u)
+        ctx.lineTo(-5.8*u,-5.5*u)
+        ctx.lineTo(0,-16.0*u)
+        ctx.lineTo(5.8*u,-5.5*u)
+        ctx.lineTo(14.5*u,-11.5*u)
+        ctx.lineTo(12.5*u,1.8*u)
+        ctx.quadraticCurveTo(0,4.2*u,-12.5*u,1.8*u)
+        ctx.closePath()
+      }
+      traceCrown()
+      ctx.fillStyle=palette.bellGold
+      ctx.fill()
+      ctx.save()
+      traceCrown()
+      ctx.clip()
+      ctx.fillStyle='rgba(202, 138, 42, 0.28)'
+      ctx.beginPath()
+      ctx.ellipse(8*u,-4*u,11*u,14*u,0.1,0,Math.PI*2)
+      ctx.fill()
+      ctx.restore()
+      traceCrown()
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.74
+      ctx.stroke()
+
+      // Pearl tips & center jewel
+      ctx.fillStyle=palette.bubbleShine
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=1.3*u
+      for(const [px,py] of [[-14.5*u,-12.2*u],[0,-16.8*u],[14.5*u,-12.2*u]] as [number,number][]){
+        ctx.beginPath()
+        ctx.arc(px,py,2.2*u,0,Math.PI*2)
+        ctx.fill()
+        ctx.stroke()
+      }
+      ctx.fillStyle=palette.treatTubeStripe
+      ctx.beginPath()
+      ctx.arc(0,-3.5*u,2.7*u,0,Math.PI*2)
+      ctx.fill()
+      ctx.stroke()
+    }
+
+    ctx.restore()
+  }
+
   const drawArticulatedCatLimb=(
     root:Pt,
     mid:Pt,
@@ -484,6 +855,9 @@ export function drawCatAgent(
     const earDip=cat.earFold*4.5*u
     const rxOff=cat.rubOffsetX*0.65*u
     const ryOff=cat.rubOffsetY*0.65*u
+
+    // Behind-body layer (magic cape flows naturally behind torso)
+    drawBackSlot({x:108*u,y:66*u,rot:0.42,scale:1.0})
 
     ctx.beginPath()
     ctx.moveTo(46*u,122*u)
@@ -785,6 +1159,27 @@ export function drawCatAgent(
       drawSoftPawBun((26-ext*28)*u,(94-ext*14)*u,15*u,12*u,lw*0.9,false)
     }
 
+    drawNeckSlot({
+      x:56*u+rxOff*0.42,
+      y:84*u+ryOff*0.35,
+      rot:0.08+cat.headTilt*0.35,
+      scale:1.0,
+    })
+
+    drawFaceSlot({
+      x:57*u+rxOff,
+      y:52*u+ryOff,
+      rot:cat.headTilt,
+      scale:1.0,
+    })
+
+    drawHeadSlot({
+      x:82*u+rxOff*0.58,
+      y:17*u+ryOff*0.42+earDip*0.45,
+      rot:0.16+cat.headTilt*0.72,
+      scale:1.0,
+    })
+
     ctx.restore()
   }
 
@@ -796,6 +1191,9 @@ export function drawCatAgent(
     const rxOff=cat.rubOffsetX*0.65*u
     const ryOff=cat.rubOffsetY*0.55*u
     const wagY=Math.sin(cat.tailWagPhase)*cat.tailWagAmp*16*u
+
+    // Behind-body layer (magic cape rests gently along back)
+    drawBackSlot({x:106*u,y:34*u,rot:0.12,scale:0.96})
 
     ctx.save()
     ctx.translate(134*u,64*u)
@@ -1046,6 +1444,29 @@ export function drawCatAgent(
       }
       ctx.restore()
     }
+    drawNeckSlot({
+      x:44*u+rxOff*0.45,
+      y:72*u+headDip*0.45+ryOff*0.35,
+      rot:0.04+cat.headTilt*0.35,
+      scale:0.96,
+    })
+    if(faceVisible>0.04){
+      ctx.save()
+      ctx.globalAlpha*=faceVisible
+      drawFaceSlot({
+        x:38*u+rxOff,
+        y:48*u+headDip*0.6+ryOff,
+        rot:cat.headTilt,
+        scale:0.96,
+      })
+      ctx.restore()
+    }
+    drawHeadSlot({
+      x:61*u+rxOff*0.52,
+      y:12*u+headDip*0.92+ryOff*0.35+earDip*0.42,
+      rot:0.06+cat.headTilt*0.72,
+      scale:0.96,
+    })
     ctx.restore()
   }
 
@@ -1146,6 +1567,18 @@ export function drawCatAgent(
     ctx.quadraticCurveTo(2*u,4.8*u,4.2*u,2*u)
     ctx.stroke()
     ctx.restore()
+    drawFaceSlot({
+      x:-34*u,
+      y:-2*u,
+      rot:-0.35+Math.sin(cat.bellyPhase*2)*0.08,
+      scale:0.86,
+    })
+    drawHeadSlot({
+      x:-56*u,
+      y:-10*u,
+      rot:-1.68+Math.sin(cat.bellyPhase*2)*0.06,
+      scale:0.88,
+    })
     ctx.restore()
   }
 
@@ -1159,6 +1592,8 @@ export function drawCatAgent(
     const kickA=Math.sin(cat.dragKickPhase)*6.5*u
     const kickB=Math.sin(cat.dragKickPhase+Math.PI)*6.5*u
     const wag=Math.sin(cat.dragKickPhase*0.72)*0.15
+
+    drawBackSlot({x:108*u,y:66*u,rot:0.46,scale:0.96})
 
     drawSoftPawBun(54*u+kickA*0.35,128*u+Math.max(0,kickA)*0.28,14.0*u,11.5*u,lw*0.92,false)
     drawSoftPawBun(94*u+kickB*0.35,129*u+Math.max(0,kickB)*0.28,14.0*u,11.5*u,lw*0.92,false)
@@ -1343,6 +1778,14 @@ export function drawCatAgent(
       ctx.stroke()
     }
     ctx.restore()
+    drawNeckSlot({x:56*u,y:86*u,rot:0.06,scale:0.98})
+    drawFaceSlot({x:57*u,y:52*u,rot:0,scale:1.0})
+    drawHeadSlot({
+      x:82*u,
+      y:16.5*u,
+      rot:0.15,
+      scale:1.0,
+    })
     ctx.restore()
   }
 
@@ -1350,6 +1793,7 @@ export function drawCatAgent(
     ctx.save()
     ctx.translate(0,1.2*u)
     const wag=Math.sin(cat.tailWagPhase)*cat.tailWagAmp*10
+    drawBackSlot({x:26*u,y:-66*u,rot:-0.12,scale:0.94})
     drawGaitTail(52,-58,[[4,-8],[16+wag*0.4,-26],[26+wag,-40]])
 
     drawArticulatedCatLimb([46,-34],[44,-18],[52,-8],[42,-3],[11.4,8.8,7.2],true,0)
@@ -1432,6 +1876,14 @@ export function drawCatAgent(
     ctx.quadraticCurveTo(-30.2*u,-33.2*u,-28.0*u,-36*u)
     ctx.quadraticCurveTo(-25.8*u,-33.0*u,-23.5*u,-35.8*u)
     ctx.stroke()
+    drawNeckSlot({x:-18*u,y:-19*u,rot:0.12,scale:0.92})
+    drawFaceSlot({x:-27*u,y:-38*u,rot:0.08,scale:0.94})
+    drawHeadSlot({
+      x:2*u,
+      y:-73*u,
+      rot:0.10,
+      scale:0.96,
+    })
     ctx.restore()
   }
 
@@ -1447,6 +1899,8 @@ export function drawCatAgent(
     const neck=hp(42,-20)
     const rumpTop:Pt=[(rx+2)*u,(ry-22)*u]
     const backMid:Pt=[(neck[0]+rx*u)*0.5,(neck[1]+(ry-22)*u)*0.5+arch*u]
+    // Behind-body cape billows cleanly off moving shoulders
+    drawBackSlot({x:neck[0]-4*u,y:neck[1]-2*u,rot:tilt-0.14,scale:0.94})
     const rumpBack:Pt=[(rx+22)*u,ry*u]
     const rumpBot:Pt=[(rx+6)*u,(ry+20)*u]
     const bellyY=(Math.max(shY,hipY)+6)*u
@@ -1589,6 +2043,27 @@ export function drawCatAgent(
     ctx.quadraticCurveTo(m1[0],m1[1],m2[0],m2[1])
     ctx.quadraticCurveTo(m3[0],m3[1],m4[0],m4[1])
     ctx.stroke()
+    const neckPt=hp(-6,18)
+    drawNeckSlot({
+      x:neckPt[0],
+      y:neckPt[1],
+      rot:tilt+0.08,
+      scale:0.92,
+    })
+    const facePt=hp(-4,-5)
+    drawFaceSlot({
+      x:facePt[0],
+      y:facePt[1],
+      rot:tilt,
+      scale:0.92,
+    })
+    const crown=hp(21,-43)
+    drawHeadSlot({
+      x:crown[0],
+      y:crown[1],
+      rot:tilt+0.12,
+      scale:0.95,
+    })
   }
 
   const computeWalkLimb=(root:Pt,phaseOffset:number,isHind:boolean):{mid:Pt;wrist:Pt;paw:Pt;curl:number}=>{

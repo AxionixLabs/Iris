@@ -2,7 +2,7 @@
   "logReasonStepsOl": {
     "base": {
       "paddingLeft": "22px",
-      "text": "#ccc4c1"
+      "text": "#bbc6df"
     },
     "light": {
       "text": "#6e615c"
@@ -18,12 +18,12 @@
       "gap": "20px",
       "padding": "13px 22px 13px 24px",
       "borderTop": "1px solid var(--df-ui-border-subtle)",
-      "background": "#1f1b1a"
+      "background": "#161c2f"
     }
   },
   "logReasonDialogFooterSmall": {
     "base": {
-      "text": "#82736d"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#9e908a"

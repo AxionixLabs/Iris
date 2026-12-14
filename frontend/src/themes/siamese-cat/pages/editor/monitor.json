@@ -7,7 +7,7 @@
   "dialogBackdrop": {
     "base": {
       "padding": "24px",
-      "background": "rgba(25,22,21,.66)"
+      "background": "rgba(17,22,39,.66)"
     },
     "light": {
       "background": "rgba(61,53,50,.38)"
@@ -16,7 +16,7 @@
   "dialog": {
     "base": {
       "padding": "22px",
-      "border": "1px solid #524844",
+      "border": "1px solid #3e4a6c",
       "borderRadius": "8px",
       "shadow": "0 24px 70px rgba(0,0,0,.48)"
     },
@@ -29,7 +29,7 @@
     "base": {
       "marginBottom": "15px",
       "borderRadius": "8px",
-      "background": "#403834",
+      "background": "#2f3957",
       "text": "#9ca9e3"
     },
     "light": {
@@ -39,7 +39,7 @@
   },
   "dialogHeadingH": {
     "base": {
-      "text": "#faf9f8"
+      "text": "#f0f4ff"
     },
     "light": {
       "text": "#3f3734"
@@ -48,7 +48,7 @@
   "dialogHeadingP": {
     "base": {
       "margin": "8px 0 18px",
-      "text": "#a49792"
+      "text": "#8d9ab8"
     }
   },
   "dialogActions": {
@@ -81,9 +81,9 @@
   "assigneeMenu": {
     "base": {
       "padding": "5px",
-      "border": "1px solid #534945",
+      "border": "1px solid #3f4b6e",
       "borderRadius": "8px",
-      "background": "#2a2422",
+      "background": "#1d253d",
       "shadow": "0 12px 30px rgba(0,0,0,.34)"
     },
     "light": {
@@ -121,7 +121,7 @@
   "uploadOption": {
     "base": {
       "gap": "14px",
-      "text": "#c4bcb8"
+      "text": "#b2bed8"
     },
     "light": {
       "text": "#514743"
@@ -130,7 +130,7 @@
   "uploadOptionI": {
     "base": {
       "borderRadius": "11px",
-      "background": "#4b423e"
+      "background": "#384464"
     },
     "light": {
       "background": "#dccec8"
@@ -138,7 +138,7 @@
   },
   "uploadOptionIAfter": {
     "base": {
-      "background": "#cbc3c0"
+      "background": "#bac5de"
     },
     "light": {
       "background": "#ffffff"
@@ -147,7 +147,7 @@
   "timelineLabels": {
     "base": {
       "marginTop": "4px",
-      "text": "#877770"
+      "text": "#8d9ab8"
     }
   },
   "windowTitlebar": {
@@ -155,8 +155,8 @@
       "gap": "12px",
       "padding": "0 12px 0 18px",
       "borderBottom": "1px solid var(--df-ui-border)",
-      "background": "rgba(29,25,23,.32)",
-      "text": "#faf9f8",
+      "background": "rgba(20,26,44,.32)",
+      "text": "#f0f4ff",
       "paddingBlock": "8px"
     },
     "light": {
@@ -172,7 +172,7 @@
   "windowTitlebarDivSpan": {
     "base": {
       "borderRadius": "6px",
-      "background": "#403834",
+      "background": "#2f3957",
       "text": "#9ca9e3"
     },
     "light": {
@@ -187,9 +187,9 @@
   },
   "windowTitlebarButtonHoverDisabled": {
     "base": {
-      "borderColor": "#524844",
-      "background": "#3a3330",
-      "text": "#fcfbfa"
+      "borderColor": "#3e4a6c",
+      "background": "#2b3452",
+      "text": "#f0f4ff"
     },
     "light": {
       "borderColor": "#e0d3ce",
@@ -217,13 +217,13 @@
   },
   "panel": {
     "base": {
-      "monitorTitleColor": "#f8f5f4"
+      "monitorTitleColor": "#f0f4ff"
     }
   },
   "cleanupOption": {
     "base": {
       "gap": "8px",
-      "text": "#a49792"
+      "text": "#8d9ab8"
     }
   }
 }

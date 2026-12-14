@@ -3,7 +3,7 @@
     "base": {
       "gap": "8px",
       "paddingLeft": "10px",
-      "border": "1px solid #3b3330",
+      "border": "1px solid #2b3452",
       "borderRadius": "6px"
     }
   },
@@ -22,9 +22,9 @@
   "logAppMenu": {
     "base": {
       "padding": "5px",
-      "border": "1px solid #534945",
+      "border": "1px solid #3f4b6e",
       "borderRadius": "8px",
-      "background": "#2a2422",
+      "background": "#1d253d",
       "shadow": "0 12px 30px rgba(0,0,0,.34)"
     }
   },
@@ -46,7 +46,7 @@
   },
   "logRecordPanel": {
     "base": {
-      "border": "1px solid #413935",
+      "border": "1px solid #303a59",
       "borderRadius": "8px"
     }
   },
@@ -54,7 +54,7 @@
     "base": {
       "gap": "7px",
       "padding": "0 6px 0 10px",
-      "borderBottom": "1px solid #3c3431",
+      "borderBottom": "1px solid #2c3553",
       "paddingBlock": "6px"
     }
   },
@@ -73,7 +73,7 @@
   },
   "logSelectAllSpan": {
     "base": {
-      "border": "1px solid #6c605b",
+      "border": "1px solid #556287",
       "borderRadius": "3px"
     },
     "light": {
@@ -96,7 +96,7 @@
   "logRecordList": {
     "base": {
       "padding": "3px 5px",
-      "scrollbarColor": "#564c47 transparent"
+      "scrollbarColor": "#414e71 transparent"
     },
     "light": {
       "scrollbarColor": "#d1cbc8 transparent"
@@ -105,7 +105,7 @@
   "logRecordListBrowserScrollbarThumb": {
     "base": {
       "borderRadius": "4px",
-      "background": "#564c47"
+      "background": "#414e71"
     },
     "light": {
       "background": "#d1cbc8"
@@ -120,7 +120,7 @@
   },
   "logRecordItemHover": {
     "base": {
-      "background": "rgba(72,64,61,.42)"
+      "background": "rgba(54,66,98,.42)"
     },
     "light": {
       "background": "rgba(241,235,232,.7)"
@@ -154,7 +154,7 @@
   "logRecordCopySmall": {
     "base": {
       "marginTop": "3px",
-      "text": "#8e7f78"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#a1948e"
@@ -167,7 +167,7 @@
   },
   "logRecordCopyEmAnalysisStatusQueued": {
     "base": {
-      "background": "#413936",
+      "background": "#303a59",
       "text": "#9ca9e3"
     },
     "light": {
@@ -217,7 +217,7 @@
   },
   "logAnalysisResultButtonHover": {
     "base": {
-      "text": "#e8dfdc"
+      "text": "#d9e1f4"
     }
   },
   "logAnalysisResultFailed": {
@@ -236,7 +236,7 @@
   "logDialogBackdrop": {
     "base": {
       "padding": "24px",
-      "background": "rgba(25,22,21,.66)"
+      "background": "rgba(17,22,39,.66)"
     },
     "light": {
       "background": "rgba(61,53,50,.38)"
@@ -282,7 +282,7 @@
   "logReasonBackdrop": {
     "base": {
       "padding": "24px",
-      "background": "rgba(25,22,21,.58)"
+      "background": "rgba(17,22,39,.58)"
     },
     "light": {
       "background": "rgba(61,53,50,.34)"
@@ -290,7 +290,7 @@
   },
   "logReasonDialog": {
     "base": {
-      "border": "1px solid #514844",
+      "border": "1px solid #3e4a6c",
       "borderRadius": "8px",
       "shadow": "0 28px 80px rgba(0,0,0,.56)"
     },
@@ -315,7 +315,7 @@
   "logReasonDialogHeaderH": {
     "base": {
       "margin": "7px 0 4px",
-      "text": "#f9f6f5"
+      "text": "#f0f4ff"
     }
   },
   "logReasonContent": {
@@ -326,7 +326,7 @@
   "logReasonContentSpan": {
     "base": {
       "marginBottom": "8px",
-      "text": "#9c8e88"
+      "text": "#8d9ab8"
     }
   },
   "logReasonContentP": {

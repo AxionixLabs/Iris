@@ -11,7 +11,7 @@
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-ui-accent-icon)",
       "border": "var(--df-color-border)",
-      "shadow": "0 1px 2px rgb(16 12 11 / .22)",
+      "shadow": "0 1px 2px rgb(10 14 26 / .22)",
       "opacity": "1"
     },
     "states": {

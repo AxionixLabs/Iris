@@ -22,7 +22,7 @@
   },
   "emptyB": {
     "base": {
-      "text": "#ddd0ca"
+      "text": "#c8d3ea"
     }
   },
   "overview": {
@@ -80,8 +80,8 @@
   "infoGrid": {
     "base": {
       "gap": "6px",
-      "background": "#3f3734",
-      "border": "1px solid #3f3734",
+      "background": "#2e3856",
+      "border": "1px solid #2e3856",
       "borderRadius": "8px"
     },
     "light": {
@@ -93,9 +93,9 @@
     "base": {
       "columnGap": "8px",
       "padding": "10px 12px",
-      "border": "1px solid #413935",
+      "border": "1px solid #303a59",
       "borderRadius": "7px",
-      "background": "rgba(36,31,29,.76)"
+      "background": "rgba(25,32,54,.76)"
     },
     "light": {
       "background": "rgba(255,255,255,.68)"
@@ -103,10 +103,10 @@
   },
   "infoGridSvg": {
     "base": {
-      "text": "#bdb4b0",
+      "text": "#8d9ab8",
       "padding": "7px",
       "borderRadius": "7px",
-      "background": "#3a322f"
+      "background": "#2a3351"
     },
     "light": {
       "text": "#91827c",
@@ -115,8 +115,8 @@
   },
   "appShellDeviceInfoGrid": {
     "native": {
-      "background": "rgba(99,88,83,.38)",
-      "borderColor": "rgba(119,106,100,.45)"
+      "background": "rgba(77,90,127,.38)",
+      "borderColor": "rgba(94,109,147,.45)"
     }
   },
   "appShellDeviceEmpty": {
@@ -184,17 +184,17 @@
   },
   "infoGridSpan": {
     "base": {
-      "text": "#9b8d87"
+      "text": "#8d9ab8"
     }
   },
   "infoGridB": {
     "base": {
-      "text": "#f2edea"
+      "text": "#e9eefb"
     }
   },
   "appShellDeviceInfoGridDiv": {
     "native": {
-      "background": "rgba(36,31,29,.58)",
+      "background": "rgba(25,32,54,.58)",
       "shadow": "0 1px 0 rgba(255,255,255,.025) inset"
     }
   },

@@ -13,7 +13,7 @@
   },
   "composerInputSpan": {
     "base": {
-      "text": "#c4bcb8"
+      "text": "#b2bed8"
     },
     "light": {
       "text": "#514743"
@@ -23,7 +23,7 @@
     "base": {
       "gap": "8px",
       "padding": "10px 11px",
-      "borderTop": "1px solid #413936"
+      "borderTop": "1px solid #303a59"
     },
     "light": {
       "borderTopColor": "#e7ddd9"
@@ -40,7 +40,7 @@
   },
   "composerMedia": {
     "base": {
-      "borderTop": "1px solid #413936"
+      "borderTop": "1px solid #303a59"
     },
     "light": {
       "borderColor": "#e7ddd9"
@@ -53,13 +53,13 @@
   },
   "composerImageGroupMonitorComposerImageGroup": {
     "base": {
-      "borderLeft": "1px solid #413936"
+      "borderLeft": "1px solid #303a59"
     }
   },
   "composerImageHeading": {
     "base": {
       "gap": "8px",
-      "text": "#c4bcb8"
+      "text": "#b2bed8"
     },
     "light": {
       "text": "#514743"
@@ -67,7 +67,7 @@
   },
   "composerImageHeadingSmall": {
     "base": {
-      "text": "#877770"
+      "text": "#8d9ab8"
     }
   },
   "composerImageGroupMonitorComposerAttachments": {

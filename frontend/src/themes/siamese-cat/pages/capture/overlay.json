@@ -18,8 +18,8 @@
   },
   "overlay": {
     "base": {
-      "background": "#191615",
-      "text": "#faf8f7",
+      "background": "#111627",
+      "text": "#f0f4ff",
       "screenshotControlGloss": "rgba(255,255,255,.08)"
     }
   },
@@ -38,26 +38,26 @@
   "textInput": {
     "base": {
       "padding": "0 7px",
-      "border": "1px solid #685c56",
+      "border": "1px solid #515e83",
       "borderRadius": "7px"
     }
   },
   "bodyScreenshotActive": {
     "base": {
-      "background": "#191615"
+      "background": "#111627"
     },
     "native": {
-      "background": "#191615"
+      "background": "#111627"
     }
   },
   "bodyScreenshotActiveRoot": {
     "native": {
-      "background": "#191615"
+      "background": "#111627"
     }
   },
   "overlaySelectionHandle": {
     "base": {
-      "borderColor": "color-mix(in srgb,var(--df-accent) 64%,#2b2523)",
+      "borderColor": "color-mix(in srgb,var(--df-accent) 64%,#1e263f)",
       "background": "color-mix(in srgb,var(--df-accent) 68%,white)"
     }
   }

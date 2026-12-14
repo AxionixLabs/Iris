@@ -2,7 +2,7 @@
   "updateDialogBackdrop": {
     "base": {
       "padding": "24px",
-      "background": "rgba(25,22,21,.68)",
+      "background": "rgba(17,22,39,.68)",
       "phoneWidth": {
         "padding": "14px"
       }

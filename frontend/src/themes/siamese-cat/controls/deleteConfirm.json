@@ -4,8 +4,8 @@
       "default": {
         "background": "var(--df-color-danger)",
         "border": "transparent",
-        "text": "#1b1817",
-        "icon": "#1b1817"
+        "text": "#13182a",
+        "icon": "#13182a"
       },
       "hover": {
         "background": "color-mix(in srgb,var(--df-color-danger) 85%,var(--df-color-strong))",

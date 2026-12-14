@@ -14,9 +14,9 @@
     "base": {
       "gap": "12px",
       "padding": "0 11px",
-      "borderBottom": "1px solid #3c3431",
+      "borderBottom": "1px solid #2c3553",
       "paddingBlock": "6px",
-      "borderBottomColor": "color-mix(in srgb,var(--df-accent) 18%,#3c3431)",
+      "borderBottomColor": "color-mix(in srgb,var(--df-accent) 18%,#2c3553)",
       "shadow": "inset 2px 0 0 color-mix(in srgb,var(--df-accent) 76%,transparent)",
       "paddingInline": "12px"
     }
@@ -37,7 +37,7 @@
   "operationList": {
     "base": {
       "padding": "6px",
-      "scrollbarColor": "#564c47 transparent",
+      "scrollbarColor": "#414e71 transparent",
       "gap": "2px"
     },
     "light": {
@@ -47,7 +47,7 @@
   "operationListBrowserScrollbarThumb": {
     "base": {
       "borderRadius": "4px",
-      "background": "#564c47"
+      "background": "#414e71"
     },
     "light": {
       "background": "#d1cbc8"
@@ -58,12 +58,12 @@
       "gap": "7px",
       "padding": "4px 5px",
       "borderRadius": "5px",
-      "text": "#c3bbb7"
+      "text": "#b1bdd7"
     }
   },
   "operationItemHover": {
     "base": {
-      "background": "rgba(72,64,61,.42)"
+      "background": "rgba(54,66,98,.42)"
     },
     "light": {
       "background": "rgba(241,235,232,.7)"
@@ -71,7 +71,7 @@
   },
   "operationItemI": {
     "base": {
-      "background": "#9d8f89"
+      "background": "#8492b3"
     }
   },
   "operationItemInfoI": {
@@ -87,7 +87,7 @@
   },
   "operationItemEm": {
     "base": {
-      "text": "#c3bbb7"
+      "text": "#b1bdd7"
     },
     "light": {
       "text": "#81726c"
@@ -96,7 +96,7 @@
   "operationItemSmall": {
     "base": {
       "marginTop": "2px",
-      "text": "#8e7f78"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#a1948e"
@@ -105,12 +105,12 @@
   "operationItemTime": {
     "base": {
       "paddingTop": "1px",
-      "text": "#86766f"
+      "text": "#8d9ab8"
     }
   },
   "operationEmpty": {
     "base": {
-      "text": "#84756e"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#a29590"
@@ -128,7 +128,7 @@
   },
   "operationHeadingActionsButton": {
     "base": {
-      "text": "#a89c96"
+      "text": "#8d9ab8"
     }
   },
   "operationHeadingActionsButtonHoverDisabled": {
@@ -188,7 +188,7 @@
   },
   "operationLatestHeadTime": {
     "base": {
-      "text": "#988a84"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#a1948e"
@@ -211,7 +211,7 @@
   },
   "operationHistoryTailTime": {
     "base": {
-      "text": "#86766f"
+      "text": "#8d9ab8"
     }
   },
   "operationHeadingActionsSmall": {

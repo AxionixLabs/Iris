@@ -5,7 +5,15 @@
  */
 import type {ThemeTone} from '../types'
 import {getCatCoatPalette,siamesePalettes,type CatBreed,type SiameseCanvasPalette} from './palette'
-import {drawCatAgent,type CatEyeMode} from './decoration-atlas'
+import {
+  ALL_ACCESSORY_IDS,
+  createEmptyOutfit,
+  drawCatAgent,
+  equipCatAccessory,
+  type CatAccessoryId,
+  type CatEyeMode,
+  type CatOutfit,
+} from './decoration-atlas'
 import {
   drawBoxBack,
   drawBoxFront,
@@ -79,6 +87,8 @@ export interface SiameseCarryUpdate{
 export interface SiameseRendererOptions{
   startSleeping?:boolean
   companionEnabled?:boolean
+  initialOutfits?:Partial<Record<0|1,CatOutfit>>
+  onOutfitsChange?:(outfits:Record<0|1,CatOutfit>)=>void
   entrancePrelude?:{
     onCovered:()=>void
   }
@@ -121,7 +131,7 @@ export interface SiameseRenderer{
   triggerPour:()=>void
   renderStatic:()=>void
   stepBreathOnly:(dt:number)=>void
-  step:(dt:number)=>void
+  step:(dt:number,draw?:boolean)=>void
   destroy:()=>void
 }
 
@@ -394,6 +404,7 @@ interface CatAgent{
   exhaustedSleeping:boolean
   selfPlayIdleTimer:number
   tailLagAmp:number
+  outfit:CatOutfit
 }
 
 const clamp=(v:number,min:number,max:number)=>Math.min(max,Math.max(min,v))
@@ -894,6 +905,15 @@ export function createSiameseRenderer(
       exhaustedSleeping:false,
       selfPlayIdleTimer:0,
       tailLagAmp:sleepingInit?0.05:0.14,
+      outfit:options?.initialOutfits?.[id]
+        ?{
+          head:options.initialOutfits[id]!.head,
+          face:options.initialOutfits[id]!.face,
+          neck:options.initialOutfits[id]!.neck,
+          back:options.initialOutfits[id]!.back,
+          order:[...options.initialOutfits[id]!.order],
+        }
+        :createEmptyOutfit(),
     }
   }
 
@@ -1363,17 +1383,33 @@ export function createSiameseRenderer(
     }
   }
 
-  const ALL_PERCHED_KINDS:PerchedItemKind[]=['fish','treat','wand','catnip','bellball']
+  const INTERACT_ITEM_KINDS:PerchedItemKind[]=['fish','treat','wand','catnip','bellball']
+  const ALL_PERCHED_KINDS:PerchedItemKind[]=[...INTERACT_ITEM_KINDS,...ALL_ACCESSORY_IDS]
+
+  const isAccessoryKind=(kind:PerchedItemKind):kind is CatAccessoryId=>
+    kind==='hat-beret'||kind==='hat-crown'||kind==='face-glasses'||kind==='neck-bow'||kind==='neck-scarf'||kind==='back-cape'
 
   const pickNextItemKind=():PerchedItemKind=>{
-    const hasFood=perchedItems.some(i=>i.kind==='fish'||i.kind==='treat')
-    if(!hasFood)return Math.random()<0.52?'fish':'treat'
     const existing=new Set(perchedItems.map(i=>i.kind))
+    const hasFood=perchedItems.some(i=>i.kind==='fish'||i.kind==='treat')
+    const hasAccessory=perchedItems.some(i=>isAccessoryKind(i.kind))
+    if(!hasFood)return Math.random()<0.52?'fish':'treat'
+    if(!hasAccessory){
+      const worn0=new Set<string>([cats[0]?.outfit.head??'',cats[0]?.outfit.face??'',cats[0]?.outfit.neck??'',cats[0]?.outfit.back??''])
+      const freshAcc=ALL_ACCESSORY_IDS.filter(k=>!existing.has(k)&&!worn0.has(k))
+      const accPool=freshAcc.length>0?freshAcc:ALL_ACCESSORY_IDS.filter(k=>!existing.has(k))
+      const pickPool=accPool.length>0?accPool:ALL_ACCESSORY_IDS
+      return pickPool[Math.floor(Math.random()*pickPool.length)]
+    }
     const unused=ALL_PERCHED_KINDS.filter(k=>!existing.has(k))
     const pool=unused.length>0?unused:ALL_PERCHED_KINDS
-    // Slightly favor food snacks while keeping toys & catnip lively
-    if(pool.includes('fish')&&Math.random()<0.28)return 'fish'
-    if(pool.includes('treat')&&Math.random()<0.28)return 'treat'
+    // Balanced mix of snacks/toys and wearable accessories
+    if(Math.random()<0.44){
+      const accPool=pool.filter(isAccessoryKind)
+      if(accPool.length>0)return accPool[Math.floor(Math.random()*accPool.length)]
+    }
+    if(pool.includes('fish')&&Math.random()<0.25)return 'fish'
+    if(pool.includes('treat')&&Math.random()<0.25)return 'treat'
     return pool[Math.floor(Math.random()*pool.length)]
   }
 
@@ -1381,7 +1417,7 @@ export function createSiameseRenderer(
     if(isPrelude)return false
     const anchors=layout.itemAnchors
     if(!anchors||anchors.length===0)return false
-    const maxItems=Math.min(3,anchors.length)
+    const maxItems=Math.min(4,anchors.length)
     if(perchedItems.length>=maxItems)return false
     const cPos=carrierPosition()
     const bPos=bowlPosition()
@@ -1433,7 +1469,7 @@ export function createSiameseRenderer(
         perchedItems.splice(i,1)
       }
     }
-    const targetInitial=Math.min(3,anchors.length)
+    const targetInitial=Math.min(4,anchors.length)
     while(perchedItems.length<targetInitial&&!heldItem){
       if(!spawnOnePerchedItem())break
     }
@@ -1689,6 +1725,12 @@ export function createSiameseRenderer(
     if(busy)userBusyTimer=Math.max(userBusyTimer,1.15)
   }
 
+  const isSpotBlocked=(x:number,y:number,cat:CatAgent)=>{
+    const u=catU(cat)
+    const boxRect:SiameseRect={x:x-48*u,y:y-82*u,width:96*u,height:78*u}
+    return computeRectCoverage(boxRect,layout.occluders)>0.08||computeRectCoverage(boxRect,layout.mediaRects)>0.02
+  }
+
   const findSafeRestPoint=(cat:CatAgent)=>{
     const h=homePoint(cat.id)
     const s=baseScale()
@@ -1698,13 +1740,15 @@ export function createSiameseRenderer(
     const maxX=Math.max(minX+24,layout.width-72*s)
     const fTop=layout.footerTop>0?layout.footerTop:layout.height-28
     const baseY=clamp(fTop-Math.round(30*s),150,layout.height-18)
+    const midLowY=clamp(fTop-Math.round(118*s),Math.max(layout.topbarBottom+180*s,220),baseY)
+    // Only keep mid-lower & bottom open-space candidates; never crowd into top-right window light spot
     const candidates:{x:number;y:number}[]=[
       h,
       {x:clamp(layout.width-92*s,minX,maxX),y:baseY},
-      {x:clamp(minX+78*s,minX,maxX),y:baseY},
       {x:clamp((minX+maxX)*0.5,minX,maxX),y:baseY},
-      {x:clamp(layout.width-148*s,minX,maxX),y:clamp(layout.topbarBottom+112*s,132,baseY)},
-      {x:clamp(minX+96*s,minX,maxX),y:clamp(layout.topbarBottom+112*s,132,baseY)},
+      {x:clamp(minX+78*s,minX,maxX),y:baseY},
+      {x:clamp(layout.width-136*s,minX,maxX),y:midLowY},
+      {x:clamp((minX+maxX)*0.5,minX,maxX),y:midLowY},
     ]
     const sib=getSibling(cat)
     let best=h
@@ -1764,14 +1808,16 @@ export function createSiameseRenderer(
     for(const cat of cats){
       if(isCatHidden(cat)||isCatInEntry(cat)||cat.dragActive||cat.holdPetActive||cat.chaseActive)continue
       if(cat.state==='eating'||cat.state==='walk-to-bowl'||cat.state==='caged'||cat.state==='caged-escape'||cat.state==='carrier-guard'||cat.state==='box-inside')continue
-      const u=catU(cat)
-      const curBox:SiameseRect={x:cat.x-48*u,y:cat.y-82*u,width:96*u,height:78*u}
-      const curBlocked=computeRectCoverage(curBox,layout.occluders)>0.12||computeRectCoverage(curBox,layout.mediaRects)>0.02
+      // Gate 1: Only move if the cat's current bounding box is actually covered by new controls/media
+      const curBlocked=isSpotBlocked(cat.x,cat.y,cat)
+      if(!curBlocked)continue
+      // Gate 2: Target spot itself must be clean (not blocked); if dense/fullscreen media leaves none, stay put calmly
       const safe=findSafeRestPoint(cat)
+      if(isSpotBlocked(safe.x,safe.y,cat))continue
       const dx=safe.x-cat.x
       const dy=safe.y-cat.y
       const dist=Math.hypot(dx,dy)
-      if(!curBlocked&&dist<48*s)continue
+      if(dist<24*s)continue
       cat.pageTargetX=safe.x
       cat.pageTargetY=safe.y
       cat.pageIsHop=Math.abs(dx)<=180*s
@@ -2259,6 +2305,37 @@ export function createSiameseRenderer(
       }
       const chaser=closestItemResponderTo(yarn.x,yarn.y)
       if(chaser)enterState(chaser,'yarn-chase',0)
+    }else if(isAccessoryKind(item.kind)){
+      // Drag wearable accessory onto a cat (or occupied carrier) to dress up!
+      // Enforces max 2 accessories per cat & no stacking on the same body slot.
+      const targetCat=findNearestFreeCat(item.x,item.y,94*s)
+        ??(nearCarrier&&carrier.occupantId!==null?cats[carrier.occupantId]:null)
+      if(targetCat){
+        const {next,action}=equipCatAccessory(targetCat.outfit,item.kind)
+        targetCat.outfit=next
+        options?.onOutfitsChange?.({
+          0:cats[0].outfit,
+          1:cats[1]?.outfit??createEmptyOutfit(),
+        })
+        const cu=catU(targetCat)
+        targetCat.squashX=0.90
+        targetCat.squashY=1.12
+        if(action==='removed'){
+          spawnParticle({kind:'pop',x:targetCat.x,y:targetCat.y-58*cu,vx:0,vy:-10,maxLife:0.48,size:10,rot:0.2,vrot:0})
+          spawnParticle({kind:'sparkle',x:targetCat.x,y:targetCat.y-66*cu,vx:0,vy:-18,maxLife:0.6,size:7.5,rot:0.3,vrot:1.6})
+        }else{
+          spawnPetBurst(targetCat.x,targetCat.y-56*cu)
+          if(targetCat.state==='caged'){
+            carrier.comfortTimer=Math.max(carrier.comfortTimer,4.8)
+            carrier.shake=2.8
+          }else if(canRespondToUserItem(targetCat)&&!targetCat.exhaustedSleeping){
+            enterState(targetCat,'sit-meow',1.35)
+          }
+        }
+      }else{
+        spawnParticle({kind:'pop',x:item.x,y:item.y,vx:0,vy:-8,maxLife:0.42,size:9,rot:0.2,vrot:0})
+        itemRespawnTimer=Math.min(itemRespawnTimer,7+Math.random()*4)
+      }
     }
     syncCursor()
   }
@@ -3054,6 +3131,7 @@ export function createSiameseRenderer(
         chestSighDrop:cat.chestSighDrop,
         purrRipplePhase:cat.purrRipplePhase,
         edgeClingBlend:cat.edgeClingTimer>0?Math.sin(clamp(cat.edgeClingTimer/0.42,0,1)*Math.PI):0,
+        outfit:cat.outfit,
       },
       {
         baseScale:baseScale(),
@@ -3510,14 +3588,19 @@ export function createSiameseRenderer(
       const dist=Math.hypot(dx,dy)
       if(cat.pageIsHop){
         const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
-        const ease=1-Math.pow(1-p,2.2)
-        cat.x=lerp(cat.x,cat.pageTargetX,clamp(ease*0.35+dt*7,0,1))
-        cat.y=lerp(cat.y,cat.pageTargetY,clamp(ease*0.35+dt*7,0,1))
+        // Smooth spring damping (stiffness 12) instead of first-frame coordinate snap
+        cat.x=damp(cat.x,cat.pageTargetX,12,dt)
+        cat.y=damp(cat.y,cat.pageTargetY,12,dt)
         targetSit=1
         targetJumpY=Math.sin(p*Math.PI)*36*u
         targetTailWagAmp=0.36
         tailSpeed=6.8
-        if(p>=1){
+        if(p>=1&&Math.hypot(cat.pageTargetX-cat.x,cat.pageTargetY-cat.y)<4){
+          cat.x=cat.pageTargetX
+          cat.y=cat.pageTargetY
+          cat.landBounceTimer=0
+          enterState(cat,'sit-calm',3.0)
+        }else if(cat.stateTimer>=cat.stateDuration+0.25){
           cat.x=cat.pageTargetX
           cat.y=cat.pageTargetY
           cat.landBounceTimer=0
@@ -5816,7 +5899,7 @@ export function createSiameseRenderer(
     drawFrame()
   }
 
-  const step=(dt:number)=>{
+  const step=(dt:number,draw=true)=>{
     if(destroyed)return
     time+=dt
     if(stealCooldown>0)stealCooldown=Math.max(0,stealCooldown-dt)
@@ -6129,7 +6212,7 @@ export function createSiameseRenderer(
       for(const pItem of perchedItems){
         pItem.alpha=damp(pItem.alpha,1,5.2,dt)
       }
-      const maxPerched=Math.min(3,layout.itemAnchors?.length??0)
+      const maxPerched=Math.min(4,layout.itemAnchors?.length??0)
       if(perchedItems.length<maxPerched&&heldItem===null){
         itemRespawnTimer-=dt
         if(itemRespawnTimer<=0){
@@ -6236,7 +6319,7 @@ export function createSiameseRenderer(
       if(p.life>=p.maxLife)particles.splice(i,1)
     }
 
-    drawFrame()
+    if(draw)drawFrame()
   }
 
   const renderStatic=()=>{

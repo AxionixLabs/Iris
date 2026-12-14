@@ -18,7 +18,7 @@
   "actionHeadingSpan": {
     "base": {
       "borderRadius": "8px",
-      "background": "#3e3632",
+      "background": "#2e3755",
       "text": "#9ca9e3"
     },
     "light": {
@@ -48,9 +48,9 @@
   "taskPath": {
     "base": {
       "padding": "8px 9px",
-      "border": "1px solid #3b3330",
+      "border": "1px solid #2b3452",
       "borderRadius": "6px",
-      "text": "#8e7f78"
+      "text": "#8d9ab8"
     },
     "light": {
       "text": "#86766f"
@@ -78,7 +78,7 @@
   "actionLabelSpan": {
     "base": {
       "borderRadius": "8px",
-      "background": "#3e3632",
+      "background": "#2e3755",
       "text": "#9ca9e3"
     },
     "light": {

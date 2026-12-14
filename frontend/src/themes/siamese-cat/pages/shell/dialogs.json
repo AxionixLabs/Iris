@@ -16,12 +16,12 @@
   },
   "dialogShell": {
     "base": {
-      "shadow": "0 18px 54px rgba(14,10,9,.28)"
+      "shadow": "0 18px 54px rgba(10,14,26,.28)"
     }
   },
   "embeddedDialogRoot": {
     "base": {
-      "background": "rgba(18,14,13,.36)"
+      "background": "rgba(11,15,27,.36)"
     }
   },
   "embeddedDialogRootThemeLight": {

@@ -17,8 +17,8 @@
   "toolHover": {
     "base": {
       "borderColor": "#6f82d6",
-      "background": "#4a423e",
-      "text": "#f7f4f3"
+      "background": "#384364",
+      "text": "#f0f4ff"
     },
     "light": {
       "borderColor": "color-mix(in srgb,var(--df-accent) 48%,#e0d4cf)",
@@ -28,17 +28,17 @@
   },
   "toolDivider": {
     "base": {
-      "background": "#48403d",
+      "background": "#364262",
       "margin": "0 3px"
     }
   },
   "textAnnotation": {
     "base": {
       "padding": "8px 10px",
-      "background": "#282321",
+      "background": "#1c243c",
       "border": "1px solid var(--df-ui-border)",
       "borderRadius": "7px",
-      "text": "#f6f3f1",
+      "text": "#eff4ff",
       "marginBottom": "10px"
     },
     "light": {
@@ -47,9 +47,9 @@
   },
   "canvasWrap": {
     "base": {
-      "border": "1px dashed #4d4441",
+      "border": "1px dashed #3a4667",
       "borderRadius": "11px",
-      "background": "repeating-linear-gradient(45deg,var(--df-ui-surface),var(--df-ui-surface) 10px,#201c1b 10px,#201c1b 20px)"
+      "background": "repeating-linear-gradient(45deg,var(--df-ui-surface),var(--df-ui-surface) 10px,#161d31 10px,#161d31 20px)"
     },
     "light": {
       "borderColor": "#e0d3ce",
@@ -58,8 +58,8 @@
   },
   "cameraOrb": {
     "base": {
-      "background": "#3a322f",
-      "border": "1px solid #594f4a",
+      "background": "#2a3351",
+      "border": "1px solid #445175",
       "text": "#9ca9e3",
       "borderRadius": "18px",
       "marginBottom": "4px"

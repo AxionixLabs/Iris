@@ -148,7 +148,7 @@
   },
   "selectionHandle": {
     "base": {
-      "border": "1px solid #332b28",
+      "border": "1px solid #242c48",
       "borderRadius": "2px",
       "background": "#b8c3f5",
       "shadow": "0 0 0 1px rgba(255,255,255,.75)"

@@ -21,7 +21,7 @@
   },
   "screenStatus": {
     "base": {
-      "text": "#b1a6a2",
+      "text": "#8d9ab8",
       "textShadow": "0 1px 3px #000000",
       "border": "1px solid rgba(255,255,255,.3)",
       "borderRadius": "16px",
@@ -37,8 +37,8 @@
   },
   "screenStatusSpanBefore": {
     "base": {
-      "background": "#a49791",
-      "shadow": "0 0 0 2px #a4979118"
+      "background": "#8d9ab8",
+      "shadow": "0 0 0 2px #8d9ab818"
     }
   },
   "screenStatusReady": {
@@ -81,7 +81,7 @@
     "base": {
       "gap": "8px",
       "padding": "18px",
-      "text": "#84756f"
+      "text": "#8d9ab8"
     }
   },
   "screenPlaceholderSvg": {
@@ -91,7 +91,7 @@
   },
   "screenPlaceholderB": {
     "base": {
-      "text": "#dccdc7"
+      "text": "#c5d0e8"
     }
   },
   "windowScreenStatus": {
