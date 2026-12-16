@@ -672,11 +672,27 @@ namespace Iris.Native
             };
             string supplementalError = AddSupplementalImages(attachments, supplementalImages);
             if (supplementalError.Length > 0) return Result(false, supplementalError);
-            string attachmentError = ValidateScreenshotSubmissionAttachments(attachments);
-            if (attachmentError.Length > 0) return Result(false, attachmentError);
 
             try
             {
+                const string referenceFileName = "actual_reference_240x533.jpg";
+                string referenceScreenshotPath = WriteReferenceScreenshot(path,
+                    Path.Combine(outputRoot, "ScreenshotSubmissions", submissionId, referenceFileName),
+                    preserveAspectRatio: true);
+                if (referenceScreenshotPath.Length == 0)
+                    return Result(false, "未能生成 240 × 533 参考截图，请重试");
+
+                attachments.Add(new SubmissionAttachment
+                {
+                    Path = referenceScreenshotPath,
+                    FileName = referenceFileName,
+                    Category = "screenshot",
+                    Role = "reference_image",
+                    ContentType = "image/jpeg"
+                });
+                string attachmentError = ValidateScreenshotSubmissionAttachments(attachments);
+                if (attachmentError.Length > 0) return Result(false, attachmentError);
+
                 string prompt = BuildAiPrompt(DateTime.Now, "截图提单", "Desktop", promptTitle,
                     systemPrompt, additionalContext);
                 NativeLog.Write("submitting screenshot attachment id=" + submissionId + " source=" +
@@ -694,7 +710,7 @@ namespace Iris.Native
                 result["submission_source"] = submissionSource;
                 result["screenshot_path"] = path;
                 result["screenshot_available"] = true;
-                result["reference_screenshot_path"] = "";
+                result["reference_screenshot_path"] = referenceScreenshotPath;
                 result["video_path"] = "";
                 result["video_available"] = false;
                 result["attachment_count"] = attachments.Count;
@@ -1615,7 +1631,8 @@ namespace Iris.Native
             return "";
         }
 
-        private static string WriteReferenceScreenshot(string sourcePath, string destination)
+        private static string WriteReferenceScreenshot(string sourcePath, string destination,
+            bool preserveAspectRatio = false)
         {
             try
             {
@@ -1634,8 +1651,17 @@ namespace Iris.Native
                         graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         graphics.SmoothingMode = SmoothingMode.HighQuality;
                         graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        graphics.DrawImage(source,
-                            new Rectangle(0, 0, ReferenceScreenshotWidth, ReferenceScreenshotHeight),
+                        Rectangle bounds = new Rectangle(0, 0, ReferenceScreenshotWidth, ReferenceScreenshotHeight);
+                        if (preserveAspectRatio)
+                        {
+                            double scale = Math.Min((double)bounds.Width / source.Width,
+                                (double)bounds.Height / source.Height);
+                            int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+                            int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+                            bounds = new Rectangle((bounds.Width - width) / 2, (bounds.Height - height) / 2,
+                                width, height);
+                        }
+                        graphics.DrawImage(source, bounds,
                             0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
                     }
 

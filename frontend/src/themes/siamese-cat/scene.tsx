@@ -5,8 +5,10 @@
  * - 主场景（SiameseCatScene）：无缝承接睡姿并由水波纹揭开新主题界面，
  *   支持悬停蹭鼠标、点击抚摸/打断睡觉、老鼠追逐、小鸟掉落事件与侧边栏猫粮碗互动。
  */
-import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
+import {createPortal} from 'react-dom'
 import {createEmptyOutfit,type AccessorySlot,type CatOutfit} from './decoration-atlas'
+import {SIAMESE_SEASONS,siameseSeasonPalettes,type SiameseSeason} from './palette'
 import {createSiameseRenderer,createSiameseRevealRenderer,type SiameseCarryUpdate,type SiameseCursorMode,type SiameseItemAnchor,type SiameseLayout,type SiamesePetTarget,type SiameseRect,type SiameseRestSpot,type SiameseWornAccessory} from './renderer'
 import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps} from '../types'
 
@@ -18,6 +20,21 @@ const PROTECTED_MEDIA_SELECTOR='[data-scene-region="media"],[data-scene-region="
 const COMPANION_STORAGE_KEY='iris.siameseCat.companionEnabled'
 const OUTFITS_STORAGE_KEY='iris.siameseCat.outfits'
 const REST_SPOTS_STORAGE_KEY='iris.siameseCat.restSpots'
+const SEASON_STORAGE_KEY='iris.siameseCat.season'
+const SEASON_PICKER_SELECTOR='.siamese-season-picker'
+const seasonOptions:Record<SiameseSeason,{label:string;icon:string}>={
+  spring:{label:'春',icon:'M11 20c-1-8 1-11 6-15m-6 11C5 16 3 13 3 8c5 0 8 2 9 6m1-3c2-5 5-7 9-7-1 5-4 8-9 8'},
+  summer:{label:'夏',icon:'M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2m7 0a5 5 0 1 1 0-10 5 5 0 0 1 0 10z'},
+  autumn:{label:'秋',icon:'M5 21c4-5 7-9 12-13M7 16C3 11 9 4 21 3c0 11-6 18-14 13z'},
+  winter:{label:'冬',icon:'M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M8.5 4l3.5 3 3.5-3m-7 16 3.5-3 3.5 3'},
+}
+
+function readSavedSeason():SiameseSeason{
+  try{
+    const saved=window.localStorage.getItem(SEASON_STORAGE_KEY)
+    return SIAMESE_SEASONS.find(season=>season===saved)??'spring'
+  }catch{return 'spring'}
+}
 
 function sanitizeOutfit(raw:unknown):CatOutfit{
   const out=createEmptyOutfit()
@@ -151,6 +168,7 @@ function measureLayout(root:HTMLElement):SiameseLayout{
     const sbRect=sidebarEl.getBoundingClientRect()
     if(sbStyle.display!=='none'&&sbRect.width>10&&sbRect.height>10){
       const navRect=navEl?.getBoundingClientRect()
+      const pickerRect=sidebarEl.querySelector(SEASON_PICKER_SELECTOR)?.getBoundingClientRect()
       const navBottom=navRect?(navRect.bottom-rootRect.top)*scaleY:(sbRect.top-rootRect.top)*scaleY+180
       sidebar={
         left:(sbRect.left-rootRect.left)*scaleX,
@@ -158,6 +176,7 @@ function measureLayout(root:HTMLElement):SiameseLayout{
         width:sbRect.width*scaleX,
         height:sbRect.height*scaleY,
         navBottom,
+        seasonPickerBottom:pickerRect?.height?(Math.min(pickerRect.bottom,sbRect.bottom)-rootRect.top)*scaleY:undefined,
       }
     }
   }
@@ -273,6 +292,7 @@ function SiameseCatEntrance({tone,visible,complete}:ThemeEntranceProps){
 
     try{
       renderer=createSiameseRenderer(canvas,latest.current.tone,undefined,{
+        initialSeason:readSavedSeason(),
         initialOutfits:readSavedOutfits(),
         entrancePrelude:{onCovered:()=>finish(false)},
       })
@@ -342,6 +362,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
   const [tabHidden,setTabHidden]=useState(()=>document.visibilityState==='hidden')
   const [windowFocused,setWindowFocused]=useState(()=>document.hasFocus())
   const [revealKey,setRevealKey]=useState<number|undefined>(()=>entrance?.key)
+  const [season,setSeason]=useState(readSavedSeason)
+  const [sidebarHost,setSidebarHost]=useState<HTMLElement|null>(null)
   const prevLayoutKeyRef=useRef(layoutKey)
 
   const latest=useRef({tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance})
@@ -405,6 +427,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let renderer:ReturnType<typeof createSiameseRenderer>
     try{
       renderer=createSiameseRenderer(canvas,latest.current.tone,applyCursor,{
+        initialSeason:season,
         startSleeping:Boolean(latest.current.entrance),
         companionEnabled:readCompanionEnabled(),
         initialOutfits:readSavedOutfits(),
@@ -417,6 +440,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       return
     }
     rendererRef.current=renderer
+    setSidebarHost(root.querySelector<HTMLElement>('.sidebar'))
 
     let cachedCanvasRect={left:0,top:0,scaleX:1,scaleY:1}
     const refreshCanvasRect=()=>{
@@ -595,6 +619,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         event.stopPropagation()
         return
       }
+      if(event.target instanceof Element&&event.target.closest(SEASON_PICKER_SELECTOR))return
       // 画布小物和穿戴配饰在捕获阶段接管按下事件，避免触发后方控件。
       if(event.type==='pointerdown'&&event instanceof PointerEvent&&event.button===0&&!draggingCat&&!draggingItem){
         if(!wornAccessoryPress&&canDragItems()&&!isDragRegion(event.target)){
@@ -674,11 +699,10 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       window.getSelection()?.removeAllRanges()
     }
 
-    const endDragItem=(suppressClick=false,commit=true)=>{
+    const endDragItem=(commit:boolean)=>{
       if(!draggingItem)return
       draggingItem=false
       delete root.dataset.siameseDragging
-      if(suppressClick)armDragClickSuppress()
       renderer.endDragItem(commit)
     }
 
@@ -686,7 +710,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       if(!wornAccessoryPress)return
       const {pointerId}=wornAccessoryPress
       wornAccessoryPress=null
-      endDragItem(false,commit)
+      endDragItem(commit)
       renderer.setHover(null)
       armDragClickSuppress()
       if(!commit&&root.hasPointerCapture(pointerId))root.releasePointerCapture(pointerId)
@@ -744,8 +768,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         }
       }
       if(draggingItem){
-        const state=latest.current
-        if(!state.visible||state.videoActive||state.highContrast||(event.buttons&1)===0||!renderer.isDraggingItem()){
+        if(!canDragItems()||(event.buttons&1)===0||!renderer.isDraggingItem()){
           endDragItem(false)
           return
         }
@@ -896,7 +919,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       holdOrigin=null
       renderer.releasePressCat()
       if(draggingItem){
-        endDragItem(true)
+        armDragClickSuppress()
+        endDragItem(canDragItems())
       }else if(draggingCat){
         endDrag(true)
       }else if(holdTriggered){
@@ -919,8 +943,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onKeyActivity=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'&&wornAccessoryPress){
-        finishWornAccessory(false)
+      if(event.key==='Escape'&&(wornAccessoryPress||draggingItem)){
+        cancelHold()
         return
       }
       renderer.notifyActivity()
@@ -1044,6 +1068,45 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
   },[revealKey,tone,visible,reducedMotion,highContrast,tabHidden,finishReveal])
 
+  useLayoutEffect(()=>{
+    const root=hostRef.current?.parentElement
+    const picker=sidebarHost?.querySelector(SEASON_PICKER_SELECTOR)
+    if(!root||!sidebarHost||!picker)return
+    const sync=()=>{
+      const layout=measureLayout(root)
+      layoutRef.current=layout
+      rendererRef.current?.resize(layout)
+    }
+    sync()
+    const observer=new ResizeObserver(sync)
+    observer.observe(picker)
+    sidebarHost.addEventListener('scroll',sync,{passive:true})
+    return()=>{
+      observer.disconnect()
+      sidebarHost.removeEventListener('scroll',sync)
+    }
+  },[sidebarHost,visible,highContrast])
+
+  const chooseSeason=(next:SiameseSeason)=>{
+    setSeason(next)
+    rendererRef.current?.setSeason(next)
+    try{window.localStorage.setItem(SEASON_STORAGE_KEY,next)}catch{}
+  }
+
+  useEffect(()=>{
+    const root=hostRef.current?.parentElement
+    if(!root)return
+    root.dataset.siameseSeason=season
+    const colors=siameseSeasonPalettes[tone][season]
+    root.style.setProperty('--siamese-season-detail',colors.detail)
+    root.style.setProperty('--siamese-season-border',colors.highlight)
+    return()=>{
+      delete root.dataset.siameseSeason
+      root.style.removeProperty('--siamese-season-detail')
+      root.style.removeProperty('--siamese-season-border')
+    }
+  },[season,tone])
+
   useEffect(()=>{
     const renderer=rendererRef.current
     if(!renderer)return
@@ -1147,6 +1210,16 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
   },[visible,videoActive,reducedMotion,highContrast,tabHidden,windowFocused])
 
   return <>
+    {sidebarHost&&visible&&!highContrast&&createPortal(
+      <section className="siamese-season-picker" role="group" aria-label="季节" data-scene-region="chrome" data-scene-key="siamese-seasons" data-scene-decoration="none">
+        <div className="siamese-season-options">
+          {SIAMESE_SEASONS.map(id=><button key={id} type="button" data-control="listItem" data-season={id} className="siamese-season-option" aria-pressed={id===season} style={{'--siamese-season-icon-color':siameseSeasonPalettes[tone][id].detail} as CSSProperties} onClick={()=>chooseSeason(id)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={seasonOptions[id].icon}/></svg>
+            <span className="siamese-season-sr-only">{seasonOptions[id].label}</span>
+          </button>)}
+        </div>
+      </section>,sidebarHost,
+    )}
     <div ref={hostRef} className="siamese-scene-host" aria-hidden="true">
       <canvas ref={canvasRef} className="siamese-canvas"/>
     </div>

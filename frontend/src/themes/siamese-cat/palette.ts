@@ -1,6 +1,24 @@
 import type {ThemeTone} from '../types'
 
 export type CatBreed='siamese'|'ginger'
+export const SIAMESE_SEASONS=['spring','summer','autumn','winter'] as const
+export type SiameseSeason=typeof SIAMESE_SEASONS[number]
+
+type SeasonColors={wash:string;light:string;shadow:string;detail:string;highlight:string}
+export const siameseSeasonPalettes:Record<ThemeTone,Record<SiameseSeason,SeasonColors>>={
+  dark:{
+    spring:{wash:'180, 137, 175',light:'224, 183, 208',shadow:'#332840',detail:'#dba1b7',highlight:'#f4c9d1'},
+    summer:{wash:'99, 156, 145',light:'168, 203, 180',shadow:'#142b30',detail:'#7eaf9a',highlight:'#f2e6a8'},
+    autumn:{wash:'183, 128, 106',light:'240, 194, 145',shadow:'#442c31',detail:'#bd815f',highlight:'#f1bc81'},
+    winter:{wash:'120, 154, 202',light:'194, 220, 245',shadow:'#243b61',detail:'#a6c6e6',highlight:'#e8f1ff'},
+  },
+  light:{
+    spring:{wash:'223, 175, 202',light:'239, 209, 220',shadow:'#917285',detail:'#c984a3',highlight:'#ecb4c8'},
+    summer:{wash:'161, 196, 162',light:'196, 213, 162',shadow:'#677e6b',detail:'#769d7c',highlight:'#a5bc7b'},
+    autumn:{wash:'232, 184, 137',light:'245, 209, 160',shadow:'#a77c65',detail:'#be7858',highlight:'#e0a06c'},
+    winter:{wash:'165, 197, 231',light:'201, 224, 246',shadow:'#7d95b3',detail:'#9bb9d9',highlight:'#849fc1'},
+  },
+}
 
 export interface CatCoatPalette{
   outline:string

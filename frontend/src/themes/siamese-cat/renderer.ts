@@ -4,7 +4,7 @@
  * - 统一调度双猫专属互动（先后入场、贴贴睡、互相理毛、追逐打闹、传毛线球、共享猫粮/光斑、拎起围观、纸箱围观）与交互互斥仲裁。
  */
 import type {ThemeTone} from '../types'
-import {getCatCoatPalette,siamesePalettes,type CatBreed,type SiameseCanvasPalette} from './palette'
+import {getCatCoatPalette,siamesePalettes,type CatBreed,type SiameseCanvasPalette,type SiameseSeason} from './palette'
 import {
   ALL_ACCESSORY_IDS,
   createEmptyOutfit,
@@ -50,6 +50,7 @@ export interface SiameseSidebarRect{
   width:number
   height:number
   navBottom:number
+  seasonPickerBottom?:number
 }
 
 export interface SiameseRect{
@@ -105,6 +106,7 @@ export interface SiameseCarryUpdate{
 
 export interface SiameseRendererOptions{
   startSleeping?:boolean
+  initialSeason?:SiameseSeason
   companionEnabled?:boolean
   initialOutfits?:Partial<Record<0|1,CatOutfit>>
   onOutfitsChange?:(outfits:Record<0|1,CatOutfit>)=>void
@@ -118,6 +120,7 @@ export interface SiameseRendererOptions{
 
 export interface SiameseRenderer{
   setTone:(tone:ThemeTone)=>void
+  setSeason:(season:SiameseSeason)=>void
   resize:(layout:SiameseLayout)=>void
   setHover:(target:SiameseHitTarget)=>void
   setPointer:(x:number,y:number,inside:boolean,overUi:boolean)=>void
@@ -574,6 +577,10 @@ export function createSiameseRenderer(
   let fgDirty=false
 
   let tone:ThemeTone=initialTone
+  let season=options?.initialSeason??'spring'
+  let seasonTransition:{from:SiameseSeason;to:SiameseSeason;progress:number}|null=null
+  let seasonAnimationFrame=0
+  let seasonAnimationStartedAt=0
   let palette:SiameseCanvasPalette=siamesePalettes[tone]
   let layout:SiameseLayout={width:960,height:720,sidebar:null,topbarBottom:54,footerTop:692}
   let hover:SiameseHitTarget=null
@@ -772,7 +779,7 @@ export function createSiameseRenderer(
     const sb=layout.sidebar
     const cPos=carrierPosition()
     if(sb&&sb.width>=68&&sb.height>=160){
-      const topLimit=sb.navBottom+26*s
+      const topLimit=Math.max(sb.navBottom,sb.seasonPickerBottom??0)+26*s
       const bottomLimit=cPos?(cPos.y-106*s):(Math.min(layout.footerTop,sb.top+sb.height)-96*s)
       if(bottomLimit<topLimit+18*s)return null
       const branchY=clamp(lerp(topLimit,bottomLimit,0.62),topLimit,bottomLimit)
@@ -993,6 +1000,13 @@ export function createSiameseRenderer(
   }
   const activeCatCount=()=>cats.filter(c=>!isCatHidden(c)&&c.state!=='exit-run').length
   const isRestingState=(cat:CatAgent)=>cat.state==='sleeping'||cat.state==='loaf-love'
+  const isBellyRoll=(state:CatState)=>state==='belly-roll'||state==='catnip-bliss'
+  const stepBellyRoll=(cat:CatAgent,dt:number)=>{
+    // Resume from the visible angle if a belly press extends the roll during its return.
+    const angle=Math.acos(clamp(1-2*cat.bellyBlend,-1,1))/Math.PI
+    const progress=clamp(Math.min(angle+dt/0.83,(cat.stateDuration-cat.stateTimer)/0.86),0,1)
+    return (1-Math.cos(Math.PI*progress))*0.5
+  }
   const isCatAwakeIdle=(cat:CatAgent)=>!isPrelude&&!isCatInEntry(cat)&&(
     cat.state==='sit-calm'||cat.state==='sit-meow'||cat.state==='yawn'||cat.state==='groom'||
     cat.state==='head-tilt'||cat.state==='chase-tail'||cat.state==='loaf-happy'||cat.state==='knead'||
@@ -1017,6 +1031,7 @@ export function createSiameseRenderer(
 
   const enterState=(cat:CatAgent,next:CatState,duration=0)=>{
     const keepExact=isPrelude||next==='entry-wait'||next==='entry-peek'||next==='entry-settle'||next==='entry-ripple'||next==='return-rub'||next==='exit-run'||next==='caged-escape'
+    if((cat.state==='sleeping'&&next!=='sleeping')||(isBellyRoll(cat.state)&&!isBellyRoll(next)))cat.bellyBlend=0
     cat.state=next
     cat.stateTimer=0
     cat.stateDuration=duration>0?(keepExact?duration:jitter(duration,0.15)):0
@@ -1024,7 +1039,14 @@ export function createSiameseRenderer(
     if(next==='loaf-happy')cat.resumeState='loaf-happy'
     if(next==='yawn')cat.yawnPuffSpawned=false
     if(next==='scratch')cat.scratchStrokeMark=-1
-    if(next==='sleeping'){cat.sleepSpawnAccum=0;cat.deepSleep=false;cat.sleepRollTimer=16+Math.random()*14;cat.sleepRollDuration=0}
+    if(next==='sleeping'){
+      cat.pendingReturnHome=false
+      cat.dropPlayTimer=0
+      cat.sleepSpawnAccum=0
+      cat.deepSleep=false
+      cat.sleepRollTimer=16+Math.random()*14
+      cat.sleepRollDuration=0
+    }
     if(next==='stretch')cat.stretchSparkleAccum=0
     if(next==='entry-peek'){cat.entryPeekSparkled=false;cat.entryPeekSpotted=false}
     if(next==='pair-groomer'||next==='pair-groomee')cat.pairSpawnAccum=0
@@ -1716,22 +1738,21 @@ export function createSiameseRenderer(
     return null
   }
 
-  const hitTestItem=(px:number,py:number):boolean=>{
-    if(isPrelude||heldItem!==null){
-      hoveredItemId=null
-      return false
-    }
+  const findPerchedItemIndex=(px:number,py:number):number=>{
+    if(isPrelude||heldItem!==null||anyCatDragging())return -1
     const u=0.78*baseScale()
     const hitR=26*u
     for(let i=perchedItems.length-1;i>=0;i--){
       const item=perchedItems[i]
-      if(item.alpha>0.35&&Math.hypot(px-item.x,py-item.y)<=hitR){
-        hoveredItemId=item.id
-        return true
-      }
+      if(item.alpha>0.35&&Math.hypot(px-item.x,py-item.y)<=hitR)return i
     }
-    hoveredItemId=null
-    return false
+    return -1
+  }
+
+  const hitTestItem=(px:number,py:number):boolean=>{
+    const hitIdx=findPerchedItemIndex(px,py)
+    hoveredItemId=hitIdx<0?null:perchedItems[hitIdx].id
+    return hitIdx>=0
   }
 
   const overProtectedMedia=(px:number,py:number)=>layout.mediaRects?.some(rect=>
@@ -2084,6 +2105,9 @@ export function createSiameseRenderer(
     if(isCatInEntry(cat)||cat.dragActive)return null
     pressedCatId=cat.id
     cat.pressActive=true
+    if(target.area==='belly'&&cat.state==='belly-roll'){
+      cat.stateDuration=Math.max(cat.stateDuration,cat.stateTimer+1.2)
+    }
     cat.earFold=Math.max(cat.earFold,0.38)
     return target
   }
@@ -2475,17 +2499,7 @@ export function createSiameseRenderer(
   }
 
   const startDragItem=(px:number,py:number):boolean=>{
-    if(isPrelude||heldItem!==null||anyCatDragging())return false
-    const u=0.78*baseScale()
-    const hitR=28*u
-    let hitIdx=-1
-    for(let i=perchedItems.length-1;i>=0;i--){
-      const item=perchedItems[i]
-      if(item.alpha>0.35&&Math.hypot(px-item.x,py-item.y)<=hitR){
-        hitIdx=i
-        break
-      }
-    }
+    const hitIdx=findPerchedItemIndex(px,py)
     if(hitIdx<0)return false
     const item=perchedItems.splice(hitIdx,1)[0]
     holdItem(item.kind,px,py)
@@ -2918,9 +2932,9 @@ export function createSiameseRenderer(
       react(cat,'tail-tap',0.62)
       return
     }
-    if(target.area==='belly'&&cat.state==='belly-roll'){
+    if(target.area==='belly'&&isBellyRoll(cat.state)){
       react(cat,'belly-tickle',0.76)
-      cat.stateDuration=Math.max(cat.stateDuration,cat.stateTimer+0.76)
+      if(cat.state==='belly-roll')cat.stateDuration=Math.max(cat.stateDuration,cat.stateTimer+1.62)
       return
     }
     if(target.area==='forehead')react(cat,'forehead',0.72)
@@ -3594,9 +3608,9 @@ export function createSiameseRenderer(
       ctx.clip()
       fillSiamesePaper(ctx,layout.width,layout.height,palette)
       if(isNight()){
-        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette)
+        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette,season)
       }else{
-        drawDaySkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette)
+        drawDaySkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,u,palette,season)
       }
       ctx.restore()
 
@@ -3663,10 +3677,23 @@ export function createSiameseRenderer(
     const cagedCat=carrier.occupantId!==null?cats[carrier.occupantId]:null
 
     if(!isPrelude){
-      if(isNight()){
-        drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette)
+      const drawBackdrop=(nextSeason:SiameseSeason,alpha=1)=>{
+        ctx.save()
+        ctx.globalAlpha=alpha
+        if(isNight()){
+          drawNightSkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette,nextSeason)
+        }else{
+          drawDaySkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette,nextSeason)
+        }
+        ctx.restore()
+      }
+      if(seasonTransition){
+        const progress=clamp(seasonTransition.progress,0,1)
+        const eased=progress*progress*(3-2*progress)
+        drawBackdrop(seasonTransition.from,1-eased)
+        drawBackdrop(seasonTransition.to,eased)
       }else{
-        drawDaySkyBackdrop(ctx,layout.width,layout.height,layout.topbarBottom,layout.footerTop,time,uDraw,palette)
+        drawBackdrop(season)
       }
       const bowl=bowlPosition()
       if(bowl)drawBowl(bowl.x,bowl.y)
@@ -3790,6 +3817,27 @@ export function createSiameseRenderer(
     }
   }
 
+  const stopSeasonAnimation=()=>{
+    if(seasonAnimationFrame){
+      cancelAnimationFrame(seasonAnimationFrame)
+      seasonAnimationFrame=0
+    }
+  }
+
+  const animateSeason=(now:number)=>{
+    if(destroyed||!seasonTransition){seasonAnimationFrame=0;return}
+    seasonTransition.progress=clamp((now-seasonAnimationStartedAt)/780,0,1)
+    drawFrame()
+    if(seasonTransition.progress>=1){
+      season=seasonTransition.to
+      seasonTransition=null
+      seasonAnimationFrame=0
+      drawFrame()
+      return
+    }
+    seasonAnimationFrame=requestAnimationFrame(animateSeason)
+  }
+
   // ---------- Per-Cat State Machine Step ----------
   const stepCat=(cat:CatAgent,dt:number)=>{
     cat.stateTimer+=dt
@@ -3907,7 +3955,7 @@ export function createSiameseRenderer(
         if(cat.dropPlayTimer>0){
           cat.dropPlayTimer=Math.max(0,cat.dropPlayTimer-dt)
         }else if(
-          cat.state==='sit-calm'||cat.state==='loaf-happy'||cat.state==='groom'||cat.state==='head-tilt'||cat.state==='sleeping'
+          cat.state==='sit-calm'||cat.state==='loaf-happy'||cat.state==='groom'||cat.state==='head-tilt'
         ){
           cat.pendingReturnHome=false
           if(Math.hypot(home.x-cat.x,home.y-cat.y)>72){
@@ -3920,7 +3968,7 @@ export function createSiameseRenderer(
     // Hover directly on THIS specific cat -> rub ONLY when awake
     const isThisCatHovered=hover==='cat'&&hoveredCatId===cat.id
     const sleepingNow=isRestingState(cat)
-    if(!isPrelude&&!isUserBusy()&&yarnOffer?.catId!==cat.id&&isThisCatHovered&&!cat.chaseActive&&!sleepingNow&&!cat.holdPetActive&&isCatAwakeIdle(cat)){
+    if(!isPrelude&&!isUserBusy()&&yarnOffer?.catId!==cat.id&&isThisCatHovered&&!cat.chaseActive&&!sleepingNow&&!cat.holdPetActive&&cat.state!=='belly-roll'&&isCatAwakeIdle(cat)){
       cat.resumeState=cat.sitBlend>0.5?'sit-calm':'loaf-happy'
       enterState(cat,'rubbing',0)
       cat.rubSpawnAccum=0.42
@@ -4931,14 +4979,14 @@ export function createSiameseRenderer(
       }
       if(cat.stateTimer>=cat.stateDuration)startNap(cat)
     }else if(st==='belly-roll'){
-      targetBelly=1
+      targetBelly=stepBellyRoll(cat,dt)
       cat.bellyPhase+=dt*2.4
       targetBlushBoost=0.9
       targetTailWagAmp=0.32
       tailSpeed=4.2
       if(cat.stateTimer>=cat.stateDuration){
-        cat.squashX=1.08
-        cat.squashY=0.92
+        cat.squashX=1.018
+        cat.squashY=0.985
         enterState(cat,'loaf-happy',3.0)
       }
     }else if(st==='hold-pet'){
@@ -5441,8 +5489,8 @@ export function createSiameseRenderer(
       }
     }else if(st==='catnip-bliss'){
       targetSit=0
-      targetBelly=1
-      cat.bellyPhase+=dt*8.4
+      targetBelly=stepBellyRoll(cat,dt)
+      cat.bellyPhase+=dt*3.8
       targetHeadTilt=Math.sin(cat.bellyPhase*0.72)*0.28
       targetEarFold=0.38
       targetBlushBoost=1.25
@@ -5461,8 +5509,8 @@ export function createSiameseRenderer(
         })
       }
       if(cat.stateTimer>=cat.stateDuration){
-        cat.squashX=1.08
-        cat.squashY=0.92
+        cat.squashX=1.018
+        cat.squashY=0.985
         enterState(cat,'knead',3.0)
       }
     }else if(st==='sit-meow'){
@@ -6131,7 +6179,7 @@ export function createSiameseRenderer(
           targetEarFocus+=Math.sin(age*Math.PI*2)*0.62
           break
         case 'belly-tickle':
-          cat.bellyPhase+=dt*6*pulse
+          cat.bellyPhase+=dt*1.8*pulse
           break
         case 'greeting':
           targetHeadDrop-=0.24*pulse
@@ -6222,7 +6270,9 @@ export function createSiameseRenderer(
     cat.stretchBlend=damp(cat.stretchBlend,targetStretch,7.5,dt)
     cat.scratchBlend=damp(cat.scratchBlend,targetScratch,9.5,dt)
     cat.groomBlend=damp(cat.groomBlend,targetGroom,8.5,dt)
-    cat.bellyBlend=damp(cat.bellyBlend,targetBelly,7.5,dt)
+    if(st===cat.state){
+      cat.bellyBlend=isBellyRoll(st)?targetBelly:damp(cat.bellyBlend,targetBelly,7.5,dt)
+    }
     cat.kneadBlend=damp(cat.kneadBlend,targetKnead,8.5,dt)
     cat.startleFluff=damp(cat.startleFluff,targetStartle,9.0,dt)
     cat.airplaneEars=damp(cat.airplaneEars,targetAirplane,9.5,dt)
@@ -6983,6 +7033,7 @@ export function createSiameseRenderer(
 
   const destroy=()=>{
     destroyed=true
+    stopSeasonAnimation()
     if(steal.active)releaseStolenControl(true)
     carrier.occupantId=null
     carrier.shake=0
@@ -7011,6 +7062,25 @@ export function createSiameseRenderer(
 
   return{
     setTone,
+    setSeason(nextSeason){
+      if(destroyed||nextSeason===season&&seasonTransition===null)return
+      const reducedMotion=typeof window!=='undefined'&&(
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches||
+        window.matchMedia('(prefers-contrast: more)').matches||
+        window.matchMedia('(forced-colors: active)').matches
+      )
+      if(reducedMotion){
+        stopSeasonAnimation()
+        season=nextSeason
+        seasonTransition=null
+      }else{
+        stopSeasonAnimation()
+        seasonTransition={from:season,to:nextSeason,progress:0}
+        seasonAnimationStartedAt=performance.now()
+        seasonAnimationFrame=requestAnimationFrame(animateSeason)
+      }
+      if(initializedPos) drawFrame()
+    },
     resize,
     setHover,
     setPointer,

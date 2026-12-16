@@ -510,7 +510,20 @@ export function drawCatAgent(
       ctx.restore()
       return
     }
-    recordAccessory('face-glasses',0,0,24,11)
+    if(env.onAccessoryDrawn){
+      const inverse=ctx.getTransform().invertSelf()
+      const rimRadius=8.2+1+1e-6 // Half the frame stroke plus inverse-transform rounding tolerance.
+      env.onAccessoryDrawn('face-glasses',(x,y)=>{
+        const lx=(inverse.a*x+inverse.c*y+inverse.e)/u
+        const ly=(inverse.b*x+inverse.d*y+inverse.f)/u
+        if(Math.hypot(lx+13.8,ly+2.6)<=rimRadius||Math.hypot(lx-14,ly-1.2)<=rimRadius)return true
+        if(lx< -5.8||lx>6)return false
+        // Bridge control x is within 0.1u of the midpoint, so x closely approximates curve progress.
+        const t=(lx+5.8)/11.8
+        const bridgeY=-1.4*(1-t)**2-2*3.8*t*(1-t)-0.2*t*t
+        return Math.abs(ly-bridgeY)<=1.15
+      })
+    }
     if(cat.heldAccessory==='face-glasses'){
       ctx.restore()
       return
@@ -1201,20 +1214,11 @@ export function drawCatAgent(
     ctx.restore()
   }
 
-  const drawLoafCat=()=>{
+  // Resting and rolling share the same markings, proportions and facial expressions.
+  const drawRestTail=(wagY:number,tip=0)=>{
     ctx.save()
-    ctx.translate(-85*u,-102*u)
-    const headDip=cat.headDrop*10.5*u
-    const earDip=cat.earFold*4.0*u
-    const rxOff=cat.rubOffsetX*0.65*u
-    const ryOff=cat.rubOffsetY*0.55*u
-    const wagY=Math.sin(cat.tailWagPhase)*cat.tailWagAmp*16*u
-
-    // Behind-body layer (magic cape rests gently along back)
-
-    ctx.save()
-    ctx.translate(134*u,64*u)
-    ctx.rotate(wagY*0.008)
+    ctx.translate((134-5*tip)*u,(64+14*tip)*u)
+    ctx.rotate(wagY*0.008*(1-tip)+tip*(0.04+0.09*Math.sin(cat.bellyPhase*1.1)))
     ctx.translate(27*u,-2*u)
     ctx.rotate(-0.08)
     const loafRx=26.5*u
@@ -1240,32 +1244,21 @@ export function drawCatAgent(
     ctx.ellipse(0,0,loafRx,loafRy,0,0.69*Math.PI,0.86*Math.PI)
     ctx.stroke()
     ctx.restore()
+  }
 
-    const body=new Path2D()
-    body.moveTo(24*u,96*u)
-    body.bezierCurveTo(10*u,92*u,5*u,76*u,6*u,56*u)
+  const appendRestHead=(body:Path2D,rxOff=0,ryOff=0,headDip=0,earDip=0)=>{
     body.bezierCurveTo(6*u,44*u,14*u+rxOff*0.5,34*u+ryOff*0.4,17*u+rxOff*0.6,25*u+headDip*0.5+earDip*0.4)
     body.bezierCurveTo(19*u+rxOff*0.6,13*u+headDip+earDip,26*u+rxOff*0.6,7*u+headDip+earDip,35*u+rxOff*0.6,7*u+headDip+earDip)
     body.bezierCurveTo(44*u+rxOff*0.6,7*u+headDip+earDip,52*u+rxOff*0.5,13*u+headDip,64*u+rxOff*0.5,15*u+headDip)
     body.bezierCurveTo(73*u+rxOff*0.5,14*u+headDip,81*u+rxOff*0.5,11*u+headDip+earDip,92*u+rxOff*0.5,13*u+headDip+earDip)
-    body.bezierCurveTo(102*u+rxOff*0.4,15*u+headDip+earDip,108*u,22*u+headDip,118*u,29*u+headDip*0.5)
-    body.bezierCurveTo(132*u,37*u,141*u,49*u,141*u,66*u)
-    body.bezierCurveTo(141*u,86*u,128*u,98*u,106*u,99*u)
-    body.bezierCurveTo(78*u,100*u,42*u,99*u,24*u,96*u)
-    body.closePath()
-    ctx.fillStyle=coat.body
-    ctx.fill(body)
+  }
 
-    ctx.save()
-    ctx.clip(body)
+  const shadeRestHead=(rxOff=0,headDip=0,earDip=0)=>{
     drawSoftShade(32*u+rxOff*0.6,20*u+headDip+earDip*0.7,22*u,18*u,-0.1,0.84)
     drawSoftShade(91*u+rxOff*0.4,30*u+headDip+earDip*0.6,30*u,24*u,0.2,1.0)
-    drawSoftShade(133*u,53*u,14*u,12*u,0.3,0.46)
-    if(coat.tabbyStripe){
-      drawSoftShade(116*u,62*u,22*u,16*u,0.18,0.58)
-    }
-    ctx.restore()
+  }
 
+  const drawRestEars=(rxOff=0,headDip=0,earDip=0)=>{
     drawForeheadTabby(61*u+rxOff*0.5,18*u+headDip+earDip*0.25,0.06)
 
     ctx.strokeStyle=coat.outline
@@ -1291,47 +1284,15 @@ export function drawCatAgent(
     ctx.bezierCurveTo(83*u+rxOff*0.5+earSwivel*0.5,10*u+headDip+earDip,97*u+rxOff*0.4+earSwivel,11*u+headDip+earDip,104*u+rxOff*0.3+earSwivel*0.6,21*u+headDip+earDip*0.5)
     ctx.quadraticCurveTo(105*u,25*u+headDip*0.8,104*u,28*u+headDip*0.6)
     ctx.stroke()
+  }
 
-    ctx.beginPath()
-    ctx.moveTo(125*u,32*u)
-    ctx.bezierCurveTo(136*u,40*u,141*u,52*u,141*u,66*u)
-    ctx.bezierCurveTo(141*u,79*u,136*u,89*u,129*u,93*u)
-    ctx.stroke()
-    ctx.lineWidth=lw*0.96
-    ctx.beginPath()
-    ctx.moveTo(122*u,95*u)
-    ctx.lineTo(109*u,98*u)
-    ctx.stroke()
-    drawDot(80*u,101.5*u,1.6*u)
-
-    ctx.lineWidth=lw
-    ctx.beginPath()
-    ctx.moveTo(11*u+rxOff*0.5,39*u+ryOff*0.4)
-    ctx.bezierCurveTo(6*u+rxOff*0.5,46*u+ryOff*0.4,5*u+rxOff*0.5,56*u+ryOff*0.4,9*u+rxOff*0.5,62*u+ryOff*0.3)
-    ctx.stroke()
-
-    const sL=cat.scratchBlend*Math.sin(cat.scratchPhase)*10*u
-    const sR=cat.scratchBlend*Math.sin(cat.scratchPhase+Math.PI)*10*u
-    const kL=cat.kneadBlend*Math.max(0,Math.sin(cat.kneadPhase))*7.5*u
-    const kR=cat.kneadBlend*Math.max(0,Math.sin(cat.kneadPhase+Math.PI))*7.5*u
-    const swatL=cat.swatExtend*26*u
-    drawSoftPawBun(24*u+sL-swatL,80*u-kL-cat.swatExtend*8*u,19.5*u,17.5*u*(1-cat.kneadBlend*Math.max(0,-Math.sin(cat.kneadPhase))*0.12),lw,true)
-    drawSoftPawBun(58*u+sR,82*u-kR,18.5*u,17.0*u*(1-cat.kneadBlend*Math.max(0,-Math.sin(cat.kneadPhase+Math.PI))*0.12),lw,false)
-
-    if(cat.startleFluff>0.06){
-      ctx.save()
-      ctx.globalAlpha*=clamp(cat.startleFluff,0,1)
-      drawCatFluffTicks(34*u,2*u,-0.4,3,lw*0.72,0.8*u)
-      drawCatFluffTicks(98*u,8*u,0.45,3,lw*0.72,0.8*u)
-      ctx.restore()
-    }
-
+  const drawRestExpression=(rxOff=0,ryOff=0,headDip=0,tilt=cat.headTilt)=>{
     const faceVisible=cat.state==='loaf-love'?0:clamp(1-(cat.headDrop-0.42)*2.2,0,1)
     if(faceVisible>0.04){
       ctx.save()
       ctx.globalAlpha*=faceVisible
       ctx.translate(38*u+rxOff,48*u+headDip*0.6+ryOff)
-      ctx.rotate(cat.headTilt)
+      ctx.rotate(tilt)
       const blushScale=1+cat.blushBoost*0.2
       drawSoftBlush(-25*u,2*u,9.0*u*blushScale,6.8*u*blushScale,-0.1,0.9+cat.blushBoost*0.1)
       drawSoftBlush(22*u,8*u,9.5*u*blushScale,7.0*u*blushScale,0.1,0.9+cat.blushBoost*0.1)
@@ -1461,6 +1422,88 @@ export function drawCatAgent(
       }
       ctx.restore()
     }
+    return faceVisible
+  }
+
+  const drawLoafCat=()=>{
+    ctx.save()
+    ctx.translate(-85*u,-102*u)
+    const headDip=cat.headDrop*10.5*u
+    const earDip=cat.earFold*4.0*u
+    const rxOff=cat.rubOffsetX*0.65*u
+    const ryOff=cat.rubOffsetY*0.55*u
+    const wagY=Math.sin(cat.tailWagPhase)*cat.tailWagAmp*16*u
+    drawRestTail(wagY)
+
+    const body=new Path2D()
+    body.moveTo(24*u,96*u)
+    body.bezierCurveTo(10*u,92*u,5*u,76*u,6*u,56*u)
+    appendRestHead(body,rxOff,ryOff,headDip,earDip)
+    const backA:Pt=[118*u,29*u+headDip*0.5]
+    const backB:Pt=[132*u,37*u]
+    const backC:Pt=[141*u,49*u]
+    const backD:Pt=[141*u,66*u]
+    body.bezierCurveTo(102*u+rxOff*0.4,15*u+headDip+earDip,108*u,22*u+headDip,...backA)
+    body.bezierCurveTo(...backB,...backC,...backD)
+    body.bezierCurveTo(141*u,86*u,128*u,98*u,106*u,99*u)
+    body.bezierCurveTo(78*u,100*u,42*u,99*u,24*u,96*u)
+    body.closePath()
+    ctx.fillStyle=coat.body
+    ctx.fill(body)
+
+    ctx.save()
+    ctx.clip(body)
+    shadeRestHead(rxOff,headDip,earDip)
+    drawSoftShade(133*u,53*u,14*u,12*u,0.3,0.46)
+    if(coat.tabbyStripe){
+      drawSoftShade(116*u,62*u,22*u,16*u,0.18,0.58)
+    }
+    ctx.restore()
+
+    drawRestEars(rxOff,headDip,earDip)
+
+    ctx.beginPath()
+    // Split the filled back curve at x ≈ 125u to keep the hand-drawn gap as the head dips.
+    const splitT=0.18
+    const mixBack=(a:Pt,b:Pt):Pt=>[lerp(a[0],b[0],splitT),lerp(a[1],b[1],splitT)]
+    const bc=mixBack(backB,backC)
+    const cd=mixBack(backC,backD)
+    const abc=mixBack(mixBack(backA,backB),bc)
+    const bcd=mixBack(bc,cd)
+    ctx.moveTo(...mixBack(abc,bcd))
+    ctx.bezierCurveTo(...bcd,...cd,...backD)
+    ctx.bezierCurveTo(141*u,79*u,136*u,89*u,129*u,93*u)
+    ctx.stroke()
+    ctx.lineWidth=lw*0.96
+    ctx.beginPath()
+    ctx.moveTo(122*u,95*u)
+    ctx.lineTo(109*u,98*u)
+    ctx.stroke()
+    drawDot(80*u,101.5*u,1.6*u)
+
+    ctx.lineWidth=lw
+    ctx.beginPath()
+    ctx.moveTo(11*u+rxOff*0.5,39*u+ryOff*0.4)
+    ctx.bezierCurveTo(6*u+rxOff*0.5,46*u+ryOff*0.4,5*u+rxOff*0.5,56*u+ryOff*0.4,9*u+rxOff*0.5,62*u+ryOff*0.3)
+    ctx.stroke()
+
+    const sL=cat.scratchBlend*Math.sin(cat.scratchPhase)*10*u
+    const sR=cat.scratchBlend*Math.sin(cat.scratchPhase+Math.PI)*10*u
+    const kL=cat.kneadBlend*Math.max(0,Math.sin(cat.kneadPhase))*7.5*u
+    const kR=cat.kneadBlend*Math.max(0,Math.sin(cat.kneadPhase+Math.PI))*7.5*u
+    const swatL=cat.swatExtend*26*u
+    drawSoftPawBun(24*u+sL-swatL,80*u-kL-cat.swatExtend*8*u,19.5*u,17.5*u*(1-cat.kneadBlend*Math.max(0,-Math.sin(cat.kneadPhase))*0.12),lw,true)
+    drawSoftPawBun(58*u+sR,82*u-kR,18.5*u,17.0*u*(1-cat.kneadBlend*Math.max(0,-Math.sin(cat.kneadPhase+Math.PI))*0.12),lw,false)
+
+    if(cat.startleFluff>0.06){
+      ctx.save()
+      ctx.globalAlpha*=clamp(cat.startleFluff,0,1)
+      drawCatFluffTicks(34*u,2*u,-0.4,3,lw*0.72,0.8*u)
+      drawCatFluffTicks(98*u,8*u,0.45,3,lw*0.72,0.8*u)
+      ctx.restore()
+    }
+
+    const faceVisible=drawRestExpression(rxOff,ryOff,headDip)
     drawNeckSlot({
       x:44*u+rxOff*0.45,
       y:72*u+headDip*0.45+ryOff*0.35,
@@ -1488,115 +1531,252 @@ export function drawCatAgent(
   }
 
   const drawBellyRollCat=()=>{
+    // The shoulders turn first. The hips land first when the cat rolls back.
+    const z=cat.bellyBlend
+    const ease=(from:number,to:number)=>{
+      const p=clamp((z-from)/(to-from),0,1)
+      return p*p*(3-2*p)
+    }
+    const shoulder=ease(0,0.86)
+    const hip=ease(0.14,1)
+    const tuck=ease(0.03,0.81)
+    const tickle=cat.bellyTickle??0
+    const kick=Math.sin(cat.bellyPhase*2.26)*tickle*hip
+    const rock=Math.sin(cat.bellyPhase*1.09)*shoulder
+    const breath=Math.sin(cat.bellyPhase*0.82)*shoulder
+    const tilt=-0.54*shoulder+0.024*rock-0.025*tickle
+    const faceX=(-47-2*shoulder+0.5*rock)*u
+    const faceY=(-54+16*shoulder+0.55*breath)*u
+    const head=new DOMMatrix().translate(faceX,faceY).rotate(tilt*180/Math.PI).translate(-38*u,-48*u)
+    const onHead=(paint:()=>void)=>{
+      ctx.save()
+      ctx.transform(head.a,head.b,head.c,head.d,head.e,head.f)
+      paint()
+      ctx.restore()
+    }
     ctx.save()
-    const wobble=Math.sin(cat.bellyPhase*1.6)*0.11
-    ctx.translate(0,-34*u)
-    ctx.rotate(wobble)
-    recordPetArea('belly',12,5,31,24)
-
-    ctx.save()
-    ctx.translate(64*u,10*u)
-    ctx.rotate(0.22+Math.sin(cat.tailWagPhase)*cat.tailWagAmp*0.35)
-    const rxT=22.5*u
-    const ryT=19.5*u
-    ctx.beginPath()
-    ctx.ellipse(0,0,rxT,ryT,0,0,Math.PI*2)
-    ctx.fillStyle=coat.body
-    ctx.fill()
-    ctx.save()
-    ctx.clip()
-    drawSoftShade(2*u,1*u,rxT*0.86,ryT*0.86,0,0.96)
-    ctx.restore()
-    ctx.strokeStyle=coat.outline
-    ctx.lineWidth=lw*0.92
-    ctx.lineCap='round'
-    ctx.beginPath()
-    ctx.ellipse(0,0,rxT,ryT,0,-0.78*Math.PI,0.28*Math.PI)
-    ctx.stroke()
-    drawEllipseTailTufts(rxT,ryT,0.49*Math.PI,0.11*Math.PI)
-    ctx.restore()
-
-    ctx.beginPath()
-    ctx.moveTo(-58*u,6*u)
-    ctx.bezierCurveTo(-68*u,-6*u,-66*u,-24*u,-52*u,-32*u)
-    ctx.bezierCurveTo(-36*u,-40*u,-12*u,-38*u,18*u,-36*u)
-    ctx.bezierCurveTo(46*u,-34*u,64*u,-20*u,64*u,2*u)
-    ctx.bezierCurveTo(64*u,24*u,44*u,34*u,8*u,35*u)
-    ctx.bezierCurveTo(-28*u,36*u,-50*u,26*u,-58*u,6*u)
-    ctx.closePath()
-    ctx.fillStyle=coat.body
-    ctx.fill()
-
-    ctx.save()
-    ctx.clip()
-    drawSoftShade(-48*u,16*u,22*u,18*u,0.2,0.86)
-    drawSoftShade(-20*u,24*u,24*u,18*u,-0.2,0.88)
-    drawSoftBlush(8*u,-6*u,26*u,15*u,0,0.42)
-    ctx.restore()
-
-    ctx.strokeStyle=coat.outline
-    ctx.lineWidth=lw
     ctx.lineCap='round'
     ctx.lineJoin='round'
-    ctx.beginPath()
-    ctx.moveTo(-48*u,24*u)
-    ctx.bezierCurveTo(-24*u,36*u,22*u,36*u,52*u,24*u)
-    ctx.bezierCurveTo(64*u,16*u,67*u,-2*u,58*u,-16*u)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(-44*u,-32*u)
-    ctx.bezierCurveTo(-16*u,-40*u,20*u,-38*u,44*u,-28*u)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(-58*u,8*u)
-    ctx.bezierCurveTo(-72*u,14*u,-74*u,26*u,-60*u,28*u)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(-56*u,-12*u)
-    ctx.bezierCurveTo(-68*u,-20*u,-66*u,-32*u,-52*u,-30*u)
-    ctx.stroke()
-
-    const kickAmp=(6+8*(cat.bellyTickle??0))*u
-    const kickA=Math.sin(cat.bellyPhase*3.4)*kickAmp
-    const kickB=Math.sin(cat.bellyPhase*3.4+Math.PI)*kickAmp
-    drawSoftPawBun(-16*u+kickA*0.35,-36*u-Math.abs(kickA)*0.45,13.5*u,11.5*u,lw*0.9,false)
-    drawSoftPawBun(8*u+kickB*0.35,-38*u-Math.abs(kickB)*0.45,13.0*u,11.0*u,lw*0.9,false)
-    drawSoftPawBun(34*u+kickA*0.4,-33*u-Math.abs(kickA)*0.4,14.0*u,11.8*u,lw*0.9,false)
-    drawSoftPawBun(52*u+kickB*0.4,-24*u-Math.abs(kickB)*0.35,13.0*u,11.0*u,lw*0.9,false)
-
     ctx.save()
-    ctx.translate(-34*u,-2*u)
-    ctx.rotate(-0.35+Math.sin(cat.bellyPhase*2)*0.08)
-    drawSoftBlush(-14*u,6*u,8.5*u,6.2*u,0,0.92)
-    drawSoftBlush(14*u,2*u,8.5*u,6.2*u,0,0.92)
-    ctx.strokeStyle=coat.eye
-    ctx.lineWidth=3.0*u
-    ctx.lineCap='round'
-    ctx.beginPath()
-    ctx.moveTo(-14*u,-2*u)
-    ctx.quadraticCurveTo(-10*u,-8*u,-6*u,-2*u)
-    ctx.moveTo(6*u,-4*u)
-    ctx.quadraticCurveTo(10*u,-10*u,14*u,-4*u)
-    ctx.stroke()
+    ctx.translate(-85*u,-102*u)
+    drawRestTail(Math.sin(cat.tailWagPhase)*cat.tailWagAmp*16*u,ease(0.22,1))
+    ctx.restore()
+
+    // Far paws stay behind the shoulder and rump. Only the rounded ends peek out.
+    ctx.save()
+    ctx.translate((10+1.4*rock)*u,(-44-49*tuck+2*tickle)*u)
+    ctx.rotate(0.08*rock-0.12*tickle)
+    const farWrist=new Path2D()
+    farWrist.moveTo(-16*u,28*u)
+    farWrist.bezierCurveTo(-19*u,7*u,-16*u,-15*u,0,-15*u)
+    farWrist.bezierCurveTo(10*u,-15*u,19*u,-7*u,15*u,3*u)
+    farWrist.quadraticCurveTo(12*u,10*u,6*u,9*u)
+    farWrist.lineTo(8*u,27*u)
+    farWrist.closePath()
+    ctx.fillStyle=coat.body
+    ctx.fill(farWrist)
+    ctx.save()
+    ctx.clip(farWrist)
+    drawSoftShade(2*u,-2*u,15*u,13*u,0,0.93)
+    ctx.restore()
+    ctx.lineWidth=lw*0.92
     ctx.strokeStyle=coat.outline
-    ctx.lineWidth=2.4*u
+    ctx.setLineDash([40*u,6*u,38*u,5*u,30*u])
+    ctx.stroke(farWrist)
+    ctx.setLineDash([])
+    ctx.lineWidth=lw*0.42
     ctx.beginPath()
-    ctx.moveTo(-4.2*u,2*u)
-    ctx.quadraticCurveTo(-2*u,4.8*u,0,2.2*u)
-    ctx.quadraticCurveTo(2*u,4.8*u,4.2*u,2*u)
+    ctx.moveTo(14*u,-4*u)
+    ctx.lineTo(11*u,-4*u)
+    ctx.moveTo(14*u,0)
+    ctx.lineTo(11*u,-0.5*u)
     ctx.stroke()
     ctx.restore()
-    drawFaceSlot({
-      x:-34*u,
-      y:-2*u,
-      rot:-0.35+Math.sin(cat.bellyPhase*2)*0.08,
-      scale:0.86,
+    // Keep the far hock joined to the rump, even at full extension.
+    ctx.save()
+    ctx.translate((26+18*hip-2*kick)*u,(-43-39*hip+7*kick)*u)
+    ctx.rotate(0.08+0.09*rock)
+    const farLeg=new Path2D()
+    farLeg.moveTo(-23*u,32*u)
+    farLeg.bezierCurveTo(-23*u,19*u,-15*u,12*u,-15*u,0)
+    farLeg.bezierCurveTo(-15*u,-19*u,13*u,-21*u,15*u,-2*u)
+    farLeg.bezierCurveTo(17*u,10*u,6*u,17*u,6*u,32*u)
+    farLeg.closePath()
+    ctx.fillStyle=coat.body
+    ctx.fill(farLeg)
+    ctx.save()
+    ctx.clip(farLeg)
+    drawSoftShade(0,0,15*u,15*u,0,0.93)
+    ctx.restore()
+    ctx.lineWidth=lw*0.93
+    ctx.strokeStyle=coat.outline
+    ctx.setLineDash([49*u,6*u,50*u,60*u])
+    ctx.stroke(farLeg)
+    ctx.setLineDash([])
+    ctx.lineWidth=lw*0.44
+    ctx.beginPath()
+    ctx.moveTo(-6*u,-12*u)
+    ctx.lineTo(-5*u,-9*u)
+    ctx.moveTo(-1*u,-13*u)
+    ctx.lineTo(-0.5*u,-10*u)
+    ctx.stroke()
+    ctx.restore()
+
+    // Use the original loaf head as the start of a single closed silhouette.
+    // Its cheek rests on the floor while the far side of the chest rolls into view.
+    const profile=new Path2D()
+    profile.moveTo(6*u,56*u)
+    appendRestHead(profile)
+    const body=new Path2D()
+    body.addPath(profile,head)
+    const px=(a:number,b:number,q=shoulder)=>(a+(b-a)*q)*u
+    const back:Pt=[px(33,10),px(-73,-83)-breath*u]
+    const rib:Pt=[px(47,39),px(-65,-83,hip)-breath*u]
+    const flank:Pt=[px(56,58),px(-53,-66,hip)]
+    const hipPoint:Pt=[px(56,58),px(-36,-39,hip)]
+    const base:Pt=[px(21,18),-3*u]
+    const neck=head.transformPoint({x:102*u,y:15*u})
+    const nape=head.transformPoint({x:108*u,y:22*u})
+    body.bezierCurveTo(neck.x,neck.y,nape.x,nape.y,...back)
+    body.bezierCurveTo(...rib,...flank,...hipPoint)
+    body.bezierCurveTo(hipPoint[0],px(-16,-15,hip),43*u,-4*u,...base)
+    const chin:Pt=[px(-61,-36),px(-6,-4)]
+    body.bezierCurveTo(px(-7,-3),-2*u,px(-43,-25),-3*u,...chin)
+    const cheek=head.transformPoint({x:6*u,y:56*u})
+    const cheekB={x:px(-80,-74),y:px(-26,-3)}
+    body.bezierCurveTo(px(-75,-57),px(-10,-3),cheekB.x,cheekB.y,cheek.x,cheek.y)
+    body.closePath()
+    ctx.fillStyle=coat.body
+    ctx.fill(body)
+    ctx.save()
+    ctx.clip(body)
+    onHead(()=>shadeRestHead())
+    drawSoftShade(48*u,-49*u,14*u,12*u,0.3,0.46)
+    if(coat.tabbyStripe)drawSoftShade(31*u,-40*u,22*u,16*u,0.18,0.58)
+    drawSoftBlush(15*u,(-37+breath)*u,23*u,19*u,-0.1,0.34*hip)
+    ctx.restore()
+    onHead(()=>{
+      drawRestEars()
+      ctx.beginPath()
+      ctx.moveTo(11*u,39*u)
+      ctx.bezierCurveTo(6*u,46*u,5*u,56*u,px(9,6),px(62,56))
+      ctx.stroke()
     })
-    drawHeadSlot({
-      x:-56*u,
-      y:-10*u,
-      rot:-1.68+Math.sin(cat.bellyPhase*2)*0.06,
-      scale:0.88,
+
+    // Trace only the exposed segments. The unbroken fill remains underneath.
+    const split=(a:Pt,b:Pt):Pt=>[lerp(a[0],b[0],0.18),lerp(a[1],b[1],0.18)]
+    const middle=split(rib,flank)
+    const cd=split(flank,hipPoint)
+    const bcd=split(middle,cd)
+    ctx.strokeStyle=coat.outline
+    ctx.lineWidth=lw
+    ctx.beginPath()
+    ctx.moveTo(...split(split(split(back,rib),middle),bcd))
+    ctx.bezierCurveTo(...bcd,...cd,...hipPoint)
+    ctx.bezierCurveTo(hipPoint[0],-23*u,px(51,52),-13*u,44*u,-9*u)
+    ctx.stroke()
+    ctx.lineWidth=lw*0.96
+    ctx.beginPath()
+    ctx.moveTo(37*u,-7*u)
+    ctx.lineTo(24*u,-4*u)
+    ctx.stroke()
+    drawDot(-5*u,-0.5*u,1.6*u)
+    ctx.save()
+    ctx.globalAlpha*=shoulder
+    ctx.beginPath()
+    ctx.moveTo(-14*u,-3*u)
+    ctx.quadraticCurveTo(-27*u,-3*u,...chin)
+    ctx.bezierCurveTo(px(-75,-57),px(-10,-3),cheekB.x,cheekB.y,cheek.x,cheek.y)
+    ctx.stroke()
+    ctx.restore()
+
+    // The rear thigh stays broad as the foot lifts and flexes outward.
+    const lift=ease(0.17,0.76)
+    if(lift>0){
+      ctx.save()
+      ctx.translate((27+10*lift)*u,(-28-2*hip)*u)
+      const scale=0.65+0.35*lift
+      ctx.scale(scale,scale)
+      ctx.rotate(0.47*hip+0.20*kick+0.055*rock)
+      const reach=(12+21*hip+7*kick)*u
+      const leg=new Path2D()
+      leg.moveTo(-12*u,9*u)
+      leg.bezierCurveTo(-23*u,-3*u,-15*u,-reach*0.8,-9*u,-reach)
+      leg.bezierCurveTo(-8*u,-reach-19*u,19*u,-reach-18*u,19*u,-reach)
+      leg.bezierCurveTo(19*u,-reach*0.55,19*u,2*u,10*u,8*u)
+      leg.quadraticCurveTo(0,16*u,-12*u,9*u)
+      leg.closePath()
+      ctx.fillStyle=coat.body
+      ctx.fill(leg)
+      ctx.globalAlpha*=ease(0.17,0.51)
+      ctx.save()
+      ctx.clip(leg)
+      drawSoftShade(6*u,-reach,16*u,14*u,0,0.9)
+      ctx.restore()
+      ctx.strokeStyle=coat.outline
+      ctx.lineWidth=lw*0.91
+      ctx.setLineDash([24*u,6*u,36*u,6*u,23*u,100*u])
+      ctx.stroke(leg)
+      ctx.translate(5*u,-reach)
+      ctx.globalAlpha*=0.85*ease(0.52,0.78)
+      drawDot(0,2*u,3.55*u,coat.tongue)
+      drawDot(-5.4*u,-2.6*u,1.65*u,coat.tongue)
+      drawDot(0,-4.7*u,1.75*u,coat.tongue)
+      drawDot(5.4*u,-2.6*u,1.65*u,coat.tongue)
+      ctx.restore()
+    }
+    const planted=1-ease(0.01,0.49)
+    if(planted>0){
+      ctx.save()
+      ctx.translate(px(-14,-61,planted),px(-33,-22,planted))
+      ctx.scale(planted,planted)
+      drawSoftPawBun(0,0,19.5*u,17.5*u,lw,planted>0.70)
+      ctx.restore()
+    }
+    // The planted forepaw folds at the wrist and rests across the chest.
+    ctx.save()
+    ctx.translate(px(-27,-3,tuck)+Math.sin(tuck*Math.PI)*6*u,px(-20,-48,tuck)+(1.5*rock-3*tickle)*u)
+    ctx.rotate(tuck*(0.16+0.09*rock-0.21*tickle))
+    const wrist=new Path2D()
+    const f=(a:number,b:number)=>px(a,b,tuck)
+    wrist.moveTo(f(-18.5,-16),f(0,14))
+    wrist.bezierCurveTo(f(-18.5,-18),f(-9,-3),f(-10,-16),f(-17,-17),f(0,0),f(-17,-17))
+    wrist.bezierCurveTo(f(10,11),-17*u,f(18.5,20),-9*u,f(18.5,16),0)
+    wrist.bezierCurveTo(f(18.5,13),f(9,9),f(10,4),f(17,10),f(0,-1),f(17,7))
+    wrist.bezierCurveTo(f(-10,-5),f(17,18),f(-18.5,-13),f(9,18),f(-18.5,-16),f(0,14))
+    wrist.closePath()
+    ctx.fillStyle=coat.body
+    ctx.fill(wrist)
+    ctx.save()
+    ctx.clip(wrist)
+    drawSoftShade(f(1.5,4),f(2.7,-3),16*u,14*u,0,0.92)
+    ctx.restore()
+    ctx.strokeStyle=coat.outline
+    ctx.lineWidth=lw*0.91
+    ctx.setLineDash([f(0,16),f(14,6),f(20,58),f(23,65),f(40,1),50*u])
+    ctx.stroke(wrist)
+    ctx.globalAlpha*=tuck
+    ctx.setLineDash([])
+    ctx.lineWidth=lw*0.44
+    ctx.beginPath()
+    ctx.moveTo(15*u,-4*u)
+    ctx.lineTo(12*u,-4*u)
+    ctx.moveTo(14*u,0)
+    ctx.lineTo(11*u,-0.6*u)
+    ctx.stroke()
+    ctx.restore()
+    if(z>0.48&&(cat.state==='belly-roll'||cat.state==='catnip-bliss')){
+      recordPetArea('belly',14,-34,20,18)
+    }
+    onHead(()=>{
+      const faceTilt=cat.headTilt*(1-shoulder)-0.12*shoulder
+      drawRestExpression(0,0,0,faceTilt)
+      drawFaceSlot({x:38*u,y:48*u,rot:faceTilt,scale:0.96})
+      drawHeadSlot({x:61*u,y:12*u,rot:0.06,scale:0.96})
+    })
+    drawNeckSlot({
+      x:px(-41,-28),y:px(-30,-22),
+      rot:0.04-1.01*shoulder+0.04*rock,scale:0.96-0.18*shoulder,
     })
     ctx.restore()
   }
@@ -2175,7 +2355,7 @@ export function drawCatAgent(
   const isMoving=!isDragged&&cat.walkBlend>=0.45
   const isRunning=isMoving&&cat.runBlend>=0.5
   const isStretching=!isDragged&&!isMoving&&cat.stretchBlend>=0.35
-  const isBelly=!isDragged&&!isMoving&&!isStretching&&cat.bellyBlend>=0.45
+  const isBelly=!isDragged&&!isMoving&&!isStretching&&cat.bellyBlend>0.001&&cat.state!=='sleeping'&&cat.sitBlend<0.5
   const isSitting=!isDragged&&!isMoving&&!isStretching&&!isBelly&&cat.sitBlend>=0.5
 
   ctx.save()
@@ -2219,10 +2399,6 @@ export function drawCatAgent(
     const ease=clamp((cat.stretchBlend-0.35)/0.65,0,1)
     poseScaleX=lerp(0.90,1,ease)
     poseScaleY=lerp(1.08,1,ease)
-  }else if(isBelly){
-    const ease=clamp((cat.bellyBlend-0.45)/0.55,0,1)
-    poseScaleX=lerp(1.06,1,ease)
-    poseScaleY=lerp(0.92,1,ease)
   }else if(isSitting){
     const sitEase=clamp((cat.sitBlend-0.5)/0.5,0,1)
     const walkPrep=clamp(cat.walkBlend/0.45,0,1)

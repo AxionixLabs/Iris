@@ -364,6 +364,107 @@ html[data-theme-package="siamese-cat"] .screenshot-overlay :is(.screenshot-histo
   box-shadow:none !important;
 }
 
+html[data-theme-package="siamese-cat"] .sidebar .siamese-season-picker {
+  display:grid;
+  gap:var(--df-button-gap);
+  flex:none;
+  margin-block-start:16px;
+}
+html[data-theme-package="siamese-cat"] .siamese-season-options {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--df-button-gap);
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:var(--df-button-gap);
+  justify-self:start;
+  width:var(--df-button-size-default);
+  min-width:0;
+  min-height:var(--df-button-size-default);
+  padding-inline:0;
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option svg {
+  width:15px;
+  height:15px;
+  flex:none;
+  color:var(--siamese-season-icon-color,var(--df-ui-accent-icon));
+}
+html[data-theme-package="siamese-cat"] .siamese-season-sr-only {
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip:rect(0,0,0,0);
+  white-space:nowrap;
+  border:0;
+}
+
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season] :is(
+  [data-control="button"]:not([data-variant="iconQuiet"]),
+  [data-control="field"],
+  [data-control="dropdown"],
+  [data-control="card"]
+) {
+  position:relative;
+  transition:box-shadow .52s ease,color .52s ease;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season] :is(
+  [data-control="button"]:not([data-variant="iconQuiet"]),
+  [data-control="field"],
+  [data-control="dropdown"],
+  [data-control="card"]
+)::after {
+  content:'✿';
+  position:absolute;
+  top:-7px;
+  right:8px;
+  z-index:3;
+  color:var(--siamese-season-detail);
+  font-size:13px;
+  line-height:1;
+  pointer-events:none;
+  transform:rotate(-12deg);
+  transition:color .52s ease,transform .52s ease;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season] :is(
+  [data-control="button"]:not([data-variant="iconQuiet"]),
+  [data-control="field"],
+  [data-control="dropdown"],
+  [data-control="card"]
+)::before {
+  content:'';
+  position:absolute;
+  inset:0;
+  border:1px solid color-mix(in srgb,var(--siamese-season-border) 62%,transparent);
+  border-radius:inherit;
+  pointer-events:none;
+  opacity:.72;
+  transition:border-color .52s ease;
+}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season="summer"] :is(
+  [data-control="button"]:not([data-variant="iconQuiet"]),
+  [data-control="field"],
+  [data-control="dropdown"],
+  [data-control="card"]
+)::after {content:'蝉';font-size:10px;transform:rotate(8deg)}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season="autumn"] :is(
+  [data-control="button"]:not([data-variant="iconQuiet"]),
+  [data-control="field"],
+  [data-control="dropdown"],
+  [data-control="card"]
+)::after {content:'❧';font-size:15px;transform:rotate(20deg)}
+html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season="winter"] :is(
+  [data-control="button"]:not([data-variant="iconQuiet"]),
+  [data-control="field"],
+  [data-control="dropdown"],
+  [data-control="card"]
+)::after {content:'❄';font-size:12px;transform:rotate(0deg)}
+
 /* 减少动态效果与系统高对比度策略优先。 */
 @media (prefers-contrast:more),(forced-colors:active) {
   html[data-theme-package="siamese-cat"] .app-shell:not(.dialog-shell)>:is(.siamese-scene-host,.siamese-foreground-host,.siamese-reveal-host) {

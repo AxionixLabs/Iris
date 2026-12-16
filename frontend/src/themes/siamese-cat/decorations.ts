@@ -2,7 +2,7 @@
  * 暹罗猫主题的随机事件手绘道具与装饰渲染：
  * 蝴蝶、毛线球、飘落树叶、激光红点、可钻入纸箱（前后分层）、小鱼干与熟睡鼻涕泡。
  */
-import type {CatCoatPalette,SiameseCanvasPalette} from './palette'
+import {siameseSeasonPalettes,type CatCoatPalette,type SiameseCanvasPalette,type SiameseSeason} from './palette'
 
 export interface ButterflyEntity{
   phase:'none'|'flutter'|'flee'
@@ -637,7 +637,195 @@ const MOON_DUST_SEEDS:PlanarMoteSeed[]=Array.from({length:10},(_,i)=>{
   }
 })
 
-// Shared oblique 2x2 paned window light projection cast from an off-screen upper-right window onto the 2D layout plane
+const springPetal=new Path2D('M-5 0C-3-4 0-4 2-3Q6-4 6-0.6C4 2 0 4-5 0Z')
+const autumnLeaf=new Path2D('M-10 1Q-8-4-1-5Q5-7 12-1Q6 4 0 5Q-6 7-10 1Z')
+const autumnVein=new Path2D('M-12 2Q-4 0 9-2M-2 0L-1-3M1 0L4 2')
+
+export function drawSeasonAtmosphere(ctx:CanvasRenderingContext2D,width:number,height:number,mode:'day'|'night',season:SiameseSeason){
+  const colors=siameseSeasonPalettes[mode==='day'?'light':'dark'][season]
+  const alpha=mode==='day'?0.2:0.15
+  const wash=ctx.createLinearGradient(0,0,0,height)
+  if(season==='spring'){
+    wash.addColorStop(0,'rgba('+colors.light+','+(alpha*0.34)+')')
+    wash.addColorStop(0.48,'rgba('+colors.wash+','+alpha+')')
+    wash.addColorStop(1,'rgba(112, 157, 112,'+(alpha*0.52)+')')
+  }else if(season==='summer'){
+    wash.addColorStop(0,'rgba(250, 221, 144,'+(alpha*0.72)+')')
+    wash.addColorStop(0.52,'rgba('+colors.wash+','+alpha+')')
+    wash.addColorStop(1,'rgba(93, 137, 92,'+(alpha*0.58)+')')
+  }else if(season==='autumn'){
+    wash.addColorStop(0,'rgba('+colors.light+','+(alpha*0.56)+')')
+    wash.addColorStop(0.55,'rgba('+colors.wash+','+alpha+')')
+    wash.addColorStop(1,'rgba(174, 102, 64,'+(alpha*0.48)+')')
+  }else{
+    wash.addColorStop(0,'rgba(255, 255, 255,'+(alpha*0.72)+')')
+    wash.addColorStop(0.5,'rgba('+colors.light+','+alpha+')')
+    wash.addColorStop(1,'rgba(206, 224, 239,'+(alpha*0.64)+')')
+  }
+  ctx.save()
+  ctx.fillStyle=wash
+  ctx.fillRect(0,0,width,height)
+  const glow=ctx.createRadialGradient(width*0.16,height*0.13,0,width*0.16,height*0.13,Math.max(width,height)*0.58)
+  glow.addColorStop(0,season==='winter'?'rgba(255,255,255,.16)':'rgba(255,235,177,.14)')
+  glow.addColorStop(1,'rgba(255,255,255,0)')
+  ctx.fillStyle=glow
+  ctx.fillRect(0,0,width,height)
+  if(season==='winter'){
+    const snow=ctx.createLinearGradient(0,height*0.74,0,height)
+    snow.addColorStop(0,'rgba(238,247,255,0)')
+    snow.addColorStop(1,'rgba(244,250,255,.2)')
+    ctx.fillStyle=snow
+    ctx.fillRect(0,height*0.74,width,height*0.26)
+  }
+  ctx.restore()
+}
+
+export function drawSeasonTreeAndParticles(ctx:CanvasRenderingContext2D,width:number,top:number,bottom:number,u:number,mode:'day'|'night',season:SiameseSeason,time:number){
+  const colors=siameseSeasonPalettes[mode==='day'?'light':'dark'][season]
+  const height=Math.max(180,bottom-top)
+  const branchX=12*u
+  const branchY=top+height*0.35
+  ctx.save()
+  ctx.globalAlpha=mode==='day'?0.3:0.42
+  ctx.strokeStyle=colors.shadow
+  ctx.lineWidth=3.2*u
+  ctx.lineCap='round'
+  ctx.beginPath()
+  ctx.moveTo(-28*u,branchY+62*u)
+  ctx.quadraticCurveTo(25*u,branchY+24*u,branchX+84*u,branchY-2*u)
+  ctx.quadraticCurveTo(branchX+120*u,branchY-18*u,branchX+148*u,branchY-48*u)
+  ctx.moveTo(branchX+62*u,branchY+8*u)
+  ctx.quadraticCurveTo(branchX+68*u,branchY-30*u,branchX+56*u,branchY-58*u)
+  ctx.stroke()
+  ctx.globalAlpha*=0.42
+  ctx.strokeStyle=colors.detail
+  ctx.lineWidth=0.9*u
+  ctx.beginPath()
+  ctx.moveTo(-18*u,branchY+58*u)
+  ctx.quadraticCurveTo(27*u,branchY+23*u,branchX+82*u,branchY+1*u)
+  ctx.quadraticCurveTo(branchX+117*u,branchY-16*u,branchX+145*u,branchY-45*u)
+  ctx.stroke()
+  const leafSites=[[branchX+40*u,branchY+8*u],[branchX+74*u,branchY-10*u],[branchX+105*u,branchY-28*u],[branchX+55*u,branchY-43*u]]
+  for(const [x,y] of leafSites){
+    if(season==='winter'){
+      ctx.fillStyle=colors.highlight;ctx.beginPath();ctx.ellipse(x,y,13*u,5*u,-0.34,0,Math.PI*2);ctx.fill()
+      ctx.fillStyle='rgba(255,255,255,.72)';ctx.beginPath();ctx.ellipse(x-2*u,y-1.5*u,9*u,2.1*u,-0.34,0,Math.PI*2);ctx.fill()
+      ctx.strokeStyle=colors.detail;ctx.lineWidth=.8*u;ctx.beginPath();ctx.moveTo(x+4*u,y+3*u);ctx.lineTo(x+6*u,y+9*u);ctx.stroke()
+    }else if(season==='spring'){
+      ctx.fillStyle=colors.detail
+      for(let petal=0;petal<5;petal++){const angle=petal*Math.PI*0.4;ctx.beginPath();ctx.ellipse(x+Math.cos(angle)*4*u,y+Math.sin(angle)*3*u,3.2*u,2.3*u,angle,0,Math.PI*2);ctx.fill()}
+      ctx.fillStyle=colors.highlight;ctx.beginPath();ctx.arc(x,y,1.8*u,0,Math.PI*2);ctx.fill()
+    }else{
+      ctx.fillStyle=colors.detail;ctx.beginPath();ctx.ellipse(x,y,12*u,5*u,-0.35,0,Math.PI*2);ctx.fill()
+      ctx.strokeStyle=colors.highlight;ctx.lineWidth=.7*u;ctx.beginPath();ctx.moveTo(x-8*u,y+3*u);ctx.quadraticCurveTo(x,y,x+9*u,y-3*u);ctx.stroke()
+    }
+  }
+  if(season==='summer'){
+    const cx=branchX+78*u
+    const cy=branchY-22*u+Math.sin(time*1.6)*2*u
+    ctx.fillStyle=colors.shadow;ctx.strokeStyle=colors.detail;ctx.lineWidth=1.2*u
+    ctx.beginPath();ctx.ellipse(cx,cy,5.5*u,3.5*u,0,0,Math.PI*2);ctx.fill();ctx.stroke()
+    ctx.beginPath();ctx.ellipse(cx-5*u,cy-4*u,7*u,2.7*u,-0.45,0,Math.PI*2);ctx.stroke()
+    ctx.beginPath();ctx.ellipse(cx+5*u,cy-4*u,7*u,2.7*u,0.45,0,Math.PI*2);ctx.stroke()
+    ctx.beginPath();ctx.moveTo(cx-1*u,cy+3*u);ctx.lineTo(cx-4*u,cy+8*u);ctx.moveTo(cx+1*u,cy+3*u);ctx.lineTo(cx+4*u,cy+8*u);ctx.stroke()
+  }
+  ctx.restore()
+
+  ctx.save()
+  const particleCount=season==='winter'?22:season==='autumn'?18:season==='spring'?18:12
+  for(let i=0;i<particleCount;i++){
+    const seed=i*17.31+(season==='spring'?2:season==='summer'?5:season==='autumn'?8:11)
+    const x=((Math.sin(seed)*0.5+0.5)*1.08-0.04)*width+Math.sin(time*(0.24+i*0.013)+seed)*12*u
+    const y=top+((time*(season==='winter'?18:season==='autumn'?12:9)+Math.abs(Math.sin(seed*2))*height*0.75+Math.sin(seed)*height*0.2)%height)
+    const drift=Math.sin(time*(0.5+i*0.03)+seed)*0.4
+    ctx.save();ctx.translate(x,y);ctx.rotate(drift)
+    if(season==='winter'){
+      const radius=(1.5+Math.abs(Math.sin(seed))*2.2)*u
+      ctx.strokeStyle=colors.highlight;ctx.fillStyle=colors.highlight;ctx.globalAlpha=0.42+0.28*(0.5+0.5*Math.sin(time*1.2+seed))
+      if(i%3===0){
+        ctx.lineWidth=.8*u;ctx.lineCap='round'
+        for(let ray=0;ray<3;ray++){const angle=ray*Math.PI/3;ctx.beginPath();ctx.moveTo(Math.cos(angle)*-radius,Math.sin(angle)*-radius);ctx.lineTo(Math.cos(angle)*radius,Math.sin(angle)*radius);ctx.stroke()}
+        ctx.beginPath();ctx.arc(0,0,.7*u,0,Math.PI*2);ctx.fill()
+      }else{ctx.beginPath();ctx.arc(0,0,radius,0,Math.PI*2);ctx.fill()}
+    }else if(season==='spring'){
+      ctx.fillStyle=colors.detail;ctx.globalAlpha=0.38+0.22*(0.5+0.5*Math.sin(time+seed));ctx.scale(0.65*u,0.65*u);ctx.fill(springPetal)
+      if(i%4===0){ctx.fillStyle=colors.highlight;ctx.beginPath();ctx.arc(0,0,1.8*u,0,Math.PI*2);ctx.fill()}
+    }else if(season==='autumn'){
+      ctx.fillStyle=colors.detail;ctx.globalAlpha=0.42+0.22*(0.5+0.5*Math.sin(time+seed));ctx.scale(0.45*u,0.45*u);ctx.fill(autumnLeaf);ctx.strokeStyle=colors.highlight;ctx.lineWidth=1.2;ctx.stroke(autumnVein);ctx.beginPath();ctx.moveTo(8,-1);ctx.lineTo(13,-4);ctx.stroke()
+    }else{
+      ctx.fillStyle=colors.highlight;ctx.globalAlpha=0.16+0.28*(0.5+0.5*Math.sin(time*1.8+seed));ctx.beginPath();ctx.arc(0,0,5*u,0,Math.PI*2);ctx.fill();ctx.fillStyle=colors.detail;ctx.globalAlpha=0.75;ctx.beginPath();ctx.arc(0,0,1.2*u,0,Math.PI*2);ctx.fill();if(i%3===0){ctx.strokeStyle=colors.detail;ctx.lineWidth=.7*u;ctx.beginPath();ctx.ellipse(-3*u,-2*u,4*u,1.5*u,-.35,0,Math.PI*2);ctx.ellipse(3*u,-2*u,4*u,1.5*u,.35,0,Math.PI*2);ctx.stroke()}
+    }
+    ctx.restore()
+  }
+  ctx.restore()
+
+  ctx.save()
+  const groundY=bottom-10*u
+  ctx.globalAlpha=mode==='day'?0.34:0.26
+  ctx.strokeStyle=colors.shadow
+  ctx.lineWidth=1.1*u
+  ctx.lineCap='round'
+  for(let i=0;i<7;i++){
+    const gx=(0.08+i*0.13)*width
+    ctx.beginPath()
+    ctx.moveTo(gx,groundY+Math.sin(i*2.4)*2*u)
+    ctx.quadraticCurveTo(gx+8*u,groundY-5*u,gx+17*u,groundY+Math.cos(i)*2*u)
+    ctx.stroke()
+  }
+  if(season==='winter'){
+    ctx.fillStyle=colors.highlight
+    ctx.globalAlpha=0.25
+    ctx.beginPath();ctx.ellipse(width*.18,groundY+3*u,width*.16,8*u,0,0,Math.PI*2);ctx.fill()
+  }else if(season==='autumn'){
+    ctx.fillStyle=colors.detail
+    ctx.globalAlpha=0.42
+    for(let i=0;i<7;i++){const gx=width*(.12+i*.12);ctx.save();ctx.translate(gx,groundY+3*u);ctx.rotate(i*.7);ctx.scale(.34*u,.34*u);ctx.fill(autumnLeaf);ctx.restore()}
+  }else if(season==='spring'){
+    ctx.fillStyle=colors.detail
+    ctx.globalAlpha=0.34
+    for(let i=0;i<5;i++){const gx=width*(.1+i*.17);ctx.beginPath();ctx.arc(gx,groundY+2*u,2.5*u,0,Math.PI*2);ctx.fill()}
+  }
+  ctx.restore()
+}
+
+function drawSeasonFloorDetails(ctx:CanvasRenderingContext2D,width:number,top:number,bottom:number,u:number,mode:'day'|'night',season:SiameseSeason){
+  if(season==='summer')return
+  const colors=siameseSeasonPalettes[mode==='day'?'light':'dark'][season]
+  const height=Math.max(0,bottom-top)
+  ctx.save()
+  for(const seed of MOON_DUST_SEEDS){
+    const x=width-26*u-(seed.nx-0.46)*Math.min(width*0.7,700*u)
+    const y=top+height*(0.46+seed.ny*0.73)
+    ctx.save()
+    ctx.translate(x,y)
+    ctx.rotate(seed.phase)
+    ctx.scale(u,u)
+    ctx.globalAlpha=seed.warm?0.66:0.48
+    if(season==='winter'){
+      ctx.fillStyle=colors.highlight
+      ctx.beginPath()
+      ctx.ellipse(0,0,seed.r*1.15,0.72,0,0,Math.PI*2)
+      ctx.fill()
+    }else{
+      ctx.scale(seed.r*0.46,seed.r*0.46)
+      ctx.fillStyle=colors.shadow
+      ctx.beginPath()
+      ctx.ellipse(0,2,season==='spring'?5.4:9,2.1,0,0,Math.PI*2)
+      ctx.fill()
+      ctx.fillStyle=colors.detail
+      ctx.fill(season==='spring'?springPetal:autumnLeaf)
+      if(season==='autumn'){
+        ctx.strokeStyle=colors.highlight
+        ctx.lineWidth=0.8
+        ctx.stroke(autumnVein)
+      }
+    }
+    ctx.restore()
+  }
+  ctx.restore()
+}
+
+// The off-screen light source casts pane-shaped light onto the floor plane.
 function drawWindowLightProjection(
   ctx:CanvasRenderingContext2D,
   width:number,
@@ -646,11 +834,14 @@ function drawWindowLightProjection(
   time:number,
   u:number,
   mode:'day'|'night',
+  season:SiameseSeason,
 ){
+  const colors=siameseSeasonPalettes[mode==='day'?'light':'dark'][season]
+  const strength=mode==='day'?1:0.73
   const playTop=Math.max(0,topbarBottom)
   const playH=Math.max(180,footerTop-playTop)
-  const projW=Math.min(width*0.46,430*u)
-  const projH=Math.min(playH*0.58,310*u)
+  const projW=Math.min(width*0.47,535*u)
+  const projH=Math.min(playH*0.58,370*u)
   const originX=width-16*u
   const originY=playTop+14*u
   const sway=Math.sin(time*0.32)*3.5*u
@@ -682,15 +873,9 @@ function drawWindowLightProjection(
   const washCenter=mapPt(0.45,0.42)
   const washRadius=Math.max(projW,projH)*0.96
   const wash=ctx.createRadialGradient(washCenter[0],washCenter[1],washRadius*0.05,washCenter[0],washCenter[1],washRadius)
-  if(mode==='day'){
-    wash.addColorStop(0,`rgba(255, 229, 170, ${(0.17*lightIntensity).toFixed(3)})`)
-    wash.addColorStop(0.55,`rgba(255, 236, 194, ${(0.07*lightIntensity).toFixed(3)})`)
-    wash.addColorStop(1,'rgba(255, 244, 218, 0)')
-  }else{
-    wash.addColorStop(0,`rgba(186, 206, 255, ${(0.11*lightIntensity).toFixed(3)})`)
-    wash.addColorStop(0.52,`rgba(146, 168, 232, ${(0.045*lightIntensity).toFixed(3)})`)
-    wash.addColorStop(1,'rgba(17, 22, 38, 0)')
-  }
+  wash.addColorStop(0,'rgba('+colors.wash+','+0.24*lightIntensity*strength+')')
+  wash.addColorStop(0.53,'rgba('+colors.wash+','+0.09*lightIntensity*strength+')')
+  wash.addColorStop(1,'rgba('+colors.wash+',0)')
   ctx.fillStyle=wash
   ctx.beginPath()
   ctx.arc(washCenter[0],washCenter[1],washRadius,0,Math.PI*2)
@@ -700,15 +885,9 @@ function drawWindowLightProjection(
   const srcPt=mapPt(0,0)
   const farPt=mapPt(1.04,1.02)
   const paneGrad=ctx.createLinearGradient(srcPt[0],srcPt[1],farPt[0],farPt[1])
-  if(mode==='day'){
-    paneGrad.addColorStop(0,`rgba(255, 234, 176, ${(0.24*lightIntensity).toFixed(3)})`)
-    paneGrad.addColorStop(0.52,`rgba(255, 238, 194, ${(0.14*lightIntensity).toFixed(3)})`)
-    paneGrad.addColorStop(1,'rgba(255, 242, 212, 0.015)')
-  }else{
-    paneGrad.addColorStop(0,`rgba(210, 224, 255, ${(0.13*lightIntensity).toFixed(3)})`)
-    paneGrad.addColorStop(0.45,`rgba(174, 194, 248, ${(0.075*lightIntensity).toFixed(3)})`)
-    paneGrad.addColorStop(1,'rgba(140, 162, 228, 0.01)')
-  }
+  paneGrad.addColorStop(0,'rgba('+colors.light+','+0.37*lightIntensity*strength+')')
+  paneGrad.addColorStop(0.48,'rgba('+colors.wash+','+0.23*lightIntensity*strength+')')
+  paneGrad.addColorStop(1,'rgba('+colors.light+',0.012)')
 
   const panes:[number,number,number,number][]=[
     [0.04,0.04,0.45,0.45],
@@ -764,7 +943,17 @@ function drawWindowLightProjection(
   ctx.save()
   ctx.translate(branchPt[0],branchPt[1])
   ctx.rotate(-0.42+leafSway)
-  ctx.fillStyle=mode==='day'?'rgba(152, 128, 112, 0.062)':'rgba(10, 14, 28, 0.22)'
+  ctx.globalAlpha=mode==='day'?0.13:0.27
+  ctx.fillStyle=colors.shadow
+  ctx.strokeStyle=colors.shadow
+  ctx.lineWidth=(season==='summer'?3.8:2)*u
+  ctx.lineCap='round'
+  ctx.beginPath()
+  ctx.moveTo(15*u,-16*u)
+  ctx.quadraticCurveTo(-32*u,2*u,-83*u,41*u)
+  ctx.moveTo(-42*u,16*u)
+  ctx.quadraticCurveTo(-56*u,8*u,-64*u,7*u)
+  ctx.stroke()
   const leafSpecs:[number,number,number,number,number][]=[
     [-26*u,12*u,24*u,9*u,-0.35],
     [-58*u,26*u,21*u,8*u,0.22],
@@ -772,8 +961,20 @@ function drawWindowLightProjection(
     [-84*u,38*u,17*u,6.8*u,0.15],
   ]
   for(const [lx,ly,lrx,lry,lrot] of leafSpecs){
+    if(season==='winter')break
+    if(season==='autumn'&&lrx===24*u)continue
     ctx.beginPath()
-    ctx.ellipse(lx,ly,lrx,lry,lrot,0,Math.PI*2)
+    if(season==='spring'){
+      for(let i=0;i<5;i++){
+        const angle=i*Math.PI*0.4
+        const x=lx+Math.cos(angle)*4*u
+        const y=ly+Math.sin(angle)*3*u
+        ctx.moveTo(x+3.2*u,y)
+        ctx.ellipse(x,y,3.2*u,2.5*u,0,0,Math.PI*2)
+      }
+    }else{
+      ctx.ellipse(lx,ly,lrx,lry,lrot,0,Math.PI*2)
+    }
     ctx.fill()
   }
   ctx.restore()
@@ -790,12 +991,17 @@ export function drawNightSkyBackdrop(
   time:number,
   u:number,
   palette:SiameseCanvasPalette,
+  season:SiameseSeason,
 ){
   const playTop=Math.max(0,topbarBottom)
   const playH=Math.max(160,footerTop-playTop)
 
+  drawSeasonAtmosphere(ctx,width,height,'night',season)
+  drawSeasonTreeAndParticles(ctx,width,topbarBottom,footerTop,u,'night',season,time)
+
   // 1) Oblique cool moonlight streaming through an off-screen upper-right window onto the 2D floor plane
-  drawWindowLightProjection(ctx,width,topbarBottom,footerTop,time,u,'night')
+  drawWindowLightProjection(ctx,width,topbarBottom,footerTop,time,u,'night',season)
+  drawSeasonFloorDetails(ctx,width,topbarBottom,footerTop,u,'night',season)
 
   // 2) Cozy warm bedside night-light halo gently breathing in the bottom-right sleeping corner
   ctx.save()
@@ -820,17 +1026,18 @@ export function drawNightSkyBackdrop(
     const sy=playTop+st.ny*playH+Math.cos(time*0.28+st.phase)*6*u
     const twinkle=0.14+0.42*(0.5+0.5*Math.sin(time*st.speed+st.phase))
     ctx.globalAlpha=twinkle
-    ctx.fillStyle=st.warm?palette.moonColor:palette.sparkle
+    ctx.fillStyle=siameseSeasonPalettes.dark[season].highlight
     ctx.beginPath()
     ctx.arc(sx,sy,st.r*u,0,Math.PI*2)
     ctx.fill()
   }
   ctx.restore()
 
-  // 4) Ambient warm firefly motes drifting calmly across the entire planar room
+  if(season!=='summer')return
+  // Ambient fireflies drift through the summer light.
   ctx.save()
   for(let i=0;i<5;i++){
-    const fx=(0.20+i*0.18)*width+Math.sin(time*(0.42+i*0.10)+i*2.1)*34*u
+    const fx=(0.55+i*0.095)*width+Math.sin(time*(0.42+i*0.10)+i*2.1)*28*u
     const fy=playTop+playH*(0.24+(i%3)*0.27)+Math.cos(time*(0.58+i*0.09)+i*1.4)*18*u
     const glow=0.20+0.46*(0.5+0.5*Math.sin(time*(1.5+i*0.32)+i*1.8))
     ctx.globalAlpha=glow
@@ -859,12 +1066,17 @@ export function drawDaySkyBackdrop(
   time:number,
   u:number,
   palette:SiameseCanvasPalette,
+  season:SiameseSeason,
 ){
   const playTop=Math.max(0,topbarBottom)
   const playH=Math.max(160,Math.min(height-24,footerTop)-playTop)
 
+  drawSeasonAtmosphere(ctx,width,height,'day',season)
+  drawSeasonTreeAndParticles(ctx,width,topbarBottom,footerTop,u,'day',season,time)
+
   // 1) Warm morning/afternoon sunlight streaming through an off-screen upper-right window onto the 2D plane
-  drawWindowLightProjection(ctx,width,topbarBottom,footerTop,time,u,'day')
+  drawWindowLightProjection(ctx,width,topbarBottom,footerTop,time,u,'day',season)
+  drawSeasonFloorDetails(ctx,width,topbarBottom,footerTop,u,'day',season)
 
   // 2) Gentle sunlit dust motes & pastel blossom petals drifting lazily across the sunlit planar mat
   ctx.save()
@@ -873,10 +1085,10 @@ export function drawDaySkyBackdrop(
     const my=playTop+24*u+((time*(6.5+i*1.2)+i*88)%Math.max(120,playH-40*u))
     const alpha=0.20+0.34*(0.5+0.5*Math.sin(time*(1.15+i*0.26)+i))
     ctx.globalAlpha=alpha
-    if(i%3!==1){
+    if(season!=='spring'||i%3!==1){
       const mr=6.5*u
       const mg=ctx.createRadialGradient(mx,my,0.6*u,mx,my,mr)
-      mg.addColorStop(0,palette.sunCore)
+      mg.addColorStop(0,siameseSeasonPalettes.light[season].highlight)
       mg.addColorStop(1,'rgba(255, 228, 160, 0)')
       ctx.fillStyle=mg
       ctx.beginPath()
@@ -1708,7 +1920,6 @@ export function drawControlItem(
     ctx.translate(0,-5*u)
     drawMoonBell(ctx,0.8*u,palette,item.held?-item.swingAngle*0.35:0.05)
   }
-
   ctx.restore()
 }
 
