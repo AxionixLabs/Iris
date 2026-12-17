@@ -1,16 +1,13 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading;
-using System.Web.Script.Serialization;
 
 internal static class IdleUpdateProbe
 {
     private const string Version = "0.2.6";
-    private const string PackageUrl = "https://github.com/AxionixLabs/Iris/releases/download/v0.2.6/Iris-0.2.6-ab1234.zip";
-    private static readonly string Sha256 = new string('a', 64);
+    private const string PackageUrl = "https://packages.example.test/iris/releases/0.2.6/Iris-0.2.6-ab1234.zip";
     private const long Bytes = 10534511;
 
     private static void Main(string[] args)
@@ -29,7 +26,7 @@ internal static class IdleUpdateProbe
         string workspace = Path.GetFullPath(args[1]);
         var host = Assembly.LoadFrom(Path.Combine(build, "Iris.Native.exe"));
         Type startup = host.GetType("Iris.Native.UpdateStartup", true);
-        Type release = host.GetType("Iris.Native.StableUpdateRelease", true);
+        Type update = host.GetType("Iris.Native.UpdateService", true);
         const uint ThreeHours = 3 * 60 * 60 * 1000;
         Require(!(bool)Call(startup, "IsIdleForAutomaticRestart", ThreeHours, 1u), "3 hours minus 1 ms");
         Require((bool)Call(startup, "IsIdleForAutomaticRestart", ThreeHours, 0u), "exactly 3 hours");
@@ -37,40 +34,20 @@ internal static class IdleUpdateProbe
         Require((bool)Call(startup, "IsIdleForAutomaticRestart", ThreeHours - 1u, UInt32.MaxValue), "32-bit tick rollover");
         Require(!(bool)Call(startup, "IsIdleForAutomaticRestart", 1u, 2u), "future input timestamp");
 
-        Require((string)Call(release, "GetMetadataUrl", Version, PackageUrl) ==
-            "https://api.github.com/repos/AxionixLabs/Iris/releases/tags/v0.2.6", "canonical metadata URL");
-        Reject(() => Call(release, "GetMetadataUrl", Version, PackageUrl.Replace("AxionixLabs", "other")));
-        Reject(() => Call(release, "GetMetadataUrl", Version, PackageUrl.Replace("https:", "http:")));
-        Reject(() => Call(release, "GetMetadataUrl", "0.2.6-debug", PackageUrl));
-        var asset = new Dictionary<string, object>
-        {
-            { "state", "uploaded" }, { "browser_download_url", PackageUrl },
-            { "size", Bytes }, { "digest", "sha256:" + Sha256 }
-        };
-        var metadata = new Dictionary<string, object>
-        {
-            { "tag_name", "v" + Version }, { "draft", false }, { "prerelease", false },
-            { "assets", new[] { asset } }
-        };
-        Action verify = () => Call(release, "Verify", new JavaScriptSerializer().Serialize(metadata), Version, PackageUrl, Bytes, Sha256);
-        verify();
-        metadata["draft"] = true;
-        Reject(verify);
-        metadata["draft"] = false;
-        metadata["prerelease"] = true;
-        Reject(verify);
-        metadata["prerelease"] = false;
-        asset["state"] = "starter";
-        Reject(verify);
-        asset["state"] = "uploaded";
-        asset["size"] = Bytes + 1;
-        Reject(verify);
-        asset["size"] = Bytes;
-        asset["digest"] = "sha256:" + new string('b', 64);
-        Reject(verify);
-        Require((bool)Call(release, "IsDownloadRedirect", new Uri("https://release-assets.githubusercontent.com/path")), "GitHub CDN");
-        Require(!(bool)Call(release, "IsDownloadRedirect", new Uri("http://release-assets.githubusercontent.com/path")), "HTTP redirect");
-        Require(!(bool)Call(release, "IsDownloadRedirect", new Uri("https://github.com.example.org/path")), "foreign redirect");
+        Require((bool)Call(update, "CanCheckInBackground", "https://horizon.example.test/deskflow/Version", false), "HTTPS version endpoint");
+        Require(!(bool)Call(update, "CanCheckInBackground", "http://horizon.example.test/deskflow/Version", false), "HTTP version endpoint");
+        Require((bool)Call(update, "CanCheckInBackground", "http://127.0.0.1:8011/deskflow/Version", true), "local debug endpoint");
+        Require(!(bool)Call(update, "CanCheckInBackground", "https://horizon.example.test/deskflow/Version", true), "non-local debug endpoint");
+        Call(update, "ValidateBackgroundRelease", Version, PackageUrl, Bytes, false);
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl.Replace("https:", "http:"), Bytes, false));
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl.Replace("https://", "https://user@"), Bytes, false));
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl + "#fragment", Bytes, false));
+        Reject(() => Call(update, "ValidateBackgroundRelease", "0.2.6-debug", PackageUrl, Bytes, false));
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl, 0L, false));
+        const string DebugPackage = "http://127.0.0.1:8011/Iris-0.2.6-debug.zip";
+        Call(update, "ValidateBackgroundRelease", "0.2.6-debug", DebugPackage, Bytes, true);
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, DebugPackage, Bytes, true));
+        Reject(() => Call(update, "ValidateBackgroundRelease", "0.2.6-debug", PackageUrl, Bytes, true));
         Console.WriteLine("PASS idle threshold and stable release validation");
 
         string fixture = Path.Combine(workspace, Guid.NewGuid().ToString("N"));

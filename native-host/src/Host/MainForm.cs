@@ -322,6 +322,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         private string ResolveUpdateEndpoint()
         {
+            if (AnalysisEndpointEffectiveMode == "online")
+            {
+                string configuredEndpoint = UpdateService.ResolveEndpoint(
+                    Environment.GetEnvironmentVariable("IRIS_UPDATE_SERVICE_URL"));
+                if (configuredEndpoint.StartsWith("https://", StringComparison.Ordinal))
+                    return configuredEndpoint;
+            }
             return UpdateService.ResolveEndpoint(AnalysisEndpoint);
         }
 

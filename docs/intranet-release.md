@@ -1,0 +1,22 @@
+# Iris 内网打包与发布
+
+从仓库根目录生成 Windows x64 正式制品：
+
+```powershell
+.\native-host\package.ps1 -Version 0.2.6 -ReleaseNotes "填写本次正式更新说明"
+```
+
+打包生成安装器、全量更新 ZIP 和无 BOM 的 UTF-8 `Version.json`。正式清单沿用七个字段 `updateAvailable`、`latestVersion`、`downloadUrl`、`sha256`、`size`、`mandatory`、`releaseNotes`。其中 `downloadUrl` 是同目录的 ZIP 文件名，`size` 和 `sha256` 使用实际 ZIP 的字节数和 SHA-256。
+
+准备内网分发时，先将制品及校验清单复制到制品站的版本目录，核对线上文件，再更新制品站的 `latest.json`。有相同版本的公开目录时，使用新版本号发布变更后的制品。Horizon 读取内网制品站的版本指针，校验清单和 ZIP，再通过现有 `/deskflow/Version?currentVersion=...` 向客户端推荐更新。
+
+## 客户端更新
+
+- 手动查更继续使用 Horizon 接口，并校验下载后的 ZIP 大小和 SHA-256。
+- 正式版后台更新要求 Horizon 查更接口与 ZIP 地址使用客户端信任的 HTTPS，直接返回响应。设置进程环境变量 `IRIS_UPDATE_SERVICE_URL` 为 HTTPS Horizon 服务地址，可覆盖「线上」模式的默认查更地址。使用现有内网 HTTP 地址的客户端继续手动更新。
+- 已安全暂存的正式更新可以在下次启动时应用。客户端持续运行时，当前登录会话连续闲置三小时且无阻塞任务，Iris 会后台重启。候选版完成 WebView2 与原生桥验收后才会切换版本指针，退出或超时会恢复旧版。
+- 调试包的后台下载仍使用本机回环地址和 `-debug` 版本。
+
+## 验收
+
+先核对安装器、更新 ZIP、七字段清单及 SHA-256。分发后，从目标客户端网络调用 Horizon 的版本接口，验证旧版本获得新版本与正确的 ZIP，当前版本返回无更新。使用已启用启动验收逻辑的安装版验证候选版就绪、提前退出和超时。可编译运行 `native-host/tests/IdleUpdateProbe.cs`，验证正式与调试下载条件、闲置时间边界和后台重启助手。

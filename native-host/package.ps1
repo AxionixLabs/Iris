@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipBuild,
     [Alias('Version')]
     [string]$VersionOverride = '',
@@ -7,16 +7,20 @@ param(
     [string]$OutputRoot = '',
     [switch]$DebugPackage,
     [switch]$PassThru,
-    [string]$BuildDirectory = (Join-Path $PSScriptRoot 'bin')
+    [string]$BuildDirectory = '',
+    [string]$IrisRoot = (Split-Path -Parent $PSScriptRoot)
 )
 
 $ErrorActionPreference = 'Stop'
 
-$hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$repoRoot = Split-Path -Parent $hostRoot
+$repoRoot = (Resolve-Path -LiteralPath $IrisRoot -ErrorAction Stop).ProviderPath
+$hostRoot = Join-Path $repoRoot 'native-host'
+if ([string]::IsNullOrWhiteSpace($BuildDirectory)) { $BuildDirectory = Join-Path $hostRoot 'bin' }
 $binRoot = [IO.Path]::GetFullPath($BuildDirectory)
 $distBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     Join-Path $repoRoot 'dist'
+} elseif ([IO.Path]::IsPathRooted($OutputRoot)) {
+    [IO.Path]::GetFullPath($OutputRoot)
 } else {
     [IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
 }
@@ -35,6 +39,14 @@ $normalizedReleaseNotes = @($ReleaseNotes | ForEach-Object {
 })
 if (-not $normalizedReleaseNotes.Count) {
     throw 'ReleaseNotes is required. Provide at least one non-empty update note.'
+}
+if (-not $DebugPackage) {
+    if ($normalizedReleaseNotes.Count -gt 20) { throw 'At most 20 release notes are allowed.' }
+    foreach ($note in $normalizedReleaseNotes) {
+        if ($note -match '[\x00-\x1f]' -or [Text.Encoding]::UTF32.GetByteCount($note) -gt 800) {
+            throw 'Each release note must be a single line of at most 200 Unicode characters.'
+        }
+    }
 }
 $distRoot = $null
 $output = $null
@@ -74,6 +86,10 @@ if ($builtDebug -ne [bool]$DebugPackage) {
 }
 
 try {
+    if (-not $DebugPackage -and ($builtVersionInfo.channel -cne 'stable' -or
+        $builtVersionInfo.debugVersionEditable -isnot [bool])) {
+        throw 'Intranet publication requires an explicitly marked stable build.'
+    }
     $uninstallerContent = [IO.File]::ReadAllText($uninstallerSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($uninstallerBuildSource, $uninstallerContent, [Text.UTF8Encoding]::new($false))
     & $compiler `
@@ -104,6 +120,23 @@ try {
         (Join-Path $binRoot 'frontend')
     )
     Compress-Archive -Path $packageInputs -DestinationPath $payload -CompressionLevel Optimal
+    if (-not $DebugPackage) {
+        if ((Get-Item -LiteralPath $payload).Length -gt 512MB) { throw 'ZIP exceeds the 512 MiB client limit.' }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead($payload)
+        try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            foreach ($entry in @('Iris.Native.exe', 'Iris.Updater.exe', 'frontend/dist/index.html', 'version.json')) {
+                if ($entries -cnotcontains $entry) { throw "Missing ZIP entry: $entry" }
+            }
+            $reader = [IO.StreamReader]::new($zip.GetEntry('version.json').Open())
+            try { $embedded = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($embedded.version -cne $version -or $embedded.channel -cne 'stable' -or
+                $embedded.debugVersionEditable -isnot [bool] -or $embedded.debugVersionEditable) {
+                throw 'ZIP version or channel mismatch.'
+            }
+        } finally { $zip.Dispose() }
+    }
     $releaseHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashSuffix = $releaseHash.Substring($releaseHash.Length - 6)
     $outputArgument = '/out:' + $installerBinary
@@ -132,6 +165,9 @@ try {
     $installerHashSuffix = $installerHash.Substring($installerHash.Length - 6)
     $packageName = "Iris-{0}-{1}" -f $version, $installerHashSuffix
     $distRoot = Join-Path $distBase $packageName
+    if (-not $DebugPackage -and (Test-Path -LiteralPath $distRoot)) {
+        throw "Package already exists. Choose another -OutputRoot to preserve existing files: $distRoot"
+    }
     New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
     $output = Join-Path $distRoot ($packageName + '.exe')
     Copy-Item -LiteralPath $installerBinary -Destination $output -Force
@@ -154,7 +190,43 @@ try {
         mandatory = $false
         releaseNotes = $normalizedReleaseNotes
     }
-    [IO.File]::WriteAllText($updateResponse, ($response | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    [IO.File]::WriteAllText($updateResponse, ($response | ConvertTo-Json -Depth 5), $utf8)
+    if ((Get-Item -LiteralPath $updateResponse).Length -gt 65536) { throw 'Version.json exceeds 64 KiB.' }
+    if ($response.sha256 -ne $releaseHash) { throw 'ZIP copy failed verification.' }
+
+    # Preserve the existing package layout and PassThru. Publish only the releases subtree.
+    $releaseRoot = Join-Path $distRoot 'releases'
+    $versionRoot = Join-Path $releaseRoot $version
+    New-Item -ItemType Directory -Path $versionRoot -Force | Out-Null
+    $metadataHash = (Get-FileHash -LiteralPath $updateResponse -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hashes = [ordered]@{}
+    $hashes[$releasePackage] = $releaseHash
+    $hashes[$output] = $installerHash
+    $hashes[$updateResponse] = $metadataHash
+    $checksums = foreach ($item in $hashes.GetEnumerator()) {
+        $name = [IO.Path]::GetFileName($item.Key)
+        $destination = Join-Path $versionRoot $name
+        [IO.File]::Copy($item.Key, $destination, $false)
+        if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $item.Value) {
+            throw "Staged file failed SHA-256 verification: $name"
+        }
+        '{0}  {1}' -f $item.Value, $name
+    }
+    [IO.File]::WriteAllLines((Join-Path $versionRoot 'SHA256SUMS.txt'), [string[]]$checksums, $utf8)
+    $pointer = [ordered]@{
+        enabled = $true
+        version = $version
+        manifest = "$version/Version.json"
+        metadataSha256 = $metadataHash
+    }
+    $latest = Join-Path $releaseRoot 'latest.json'
+    $pending = Join-Path $releaseRoot 'latest.json.tmp'
+    [IO.File]::WriteAllText($pending, ($pointer | ConvertTo-Json -Depth 3), $utf8)
+    [IO.File]::Move($pending, $latest)
+    Write-Host "Intranet release (local only): $releaseRoot"
+    Write-Host "Copy $version to Z:\iris\releases first, then replace latest.json."
+
 }
 finally {
     if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
