@@ -13,6 +13,13 @@ namespace Iris.Native
         internal const string ProbeArgument = "--update-startup-probe";
         private const string TransitionMutex = "Local\\Iris.Native.UpdateStartup";
         private const int StartupTimeoutMilliseconds = 30000;
+        private const uint AutomaticRestartIdleMilliseconds = 3 * 60 * 60 * 1000;
+
+        internal static bool IsIdleForAutomaticRestart(uint now, uint lastInput)
+        {
+            uint elapsed = unchecked(now - lastInput);
+            return elapsed >= AutomaticRestartIdleMilliseconds && elapsed <= Int32.MaxValue;
+        }
 
         internal static void Schedule(string root, string version, string target, string currentPath)
         {

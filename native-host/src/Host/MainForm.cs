@@ -85,6 +85,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private readonly ApiRouter router;
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
+        private readonly System.Windows.Forms.Timer updateRestartTimer;
+        private int activeRpcCalls;
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
         private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
         private readonly System.Windows.Forms.Timer aetherDisposeTimer;
@@ -189,6 +191,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
+            updateRestartTimer = new System.Windows.Forms.Timer { Interval = 30000 };
+            updateRestartTimer.Tick += delegate { TryRestartForIdleUpdate(); };
             releases = new ReleaseArtifactService(platform.Paths, devices);
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates,
                 releases, platform.Desktop, new PcLogService(new WindowsInstalledAppLocator(),
@@ -722,9 +726,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             else
             {
                 RestoreStartupWindow();
-                if (!previewUpdate && packagedApplication && ApplicationVersion.DebugVersionEditable &&
+                if (!previewUpdate && packagedApplication &&
                     File.Exists(platform.Paths.StableLauncherPath))
+                {
                     updates.StartBackgroundChecks();
+                    if (!ApplicationVersion.DebugVersionEditable) updateRestartTimer.Start();
+                }
             }
             if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
         }
@@ -904,6 +911,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 { "kind", "rpc-result" }, { "id", requestId }
             };
+            activeRpcCalls++;
             try
             {
                 response["ok"] = true;
@@ -965,6 +973,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 response["ok"] = false;
                 response["error"] = exception.InnerException != null ? exception.InnerException.Message : exception.Message;
             }
+            finally { activeRpcCalls--; }
             NativeLog.Event("rpc.complete", new Dictionary<string, object>
             {
                 { "id", requestId }, { "method", method }, { "elapsed_ms", rpcTimer.ElapsedMilliseconds },
@@ -1928,7 +1937,29 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     { "ok", false },
                     { "requires_restart_confirmation", true }
                 };
-            Dictionary<string, object> result = updates.BeginApply(Process.GetCurrentProcess().Id);
+            return RestartForUpdate(false);
+        }
+
+        private void TryRestartForIdleUpdate()
+        {
+            if (quitting || !updates.AutomaticRestartReady || activeRpcCalls != 0 ||
+                screenshotActive || windowTransition != null || releases.HasTransferInProgress ||
+                webViewDialogs.Values.Any(dialog => dialog.Visible)) return;
+
+            var input = new NativeMethods.LastInputInfo { Size = (uint)Marshal.SizeOf(typeof(NativeMethods.LastInputInfo)) };
+            if (!NativeMethods.GetLastInputInfo(ref input) ||
+                !UpdateStartup.IsIdleForAutomaticRestart(unchecked((uint)Environment.TickCount), input.Tick) ||
+                devices.HasCaptureInProgress()) return;
+
+            // 采集状态检查可能等待设备锁，真正发起重启前重读当前会话的最后输入。
+            if (!NativeMethods.GetLastInputInfo(ref input) ||
+                !UpdateStartup.IsIdleForAutomaticRestart(unchecked((uint)Environment.TickCount), input.Tick)) return;
+            RestartForUpdate(true);
+        }
+
+        private Dictionary<string, object> RestartForUpdate(bool automatic)
+        {
+            Dictionary<string, object> result = updates.BeginApply(Process.GetCurrentProcess().Id, automatic);
             object raw;
             if (result.TryGetValue("ok", out raw) && JsonUtil.BoolValue(raw, false))
                 BeginInvoke(new Action(QuitApplication));
@@ -2817,6 +2848,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (quitting) return;
             quitting = true;
+            updateRestartTimer.Dispose();
             updates.StopBackgroundChecks();
             CancelWindowTransition();
             Stopwatch shutdown = Stopwatch.StartNew();

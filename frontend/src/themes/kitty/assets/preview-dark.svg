@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="kid-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b1816"/>
+      <stop offset="100%" stop-color="#2c241e"/>
+    </linearGradient>
+    <radialGradient id="kid-glow" cx="50%" cy="62%" r="55%">
+      <stop offset="0%" stop-color="#f0b06a" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#f0b06a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#kid-bg)"/>
+  <rect width="320" height="200" fill="url(#kid-glow)"/>
+  <!-- Cozy cushion -->
+  <ellipse cx="160" cy="176" rx="116" ry="38" fill="#58483c"/>
+  <ellipse cx="160" cy="176" rx="108" ry="32" fill="none" stroke="#a88b70" stroke-dasharray="5 5" stroke-width="1.6"/>
+  <!-- Sleeping/curled orange tabby cat -->
+  <g transform="translate(160,118)">
+    <!-- Tail curled forward -->
+    <path d="M 48 16 C 72 16, 76 36, 48 40 C 26 43, 8 34, -8 30" fill="none" stroke="#e9b47b" stroke-width="15" stroke-linecap="round"/>
+    <path d="M 55 24 L 64 26 M 44 34 L 46 42" stroke="#c4874e" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- Ears -->
+    <path d="M-38 -22 L-48 -56 L-12 -38 Z" fill="#e9b47b" stroke="#4a3427" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-36 -26 L-42 -47 L-19 -36 Z" fill="#de8b76" fill-opacity="0.7"/>
+    <path d="M38 -22 L48 -56 L12 -38 Z" fill="#e9b47b" stroke="#4a3427" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M36 -26 L42 -47 L19 -36 Z" fill="#de8b76" fill-opacity="0.7"/>
+    <!-- Head & body -->
+    <ellipse cx="0" cy="18" rx="58" ry="32" fill="#e9b47b" stroke="#4a3427" stroke-width="2.2"/>
+    <ellipse cx="0" cy="-6" rx="46" ry="37" fill="#e9b47b" stroke="#4a3427" stroke-width="2.2"/>
+    <!-- Cream muzzle & chest -->
+    <ellipse cx="0" cy="8" rx="26" ry="18" fill="#fff0d7"/>
+    <!-- Forehead tabby stripes -->
+    <path d="M0 -39 L0 -26 M-11 -37 L-7 -27 M11 -37 L7 -27" stroke="#c4874e" stroke-width="3.2" stroke-linecap="round"/>
+    <!-- Happy closed eyes -->
+    <path d="M-23 -4 Q-16 -10 -9 -4" fill="none" stroke="#4a3427" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M9 -4 Q16 -10 23 -4" fill="none" stroke="#4a3427" stroke-width="2.4" stroke-linecap="round"/>
+    <!-- Rosy cheeks & tiny nose -->
+    <ellipse cx="-26" cy="4" rx="7" ry="4" fill="#de8b76" fill-opacity="0.65"/>
+    <ellipse cx="26" cy="4" rx="7" ry="4" fill="#de8b76" fill-opacity="0.65"/>
+    <polygon points="-4,4 4,4 0,9" fill="#de8b76"/>
+    <path d="M-6 11 Q-3 15 0 11 Q3 15 6 11" fill="none" stroke="#4a3427" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <!-- Subtle paw prints -->
+  <g fill="#f0b06a" fill-opacity="0.22" transform="translate(46,42) rotate(-18)">
+    <ellipse cx="0" cy="6" rx="6" ry="5"/>
+    <circle cx="-6" cy="-2" r="2.2"/><circle cx="0" cy="-4" r="2.2"/><circle cx="6" cy="-2" r="2.2"/>
+  </g>
+  <g fill="#f0b06a" fill-opacity="0.18" transform="translate(268,54) rotate(22)">
+    <ellipse cx="0" cy="6" rx="6" ry="5"/>
+    <circle cx="-6" cy="-2" r="2.2"/><circle cx="0" cy="-4" r="2.2"/><circle cx="6" cy="-2" r="2.2"/>
+  </g>
+</svg>

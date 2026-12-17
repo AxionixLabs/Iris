@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="scd-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0e1324"/>
+      <stop offset="56%" stop-color="#111626"/>
+      <stop offset="100%" stop-color="#1b243f"/>
+    </linearGradient>
+    <radialGradient id="scd-blush" cx="56%" cy="58%" r="52%">
+      <stop offset="0%" stop-color="#3a4b82" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#111626" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#scd-bg)"/>
+  <rect width="320" height="200" fill="url(#scd-blush)"/>
+  <!-- Hand-drawn wavy horizon & dashed bubble frame -->
+  <path d="M10 156 Q 46 149 82 156 T 154 156 T 226 156 T 310 156" fill="none" stroke="#6b7ca8" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round"/>
+  <rect x="26" y="22" width="76" height="44" rx="14" fill="none" stroke="#a7b8f5" stroke-opacity="0.45" stroke-dasharray="6 4" stroke-width="1.8"/>
+  <circle cx="48" cy="44" r="4" fill="#a7b8f5" fill-opacity="0.65"/>
+  <rect x="59" y="40" width="30" height="7" rx="3.5" fill="#a7b8f5" fill-opacity="0.35"/>
+  <!-- Siamese cat -->
+  <g transform="translate(174,116)">
+    <!-- Body -->
+    <path d="M-38 64 C-38 22, -26 6, 0 6 C26 6, 38 22, 38 64 Z" fill="#efe6dc" stroke="#a7b8f5" stroke-opacity="0.4" stroke-width="1.6"/>
+    <!-- Chocolate-point ears -->
+    <path d="M-36 -18 L-48 -58 L-10 -34 Z" fill="#463732"/>
+    <path d="M36 -18 L48 -58 L10 -34 Z" fill="#463732"/>
+    <path d="M-33 -22 L-41 -48 L-16 -32 Z" fill="#6d564e" fill-opacity="0.5"/>
+    <path d="M33 -22 L41 -48 L16 -32 Z" fill="#6d564e" fill-opacity="0.5"/>
+    <!-- Cream head -->
+    <ellipse cx="0" cy="-6" rx="42" ry="34" fill="#f4ebe1"/>
+    <!-- Siamese chocolate face mask -->
+    <ellipse cx="0" cy="-1" rx="27" ry="20" fill="#4a3934"/>
+    <!-- Clear Siamese blue eyes -->
+    <ellipse cx="-12" cy="-4" rx="5.5" ry="6.2" fill="#9bc9ff"/>
+    <ellipse cx="12" cy="-4" rx="5.5" ry="6.2" fill="#9bc9ff"/>
+    <circle cx="-12" cy="-4" r="2.8" fill="#18223d"/>
+    <circle cx="12" cy="-4" r="2.8" fill="#18223d"/>
+    <circle cx="-13.5" cy="-6" r="1.4" fill="#ffffff"/>
+    <circle cx="10.5" cy="-6" r="1.4" fill="#ffffff"/>
+    <!-- Tiny pink nose & whiskers -->
+    <polygon points="-3.5,5 3.5,5 0,8.5" fill="#e59b99"/>
+    <path d="M-24 2 L-46 -1 M-24 7 L-47 8 M24 2 L46 -1 M24 7 L47 8" stroke="#c8beea" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/>
+  </g>
+</svg>

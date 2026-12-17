@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="inkd-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141414"/>
+      <stop offset="65%" stop-color="#1d1d1d"/>
+      <stop offset="100%" stop-color="#171717"/>
+    </linearGradient>
+    <radialGradient id="inkd-moon" cx="72%" cy="28%" r="30%">
+      <stop offset="0%" stop-color="#e5e5e5" stop-opacity="0.88"/>
+      <stop offset="40%" stop-color="#c9c9c9" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#c9c9c9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="inkd-far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#494949" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#171717" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="inkd-mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#666666" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#171717" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#inkd-sky)"/>
+  <rect width="320" height="200" fill="url(#inkd-moon)"/>
+  <circle cx="230" cy="56" r="16" fill="#d8d8d8" fill-opacity="0.85"/>
+  <!-- Far ink mountains -->
+  <path d="M-10 132 Q 46 62 96 96 T 192 84 Q 246 48 330 112 L 330 160 L -10 160 Z" fill="url(#inkd-far)"/>
+  <!-- Mid ink peaks -->
+  <path d="M-10 144 Q 58 84 118 118 Q 168 144 226 102 Q 276 68 330 124 L 330 168 L -10 168 Z" fill="url(#inkd-mid)"/>
+  <!-- Near ridge -->
+  <path d="M0 156 Q 64 116 128 142 L 0 168 Z" fill="#2c2c2c"/>
+  <!-- Calm river mist & reflections -->
+  <rect x="0" y="146" width="320" height="54" fill="#1b1b1b" fill-opacity="0.78"/>
+  <path d="M180 168 L 240 168 M194 176 L 232 176" stroke="#8d8d8d" stroke-opacity="0.38" stroke-width="1.2" stroke-linecap="round"/>
+  <!-- Lone fishing boat -->
+  <g transform="translate(132,158)">
+    <path d="M0 6 Q 16 10 34 4 L 28 9 Q 15 12 4 9 Z" fill="#c8c8c8"/>
+    <path d="M13 6 L 13 -3 Q 16 -6 19 -2 L 18 6 Z" fill="#a8a8a8"/>
+  </g>
+</svg>

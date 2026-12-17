@@ -1,21 +1,78 @@
-.scene-theme-setting {flex-direction:column;align-items:stretch}
-.scene-theme-setting .scene-theme-options {display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--df-style-settings-scene-theme-setting-scene-theme-options-base-gap)}
+.scene-theme-setting {flex-direction:column;align-items:stretch;gap:12px}
+.scene-theme-setting .scene-theme-options {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(144px,1fr));
+  gap:max(12px,var(--df-style-settings-scene-theme-setting-scene-theme-options-base-gap));
+  align-items:stretch;
+  width:100%;
+}
 .scene-theme-option {
   display:flex;
-  align-items:center;
-  gap:var(--df-button-gap);
-  min-height:var(--df-button-size-default);
-  padding:var(--df-style-settings-scene-theme-option-base-padding);
+  flex-direction:column;
+  align-items:stretch;
+  justify-content:flex-start;
+  gap:0;
+  padding:0;
+  margin:0;
   min-width:0;
-  max-width:100%;
-  flex:0 1 auto;
-  white-space:normal;
-  overflow-wrap:anywhere;
+  width:100%;
+  text-align:left;
+  overflow:hidden;
+  cursor:pointer;
+  transition:transform var(--df-control-button-transition-duration) var(--df-control-button-transition-timing),border-color var(--df-control-button-transition-duration) var(--df-control-button-transition-timing),box-shadow var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
 }
-.scene-theme-option:disabled {cursor:default}
-.scene-theme-swatch {width:28px;height:20px;border-radius:var(--df-style-settings-scene-theme-swatch-base-border-radius);border:var(--df-style-settings-scene-theme-swatch-base-border);flex:none}
-.scene-theme-swatch {background:var(--df-region-page)}
+.scene-theme-option:hover:not(:disabled) {
+  transform:translateY(-1px);
+  box-shadow:0 6px 16px color-mix(in srgb,var(--df-color-root-text) 14%,transparent);
+}
+html .app-shell .settings-page .scene-theme-option:is(.active,[aria-pressed="true"]) {
+  border-color:var(--df-accent);
+  box-shadow:0 0 0 1px var(--df-accent),0 6px 16px color-mix(in srgb,var(--df-accent) 18%,transparent);
+}
+.scene-theme-option:disabled {cursor:default;transform:none}
+.scene-theme-swatch {
+  display:block;
+  width:100%;
+  aspect-ratio:16 / 10;
+  border:0;
+  border-radius:0;
+  flex:none;
+  background:var(--df-region-page);
+  background-size:cover;
+  background-position:center;
+  background-repeat:no-repeat;
+}
+.scene-theme-name {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  width:100%;
+  min-width:0;
+  padding:8px 10px;
+  background:var(--df-color-surface);
+  border-top:1px solid color-mix(in srgb,var(--df-color-border) 55%,transparent);
+}
+.scene-theme-name>b {
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:var(--df-text-feature-body);
+}
+.scene-theme-option:is(.active,[aria-pressed="true"]) .scene-theme-name {
+  background:color-mix(in srgb,var(--df-accent) 14%,var(--df-color-surface));
+}
+.scene-theme-check {
+  flex:none;
+  color:var(--df-ui-accent-icon);
+}
 
 @media (max-width:850px) {
   .scene-theme-setting {gap:var(--df-style-settings-scene-theme-setting-narrow-window-gap)}
+  .scene-theme-setting .scene-theme-options {grid-template-columns:repeat(auto-fill,minmax(124px,1fr))}
+}
+@media (prefers-reduced-motion:reduce) {
+  .scene-theme-option {transition:none}
+  .scene-theme-option:hover:not(:disabled) {transform:none}
 }

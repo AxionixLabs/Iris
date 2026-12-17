@@ -24,7 +24,7 @@ export function themePackageAssets():Plugin {
     const variables=resolveThemeVariables(manifest,tone) as Record<string,string>
     let value=manifest.regions[tone].page
     for(let i=0;i<20&&value.includes('var(');i++)value=value.replace(/var\((--[\w-]+)\)/g,(match,key)=>variables[key]??match)
-    return value.includes('var(')?manifest.window.background[tone]:value
+    return value==='transparent'||value.includes('var(')?manifest.window.background[tone]:value
   }
   return {name:'iris-theme-packages',enforce:'pre',
   resolveId(id,importer){
@@ -51,16 +51,42 @@ export function themePackageAssets():Plugin {
     const packages=manifests()
     const imports:string[]=[]
     const previewImages:string[]=[]
-    for(const manifest of packages){
-      const mark='assets/mark.svg'
-      const logo=manifest.assets.logo.replace(/^\.\//,'')
-      const directory=resolve(root,manifest.id)
-      const asset=existsSync(resolve(directory,mark))?mark:logo
-      if(!existsSync(resolve(directory,asset)))continue
+    const assetVars=new Map<string,string>()
+    const coverExts=['webp','png','jpg','jpeg','avif','svg']
+    const findAsset=(directory:string,stems:string[])=>{
+      for(const stem of stems)for(const ext of coverExts){
+        const candidate='assets/'+stem+'.'+ext
+        if(existsSync(resolve(directory,candidate)))return candidate
+      }
+      return null
+    }
+    const importAsset=(themeId:string,asset:string)=>{
+      const full='/src/themes/'+themeId+'/'+asset
+      const existing=assetVars.get(full)
+      if(existing)return existing
       const variable='swatch'+imports.length
-      imports.push('import '+variable+' from '+JSON.stringify('/src/themes/'+manifest.id+'/'+asset+'?url'))
-      const tint=asset.toLowerCase().endsWith('.ico')?{dark:manifest.interaction.dark.accent,light:manifest.interaction.light.accent}:null
-      previewImages.push('decorate('+JSON.stringify(manifest.id)+','+variable+','+JSON.stringify(tint)+')')
+      imports.push('import '+variable+' from '+JSON.stringify(full+'?url'))
+      assetVars.set(full,variable)
+      return variable
+    }
+    for(const manifest of packages){
+      const directory=resolve(root,manifest.id)
+      const darkCover=findAsset(directory,['preview-dark','preview'])
+      const lightCover=findAsset(directory,['preview-light','preview'])
+      if(darkCover)previewImages.push('cover('+JSON.stringify(manifest.id)+',"dark",'+importAsset(manifest.id,darkCover)+')')
+      if(lightCover)previewImages.push('cover('+JSON.stringify(manifest.id)+',"light",'+importAsset(manifest.id,lightCover)+')')
+      if(!darkCover||!lightCover){
+        const mark='assets/mark.svg'
+        const logo=manifest.assets.logo.replace(/^\.\//,'')
+        const asset=existsSync(resolve(directory,mark))?mark:logo
+        if(existsSync(resolve(directory,asset))){
+          const variable=importAsset(manifest.id,asset)
+          const tint=asset.toLowerCase().endsWith('.ico')?{dark:manifest.interaction.dark.accent,light:manifest.interaction.light.accent}:null
+          const accents={dark:manifest.interaction.dark.accent,light:manifest.interaction.light.accent}
+          const missingTones=[...(!lightCover?['light']:[]),...(!darkCover?['dark']:[])]
+          previewImages.push('decorate('+JSON.stringify(manifest.id)+','+variable+','+JSON.stringify(tint)+','+JSON.stringify(accents)+','+JSON.stringify(missingTones)+')')
+        }
+      }
     }
     const catalog=Object.fromEntries(packages.map(manifest=>[manifest.id,{
       id:manifest.id,name:manifest.name,description:manifest.description,version:manifest.version,
@@ -69,13 +95,14 @@ export function themePackageAssets():Plugin {
     return [
       ...imports,
       'const catalog='+JSON.stringify(catalog),
-      'function decorate(id,url,tint){for(const tone of ["light","dark"]){const plate=tint?"linear-gradient("+tint[tone]+", "+tint[tone]+") center / 18px 16px no-repeat, ":"";catalog[id].preview[tone]="url("+JSON.stringify(url)+") center / 14px 14px no-repeat, "+plate+catalog[id].preview[tone]}}',
+      'function cover(id,tone,url){catalog[id].preview[tone]="url("+JSON.stringify(url)+") center / cover no-repeat, "+catalog[id].preview[tone]}',
+      'function decorate(id,url,tint,accents,tones){for(const tone of tones){const plate=tint?"linear-gradient("+tint[tone]+", "+tint[tone]+") center / 34px 30px no-repeat, ":"";const glow="radial-gradient(ellipse at 82% 18%, color-mix(in srgb, "+accents[tone]+" 34%, transparent), transparent 64%), ";catalog[id].preview[tone]="url("+JSON.stringify(url)+") center / 28px 28px no-repeat, "+plate+glow+catalog[id].preview[tone]}}',
       ...previewImages,
       'export default catalog',
     ].join('\n')
   },
   handleHotUpdate({file,server}){
-    if(!file.replaceAll('\\','/').startsWith(root.replaceAll('\\','/'))||!['.json','.svg'].some(extension=>file.endsWith(extension)))return
+    if(!file.replaceAll('\\','/').startsWith(root.replaceAll('\\','/'))||!['.json','.svg','.webp','.png','.jpg','.jpeg','.avif'].some(extension=>file.endsWith(extension)))return
     const packageRoot=resolve(root,file.slice(root.length).split(/[\\/]/)[0])
     const module=server.moduleGraph.getModuleById(resolvedId)
     if(module)server.moduleGraph.invalidateModule(module)

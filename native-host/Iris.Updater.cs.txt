@@ -16,9 +16,12 @@ namespace Iris.Update
         private static void Main(string[] args)
         {
             Log("updater.start args=" + String.Join(" ", args));
+            bool background = false;
             try
             {
                 Dictionary<string, string> options = Parse(args);
+                string value;
+                background = options.TryGetValue("background", out value) && value == "true";
                 int processId = Int32.Parse(Required(options, "pid"));
                 string launcher = Path.GetFullPath(Required(options, "launcher"));
                 if (!File.Exists(launcher)) throw new FileNotFoundException("缺少 Iris 启动器", launcher);
@@ -29,6 +32,7 @@ namespace Iris.Update
                 using (Process restarted = Process.Start(new ProcessStartInfo
                 {
                     FileName = launcher,
+                    Arguments = background ? "--hidden" : "",
                     WorkingDirectory = Path.GetDirectoryName(launcher),
                     UseShellExecute = true
                 }))
@@ -40,7 +44,7 @@ namespace Iris.Update
             catch (Exception exception)
             {
                 Log(exception.ToString());
-                MessageBox.Show(
+                if (!background) MessageBox.Show(
                     "Iris 更新失败。\r\n\r\n" + exception.Message,
                     "Iris 更新",
                     MessageBoxButtons.OK,

@@ -1,4 +1,4 @@
-/** 设置页面视图：包含外观与字体、快捷键与截图、禅道与提单配置、系统设置及调试模式隐藏入口。 */
+/** 设置页面视图：包含外观与布局、快捷键与截图、禅道与提单配置、系统设置及调试模式隐藏入口。 */
 import {Button} from '../controls/Button'
 import {FontSizeField} from '../controls/FontSizeField'
 import {ThemeBrand} from '../../themes/ThemeBrand'
@@ -27,7 +27,7 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
   return         <section className={`view settings-page settings-section-${settingsSection}`}>
           <div className="eyebrow" data-scene-region="toolbar" data-scene-key="settings-heading">设置</div>
           <nav className="settings-category-tabs" data-scene-region="toolbar" data-scene-key="settings-tabs" aria-label="设置分类">
-            <button data-control="listItem" type="button" className={settingsSection==='appearance'?'active':''} onClick={()=>setSettingsSection('appearance')}><Moon size={15}/><span>外观与字体</span></button>
+            <button data-control="listItem" type="button" className={settingsSection==='appearance'?'active':''} onClick={()=>setSettingsSection('appearance')}><Moon size={15}/><span>外观与布局</span></button>
             <button data-control="listItem" type="button" className={settingsSection==='hotkeys'?'active':''} onClick={()=>setSettingsSection('hotkeys')}><Command size={15}/><span>快捷与截图</span></button>
             <button data-control="listItem" type="button" className={settingsSection==='zentao'?'active':''} onClick={()=>setSettingsSection('zentao')}><Sparkles size={15}/><span>提单配置</span></button>
             <button data-control="listItem" type="button" className={settingsSection==='system'?'active':''} onClick={()=>setSettingsSection('system')}><Settings2 size={15}/><span>系统设置</span></button>
@@ -44,25 +44,32 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                 <div className="setting-row scene-theme-setting">
                   <div><b>界面风格</b><span>{themePackages[selectedTheme].description}</span></div>
                   <div className="scene-theme-options" role="group" aria-label="界面风格">
-                    {Object.values(themePackages).map(theme=><button data-control="listItem" key={theme.id} type="button" className="scene-theme-option" aria-pressed={selectedTheme===theme.id} disabled={sceneThemeBusy} onClick={()=>void changeSceneTheme(sceneThemeValue(theme.id))}>
-                      <i className={'scene-theme-swatch is-'+theme.id} style={themePreviewVariables(theme.id,appliedTheme)} aria-hidden="true"/>{theme.name}
-                    </button>)}
+                    {Object.values(themePackages).map(theme=>{
+                      const active=selectedTheme===theme.id
+                      return <button data-control="card" key={theme.id} type="button" className={active?'scene-theme-option active':'scene-theme-option'} aria-pressed={active} aria-disabled={sceneThemeBusy||undefined} disabled={sceneThemeBusy} onClick={()=>void changeSceneTheme(sceneThemeValue(theme.id))}>
+                        <i className={'scene-theme-swatch is-'+theme.id} style={themePreviewVariables(theme.id,appliedTheme)} aria-hidden="true"/>
+                        <div className="scene-theme-name">
+                          <b>{theme.name}</b>
+                          {active&&<Check size={14} className="scene-theme-check" aria-hidden="true"/>}
+                        </div>
+                      </button>
+                    })}
                   </div>
                 </div>
               </section>
-              <section data-control="card" className="settings-group font-settings-group" data-scene-region="panel" data-scene-key="settings-fonts" data-scene-decoration="edge">
-                <div data-control-part="icon" className="settings-category"><Type size={16}/><div><b>字体</b><span>失焦或按回车后应用，字号范围 8–48</span></div></div>
-                {[
-                  {key:'font_app_title_size',label:'应用标题',description:'品牌名称与应用标识',fallback:14},
-                  {key:'font_feature_title_size',label:'功能标题',description:'页面和功能区标题',fallback:25},
-                  {key:'font_feature_body_size',label:'功能正文',description:'按钮、记录和设置项文字',fallback:12},
-                  {key:'font_description_size',label:'描述文本',description:'辅助说明、状态和提示信息',fallback:10},
-                ].map(({key,label,description,fallback})=><div className="setting-row font-setting-row" key={key}>
-                  <div><b>{label}</b><span>{description}</span></div>
-                  <div className="font-setting-control"><FontSizeField label={label} value={config[key]??fallback} onCommit={value=>updateFontSetting(key,value)}/></div>
-                </div>)}
-              </section>
             </div>
+            {settingsSection==='appearance'&&config.debug_version_editable&&<section data-control="card" className="settings-group font-settings-group" data-scene-region="panel" data-scene-key="settings-fonts" data-scene-decoration="edge">
+              <div data-control-part="icon" className="settings-category"><Type size={16}/><div><b>字体</b><span>失焦或按回车后应用，字号范围 8–48</span></div></div>
+              {[
+                {key:'font_app_title_size',label:'应用标题',description:'品牌名称与应用标识',fallback:14},
+                {key:'font_feature_title_size',label:'功能标题',description:'页面和功能区标题',fallback:25},
+                {key:'font_feature_body_size',label:'功能正文',description:'按钮、记录和设置项文字',fallback:12},
+                {key:'font_description_size',label:'描述文本',description:'辅助说明、状态和提示信息',fallback:10},
+              ].map(({key,label,description,fallback})=><div className="setting-row font-setting-row" key={key}>
+                <div><b>{label}</b><span>{description}</span></div>
+                <div className="font-setting-control"><FontSizeField label={label} value={config[key]??fallback} onCommit={value=>updateFontSetting(key,value)}/></div>
+              </div>)}
+            </section>}
             <section data-control="card" className="settings-group" data-scene-region="panel" data-scene-key="settings-hotkeys" hidden={settingsSection!=='hotkeys'} data-scene-decoration="edge"><div data-control-part="icon" className="settings-category"><Command size={16}/><div><b>快捷键</b><span>点击输入区后按下组合键，再确认或取消</span></div></div>{hotkeyField('hotkey','打开前台','显示主窗口并置于前台')}{hotkeyField('ai_submission_hotkey','AI 一键提单','打开手机工具并进入提单流程')}{hotkeyField('screenshot_hotkey','区域截图','启动全屏截图工具')}{hotkeyField('clipboard_hotkey','剪贴板历史','打开剪贴板弹出页')}</section>
             <section data-control="card" className="settings-group" data-scene-region="panel" data-scene-key="settings-screenshot" hidden={settingsSection!=='hotkeys'} data-scene-decoration="edge"><div data-control-part="icon" className="settings-category"><Camera size={16}/><div><b>截图</b><span>截图文件的保存位置</span></div></div><div className="setting-row screenshot-path-row"><div><b>保存路径</b><span>保存按钮会直接写入此文件夹</span></div><div className="screenshot-path-control"><input data-control="field" className="text-field path-field" readOnly value={config.screenshot_output_dir} placeholder="请选择截图保存文件夹"/><Button variant="normal" type="button" className="tool screenshot-path-button" onClick={()=>void chooseScreenshotOutputDir()}><FolderOpen size={15}/>选择文件夹</Button></div></div></section>
             <section data-control="card" className={`settings-group zentao-settings-group${zentaoConfigExpanded?'':' is-collapsed'}`} data-scene-region="panel" data-scene-key="settings-zentao" hidden={settingsSection!=='zentao'} data-scene-decoration="edge"><div data-control-part="icon" className="settings-category zentao-category-toggle" role="button" tabIndex={0} title={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-label={zentaoConfigExpanded?'收起禅道配置':'展开禅道配置'} aria-expanded={zentaoConfigExpanded} aria-controls="zentao-config-form" onClick={()=>setZentaoConfigExpanded((value:boolean)=>!value)} onKeyDown={event=>{if(event.key!=='Enter'&&event.key!==' ')return;event.preventDefault();setZentaoConfigExpanded((value:boolean)=>!value)}}><Globe2 className="settings-feature-icon" size={16}/><div><b>禅道配置</b><span>{!zentaoConfigExpanded&&zentaoConnection.status==='online'?`已连接${zentaoConnection.username?` · ${zentaoConnection.username}`:''}`:'连接地址、登录凭据与会话'}</span></div>{zentaoLoading&&<LoaderCircle className="spinning zentao-loading" size={16}/>}<span className="zentao-collapse-indicator" aria-hidden="true">{zentaoConfigExpanded?<ChevronDown size={16}/>:<ChevronRight size={16}/>}</span></div>{zentaoConfigExpanded&&<form id="zentao-config-form" className="zentao-form" onSubmit={e=>{e.preventDefault();void saveZentaoConfig()}}><label className="setting-row zentao-setting-row"><div><b>禅道地址</b><span>禅道站点根地址</span></div><input data-control="field" className="text-field zentao-input" type="url" required autoComplete="url" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.address} onChange={e=>updateZentaoConfig('address',e.target.value)} placeholder="https://zentao.example.com"/></label><label className="setting-row zentao-setting-row"><div><b>用户名</b><span>用于登录禅道的账号</span></div><input data-control="field" className="text-field zentao-input" type="text" required autoComplete="username" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.username} onChange={e=>updateZentaoConfig('username',e.target.value)}/></label><label className="setting-row zentao-setting-row"><div><b>密码</b><span>使用 Windows 当前用户密钥加密保存</span></div><div className="zentao-password-control"><input data-control="field" className="text-field zentao-input" type={zentaoPasswordVisible?'text':'password'} required autoComplete="current-password" disabled={zentaoLoading||!!zentaoBusy} value={zentaoConfig.password} onChange={e=>updateZentaoConfig('password',e.target.value)}/><Button variant="icon" type="button" className="zentao-password-toggle" title={zentaoPasswordVisible?'隐藏密码':'显示密码'} aria-label={zentaoPasswordVisible?'隐藏密码':'显示密码'} disabled={zentaoLoading||!!zentaoBusy} onClick={()=>setZentaoPasswordVisible((value:boolean)=>!value)}>{zentaoPasswordVisible?<EyeOff size={16}/>:<Eye size={16}/>}</Button></div></label><div className="zentao-config-footer"><div className={`zentao-status${zentaoStatus?` ${zentaoStatus.kind}`:''}`} role="status" aria-live="polite">{zentaoStatus?.message||(zentaoConfig.address?'已读取本地配置':'尚未配置')}</div><div className="zentao-actions"><Button busy={!!(zentaoBusy==='validate')} variant="normal" type="button" className="tool" disabled={zentaoLoading||!!zentaoBusy} onClick={()=>void validateZentaoConfig()}>{zentaoBusy==='validate'?<LoaderCircle className="spinning" size={15}/>:<ShieldCheck size={15}/>}验证连接</Button><Button busy={!!(zentaoBusy==='save')} variant="confirm" type="submit" className="primary" disabled={zentaoLoading||!!zentaoBusy}>{zentaoBusy==='save'?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}保存配置</Button></div></div></form>}</section>

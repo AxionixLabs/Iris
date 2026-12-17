@@ -67,6 +67,7 @@ namespace Iris.Native
         }
 
         internal string DownloadDirectory { get { return Path.Combine(paths.DownloadsDirectory, "Iris", "TestPackages"); } }
+        internal bool HasTransferInProgress { get { lock (gate) return IsBusy(); } }
 
         internal Dictionary<string, object> GetTokenSettings()
         {

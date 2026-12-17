@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="ffl-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2f7ee"/>
+      <stop offset="55%" stop-color="#dfead8"/>
+      <stop offset="100%" stop-color="#bdd4b0"/>
+    </linearGradient>
+    <radialGradient id="ffl-sun" cx="72%" cy="22%" r="48%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#e5f2cb" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#e5f2cb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ffl-firefly" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="40%" stop-color="#a6bb70" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#a6bb70" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#ffl-bg)"/>
+  <rect width="320" height="200" fill="url(#ffl-sun)"/>
+  <g fill="#9ebc91" fill-opacity="0.72">
+    <polygon points="28,160 44,58 60,160"/>
+    <polygon points="74,160 92,46 110,160"/>
+    <polygon points="148,160 164,64 180,160"/>
+    <polygon points="212,160 232,40 252,160"/>
+    <polygon points="268,160 284,66 300,160"/>
+  </g>
+  <path d="M0 158 Q 84 134 166 154 T 320 144 L 320 200 L 0 200 Z" fill="#718d4c"/>
+  <g fill="#5b773c">
+    <polygon points="-8,185 18,48 44,185"/>
+    <polygon points="108,185 130,68 152,185"/>
+    <polygon points="244,185 268,52 292,185"/>
+    <polygon points="286,192 308,76 330,192"/>
+  </g>
+  <circle cx="88" cy="112" r="20" fill="url(#ffl-firefly)"/>
+  <circle cx="88" cy="112" r="2.6" fill="#fffdf0"/>
+  <circle cx="176" cy="84" r="22" fill="url(#ffl-firefly)"/>
+  <circle cx="176" cy="84" r="2.8" fill="#fffdf0"/>
+  <circle cx="222" cy="128" r="16" fill="url(#ffl-firefly)"/>
+  <circle cx="222" cy="128" r="2.2" fill="#fffdf0"/>
+  <circle cx="132" cy="138" r="14" fill="url(#ffl-firefly)"/>
+  <circle cx="132" cy="138" r="2" fill="#fffdf0"/>
+</svg>

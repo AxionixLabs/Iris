@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -16,6 +17,8 @@ namespace Iris.Native
         [STAThread]
         private static void Main(string[] args)
         {
+            // 旧编译器引用的框架枚举没有 SystemDefault，数值 0 交由 Windows 选择 TLS 版本。
+            ServicePointManager.SecurityProtocol = (SecurityProtocolType)0;
             IPlatformServices platform = new WindowsPlatformServices();
             NativeLog.Configure(platform.Paths.LocalDataDirectory);
             NativeLog.Write("process starting: " + String.Join(" ", args));

@@ -40,6 +40,7 @@ namespace Iris.Native
         private Timer backgroundTimer;
         private bool backgroundRunning;
         private bool backgroundNetworkFailure;
+        private string automaticRestartEndpoint = "";
         private int retryDelay = FirstRetryDelay;
 
         internal UpdateService(IPlatformPaths platformPaths, Func<string> updateEndpointProvider)
@@ -97,7 +98,7 @@ namespace Iris.Native
             lock (sync)
             {
                 if (backgroundTimer == null || backgroundRunning) return;
-                if (!IsLoopbackHttp(endpoint) || status == "scheduled" || status == "applying") return;
+                if (!CanCheckInBackground(endpoint) || status == "scheduled" || status == "applying") return;
                 if (downloadRunning || status == "checking" || status == "ready")
                 {
                     backgroundTimer.Change(InitialCheckDelay, Timeout.Infinite);
@@ -208,10 +209,24 @@ namespace Iris.Native
                 int comparison = CompareVersions(nextVersion, ApplicationVersion.Current);
                 if (background && comparison > 0)
                 {
-                    if (!IsLoopbackHttp(nextPackageUrl) || expectedSize == 0)
-                        throw new InvalidDataException("后台联调仅支持本机 HTTP 更新包，且必须提供包大小");
-                    if (!nextVersion.EndsWith("-debug", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("后台联调仅接受调试版本");
+                    if (expectedSize == 0) throw new InvalidDataException("后台更新必须提供包大小");
+                    if (ApplicationVersion.DebugVersionEditable)
+                    {
+                        if (!IsLoopbackHttp(nextPackageUrl) || !nextVersion.EndsWith("-debug", StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("后台联调仅接受本机调试更新包");
+                    }
+                    else
+                    {
+                        // 生产 Horizon 可以部署在内网 HTTP，自动执行前以 GitHub HTTPS 返回的附件摘要作为信任依据。
+                        string releaseUrl = StableUpdateRelease.GetMetadataUrl(nextVersion, nextPackageUrl);
+                        using (var client = new UpdateWebClient(checkId, true, false))
+                        {
+                            client.Headers[HttpRequestHeader.UserAgent] = "Iris Update Client";
+                            client.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+                            client.Encoding = Encoding.UTF8;
+                            StableUpdateRelease.Verify(client.DownloadString(releaseUrl), nextVersion, nextPackageUrl, expectedSize, nextSha256);
+                        }
+                    }
                     string target = VersionDirectory(SafeVersion(nextVersion), nextSha256);
                     if (UpdateStartup.WasRejected(paths.ApplicationInstallDirectory, target))
                         throw new InvalidDataException("该更新包启动验收失败，已保留当前版本");
@@ -297,7 +312,16 @@ namespace Iris.Native
         }
 
         /// <summary>安排候选版启动验收，并让更新助手在当前宿主退出后重启 Iris。</summary>
-        internal Dictionary<string, object> BeginApply(int processId)
+        internal bool AutomaticRestartReady
+        {
+            get
+            {
+                lock (sync) return status == "scheduled" && automaticRestartEndpoint.Length != 0 &&
+                    String.Equals(automaticRestartEndpoint, UpdateEndpoint(), StringComparison.Ordinal);
+            }
+        }
+
+        internal Dictionary<string, object> BeginApply(int processId, bool automatic = false)
         {
             NativeLog.Write("update.apply.requested pid=" + processId);
             string target;
@@ -305,6 +329,8 @@ namespace Iris.Native
             bool scheduled;
             lock (sync)
             {
+                if (automatic && !AutomaticRestartReady)
+                    return Result(false, "暂无可自动重启的更新");
                 scheduled = status == "scheduled";
                 if ((!scheduled && status != "ready") || !Directory.Exists(readyDirectory))
                 {
@@ -330,7 +356,7 @@ namespace Iris.Native
                     scheduled = true;
                 }
                 string arguments = "--pid " + processId +
-                    " --launcher " + Quote(paths.StableLauncherPath);
+                    " --launcher " + Quote(paths.StableLauncherPath) + (automatic ? " --background true" : "");
                 NativeLog.Write("update.apply.launch helper=" + helper + " args=" + arguments);
                 using (Process updater = Process.Start(new ProcessStartInfo
                 {
@@ -439,6 +465,7 @@ namespace Iris.Native
                     else if (backgroundTimer != null && String.Equals(backgroundEndpoint, UpdateEndpoint(), StringComparison.Ordinal))
                     {
                         SchedulePreparedVersion();
+                        if (!ApplicationVersion.DebugVersionEditable) automaticRestartEndpoint = backgroundEndpoint;
                     }
                     else
                     {
@@ -490,34 +517,55 @@ namespace Iris.Native
                 return;
             }
 
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(source);
-            request.UserAgent = "Iris/" + ApplicationVersion.Current;
-            request.Timeout = 30000;
-            request.ReadWriteTimeout = 30000;
-            if (background)
+            bool stableBackground = background && !ApplicationVersion.DebugVersionEditable;
+            for (int redirects = 0; ; redirects++)
             {
-                request.AllowAutoRedirect = false;
-                request.Proxy = null;
-            }
-            Stopwatch timer = Stopwatch.StartNew();
-            LogRequest("download", request);
-            try
-            {
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                using (Stream input = response.GetResponseStream())
+                var request = (HttpWebRequest)WebRequest.Create(source);
+                request.UserAgent = "Iris/" + ApplicationVersion.Current;
+                request.Timeout = 30000;
+                request.ReadWriteTimeout = 30000;
+                request.AllowAutoRedirect = !background;
+                if (background && !stableBackground) request.Proxy = null;
+                Stopwatch timer = Stopwatch.StartNew();
+                if (!stableBackground) LogRequest("download", request);
+                try
                 {
-                    LogResponse("download", response, timer);
-                    if (background && response.StatusCode != HttpStatusCode.OK)
-                        throw new InvalidDataException("本机更新包返回了意外的 HTTP 状态");
-                    long length = response.ContentLength;
-                    if (length > MaximumPackageBytes) throw new InvalidDataException("更新包超过 512 MiB 限制");
-                    CopyWithProgress(input, destination, expectedSize > 0 ? expectedSize : length);
+                    using (var response = (HttpWebResponse)request.GetResponse())
+                    {
+                        int statusCode = (int)response.StatusCode;
+                        if (stableBackground)
+                            NativeLog.Write("update.download.response host=" + request.RequestUri.Host + " status=" + statusCode);
+                        else LogResponse("download", response, timer);
+                        if (stableBackground && (statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308))
+                        {
+                            Uri redirect;
+                            if (redirects == 5 || !Uri.TryCreate(request.RequestUri, response.Headers["Location"], out redirect) ||
+                                !StableUpdateRelease.IsDownloadRedirect(redirect))
+                                throw new InvalidDataException("后台更新包跳转地址无效");
+                            source = redirect.AbsoluteUri;
+                            continue;
+                        }
+                        if (background && response.StatusCode != HttpStatusCode.OK)
+                            throw new InvalidDataException("后台更新包返回了意外的 HTTP 状态");
+                        long length = response.ContentLength;
+                        if (length > MaximumPackageBytes) throw new InvalidDataException("更新包超过 512 MiB 限制");
+                        using (Stream input = response.GetResponseStream())
+                            CopyWithProgress(input, destination, expectedSize > 0 ? expectedSize : length);
+                        return;
+                    }
                 }
-            }
-            catch (WebException exception)
-            {
-                LogHttpFailure("download", source, exception, timer);
-                throw;
+                catch (WebException exception)
+                {
+                    if (stableBackground)
+                    {
+                        using (var response = exception.Response as HttpWebResponse)
+                            NativeLog.Write("update.download.http_failed host=" + request.RequestUri.Host + " status=" +
+                                (response == null ? exception.Status.ToString() : ((int)response.StatusCode).ToString()));
+                        throw new WebException("GitHub 更新包下载失败", exception.Status);
+                    }
+                    LogHttpFailure("download", source, exception, timer);
+                    throw;
+                }
             }
         }
 
@@ -674,8 +722,19 @@ namespace Iris.Native
 
         private static bool IsLoopbackHttp(string source)
         {
+            return IsHttpEndpoint(source, true);
+        }
+
+        private static bool CanCheckInBackground(string source)
+        {
+            return IsHttpEndpoint(source, ApplicationVersion.DebugVersionEditable);
+        }
+
+        private static bool IsHttpEndpoint(string source, bool loopbackOnly)
+        {
             Uri uri;
-            return Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.IsLoopback &&
+            return Uri.TryCreate(source, UriKind.Absolute, out uri) && (!loopbackOnly || uri.IsLoopback) &&
+                uri.UserInfo.Length == 0 &&
                 (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
         }
 
@@ -705,11 +764,11 @@ namespace Iris.Native
         {
             private readonly string checkId;
             private readonly bool background;
-            internal UpdateWebClient(string id, bool backgroundCheck)
+            internal UpdateWebClient(string id, bool backgroundCheck, bool bypassProxy = true)
             {
                 checkId = id;
                 background = backgroundCheck;
-                if (background) Proxy = null;
+                if (background && bypassProxy) Proxy = null;
             }
 
             protected override WebRequest GetWebRequest(Uri address)
@@ -736,7 +795,7 @@ namespace Iris.Native
                     if (background && ((HttpWebResponse)response).StatusCode != HttpStatusCode.OK)
                     {
                         response.Dispose();
-                        throw new InvalidDataException("本机更新清单返回了意外的 HTTP 状态");
+                        throw new InvalidDataException("后台更新清单返回了意外的 HTTP 状态");
                     }
                     return response;
                 }

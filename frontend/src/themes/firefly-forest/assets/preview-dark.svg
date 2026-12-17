@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="ffd-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#040b07"/>
+      <stop offset="55%" stop-color="#0d1d14"/>
+      <stop offset="100%" stop-color="#173021"/>
+    </linearGradient>
+    <radialGradient id="ffd-mist" cx="52%" cy="48%" r="58%">
+      <stop offset="0%" stop-color="#3c6642" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#040b07" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ffd-firefly" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#eef8aa" stop-opacity="1"/>
+      <stop offset="35%" stop-color="#bcdb67" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#bcdb67" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#ffd-bg)"/>
+  <rect width="320" height="200" fill="url(#ffd-mist)"/>
+  <!-- Distant forest trees -->
+  <g fill="#12271b" fill-opacity="0.85">
+    <polygon points="28,160 44,58 60,160"/>
+    <polygon points="74,160 92,46 110,160"/>
+    <polygon points="148,160 164,64 180,160"/>
+    <polygon points="212,160 232,40 252,160"/>
+    <polygon points="268,160 284,66 300,160"/>
+  </g>
+  <!-- Foreground trees + hills -->
+  <path d="M0 158 Q 84 134 166 154 T 320 144 L 320 200 L 0 200 Z" fill="#07130b"/>
+  <g fill="#09180f">
+    <polygon points="-8,185 18,48 44,185"/>
+    <polygon points="108,185 130,68 152,185"/>
+    <polygon points="244,185 268,52 292,185"/>
+    <polygon points="286,192 308,76 330,192"/>
+  </g>
+  <!-- Glowing fireflies -->
+  <circle cx="88" cy="112" r="22" fill="url(#ffd-firefly)"/>
+  <circle cx="88" cy="112" r="2.6" fill="#f7ffcf"/>
+  <circle cx="176" cy="84" r="26" fill="url(#ffd-firefly)"/>
+  <circle cx="176" cy="84" r="3" fill="#f7ffcf"/>
+  <circle cx="222" cy="128" r="18" fill="url(#ffd-firefly)"/>
+  <circle cx="222" cy="128" r="2.2" fill="#f7ffcf"/>
+  <circle cx="132" cy="138" r="15" fill="url(#ffd-firefly)"/>
+  <circle cx="132" cy="138" r="2" fill="#eef8aa"/>
+  <circle cx="60" cy="76" r="13" fill="url(#ffd-firefly)"/>
+  <circle cx="60" cy="76" r="1.8" fill="#eef8aa"/>
+  <circle cx="260" cy="96" r="16" fill="url(#ffd-firefly)"/>
+  <circle cx="260" cy="96" r="2" fill="#eef8aa"/>
+</svg>

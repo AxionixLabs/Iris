@@ -31,6 +31,17 @@ namespace Iris.Native
         internal const uint MOD_WIN = 0x0008;
         internal const uint MOD_NOREPEAT = 0x4000;
 
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct LastInputInfo
+        {
+            internal uint Size;
+            internal uint Tick;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool GetLastInputInfo(ref LastInputInfo info);
+
         // 全局热键注册与注销
         [DllImport("user32.dll")]
         internal static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint virtualKey);

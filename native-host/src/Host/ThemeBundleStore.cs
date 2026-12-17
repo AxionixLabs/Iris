@@ -54,6 +54,27 @@ namespace Iris.Native
         }
         private static Dictionary<string, object> BuildPreview(Dictionary<string, object> background, Dictionary<string, object> interaction, string logo, IEnumerable<string> paths, string baseUrl)
         {
+            string[] fileList = paths as string[] ?? paths.ToArray();
+            var preview = new Dictionary<string, object>();
+            string[] coverExtensions = { "webp", "png", "jpg", "jpeg", "avif", "svg" };
+            foreach (string tone in new[] { "dark", "light" })
+            {
+                string coverPath = null;
+                foreach (string stem in new[] { "preview-" + tone, "preview" })
+                {
+                    foreach (string ext in coverExtensions)
+                    {
+                        string pattern = "^runtime/assets/" + Regex.Escape(stem) + "(-[a-z0-9_-]+)?\\." + ext + "$";
+                        coverPath = fileList.FirstOrDefault(file => Regex.IsMatch(file, pattern, RegexOptions.IgnoreCase));
+                        if (coverPath != null) break;
+                    }
+                    if (coverPath != null) break;
+                }
+                if (coverPath != null)
+                    preview[tone] = "url(\"" + baseUrl + "runtime/assets/" + Uri.EscapeDataString(Path.GetFileName(coverPath)) + "\") center / cover no-repeat, " + Text(background, tone);
+            }
+            if (preview.Count == 2) return preview;
+
             string logoName = logo.StartsWith("./assets/", StringComparison.Ordinal) ? logo.Substring("./assets/".Length) : "";
             string[] images = { "mark.svg", logoName };
             foreach (string name in images)
@@ -61,21 +82,25 @@ namespace Iris.Native
                 if (!Regex.IsMatch(name, @"^[a-z0-9_.-]+\.(svg|ico|png|jpg|jpeg|webp|avif|gif)$", RegexOptions.IgnoreCase)) continue;
                 string extension = Path.GetExtension(name);
                 string stem = Path.GetFileNameWithoutExtension(name);
-                string path = paths.FirstOrDefault(file => Regex.IsMatch(file, "^runtime/assets/" + Regex.Escape(stem) + "(-[a-z0-9_-]+)?" + Regex.Escape(extension) + "$", RegexOptions.IgnoreCase));
+                string path = fileList.FirstOrDefault(file => Regex.IsMatch(file, "^runtime/assets/" + Regex.Escape(stem) + "(-[a-z0-9_-]+)?" + Regex.Escape(extension) + "$", RegexOptions.IgnoreCase));
                 if (path == null) continue;
-                string image = "url(\"" + baseUrl + "runtime/assets/" + Uri.EscapeDataString(Path.GetFileName(path)) + "\") center / 14px 14px no-repeat, ";
-                var preview = new Dictionary<string, object>();
+                string image = "url(\"" + baseUrl + "runtime/assets/" + Uri.EscapeDataString(Path.GetFileName(path)) + "\") center / 28px 28px no-repeat, ";
                 foreach (string tone in new[] { "dark", "light" })
                 {
+                    if (preview.ContainsKey(tone)) continue;
                     object colors;
                     string accent = interaction.TryGetValue(tone, out colors) ? Text(Map(colors), "accent") : "";
                     string plate = extension.Equals(".ico", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(accent, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)
-                        ? "linear-gradient(" + accent + ", " + accent + ") center / 18px 16px no-repeat, " : "";
-                    preview[tone] = image + plate + Text(background, tone);
+                        ? "linear-gradient(" + accent + ", " + accent + ") center / 34px 30px no-repeat, " : "";
+                    string glow = Regex.IsMatch(accent, "^#[0-9a-f]{6}$", RegexOptions.IgnoreCase)
+                        ? "radial-gradient(ellipse at 82% 18%, color-mix(in srgb, " + accent + " 34%, transparent), transparent 64%), " : "";
+                    preview[tone] = image + plate + glow + Text(background, tone);
                 }
                 return preview;
             }
-            return background;
+            foreach (string tone in new[] { "dark", "light" })
+                if (!preview.ContainsKey(tone)) preview[tone] = Text(background, tone);
+            return preview;
         }
         private Dictionary<string, object> Read(string file,byte[] snapshot=null)
         {
