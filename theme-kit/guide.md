@@ -42,7 +42,7 @@ npm.cmd --prefix frontend run theme:bundle -- extract theme-bundles\my-theme.iri
 | `pages/` | shell、phone、desktop、editor、records、capture、clipboard、packages、settings 的功能区样式 |
 | `scene.json` | 是否启用主题私有场景色板 |
 | `index.ts` | 包入口；导入本包配置、样式、资源和可选场景 |
-| `assets/` | logo、字体和图片等本包资源 |
+| `assets/` | logo、字体、场景图片及可选封面预览图 `preview-dark.*` / `preview-light.*` |
 
 建议先改 `colors.json`、`regions.json`、`interaction.json` 和 `controls/`，再处理 `pages/` 的局部细节。`base` 是普通条件，`light` 是亮色条件，`native` 是 Windows 原生窗口条件；这些条件可以组合。
 
@@ -109,6 +109,13 @@ theme-kit/reference/fields-pages-records-history.md
 修改页面细节时，只改对应 `pages/<页面>/<功能区>.json` 的路径。需要同时处理暗色、亮色或原生窗口时，分别补充对应条件，不要只修改 `base` 后推断其他条件已经生效。
 
 自定义字体放入 `assets/`，在 `fonts.json` 中填写 `family`、`source`、`weight` 和 `style`。主题场景可以使用 `scene.json` 的私有色板，并在允许的包内代码文件中实现；纯 JSON 不会自动创建新的布局或绘制算法。
+
+### 主题封面预览与设置页「外观与布局」
+
+- 设置页首分类已改为 **外观与布局**（原「外观与字体」），四类字号设置的「字体」分组仅在系统设置开启调试模式后才在「外观」卡片下方显示。
+- 「界面风格」列表已改为 `data-control="card"` 卡片网格：上方为 `16:10` 满幅圆角封面图（`.scene-theme-swatch`），底部标题条仅显示主题名称（底色使用 `var(--df-color-surface)`，文字保持 `var(--df-text-feature-body)`，选中项边框与勾选图标分别消费 `var(--df-accent)` 与 `var(--df-ui-accent-icon)`）。
+- 在包内 `assets/` 放入 `preview-dark.(webp|png|jpg|jpeg|avif|svg)` 与 `preview-light.*`（或共用 `preview.*`）即可自动按亮暗模式作为封面预览，无需改动 `theme.json`；未提供时自动回退为居中图标（`mark.svg` 或 `logo`）叠加强调色径向光晕。
+- 卡片圆角、边框、悬停与焦点态由 `controls/card.json` 控制；`pages/settings/appearance.json` 中的 `sceneThemeOption.base.padding` 与 `sceneThemeSwatch.*` 为 v5 契约兼容保留字段，仍须提供合法值。
 
 ## 校验和边界
 

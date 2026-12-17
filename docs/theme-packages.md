@@ -32,7 +32,7 @@ npm.cmd --prefix frontend run theme:preview
 | pages/ | shell、phone、desktop、editor、records、capture、clipboard、packages、settings 的功能区配置 |
 | scene.json | enabled 与 dark/light 私有场景色板 |
 | index.ts | 唯一入口，自行导入本包配置、样式及资源，默认导出 ThemePackageDefinition |
-| assets/ | 本包单层小写图片、字体与品牌文件 |
+| assets/ | 本包单层小写图片、字体、品牌图标与可选亮暗封面预览图（`preview-dark.*` / `preview-light.*` / `preview.*`） |
 
 完整固定文件清单及字段路径由 theme-authoring.contract.json 定义，完整模板/参数表见作者指南。当前每包 65 份 JSON，theme.json 11 行，最大配置 351 行。含数字参数键、未知文件/字段、重复 JSON 键、遗漏字段、错误类型、非法引用与循环变量均拒绝。
 
@@ -71,6 +71,8 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 运行时 `.iristheme` 的完整 CSS 在目标主题提交后才生效。前奏依赖的定位、尺寸、层级和关键帧应由场景组件自身随挂载提供，并在卸载时清理；不能依赖当前未激活的包样式。海岛和墨隐在 JSX 内使用包内作用域的 `<style data-scene-styles>` 提供这些规则，继续保持旧主题在前奏阶段有效。回归入口为 `frontend/tests/themeEntrance.production.mjs`，直接读取构建产物中的真实 `.iristheme`。
 
 资源扩展名允许 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。logo 声明 ./assets/<文件名>，缺失会拒绝；浏览器加载失败时使用 icons.brand。公共图标名称见完整指南中的图标表，新增 SVG 在本包入口注册。
+
+设置页首分类为「外观与布局」（四类字号的「字体」分组仅在开启调试模式时显示）；「界面风格」列表使用 `data-control="card"` 卡片呈现（上方 16:10 封面图 + 底部仅含主题名称的标题栏，使用 `var(--df-color-surface)`、`var(--df-accent)`、`var(--df-ui-accent-icon)` 与 `var(--df-text-feature-body)`）。主题包在 `assets/` 下放置 `preview-dark.(webp|png|jpg|jpeg|avif|svg)` 与 `preview-light.*`（或共用 `preview.*`）即可在构建目录、`.iristheme` 开发服务及原生宿主的 `ThemeBundleStore` 中自动识别为封面图，无需扩展清单字段；未提供封面图时按亮暗模式回退为居中 `mark.svg` / `logo` 叠加强调色径向光晕。`pages/settings/appearance.json` 中的 `sceneThemeOption.base.padding` 与 `sceneThemeSwatch.*` 作为契约兼容字段保留，卡片几何与状态仍由 `controls/card.json` 控制。
 
 ## 编译、加载与兼容
 

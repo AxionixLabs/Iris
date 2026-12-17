@@ -11,23 +11,40 @@ const imageTypes:Record<string,string>={
 }
 function bundlePreview(theme:{window:{background:Record<'dark'|'light',string>};assets:{logo:string};interaction:Record<'dark'|'light',{accent:string}>},entries:Map<string,Buffer>,baseUrl:string){
  const {window:{background},assets:{logo},interaction}=theme
+ const keys=[...entries.keys()]
+ const result:Partial<Record<'dark'|'light',string>>={}
+ for(const tone of ['dark','light'] as const){
+  let coverFile:string|undefined
+  for(const stem of ['preview-'+tone,'preview']){
+   for(const extension of ['webp','png','jpg','jpeg','avif','svg']){
+    const pattern=new RegExp('^runtime/assets/'+stem+'(-[a-z0-9_-]+)?\\.'+extension+'$','i')
+    coverFile=keys.find(path=>pattern.test(path))
+    if(coverFile)break
+   }
+   if(coverFile)break
+  }
+  if(coverFile)result[tone]='url('+JSON.stringify(baseUrl+'runtime/assets/'+encodeURIComponent(basename(coverFile)))+') center / cover no-repeat, '+background[tone]
+ }
+ if(result.dark&&result.light)return {dark:result.dark,light:result.light}
  const names=['mark.svg',logo.startsWith('./assets/')?logo.slice('./assets/'.length):'']
  for(const name of names){
   const extension=extname(name)
   if(!imageTypes[extension.toLowerCase()]||!/^[a-z0-9_.-]+$/i.test(name))continue
   const stem=basename(name,extension).replace(/\./g,'\\.')
   const assetName=new RegExp('^runtime/assets/'+stem+'(-[a-z0-9_-]+)?'+extension.replace('.','\\.')+'$','i')
-  const file=[...entries.keys()].find(path=>assetName.test(path))
+  const file=keys.find(path=>assetName.test(path))
   if(!file)continue
-  const image='url('+JSON.stringify(baseUrl+'runtime/assets/'+encodeURIComponent(basename(file)))+') center / 14px 14px no-repeat, '
+  const image='url('+JSON.stringify(baseUrl+'runtime/assets/'+encodeURIComponent(basename(file)))+') center / 28px 28px no-repeat, '
   const preview=(tone:'dark'|'light')=>{
+   if(result[tone])return result[tone]!
    const accent=interaction[tone].accent
-   const plate=extension.toLowerCase()==='.ico'?'linear-gradient('+accent+', '+accent+') center / 18px 16px no-repeat, ':''
-   return image+plate+background[tone]
+   const plate=extension.toLowerCase()==='.ico'?'linear-gradient('+accent+', '+accent+') center / 34px 30px no-repeat, ':''
+   const glow='radial-gradient(ellipse at 82% 18%, color-mix(in srgb, '+accent+' 34%, transparent), transparent 64%), '
+   return image+plate+glow+background[tone]
   }
   return {dark:preview('dark'),light:preview('light')}
  }
- return background
+ return {dark:result.dark??background.dark,light:result.light??background.light}
 }
 
 // Built-ins use the same independently compiled package as imported themes.
