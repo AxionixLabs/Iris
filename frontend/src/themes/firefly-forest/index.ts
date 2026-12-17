@@ -10,17 +10,17 @@ function activate(){
  const click=(event:MouseEvent)=>{
   if(document.documentElement.dataset.themePackage!=='firefly-forest'||quiet.matches||contrast.matches||forced.matches||document.hidden)return
   if(!(event.target instanceof Element))return
-  const button=event.target.closest<HTMLElement>('[data-control="button"],button')
-  if(!button||!button.closest('.app-shell:not(.clipboard-popup):not(.dialog-window):not(.dialog-shell)')||button.closest('[data-scene-region="media"],[data-scene-region="overlay"],.themed-dialog-root,.screenshot-overlay'))return
-  const variant=button.getAttribute('data-variant')
-  const isPrimaryAction=variant==='confirm'||variant==='deleteConfirm'||!!button.closest('.topbar,.sidebar')
-  if(!isPrimaryAction)return
-  if(button.matches(':disabled,[aria-disabled="true"],[aria-busy="true"]'))return
-  // Clip decoration to button edges; never intercept the business event.
-  const rect=button.getBoundingClientRect(),burst=document.createElement('span')
+  // Firefly click burst is a dark-mode flourish only.
+  if(document.body.classList.contains('theme-light'))return
+  // Any interactive control: themed data-control nodes + native form/link elements.
+  const control=event.target.closest<HTMLElement>('[data-control],button,input,select,textarea,a[href],[role="button"]')
+  if(!control||!control.closest('.app-shell:not(.clipboard-popup):not(.dialog-window):not(.dialog-shell)')||control.closest('[data-scene-region="media"],[data-scene-region="overlay"],.themed-dialog-root,.screenshot-overlay'))return
+  if(control.matches(':disabled,[aria-disabled="true"],[aria-busy="true"]'))return
+  // Clip decoration to control edges; never intercept the business event.
+  const rect=control.getBoundingClientRect(),burst=document.createElement('span')
   burst.className='firefly-click-burst';burst.setAttribute('aria-hidden','true')
   Object.assign(burst.style,{left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`})
-  for(let i=0;i<3;i++)burst.appendChild(document.createElement('i'))
+  for(let i=0;i<5;i++)burst.appendChild(document.createElement('i'))
   if(bursts.size>=3)clear()
   document.body.appendChild(burst)
   bursts.set(burst,window.setTimeout(()=>{burst.remove();bursts.delete(burst)},700))

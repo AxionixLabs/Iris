@@ -3,17 +3,17 @@
     "base": {
       "submissionWarning": "#e5ad46",
       "colorPage": "#0c1712",
-      "colorRootText": "#e6efdf",
+      "colorRootText": "#eef8e8",
       "colorControl": "#203126",
       "colorSurface": "#14241b",
       "colorSurfaceRaised": "#1b3022",
       "colorInset": "#101d16",
-      "colorBorder": "#36513a",
-      "colorBorderSubtle": "#293f2f",
-      "colorText": "#c4d4c0",
-      "colorBody": "#d8e6d0",
-      "colorStrong": "#f2f6e8",
-      "colorMuted": "#8da68d",
+      "colorBorder": "#74c97e",
+      "colorBorderSubtle": "#5a9e52",
+      "colorText": "#e2f0dc",
+      "colorBody": "#dfeede",
+      "colorStrong": "#f7fbef",
+      "colorMuted": "#a6bc9e",
       "colorSuccess": "#63c59d",
       "colorWarning": "#e2b36b",
       "colorDanger": "#e47a7d",
@@ -51,9 +51,9 @@
       "text": "#213824",
       "background": "#edf3e9",
       "scrollbarColor": "#a6bd9e #e5eee1",
-      "borderColor": "#c5d6c0",
+      "borderColor": "var(--df-ui-border)",
       "shadow": "0 18px 54px rgba(36,69,39,.13),0 1px 0 rgba(255,255,255,.9) inset",
-      "lineStrong": "color-mix(in srgb,var(--df-accent) 28%,#c5d6c0)",
+      "lineStrong": "color-mix(in srgb,var(--df-accent) 32%,var(--df-ui-border))",
       "elevatedShadow": "0 1px 0 rgba(255,255,255,.72) inset,0 4px 14px rgba(36,69,39,.05)",
       "controlShadow": "0 1px 2px rgba(36,69,39,.09)",
       "uiHoverShadow": "rgba(36,69,39,.12)"
@@ -71,7 +71,7 @@
   },
   "topbar": {
     "light": {
-      "borderColor": "#d8e5d3",
+      "borderColor": "var(--df-ui-border)",
       "background": "rgba(247,251,244,.9)"
     }
   },
@@ -103,14 +103,14 @@
   },
   "versionPill": {
     "light": {
-      "borderColor": "#bfd2b6",
+      "borderColor": "var(--df-ui-border)",
       "text": "#567145",
       "background": "color-mix(in srgb,var(--df-accent) 7%,#e8f0e4)"
     }
   },
   "toast": {
     "light": {
-      "borderColor": "#bfd2b6",
+      "borderColor": "var(--df-ui-border)",
       "background": "#e7f0e1",
       "text": "#3f5d42",
       "shadow": "0 10px 30px rgba(36,69,39,.14)"
@@ -123,7 +123,7 @@
   },
   "themeSwitch": {
     "light": {
-      "borderColor": "#d3e1cd"
+      "borderColor": "var(--df-ui-border)"
     }
   },
   "appShell": {

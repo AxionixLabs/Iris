@@ -13,7 +13,7 @@
   },
   "sideLabel": {
     "base": {
-      "text": "#67728d",
+      "text": "var(--df-description-color)",
       "margin": "0 11px 10px"
     },
     "light": {

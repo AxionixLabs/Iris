@@ -154,7 +154,7 @@
   "logRecordCopySmall": {
     "base": {
       "marginTop": "3px",
-      "text": "#6f7b97"
+      "text": "var(--df-description-color)"
     },
     "light": {
       "text": "var(--df-description-color)"
@@ -326,7 +326,7 @@
   "logReasonContentSpan": {
     "base": {
       "marginBottom": "8px",
-      "text": "#7f8ba5"
+      "text": "var(--df-description-color)"
     }
   },
   "logReasonContentP": {

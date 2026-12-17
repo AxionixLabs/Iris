@@ -8,7 +8,7 @@
       "paddingBlock": "4px"
     },
     "light": {
-      "borderColor": "#dfe4ec",
+      "borderColor": "var(--df-ui-border)",
       "background": "#e9edf3",
       "text": "#78869a"
     }

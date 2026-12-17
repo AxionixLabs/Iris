@@ -47,7 +47,7 @@
   },
   "categorySpan": {
     "base": {
-      "text": "#75809a"
+      "text": "var(--df-description-color)"
     }
   },
   "title": {
