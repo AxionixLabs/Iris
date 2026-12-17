@@ -43,7 +43,6 @@ namespace Iris.Native
         internal static bool TryLaunchPending(string root, string currentPath, string[] args, string instanceMutex)
         {
             string pendingFile = Path.Combine(root, "pending-update.json");
-            if (!File.Exists(pendingFile)) return false;
             using (Mutex gate = new Mutex(false, TransitionMutex))
             {
                 try { gate.WaitOne(); } catch (AbandonedMutexException) { }
@@ -69,6 +68,7 @@ namespace Iris.Native
                         File.Delete(pendingFile);
                         return false;
                     }
+                    if (WasRejected(root, target)) return false;
                     if (state == "testing" || !IsVersionDirectory(root, target))
                     {
                         Fail(pendingFile, pending, "中断的验收或候选版本文件缺失");
@@ -108,9 +108,11 @@ namespace Iris.Native
                     candidate = Start(target, args.Concat(new[] { ProbeArgument, probe }));
                     if (candidate == null) throw new InvalidOperationException("无法启动候选版本");
                     Stopwatch elapsed = Stopwatch.StartNew();
-                    while (!candidate.HasExited && elapsed.ElapsedMilliseconds < StartupTimeoutMilliseconds)
+                    while (!candidate.HasExited)
                     {
-                        if (!ready.WaitOne(100)) continue;
+                        long remaining = StartupTimeoutMilliseconds - elapsed.ElapsedMilliseconds;
+                        if (remaining <= 0) break;
+                        if (!ready.WaitOne((int)Math.Min(100, remaining))) continue;
                         if (candidate.HasExited) break;
                         WriteAtomic(currentFile, new Dictionary<string, object>
                         {
@@ -124,7 +126,9 @@ namespace Iris.Native
                         File.Delete(pendingFile);
                         return true;
                     }
-                    throw new InvalidOperationException("新版退出或未在时限内完成启动验收");
+                    if (candidate.HasExited)
+                        throw new InvalidOperationException("候选版本提前退出，退出码 " + candidate.ExitCode);
+                    throw new TimeoutException("候选版本未在 " + StartupTimeoutMilliseconds + " 毫秒内完成启动验收");
                 }
             }
             catch (Exception exception)
@@ -136,9 +140,16 @@ namespace Iris.Native
                 }
                 if (candidate != null && !candidate.HasExited)
                 {
-                    try { candidate.Kill(); }
+                    try
+                    {
+                        candidate.Kill();
+                        if (!candidate.WaitForExit(5000)) NativeLog.Write("update.startup.candidate_exit_timeout");
+                    }
                     catch (InvalidOperationException) { }
-                    candidate.WaitForExit(5000);
+                    catch (System.ComponentModel.Win32Exception cleanupError)
+                    {
+                        NativeLog.Write("update.startup.candidate_stop_failed " + cleanupError.Message);
+                    }
                 }
                 Fail(pendingFile, pending, exception.Message);
                 return false;
@@ -210,6 +221,8 @@ namespace Iris.Native
         private static void Fail(string file, Dictionary<string, object> pending, string reason)
         {
             pending["state"] = "failed";
+            pending["reason"] = reason;
+            pending["failedAt"] = DateTime.UtcNow.ToString("o");
             WriteAtomic(file, pending);
             string marker = RejectionMarker(Path.GetDirectoryName(file), Value(pending, "path"));
             if (marker != null)

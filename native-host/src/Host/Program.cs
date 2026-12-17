@@ -43,7 +43,7 @@ namespace Iris.Native
             Func<bool> confirmUpdate = null;
             if (probeIndex >= 0)
             {
-                if (probeIndex + 1 >= args.Length || !Guid.TryParseExact(args[probeIndex + 1], "N", out probe)) return;
+                if (!installed || probeIndex + 1 >= args.Length || !Guid.TryParseExact(args[probeIndex + 1], "N", out probe)) return;
                 confirmUpdate = () => UpdateStartup.ReportReady(probe.ToString("N"));
             }
             else if (installed && !selfTest && !previewUpdate)
@@ -64,6 +64,7 @@ namespace Iris.Native
             {
                 if (!created)
                 {
+                    if (confirmUpdate != null) return;
                     NativeLog.Write("second instance requested main window activation");
                     activation.Set();
                     return;

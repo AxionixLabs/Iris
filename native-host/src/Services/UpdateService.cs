@@ -296,17 +296,17 @@ namespace Iris.Native
             bytesReceived = 0;
         }
 
-        /// <summary>启动后台更新助手进程，待当前宿主退出后切换版本指针并重启。</summary>
+        /// <summary>安排候选版启动验收，并让更新助手在当前宿主退出后重启 Iris。</summary>
         internal Dictionary<string, object> BeginApply(int processId)
         {
             NativeLog.Write("update.apply.requested pid=" + processId);
             string target;
             string version;
-            bool alreadyScheduled;
+            bool scheduled;
             lock (sync)
             {
-                alreadyScheduled = status == "scheduled";
-                if ((!alreadyScheduled && status != "ready") || !Directory.Exists(readyDirectory))
+                scheduled = status == "scheduled";
+                if ((!scheduled && status != "ready") || !Directory.Exists(readyDirectory))
                 {
                     NativeLog.Write("update.apply.skipped reason=not_ready");
                     return Result(false, "更新尚未准备完成");
@@ -323,13 +323,16 @@ namespace Iris.Native
                 if (!File.Exists(helper)) throw new FileNotFoundException("缺少更新助手", helper);
                 if (!File.Exists(paths.StableLauncherPath))
                     throw new FileNotFoundException("缺少 Iris 启动器", paths.StableLauncherPath);
-                if (!alreadyScheduled)
+                if (!scheduled)
+                {
                     UpdateStartup.Schedule(paths.ApplicationInstallDirectory, version, target,
                         AppDomain.CurrentDomain.BaseDirectory);
+                    scheduled = true;
+                }
                 string arguments = "--pid " + processId +
                     " --launcher " + Quote(paths.StableLauncherPath);
                 NativeLog.Write("update.apply.launch helper=" + helper + " args=" + arguments);
-                Process.Start(new ProcessStartInfo
+                using (Process updater = Process.Start(new ProcessStartInfo
                 {
                     FileName = helper,
                     Arguments = arguments,
@@ -337,14 +340,17 @@ namespace Iris.Native
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
-                });
+                }))
+                {
+                    if (updater == null) throw new InvalidOperationException("无法启动更新助手");
+                }
                 NativeLog.Write("update.apply.helper_started version=" + version);
                 return Result(true, "更新助手已启动");
             }
             catch (Exception exception)
             {
                 NativeLog.Write("update.apply.failed " + exception);
-                if (alreadyScheduled)
+                if (scheduled)
                 {
                     lock (sync)
                     {

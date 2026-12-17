@@ -2,7 +2,8 @@ param(
     [switch]$SkipFrontend,
     [Alias('Version')]
     [string]$VersionOverride = '',
-    [switch]$DebugBuild
+    [switch]$DebugBuild,
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'bin')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,11 +15,16 @@ $webviewPackage = & (Join-Path $hostRoot 'resolve-webview2.ps1')
 $webviewLib = $webviewPackage.ManagedPath
 $webviewLoader = $webviewPackage.LoaderPath
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$output = Join-Path $hostRoot 'bin'
+$output = [IO.Path]::GetFullPath($OutputDirectory)
 $icon = Join-Path $hostRoot 'Iris.ico'
 $sourceRoot = Join-Path $hostRoot 'src'
 $versionFile = Join-Path $repoRoot 'version.json'
 $updaterSource = Join-Path $hostRoot 'Iris.Updater.cs.txt'
+$frontendOutput = Join-Path $output 'frontend\dist'
+$defaultOutput = [IO.Path]::GetFullPath((Join-Path $hostRoot 'bin'))
+if ($output -ne $defaultOutput -and (Test-Path -LiteralPath $frontendOutput)) {
+    throw "Choose a fresh output directory: $frontendOutput already exists."
+}
 
 if (-not (Test-Path -LiteralPath $compiler)) {
     throw "C# compiler not found: $compiler"
@@ -143,14 +149,8 @@ Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.Core.dll')
 Copy-Item -LiteralPath (Join-Path $webviewLib 'Microsoft.Web.WebView2.WinForms.dll') -Destination $output -Force
 Copy-Item -LiteralPath $webviewLoader -Destination $output -Force
 
-$frontendOutput = Join-Path $output 'frontend\dist'
-$resolvedFrontendOutput = [IO.Path]::GetFullPath($frontendOutput)
-$expectedFrontendOutput = [IO.Path]::GetFullPath((Join-Path $hostRoot 'bin\frontend\dist'))
-if ($resolvedFrontendOutput -ne $expectedFrontendOutput) {
-    throw "Unexpected frontend output path: $resolvedFrontendOutput"
-}
-if (Test-Path -LiteralPath $resolvedFrontendOutput) {
-    Remove-Item -LiteralPath $resolvedFrontendOutput -Recurse -Force
+if ($output -eq $defaultOutput -and (Test-Path -LiteralPath $frontendOutput)) {
+    Remove-Item -LiteralPath $frontendOutput -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
 Copy-Item -Path (Join-Path $frontendRoot 'dist\*') -Destination $frontendOutput -Recurse -Force

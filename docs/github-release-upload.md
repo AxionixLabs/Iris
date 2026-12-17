@@ -1,7 +1,5 @@
 # GitHub Release 上传
 
-核对日期：2026-12-10。本页明确区分约定协议与脚本现状；当前存在尚未修复的字段冲突，不能直接将脚本生成的清单认定为符合发布协议。以下说明已由 GitLab 迁移为 GitHub Releases。
-
 ## 已约定的更新清单
 
 Version.json 仅包含以下字段，与程序目录中的运行时 version.json 分开维护：
@@ -16,9 +14,7 @@ Version.json 仅包含以下字段，与程序目录中的运行时 version.json
 | mandatory | boolean | 是否强制更新 |
 | releaseNotes | string[] | 非空更新说明列表 |
 
-正式上传脚本按表中的七个字段校验清单，并按 `Iris-<version>-<hash6>.exe` 定位安装器。当前 `package.ps1` 仍额外写入 `installerFileName`，因此正式上传及其 DryRun 会报告协议差异。打包脚本调整需单独确认后执行。
-
-以下上传命令用于协议差异修复后。DryRun 会检查清单字段、类型和 ZIP 大小及哈希。未经明确授权，不新增、删除、重命名或改变更新协议字段。
+正式包的 `Version.json` 使用无 BOM 的 UTF-8，`downloadUrl` 填写同一 Release 中的 ZIP 文件名。DryRun 检查清单字段、类型和 ZIP 的实际字节数及 SHA-256。安装器通过现有文件名定位。
 
 ## 配置与产物
 
@@ -31,7 +27,7 @@ Version.json 仅包含以下字段，与程序目录中的运行时 version.json
 - 仓库：`AxionixLabs/Iris`
 - 目标分支：`main`
 
-脚本先校验 `version.json`、产物目录中的 `Version.json`、当前版本更新 ZIP 的大小和 SHA-256，随后通过 GitHub Releases API 创建或更新 `v<version>` Release，并上传当前版本的安装器、更新 ZIP、元数据和校验清单（同时将安装器额外上传一份稳定别名 `Iris.exe` 以便固定链接下载）。访问令牌不会写入发布配置，而是从 Git 已忽略的根目录 `.env` 读取。
+脚本先校验本地制品，再创建或复用 `vX.Y.Z` 草稿，上传安装器、更新 ZIP、`Version.json`、校验清单和安装器别名 `Iris.exe`。GitHub 上传响应和发布前的附件列表均须通过名称、上传状态、字节数和 SHA-256 校验。校验通过后，脚本公开 Release 并设置为最新。仓库默认读取 Git 已忽略的根目录 `.env` 中的 GitHub 令牌。
 
 新包按 `Iris-<version>-<hash6>.exe/.zip` 命名，`hash6` 为对应文件 SHA-256 后六位。
 正式包目录为 `dist/Iris-<version>-<installer-hash6>/`，与安装器文件名同名。
@@ -65,53 +61,37 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
 
 去掉 `-DryRun` 即执行上传。可以用 `-Build` 代替 `-InstallerPath`，由脚本调用 `package.ps1 -DebugPackage` 并发布本次构建生成的安装器。存在多个同标签草稿时，通过 `-ReleaseId` 指定要继续使用的草稿。发布需要能访问 GitHub API 和附件上传地址，并使用具备仓库写权限的令牌。
 
-## 检查与发布流程（协议差异修复后）
+## 检查与发布流程
 
-先检查当前源码版本会上传的文件，不修改 GitHub：
+从仓库根目录生成指定正式版本，然后执行 DryRun：
 
 ```powershell
-.\scripts\publish-github-release.ps1 -DryRun
+.\native-host\package.ps1 -Version 0.2.6 -ReleaseNotes "修复正式更新清单与 Windows 更新启动回退。"
+.\scripts\publish-github-release.ps1 -Version 0.2.6 -DryRun
 ```
 
-检查指定版本目录：
+已有宿主进程占用默认构建目录时，使用一个新的 `-BuildDirectory`：
 
 ```powershell
-.\scripts\publish-github-release.ps1 -Version 0.2.5 -DryRun
+.\native-host\package.ps1 -Version 0.2.6 -BuildDirectory .tmp\release-build -ReleaseNotes "修复正式更新清单与 Windows 更新启动回退。"
 ```
 
-上传当前源码版本目录中的产物：
+获得公开发布授权后，使用已经验收的原产物发布：
 
 ```powershell
-.\scripts\publish-github-release.ps1
-```
-
-上传指定版本目录中的产物：
-
-```powershell
-.\scripts\publish-github-release.ps1 -Version 0.2.5
-```
-
-需要先重新构建再上传时：
-
-```powershell
-.\scripts\publish-github-release.ps1 -Build -ReleaseNotes "本次更新内容"
-```
-
-需要以现有源码临时生成其他显示版本（例如用 `0.2.5` 代码验证 `0.2.6` 更新）时：
-
-```powershell
-.\scripts\publish-github-release.ps1 -Build -Version 0.2.6 -ReleaseNotes "本次更新内容"
+.\scripts\publish-github-release.ps1 -Version 0.2.6
 ```
 
 版本覆盖仅写入本次二进制和相应 `dist/Iris-<version>-<installer-hash6>/Version.json`，不会修改仓库根目录与前端包的源码版本。
 更新日志为必填项。打包时至少提供一条非空日志；上传时脚本会再次校验
 `Version.json.releaseNotes`，为空则拒绝发布。相同日志也会写入 GitHub Release 描述。
 
-同一 Release 中若已存在同名资源且内容摘要不同（或远端无 SHA-256 摘要），脚本默认终止，避免一个版本对应多套二进制。
-正确做法是更新根目录 `version.json` 后重新打包。只有在明确需要覆盖同一 Release 中的已有资产时，才使用：
+上传失败后，使用同一批本地文件重新运行命令。脚本保留草稿，复用已经校验通过的附件，并清理 GitHub 留下的同名 `starter` 附件。`-Force` 可以替换草稿内校验不通过的同名附件。已公开的正式 Release 只接受附件完全一致的重复执行。制品有变更时使用新版本号。
+
+使用本地 GitHub 模拟接口复测草稿恢复、上传校验、设为最新及已发布版本的不可变性：
 
 ```powershell
-.\scripts\publish-github-release.ps1 -Force
+node scripts/test-publish-github-release.mjs .\dist\Iris-0.2.6-661aa4
 ```
 
 发布完成后，Release 页面为：
@@ -125,3 +105,24 @@ https://github.com/AxionixLabs/Iris/releases/tag/v<version>
 ```text
 https://github.com/AxionixLabs/Iris/releases/latest/download/Iris.exe
 ```
+
+Horizon 部署在默认 `latest` 模式时，按需读取最新正式 Release，并缓存五分钟。发布后通过已部署的 `/deskflow/Version?currentVersion=0.2.5` 验证新版本及下载地址。现有 `latest` 部署直接发现新发布，无需修改 `.env` 或重新部署。
+
+## Windows 更新验收
+
+从已安装的 `0.2.5` 测试查更、ZIP 下载、SHA-256 校验、暂存和立即重启。重启后核对 `current.json` 与新版运行时 `version.json` 的版本号。首次升级使用 `0.2.5` 自带的更新助手。
+
+回退验收从已含启动验收逻辑的 `0.2.6` 开始，在隔离安装目录测试更高版本。分别通过「立即重启」与「下次启动」触发验收。候选版的 React 主界面完成挂载并通过一次原生 `get_config` 调用后，才提交 `current.json`。候选版提前退出或 30 秒内未就绪时，旧版本继续启动，失败原因写入 `pending-update.json` 与 `rejected-updates`。使用同一个失败 ZIP 再次尝试时，应拒绝重复试启动。
+
+分别用正常候选版、提前退出候选版和无法挂载主界面的候选版执行验收。核对安装目录的 `current.json`、`pending-update.json` 和 `%LOCALAPPDATA%\Iris\native.log` 中的 `update.startup.accepted` 或 `update.startup.rolled_back` 记录。
+
+## 0.2.6 验证结果
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式制品 | `dist/Iris-0.2.6-661aa4/`。安装器 `Iris-0.2.6-661aa4.exe`，更新包 `Iris-0.2.6-b4ae5b.zip`，以及 `Version.json`、`SHA256SUMS.txt`。使用 `-Version 0.2.6` 构建。 |
+| 清单及 ZIP | Horizon 现有 GitHub 更新源用模拟 Release 响应读取了真实清单与 ZIP，严格解析通过。ZIP 为 `10533242` 字节，SHA-256 为 `f4a0fc40e8e377e711698df1ea0fcebaa2cfeb0ffe0aeace1d706ac5f7b4ae5b`。`0.2.5` 获得更新，`0.2.6` 获得无更新。 |
+| 发布脚本 | PowerShell 7 的正式版和调试预发布 `-DryRun` 均通过。模拟 GitHub 回归在 PowerShell 7 与 Windows PowerShell 中均通过，覆盖 HTTP 502、缺失摘要、草稿复用、设为最新，以及同一正式版重复执行和拒绝不同摘要。 |
+| Windows 首次升级 | 在 Windows 隔离安装目录使用本机已安装的 `0.2.5` 二进制和原更新助手，经本地 `/deskflow/Version` 查更、下载、校验、暂存并启动了 `0.2.6`。新版 WebView2 到达原生桥就绪，隔离指针记录了新旧版本。真实安装目录的版本指针仍为 `0.2.5`。 |
+| Windows 回退 | 以含验收逻辑的 `0.2.6` 为基线。正常的 `0.2.7` 候选版完成主界面与桥接验收后提交。下次启动遇到候选版提前退出，以及更新助手重启遇到候选版超时，均保留 `0.2.6` 并恢复其主界面。进程级测试另验证了同一失败包无法再次安排。 |
+| 实际发布 | 本次交付本地制品。GitHub 正式 Release 未公开，Horizon 线上自动发现尚未联调。 |

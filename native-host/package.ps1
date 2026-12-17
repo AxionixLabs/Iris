@@ -6,14 +6,15 @@ param(
     [string[]]$ReleaseNotes = @(),
     [string]$OutputRoot = '',
     [switch]$DebugPackage,
-    [switch]$PassThru
+    [switch]$PassThru,
+    [string]$BuildDirectory = (Join-Path $PSScriptRoot 'bin')
 )
 
 $ErrorActionPreference = 'Stop'
 
 $hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $hostRoot
-$binRoot = Join-Path $hostRoot 'bin'
+$binRoot = [IO.Path]::GetFullPath($BuildDirectory)
 $distBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     Join-Path $repoRoot 'dist'
 } else {
@@ -27,10 +28,8 @@ $payload = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Payload.' + [Guid]::NewGu
 $versionFile = Join-Path $repoRoot 'version.json'
 $versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { [string]$versionInfo.version } else { $VersionOverride.Trim() }
-if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "Invalid package version: $version" }
-if ($DebugPackage -and $version -notmatch '-debug$') {
-    throw 'A debug package version must end with -debug.'
-}
+$versionPattern = if ($DebugPackage) { '^[0-9A-Za-z][0-9A-Za-z._+-]*-debug$' } else { '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$' }
+if ($version -notmatch $versionPattern) { throw "Invalid package version for the selected channel: $version" }
 $normalizedReleaseNotes = @($ReleaseNotes | ForEach-Object {
     if (-not [string]::IsNullOrWhiteSpace($_)) { $_.Trim() }
 })
@@ -55,7 +54,7 @@ if (-not (Test-Path -LiteralPath $uninstallerSource)) {
     throw "Uninstaller source not found: $uninstallerSource"
 }
 if (-not $SkipBuild) {
-    & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version -DebugBuild:$DebugPackage
+    & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version -DebugBuild:$DebugPackage -OutputDirectory $binRoot
     if ($LASTEXITCODE -ne 0) { throw "Application build failed with exit code $LASTEXITCODE" }
 }
 
@@ -149,14 +148,13 @@ try {
     $response = [ordered]@{
         updateAvailable = $true
         latestVersion = $version
-        installerFileName = [IO.Path]::GetFileName($output)
         downloadUrl = $releaseFile.Name
-        sha256 = $releaseHash
+        sha256 = (Get-FileHash -LiteralPath $releaseFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         size = $releaseFile.Length
         mandatory = $false
         releaseNotes = $normalizedReleaseNotes
     }
-    $response | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $updateResponse -Encoding utf8
+    [IO.File]::WriteAllText($updateResponse, ($response | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 }
 finally {
     if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }

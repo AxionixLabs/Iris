@@ -6116,7 +6116,7 @@
             "base",
             "padding"
           ],
-          "selector": ".app-shell .main-device-page",
+          "selector": ".app-shell :is(.main-device-page,.pc-desktop-page)",
           "at": [],
           "property": "padding"
         },
@@ -6127,7 +6127,7 @@
             "base",
             "gap"
           ],
-          "selector": ".main-device-page .device-workspace",
+          "selector": ".main-device-page .device-workspace,.pc-workspace",
           "at": [],
           "property": "gap"
         },
@@ -6138,7 +6138,7 @@
             "base",
             "gap"
           ],
-          "selector": ".main-device-page .device-details-column",
+          "selector": ".main-device-page .device-details-column,.pc-desktop-page",
           "at": [],
           "property": "gap"
         },
@@ -6160,7 +6160,7 @@
             "base",
             "gap"
           ],
-          "selector": ".main-device-page .device-selector-bar",
+          "selector": ".main-device-page .device-selector-bar,.pc-page-heading",
           "at": [],
           "property": "gap"
         },
@@ -6193,7 +6193,7 @@
             "base",
             "padding"
           ],
-          "selector": ".main-device-page .release-package-card",
+          "selector": ".main-device-page .release-package-card,.pc-page-heading,.pc-file-section,.pc-locate-section,.pc-preview-section",
           "at": [],
           "property": "padding"
         },
@@ -17137,7 +17137,7 @@
             "base",
             "paddingBlock"
           ],
-          "selector": ".device-select-trigger",
+          "selector": ".device-select-trigger,.pc-software-select select,.pc-field :is(input,select,textarea)",
           "at": [],
           "property": "padding-block"
         },
