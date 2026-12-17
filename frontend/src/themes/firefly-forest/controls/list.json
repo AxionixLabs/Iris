@@ -6,7 +6,7 @@
       "background": "transparent",
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-text-feature-body)",
-      "border": "transparent",
+      "border": "var(--df-color-border-subtle)",
       "shadow": "0 1px 2px color-mix(in srgb,var(--df-color-root-text) 8%,transparent)",
       "opacity": "1"
     },
@@ -41,7 +41,7 @@
       "background": "transparent",
       "text": "var(--df-text-feature-body)",
       "icon": "var(--df-text-feature-body)",
-      "border": "transparent",
+      "border": "var(--df-color-border-subtle)",
       "shadow": "0 1px 2px color-mix(in srgb,var(--df-color-root-text) 8%,transparent)",
       "opacity": "1"
     },

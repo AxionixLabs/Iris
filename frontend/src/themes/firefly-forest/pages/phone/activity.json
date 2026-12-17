@@ -87,7 +87,7 @@
   },
   "operationItemEm": {
     "base": {
-      "text": "#aeb7cc"
+      "text": "var(--df-description-color)"
     },
     "light": {
       "text": "var(--df-description-color)"
@@ -96,7 +96,7 @@
   "operationItemSmall": {
     "base": {
       "marginTop": "2px",
-      "text": "#6f7b97"
+      "text": "var(--df-description-color)"
     },
     "light": {
       "text": "var(--df-description-color)"
@@ -110,7 +110,7 @@
   },
   "operationEmpty": {
     "base": {
-      "text": "#66728c"
+      "text": "var(--df-description-color)"
     },
     "light": {
       "text": "var(--df-description-color)"
@@ -128,7 +128,7 @@
   },
   "operationHeadingActionsButton": {
     "base": {
-      "text": "#8d98b1"
+      "text": "var(--df-description-color)"
     }
   },
   "operationHeadingActionsButtonHoverDisabled": {
@@ -188,7 +188,7 @@
   },
   "operationLatestHeadTime": {
     "base": {
-      "text": "#7d889f"
+      "text": "var(--df-description-color)"
     },
     "light": {
       "text": "var(--df-description-color)"

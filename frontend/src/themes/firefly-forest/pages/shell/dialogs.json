@@ -6,7 +6,7 @@
   },
   "analysisEndpointControlCode": {
     "base": {
-      "text": "var(--df-description-color,#8793aa)"
+      "text": "var(--df-description-color)"
     }
   },
   "debugVersionControl": {

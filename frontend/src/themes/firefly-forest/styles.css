@@ -10,7 +10,6 @@ html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.cli
 }
 html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) :is(.topbar,.sidebar,.main,.app-footer) {
   background: color-mix(in srgb,var(--df-color-page) 70%,transparent) !important;
-  box-shadow: inset 0 -1px 0 color-mix(in srgb,var(--df-color-border) 42%,transparent);
 }
 html[data-theme-package="firefly-forest"] .app-shell.theme-light:not(.dialog-shell):not(.clipboard-popup) :is(.topbar,.sidebar,.main,.app-footer) {
   background: color-mix(in srgb,var(--df-color-page) 44%,transparent) !important;
@@ -20,18 +19,86 @@ html[data-theme-package="firefly-forest"] .app-shell.theme-dark:not(.dialog-shel
 }
 html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
   background: color-mix(in srgb,var(--df-color-surface) 86%,transparent) !important;
-  border-color: color-mix(in srgb,var(--df-color-border) 76%,transparent) !important;
+  border-color: var(--df-color-border) !important;
   box-shadow: 0 8px 24px color-mix(in srgb,var(--df-color-root-text) 8%,transparent);
 }
 html[data-theme-package="firefly-forest"] .app-shell.theme-light:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
   background: color-mix(in srgb,var(--df-color-surface) 64%,transparent) !important;
-  border-color: color-mix(in srgb,var(--df-color-border) 78%,transparent) !important;
+  border-color: var(--df-color-border) !important;
   box-shadow: 0 8px 22px color-mix(in srgb,var(--df-color-root-text) 8%,transparent);
 }
 html[data-theme-package="firefly-forest"] .app-shell.theme-dark:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
   background: color-mix(in srgb,var(--df-color-surface) 68%,transparent) !important;
-  border-color: color-mix(in srgb,var(--df-color-border) 76%,transparent) !important;
+  border-color: var(--df-color-border) !important;
   box-shadow: 0 8px 22px color-mix(in srgb,var(--df-color-root-text) 10%,transparent);
+}
+/* Border definition layer: stronger outlines while keeping the forest visible. */
+html[data-theme-package="firefly-forest"] :where(.app-shell,.themed-dialog-root,.screenshot-overlay) {
+  --df-line: var(--df-color-border-subtle);
+  --df-line-strong: var(--df-color-border);
+  --df-ui-accent-border: color-mix(in srgb,var(--df-accent) 72%,var(--df-color-border));
+  --df-ui-accent-hover-border: var(--df-accent);
+}
+/* The authoring whitelist references --df-description-color but the theme never defined it.
+   Define on :root (where --df-color-* live) so page-level style tokens can resolve it in both tones. */
+:root[data-theme-package="firefly-forest"] {
+  --df-description-color: var(--df-color-muted);
+}
+/* Restore the chrome dividers removed by the shared appearance layer. */
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell) {
+  border:0!important;
+  box-shadow:inset 0 0 0 1px var(--df-color-border)!important;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell) .topbar {
+  border-bottom:0!important;
+  box-shadow:none;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell) .topbar::after {
+  display:none;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell) .sidebar {
+  border-right:0!important;
+  box-shadow:none;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell) .sidebar::after {
+  display:none;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell)>footer {
+  border-top:0!important;
+  box-shadow:none;
+}
+/* Settings chrome: tabs, rows, nav items, inputs and cards. */
+html[data-theme-package="firefly-forest"] .app-shell .settings-nav-item:not(.active) {
+  border-color:var(--df-color-border-subtle)!important;
+}
+html[data-theme-package="firefly-forest"] .app-shell :is(
+  .settings-category-tabs,.theme-switch,.hotkey-card,
+  .setting-row select,.font-setting-control input[type="number"],
+  .searchbox:where(:not([data-control]))
+) {
+  border-color:var(--df-color-border)!important;
+}
+html[data-theme-package="firefly-forest"] .app-shell :is(.settings-category,.setting-row) {
+  border-bottom-color:var(--df-color-border-subtle)!important;
+}
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:where(:not([data-control])) {
+  border-style:solid;
+  border-width:1px;
+  box-shadow:0 8px 24px color-mix(in srgb,var(--df-color-root-text) 8%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--df-color-border) 24%,transparent);
+}
+/* Desktop tools: the three workspace panels stay borderless. */
+html[data-theme-package="firefly-forest"] .app-shell:not(.dialog-shell):not(.clipboard-popup) main [data-scene-region="panel"]:is(.pc-file-section,.pc-locate-section,.pc-preview-section) {
+  border:0!important;
+  box-shadow:none!important;
+  background:transparent!important;
+}
+/* Titles: a restrained firefly halo that lifts hierarchy without blurring the glyph. */
+html[data-theme-package="firefly-forest"] .app-shell :is(h1,.brand-copy b,.settings-category b,.section-row,.about-card>div:nth-child(2)>b) {
+  text-shadow:0 0 1px color-mix(in srgb,var(--df-firefly-forest-core) 55%,transparent),
+               0 0 14px color-mix(in srgb,var(--df-firefly-forest-glow) 90%,transparent);
+}
+@media(prefers-contrast:more),(forced-colors:active){
+  html[data-theme-package="firefly-forest"] .app-shell :is(h1,.brand-copy b,.settings-category b,.section-row,.about-card>div:nth-child(2)>b){text-shadow:none}
 }
 html[data-theme-package="firefly-forest"] .firefly-click-burst i {
  position:absolute;width:3px;height:3px;border-radius:50%;

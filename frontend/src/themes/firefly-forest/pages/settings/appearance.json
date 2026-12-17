@@ -26,19 +26,19 @@
     "light": {
       "background": "#e5eee1",
       "borderColor": "var(--df-ui-border)",
-      "text": "#526954"
+      "text": "var(--df-description-color)"
     }
   },
   "hotkeyCardKbd": {
     "light": {
       "text": "#4d6d3e",
       "background": "#dce9d5",
-      "borderColor": "#c2d5b8"
+      "borderColor": "var(--df-ui-border)"
     }
   },
   "category": {
     "light": {
-      "borderColor": "#d8e5d3"
+      "borderColor": "var(--df-ui-border)"
     }
   },
   "categorySvg": {
@@ -49,7 +49,7 @@
   },
   "settingRow": {
     "light": {
-      "borderColor": "#d8e5d3"
+      "borderColor": "var(--df-ui-border)"
     }
   },
   "settingRowInputTypeCheckbox": {
