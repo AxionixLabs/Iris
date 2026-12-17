@@ -2,9 +2,34 @@
  * 应用全局前端配置模块：维护主视图导航持久化、PC 桌面软件目录，
  * 以及移动端与桌面端默认 AI 缺陷分析提示词模板的规范化逻辑。
  */
-import type { AiPromptTemplate, MainTab, MainViewState, PcSoftware, SettingsSection } from '../domain/types'
+import type { AiPromptTemplate, AppTab, MainTab, MainViewState, PcSoftware, SettingsSection, UpdateState } from '../domain/types'
 
 const mainViewStorageKey = 'iris.main-view.v1'
+const updatePreviewStorageKey = 'iris.debug.update-preview'
+
+export const loadUpdatePreviewPreference = () => {
+  try { return window.localStorage.getItem(updatePreviewStorageKey) === '1' }
+  catch { return false }
+}
+
+export const saveUpdatePreviewPreference = (enabled:boolean) => {
+  try {
+    if (enabled) window.localStorage.setItem(updatePreviewStorageKey,'1')
+    else window.localStorage.removeItem(updatePreviewStorageKey)
+  } catch {}
+}
+
+export function resolveFooterUpdate(tab:AppTab, previewEnabled:boolean,
+  update:Pick<UpdateState,'status'|'available_version'>) {
+  if (tab==='pc-desktop' && update.available_version &&
+    (update.status==='ready' || update.status==='scheduled' || update.status==='applying')) {
+    return {version:update.available_version, simulated:false}
+  }
+  if (previewEnabled && (tab==='settings' || tab==='pc-desktop')) {
+    return {version:'0.2.7', simulated:true}
+  }
+  return null
+}
 
 // 临时控制功能入口可见性，保留底层实现以便后续恢复。
 export const uiFeatureVisibility = {

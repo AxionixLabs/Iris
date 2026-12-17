@@ -6,7 +6,11 @@ param(
     [Alias('ReleaseNote')]
     [string[]]$ReleaseNotes = @(),
     [switch]$DryRun,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$DebugPackage,
+    [string]$InstallerPath = '',
+    [string]$ReleaseNotesFile = '',
+    [ValidateRange(0, [long]::MaxValue)][long]$ReleaseId = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +32,25 @@ function Read-JsonFile {
     }
     catch {
         throw "Invalid UTF-8 JSON file: $Path. $($_.Exception.Message)"
+    }
+}
+
+function Assert-UpdateMetadata {
+    param([object]$Metadata)
+    $expected = @('updateAvailable', 'latestVersion', 'downloadUrl', 'sha256', 'size', 'mandatory', 'releaseNotes')
+    $actual = @($Metadata.PSObject.Properties.Name)
+    $missing = @($expected | Where-Object { $_ -cnotin $actual })
+    $unexpected = @($actual | Where-Object { $_ -cnotin $expected })
+    if ($missing.Count -or $unexpected.Count) {
+        throw "Version.json fields differ from the release contract. Missing: [$($missing -join ', ')]. Unexpected: [$($unexpected -join ', ')]."
+    }
+    if ($Metadata.updateAvailable -isnot [bool] -or $Metadata.mandatory -isnot [bool] -or
+        $Metadata.latestVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($Metadata.latestVersion) -or
+        $Metadata.downloadUrl -isnot [string] -or [string]::IsNullOrWhiteSpace($Metadata.downloadUrl) -or
+        $Metadata.sha256 -isnot [string] -or $Metadata.sha256 -notmatch '^[a-fA-F0-9]{64}$' -or
+        ($Metadata.size -isnot [int] -and $Metadata.size -isnot [long]) -or $Metadata.size -le 0 -or
+        $Metadata.releaseNotes -isnot [array] -or @($Metadata.releaseNotes | Where-Object { $_ -isnot [string] }).Count) {
+        throw 'Version.json contains invalid release field types or values.'
     }
 }
 
@@ -58,6 +81,48 @@ function Resolve-ArtifactDirectory {
         throw "Multiple artifact directories found for version $Version. Set artifactDirectory to the exact package directory."
     }
     return $candidates[0].FullName
+}
+
+function Get-DebugInstaller {
+    param([string]$Root, [string]$Version, [string]$Path)
+    $pattern = '^Iris-' + [Regex]::Escape($Version) + '-([0-9a-f]{6})\.exe$'
+    if ($Path) {
+        $file = Get-Item -LiteralPath $Path
+    } else {
+        $candidates = @(Get-ChildItem -LiteralPath $Root -Directory | ForEach-Object {
+            Get-ChildItem -LiteralPath $_.FullName -File | Where-Object Name -Match $pattern
+        })
+        if ($candidates.Count -ne 1) {
+            throw "Found $($candidates.Count) debug installers for $Version. Specify -InstallerPath or run with -Build."
+        }
+        $file = $candidates[0]
+    }
+    if ($file -isnot [IO.FileInfo] -or $file.Name -notmatch $pattern) {
+        throw "Invalid debug installer filename for $Version."
+    }
+    $suffix = $Matches[1]
+    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (-not $hash.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Debug installer hash does not match its filename.'
+    }
+    Add-Type -AssemblyName System.IO.Compression
+    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($file.FullName))
+    $payload = $assembly.GetManifestResourceStream('Iris.Payload.zip')
+    if ($null -eq $payload) { throw 'Debug installer is missing its application payload.' }
+    try {
+        $archive = [IO.Compression.ZipArchive]::new($payload)
+        try {
+            foreach ($name in @('Iris.Native.exe', 'Iris.Updater.exe', 'frontend/dist/index.html', 'version.json')) {
+                if ($null -eq $archive.GetEntry($name)) { throw "Debug installer payload is missing $name." }
+            }
+            $reader = [IO.StreamReader]::new($archive.GetEntry('version.json').Open())
+            try { $runtime = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($runtime.version -ne $Version -or $runtime.debugVersionEditable -isnot [bool] -or -not $runtime.debugVersionEditable) {
+                throw 'Debug installer payload has incorrect runtime version or debug flag.'
+            }
+        } finally { $archive.Dispose() }
+    } finally { $payload.Dispose() }
+    return $file
 }
 
 function Get-HttpStatusCode {
@@ -135,16 +200,18 @@ function Send-ReleaseAsset {
         [string]$Repository,
         [string]$UploadBase,
         [hashtable]$Headers,
-        [switch]$ForceUpload
+        [switch]$ForceUpload,
+        [switch]$RetryIncomplete
     )
     $existing = $ExistingAssets | Where-Object { $_.name -eq $UploadName } | Select-Object -First 1
     if ($null -ne $existing) {
         $remoteDigest = if ($null -eq $existing.digest) { '' } else { [string]$existing.digest }
-        if ($remoteDigest.Trim().ToLowerInvariant() -eq ("sha256:$LocalSha256")) {
+        if ($existing.state -eq 'uploaded' -and [long]$existing.size -eq $File.Length -and
+            $remoteDigest.Trim().ToLowerInvariant() -eq ("sha256:$LocalSha256")) {
             Write-Host "Already uploaded: $UploadName"
             return
         }
-        if (-not $ForceUpload) {
+        if (-not $ForceUpload -and -not ($RetryIncomplete -and $existing.state -eq 'starter')) {
             throw "An asset named '$UploadName' already exists on this release with a different or unknown digest. Bump version.json or rerun with -Force to replace it."
         }
         $assetId = [string]$existing.id
@@ -158,8 +225,15 @@ function Send-ReleaseAsset {
     $nameSegment = ConvertTo-UrlSegment $UploadName
     $uploadUri = "$uploadBase`?name=$nameSegment"
     try {
-        Invoke-WebRequest -Method Post -Uri $uploadUri -Headers $Headers -InFile $File.FullName `
-            -ContentType 'application/octet-stream' -UseBasicParsing | Out-Null
+        $response = Invoke-WebRequest -Method Post -Uri $uploadUri -Headers $Headers -InFile $File.FullName `
+            -ContentType 'application/octet-stream' -UseBasicParsing
+        if ($RetryIncomplete) {
+            $uploaded = $response.Content | ConvertFrom-Json
+            if ($uploaded.state -ne 'uploaded' -or [long]$uploaded.size -ne $File.Length -or
+                ($uploaded.digest -and $uploaded.digest -ne "sha256:$LocalSha256")) {
+                throw "GitHub returned unexpected state, size, or checksum for $UploadName."
+            }
+        }
         Write-Host "Uploaded: $UploadName"
     }
     catch {
@@ -208,64 +282,91 @@ $versionInfo = Read-JsonFile -Path $versionPath
 $sourceVersion = Get-RequiredText $versionInfo.version 'version.json.version'
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { $sourceVersion } else { $VersionOverride.Trim() }
 if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "Invalid package version: $version" }
+if ([bool]$DebugPackage -ne ($version -match '-debug$')) {
+    throw 'Use -DebugPackage with a version ending in -debug.'
+}
+if (-not $DebugPackage -and ($InstallerPath -or $ReleaseNotesFile -or $ReleaseId)) {
+    throw '-InstallerPath, -ReleaseNotesFile and -ReleaseId are for debug prereleases.'
+}
+if ($ReleaseNotesFile -and $ReleaseNotes.Count) { throw 'Use either -ReleaseNotesFile or -ReleaseNotes.' }
+if ($ReleaseNotesFile) {
+    $debugNotes = (Read-Utf8Text -Path (Get-Item -LiteralPath $ReleaseNotesFile).FullName).Trim()
+} else {
+    $debugNotes = (@($ReleaseNotes | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        ForEach-Object { '- ' + $_.Trim() }) -join "`n")
+}
+if ($DebugPackage -and -not $debugNotes) { throw 'A debug prerelease requires release notes.' }
 
 if (($Build -or [bool]$settings.buildBeforeUpload) -and -not $DryRun) {
-    & (Join-Path $repoRoot 'native-host\package.ps1') -Version $version -ReleaseNotes $ReleaseNotes
-    if ($LASTEXITCODE -ne 0) { throw "Local package build failed with exit code $LASTEXITCODE" }
+    if ($DebugPackage) {
+        if ($InstallerPath) { throw 'Use either -Build or -InstallerPath.' }
+        $builtInstallers = @(& (Join-Path $repoRoot 'native-host\package.ps1') -Version $version `
+            -DebugPackage -ReleaseNotes $debugNotes -PassThru | ForEach-Object {
+                if ($_ -is [IO.FileInfo]) { $_ } else { Write-Host $_ }
+            })
+        if ($builtInstallers.Count -ne 1) { throw 'Expected one installer from the debug package build.' }
+        $InstallerPath = $builtInstallers[0].FullName
+    } else {
+        & (Join-Path $repoRoot 'native-host\package.ps1') -Version $version -ReleaseNotes $ReleaseNotes
+        if ($LASTEXITCODE -ne 0) { throw "Local package build failed with exit code $LASTEXITCODE" }
+    }
 }
-$artifactDirectory = Resolve-ArtifactDirectory -Root $artifactRoot -Version $version
-$updateMetadataPath = Join-Path $artifactDirectory 'Version.json'
-if (-not (Test-Path -LiteralPath $updateMetadataPath -PathType Leaf)) {
-    throw "Update metadata is missing: $updateMetadataPath"
-}
-$metadata = Read-JsonFile -Path $updateMetadataPath
 $tag = $tagPrefix + $version
-if ($version -ne $sourceVersion) {
-    Write-Host "Local artifact version override: source $sourceVersion -> package $version"
-}
+if ($DebugPackage) {
+    $installer = Get-DebugInstaller -Root $artifactRoot -Version $version -Path $InstallerPath
+    $artifactDirectory = $installer.DirectoryName
+    $installerName = $installer.Name
+    $artifactType = 'installer'
+    $artifacts = @($installer)
+    $isPrerelease = $true
+    $stableInstallerAssetName = ''
+} else {
+    $artifactDirectory = Resolve-ArtifactDirectory -Root $artifactRoot -Version $version
+    $updateMetadataPath = Join-Path $artifactDirectory 'Version.json'
+    if (-not (Test-Path -LiteralPath $updateMetadataPath -PathType Leaf)) {
+        throw "Update metadata is missing: $updateMetadataPath"
+    }
+    $metadata = Read-JsonFile -Path $updateMetadataPath
+    Assert-UpdateMetadata -Metadata $metadata
+    if ($version -ne $sourceVersion) {
+        Write-Host "Local artifact version override: source $sourceVersion -> package $version"
+    }
 
-$allArtifacts = @(Get-ChildItem -LiteralPath $artifactDirectory -File | Sort-Object Name)
-if (-not $allArtifacts.Count) { throw "No local artifacts found in $artifactDirectory" }
-$updateArchiveName = if (-not [string]::IsNullOrWhiteSpace([string]$metadata.downloadUrl)) {
-    [string]$metadata.downloadUrl
-} else {
-    "Iris-$version-win-x64.zip"
-}
-$escapedVersion = [Regex]::Escape($version)
-$installerName = if (-not [string]::IsNullOrWhiteSpace([string]$metadata.installerFileName)) {
-    [string]$metadata.installerFileName
-} else {
+    $allArtifacts = @(Get-ChildItem -LiteralPath $artifactDirectory -File | Sort-Object Name)
+    if (-not $allArtifacts.Count) { throw "No local artifacts found in $artifactDirectory" }
+    $updateArchiveName = [string]$metadata.downloadUrl
+    $escapedVersion = [Regex]::Escape($version)
     $matchedInstaller = $allArtifacts | Where-Object { $_.Name -match "^Iris-$escapedVersion-[0-9a-f]{6}\.exe$" } | Select-Object -First 1
-    if ($null -ne $matchedInstaller) { $matchedInstaller.Name } else { 'Iris.exe' }
-}
-if ($artifactType -ne 'update' -and -not ($allArtifacts | Where-Object Name -EQ $installerName)) {
-    throw "Installer referenced by Version.json is missing: $installerName"
-}
-$artifacts = switch ($artifactType) {
-    'installer' { @($allArtifacts | Where-Object Name -EQ $installerName) }
-    'update' { @($allArtifacts | Where-Object { $_.Name -eq 'Version.json' -or $_.Name -eq $updateArchiveName }) }
-    default { @($allArtifacts | Where-Object { $_.Name -in @($installerName, 'Version.json', $updateArchiveName) }) }
-}
-if (-not $artifacts.Count) { throw "No artifacts matched artifactType=$artifactType" }
+    $installerName = if ($null -ne $matchedInstaller) { $matchedInstaller.Name } else { 'Iris.exe' }
+    if ($artifactType -ne 'update' -and -not ($allArtifacts | Where-Object Name -EQ $installerName)) {
+        throw "Installer referenced by Version.json is missing: $installerName"
+    }
+    $artifacts = switch ($artifactType) {
+        'installer' { @($allArtifacts | Where-Object Name -EQ $installerName) }
+        'update' { @($allArtifacts | Where-Object { $_.Name -eq 'Version.json' -or $_.Name -eq $updateArchiveName }) }
+        default { @($allArtifacts | Where-Object { $_.Name -in @($installerName, 'Version.json', $updateArchiveName) }) }
+    }
+    if (-not $artifacts.Count) { throw "No artifacts matched artifactType=$artifactType" }
 
-if ([string]$metadata.latestVersion -ne $version) {
-    throw "Version.json latestVersion '$($metadata.latestVersion)' does not match package version '$version'"
-}
-$updateArchivePath = Join-Path $artifactDirectory ([string]$metadata.downloadUrl)
-if (-not (Test-Path -LiteralPath $updateArchivePath -PathType Leaf)) { throw "Update package referenced by Version.json is missing: $updateArchivePath" }
-$archive = Get-Item -LiteralPath $updateArchivePath
-$archiveHash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($archiveHash -ne ([string]$metadata.sha256).ToLowerInvariant()) { throw 'Version.json SHA-256 does not match the update package' }
-if ([long]$metadata.size -ne $archive.Length) { throw 'Version.json size does not match the update package' }
+    if ([string]$metadata.latestVersion -ne $version) {
+        throw "Version.json latestVersion '$($metadata.latestVersion)' does not match package version '$version'"
+    }
+    $updateArchivePath = Join-Path $artifactDirectory ([string]$metadata.downloadUrl)
+    if (-not (Test-Path -LiteralPath $updateArchivePath -PathType Leaf)) { throw "Update package referenced by Version.json is missing: $updateArchivePath" }
+    $archive = Get-Item -LiteralPath $updateArchivePath
+    $archiveHash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($archiveHash -ne ([string]$metadata.sha256).ToLowerInvariant()) { throw 'Version.json SHA-256 does not match the update package' }
+    if ([long]$metadata.size -ne $archive.Length) { throw 'Version.json size does not match the update package' }
 
-$metadataReleaseNotes = @($metadata.releaseNotes | ForEach-Object {
-    if (-not [string]::IsNullOrWhiteSpace([string]$_)) { ([string]$_).Trim() }
-})
-if (-not $metadataReleaseNotes.Count) {
-    throw "Version $version has no release notes. Rebuild it with -ReleaseNotes before uploading."
+    $metadataReleaseNotes = @($metadata.releaseNotes | ForEach-Object {
+        if (-not [string]::IsNullOrWhiteSpace([string]$_)) { ([string]$_).Trim() }
+    })
+    if (-not $metadataReleaseNotes.Count) {
+        throw "Version $version has no release notes. Rebuild it with -ReleaseNotes before uploading."
+    }
 }
 
-if ([bool]$settings.generateChecksums) {
+if (-not $DebugPackage -and [bool]$settings.generateChecksums) {
     $checksumPath = Join-Path $artifactDirectory 'SHA256SUMS.txt'
     $checksumInputs = @($artifacts | Where-Object Name -NE 'SHA256SUMS.txt')
     $checksumLines = @($checksumInputs | ForEach-Object {
@@ -300,9 +401,13 @@ if ($artifactType -ne 'update' -and -not [string]::IsNullOrWhiteSpace($stableIns
 
 $releaseName = (Get-RequiredText $settings.releaseName 'releaseName').Replace('{tag}', $tag).Replace('{version}', $version)
 $description = (Get-RequiredText $settings.releaseDescription 'releaseDescription').Replace('{tag}', $tag).Replace('{version}', $version)
-$description += "`n`n## Release notes`n"
-foreach ($note in $metadataReleaseNotes) {
-    $description += "`n- $note"
+if ($DebugPackage) {
+    $description = $debugNotes
+} else {
+    $description += "`n`n## Release notes`n"
+    foreach ($note in $metadataReleaseNotes) {
+        $description += "`n- $note"
+    }
 }
 $description += "`n`n## Artifacts`n"
 foreach ($entry in $uploadEntries) {
@@ -317,6 +422,7 @@ Write-Host "Repository: $repository"
 Write-Host "Target commitish: $targetCommitish"
 Write-Host "Version: $version"
 Write-Host "Tag: $tag"
+Write-Host "Prerelease: $isPrerelease"
 Write-Host "Release URL: $releasePageUrl"
 Write-Host "Upload assets: $($uploadEntries.Count)"
 foreach ($entry in $uploadEntries) {
@@ -328,7 +434,7 @@ foreach ($entry in $uploadEntries) {
 }
 
 if ($DryRun) {
-    Write-Host 'Dry run complete. No GitHub releases, tags, or assets were changed. The local checksum manifest was refreshed.'
+    Write-Host 'Dry run complete. No GitHub releases, tags, or assets were changed.'
     exit 0
 }
 
@@ -345,10 +451,24 @@ $headers = @{
 
 $releasesBase = "$githubApiUrl/repos/$repository/releases"
 $tagSegment = ConvertTo-UrlSegment $tag
-$release = Invoke-GitHubJson -Method GET -Uri "$releasesBase/tags/$tagSegment" -Headers $headers -AllowNotFound
-if ($null -eq $release -and $isDraft) {
-    $allReleases = @(Invoke-GitHubJson -Method GET -Uri "$releasesBase`?per_page=100" -Headers $headers | ForEach-Object { $_ })
-    $release = $allReleases | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
+$release = if ($ReleaseId -gt 0) {
+    Invoke-GitHubJson -Method GET -Uri "$releasesBase/$ReleaseId" -Headers $headers
+} else {
+    Invoke-GitHubJson -Method GET -Uri "$releasesBase/tags/$tagSegment" -Headers $headers -AllowNotFound
+}
+if ($ReleaseId -gt 0 -and $release.tag_name -ne $tag) { throw "Release $ReleaseId does not use tag $tag." }
+if ($null -eq $release -and ($isDraft -or $DebugPackage)) {
+    $matching = @()
+    $page = 1
+    do {
+        $batch = @(Invoke-GitHubJson -Method GET -Uri "$releasesBase`?per_page=100&page=$page" -Headers $headers | ForEach-Object { $_ })
+        $matching += @($batch | Where-Object { $_.tag_name -eq $tag })
+        $page++
+    } while ($batch.Count -eq 100)
+    if ($matching.Count -gt 1) {
+        throw "Multiple releases use $tag. Select a draft with -ReleaseId. Matching IDs: $($matching.id -join ', ')"
+    }
+    $release = $matching | Select-Object -First 1
 }
 
 $releaseBody = [ordered]@{
@@ -359,18 +479,26 @@ $releaseBody = [ordered]@{
     draft = $isDraft
     prerelease = $isPrerelease
 }
+if ($DebugPackage) {
+    if ($null -ne $release -and -not $release.draft -and -not $release.prerelease) {
+        throw "Tag $tag belongs to a published stable release."
+    }
+    $releaseBody.make_latest = 'false'
+    $releaseBody.draft = $null -eq $release -or [bool]$release.draft
+}
 if ($null -eq $release) {
     $release = Invoke-GitHubJson -Method POST -Uri $releasesBase -Headers $headers -Body $releaseBody
     Write-Host "Created release: $tag"
 }
-else {
-    $releaseId = [string]$release.id
-    if ($releaseId -notmatch '^[0-9]+$') {
-        throw "Unexpected GitHub release identifier for ${tag}: '$releaseId'"
+elseif (-not $DebugPackage -or $release.draft) {
+    $existingReleaseId = [string]$release.id
+    if ($existingReleaseId -notmatch '^[0-9]+$') {
+        throw "Unexpected GitHub release identifier for ${tag}: '$existingReleaseId'"
     }
-    $release = Invoke-GitHubJson -Method PATCH -Uri "$releasesBase/$releaseId" -Headers $headers -Body $releaseBody
+    $release = Invoke-GitHubJson -Method PATCH -Uri "$releasesBase/$existingReleaseId" -Headers $headers -Body $releaseBody
     Write-Host "Updated release: $tag"
 }
+if ([string]$release.id -notmatch '^[0-9]+$') { throw "Unexpected GitHub release identifier for $tag." }
 
 $uploadUrlTemplate = if ($null -eq $release.upload_url) { '' } else { [string]$release.upload_url }
 $uploadBase = if (-not [string]::IsNullOrWhiteSpace($uploadUrlTemplate)) {
@@ -386,12 +514,20 @@ if ($null -ne $release.assets) {
 foreach ($entry in $uploadEntries) {
     Send-ReleaseAsset -File $entry.File -UploadName $entry.UploadName -LocalSha256 $entry.Sha256 `
         -ExistingAssets $existingAssets -ApiBase $githubApiUrl -Repository $repository `
-        -UploadBase $uploadBase -Headers $headers -ForceUpload:$Force
+        -UploadBase $uploadBase -Headers $headers -ForceUpload:$Force -RetryIncomplete:$DebugPackage
 }
 
+if ($DebugPackage) {
+    $releaseBody.draft = $isDraft -and [bool]$release.draft
+    $release = Invoke-GitHubJson -Method PATCH -Uri "$releasesBase/$($release.id)" -Headers $headers -Body $releaseBody
+    if ($release.tag_name -ne $tag -or -not $release.prerelease -or [bool]$release.draft -ne $releaseBody.draft) {
+        throw 'GitHub returned an unexpected debug release state.'
+    }
+}
 $publishedUrl = if ($null -ne $release.html_url -and -not [string]::IsNullOrWhiteSpace([string]$release.html_url)) {
     [string]$release.html_url
 } else {
     $releasePageUrl
 }
-Write-Host "Published release: $publishedUrl"
+if ($release.draft) { Write-Host "Saved release draft: $publishedUrl" }
+else { Write-Host "Published release: $publishedUrl" }

@@ -5,7 +5,7 @@
  * - 主场景（SiameseCatScene）：无缝承接睡姿并由水波纹揭开新主题界面，
  *   支持悬停蹭鼠标、点击抚摸/打断睡觉、老鼠追逐、小鸟掉落事件与侧边栏猫粮碗互动。
  */
-import {useCallback,useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {createEmptyOutfit,type AccessorySlot,type CatOutfit} from './decoration-atlas'
 import {SIAMESE_SEASONS,siameseSeasonPalettes,type SiameseSeason} from './palette'
@@ -15,6 +15,7 @@ import type {ThemeEntranceProps,ThemeSceneComponent,ThemeSceneProps} from '../ty
 const INTERACTIVE_SELECTOR='button,a,input,textarea,select,[role="button"],[role="option"],[role="tab"],[role="menuitem"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"],[data-control="dropdownOption"],.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay'
 const STEALABLE_SELECTOR='[data-control="button"]:not([data-variant="iconQuiet"]),[data-control="dropdown"],[data-control="listItem"]'
 const ITEM_ANCHOR_SELECTOR='[data-control="card"],[data-scene-region="panel"],[data-control="button"]:not([data-variant="iconQuiet"]),[data-control="dropdown"],[data-control="field"]'
+const LEDGE_SELECTOR=`${ITEM_ANCHOR_SELECTOR},.settings-category-tabs [data-control="listItem"]`
 const OCCLUDER_SELECTOR='[data-scene-region="panel"],[data-control="card"],[data-control="button"],[data-control="field"],[data-control="dropdown"],[data-control="listItem"]'
 const PROTECTED_MEDIA_SELECTOR='[data-scene-region="media"],[data-scene-region="overlay"]'
 const COMPANION_STORAGE_KEY='iris.siameseCat.companionEnabled'
@@ -22,11 +23,152 @@ const OUTFITS_STORAGE_KEY='iris.siameseCat.outfits'
 const REST_SPOTS_STORAGE_KEY='iris.siameseCat.restSpots'
 const SEASON_STORAGE_KEY='iris.siameseCat.season'
 const SEASON_PICKER_SELECTOR='.siamese-season-picker'
-const seasonOptions:Record<SiameseSeason,{label:string;icon:string}>={
-  spring:{label:'春',icon:'M11 20c-1-8 1-11 6-15m-6 11C5 16 3 13 3 8c5 0 8 2 9 6m1-3c2-5 5-7 9-7-1 5-4 8-9 8'},
-  summer:{label:'夏',icon:'M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2m7 0a5 5 0 1 1 0-10 5 5 0 0 1 0 10z'},
-  autumn:{label:'秋',icon:'M5 21c4-5 7-9 12-13M7 16C3 11 9 4 21 3c0 11-6 18-14 13z'},
-  winter:{label:'冬',icon:'M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M8.5 4l3.5 3 3.5-3m-7 16 3.5-3 3.5 3'},
+const seasonLabels:Record<SiameseSeason,string>={
+  spring:'春',
+  summer:'夏',
+  autumn:'秋',
+  winter:'冬',
+}
+
+function SeasonWatercolorIcon({season,tone}:{season:SiameseSeason;tone:'light'|'dark'}){
+  const outline=tone==='light'?'#a19693':'#98a6c4'
+  if(season==='spring'){
+    // 1:1 hand-drawn watercolor twin of drawHandDrawnSakuraBlossom (5 notched petals + pink radial blush + golden stamen dots)
+    const petalFill=tone==='light'?'#fff5f7':'#52436b'
+    const blushStop=tone==='light'?'#f6b0c6':'#e8a2c2'
+    const coreCol=tone==='light'?'#e7a56e':'#f4d498'
+    return <svg viewBox="0 0 28 28" aria-hidden="true">
+      <defs>
+        <radialGradient id={`siamese-spr-${tone}`} cx="50%" cy="70%" r="65%">
+          <stop offset="0%" stopColor={blushStop} stopOpacity={tone==='light'?0.78:0.62}/>
+          <stop offset="100%" stopColor={petalFill} stopOpacity="0"/>
+        </radialGradient>
+      </defs>
+      <g transform="translate(14 14)">
+        {[0,72,144,216,288].map(deg=><g key={deg} transform={`rotate(${deg}) translate(0 -5.6)`}>
+          <path
+            d="M0 4.6C-4.4 2.6 -4.8 -2.8 -1.3 -4.7Q0 -2.8 1.3 -4.7C4.8 -2.8 4.4 2.6 0 4.6Z"
+            fill={petalFill}
+          />
+          <path
+            d="M0 4.6C-4.4 2.6 -4.8 -2.8 -1.3 -4.7Q0 -2.8 1.3 -4.7C4.8 -2.8 4.4 2.6 0 4.6Z"
+            fill={`url(#siamese-spr-${tone})`}
+            stroke={outline}
+            strokeWidth="1.25"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>)}
+        <circle cx="0" cy="0" r="2.2" fill={coreCol}/>
+        {[18,90,162,234,306].map(deg=>{
+          const rad=(deg*Math.PI)/180
+          return <circle key={deg} cx={Math.cos(rad)*3.4} cy={Math.sin(rad)*3.4} r="0.95" fill={coreCol}/>
+        })}
+      </g>
+    </svg>
+  }
+  if(season==='summer'){
+    // 1:1 hand-drawn watercolor twin of drawHandDrawnCloverAndDaisy (3 plump mint clover leaves + tiny creamy daisy)
+    const leafFill=tone==='light'?'#d4ebd4':'#3d6364'
+    const leafShade=tone==='light'?'#6fb482':'#7cc9aa'
+    const daisyFill=tone==='light'?'#fffdf8':'#dce5f8'
+    const daisyCore=tone==='light'?'#f0c45e':'#f7de8e'
+    return <svg viewBox="0 0 28 28" aria-hidden="true">
+      <defs>
+        <radialGradient id={`siamese-sum-${tone}`} cx="50%" cy="72%" r="68%">
+          <stop offset="0%" stopColor={leafShade} stopOpacity={tone==='light'?0.65:0.55}/>
+          <stop offset="100%" stopColor={leafFill} stopOpacity="0"/>
+        </radialGradient>
+      </defs>
+      <path d="M14 15.5C14 19.6 13.0 22.8 11.4 25.0" fill="none" stroke={outline} strokeWidth="1.5" strokeLinecap="round"/>
+      {[
+        {x:14,y:8.2,rot:0},
+        {x:8.4,y:15.2,rot:-112},
+        {x:19.6,y:15.2,rot:112},
+      ].map((c,i)=><g key={i} transform={`translate(${c.x} ${c.y}) rotate(${c.rot})`}>
+        <path
+          d="M0 5.4C-5.0 3.0 -5.4 -3.2 -1.5 -5.4Q0 -3.1 1.5 -5.4C5.4 -3.2 5.0 3.0 0 5.4Z"
+          fill={leafFill}
+        />
+        <path
+          d="M0 5.4C-5.0 3.0 -5.4 -3.2 -1.5 -5.4Q0 -3.1 1.5 -5.4C5.4 -3.2 5.0 3.0 0 5.4Z"
+          fill={`url(#siamese-sum-${tone})`}
+          stroke={outline}
+          strokeWidth="1.25"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>)}
+      <g transform="translate(14 13.8)">
+        {[0,60,120,180,240,300].map(deg=><ellipse
+          key={deg}
+          cx="0"
+          cy="-2.8"
+          rx="1.35"
+          ry="2.2"
+          transform={`rotate(${deg})`}
+          fill={daisyFill}
+          stroke={outline}
+          strokeWidth="0.7"
+        />)}
+        <circle cx="0" cy="0" r="1.7" fill={daisyCore}/>
+      </g>
+    </svg>
+  }
+  if(season==='autumn'){
+    // 1:1 hand-drawn watercolor twin of drawHandDrawnGinkgoLeaf (golden honey fan + caramel blush + curved veins)
+    const leafFill=tone==='light'?'#f8dc96':'#9c7e62'
+    const leafBlush=tone==='light'?'#e59a48':'#f0be74'
+    const veinCol=tone==='light'?'#b5824c':'#e2be8d'
+    return <svg viewBox="0 0 28 28" aria-hidden="true">
+      <defs>
+        <radialGradient id={`siamese-aut-${tone}`} cx="50%" cy="76%" r="72%">
+          <stop offset="0%" stopColor={leafBlush} stopOpacity={tone==='light'?0.62:0.55}/>
+          <stop offset="100%" stopColor={leafFill} stopOpacity="0"/>
+        </radialGradient>
+      </defs>
+      <path
+        d="M14 18.8Q8.4 14.2 4.2 8.6Q8.8 3.2 13.1 5.4L14 8.4L14.9 5.4Q19.2 3.2 23.8 8.6Q19.6 14.2 14 18.8Z"
+        fill={leafFill}
+      />
+      <path
+        d="M14 18.8Q8.4 14.2 4.2 8.6Q8.8 3.2 13.1 5.4L14 8.4L14.9 5.4Q19.2 3.2 23.8 8.6Q19.6 14.2 14 18.8Z"
+        fill={`url(#siamese-aut-${tone})`}
+        stroke={outline}
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14 23.8C14 21.4 14 19.8 14 18.4M14 17.2Q11.4 13.0 9.0 9.4M14 17.2Q16.6 13.0 19.0 9.4"
+        fill="none"
+        stroke={veinCol}
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  }
+  // Winter: 1:1 hand-drawn watercolor twin of our winter snow-crystal + soft frosty pastel snow puff core
+  const snowCore=tone==='light'?'#eef6ff':'#d8e8ff'
+  const snowGlow=tone==='light'?'#96bce8':'#88b6f2'
+  const crystalCol=tone==='light'?'#6e98cc':'#cfe4ff'
+  return <svg viewBox="0 0 28 28" aria-hidden="true">
+    <defs>
+      <radialGradient id={`siamese-win-${tone}`} cx="50%" cy="50%" r="54%">
+        <stop offset="0%" stopColor={snowCore} stopOpacity="0.95"/>
+        <stop offset="68%" stopColor={snowGlow} stopOpacity={tone==='light'?0.42:0.38}/>
+        <stop offset="100%" stopColor={snowGlow} stopOpacity="0"/>
+      </radialGradient>
+    </defs>
+    <circle cx="14" cy="14" r="10.2" fill={`url(#siamese-win-${tone})`}/>
+    <g stroke={crystalCol} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" fill="none">
+      <path d="M14 4.2V23.8M5.5 9.1L22.5 18.9M22.5 9.1L5.5 18.9"/>
+      <path d="M11.6 6.4L14 8.6L16.4 6.4M11.6 21.6L14 19.4L16.4 21.6"/>
+      <path d="M6.8 12.2L9.4 11.3L8.8 8.6M21.2 15.8L18.6 16.7L19.2 19.4"/>
+      <path d="M21.2 12.2L18.6 11.3L19.2 8.6M6.8 15.8L9.4 16.7L8.8 19.4"/>
+    </g>
+    <circle cx="14" cy="14" r="2.2" fill={snowCore} stroke={outline} strokeWidth="1.1"/>
+  </svg>
 }
 
 function readSavedSeason():SiameseSeason{
@@ -150,6 +292,17 @@ const entranceStyles=`
 }
 `
 
+const elementAnchorIds=new WeakMap<HTMLElement,number>()
+let nextElementAnchorId=1
+function getElementAnchorId(el:HTMLElement):number{
+  let id=elementAnchorIds.get(el)
+  if(id===undefined){
+    id=nextElementAnchorId++
+    elementAnchorIds.set(el,id)
+  }
+  return id
+}
+
 function measureLayout(root:HTMLElement):SiameseLayout{
   const rootRect=root.getBoundingClientRect()
   const width=root.clientWidth||rootRect.width||960
@@ -187,6 +340,7 @@ function measureLayout(root:HTMLElement):SiameseLayout{
   const occluders:SiameseRect[]=[]
   const mediaRects:SiameseRect[]=[]
   const itemAnchors:SiameseItemAnchor[]=[]
+  const ledges:SiameseRect[]=[]
   let mainRectOut:SiameseRect|undefined
   const mainEl=root.querySelector<HTMLElement>('main')
   if(mainEl){
@@ -227,19 +381,46 @@ function measureLayout(root:HTMLElement):SiameseLayout{
       if(el.matches(':disabled,[aria-disabled="true"],[aria-hidden="true"]'))continue
       const b=el.getBoundingClientRect()
       if(b.width<64||b.height<26)continue
-      if(b.left<mainRect.left+6||b.right>mainRect.right-6||b.top<mainRect.top+14||b.bottom>mainRect.bottom-10)continue
+      // Only require the top-right anchor itself to lie within mainRect (+24px scroll overscan for smooth clip glide)
+      if(b.right<mainRect.left+20||b.right>mainRect.right-4||b.top<mainRect.top-24||b.top>mainRect.bottom+24)continue
       const cs=getComputedStyle(el)
       if(cs.visibility==='hidden'||cs.display==='none'||Number.parseFloat(cs.opacity)<0.2)continue
       const ax=(b.right-rootRect.left-18)*scaleX
       const ay=(b.top-rootRect.top-2)*scaleY
       if(mediaRects.some(m=>ax>=m.x-18&&ax<=m.x+m.width+18&&ay>=m.y-18&&ay<=m.y+m.height+18))continue
-      if(itemAnchors.some(a=>Math.hypot(a.x-ax,a.y-ay)<110))continue
-      itemAnchors.push({x:ax,y:ay,width:b.width*scaleX,height:b.height*scaleY})
-      if(itemAnchors.length>=14)break
+      if(itemAnchors.some(a=>Math.hypot(a.x-ax,a.y-ay)<96))continue
+      itemAnchors.push({id:getElementAnchorId(el),x:ax,y:ay,width:b.width*scaleX,height:b.height*scaleY})
+      if(itemAnchors.length>=32)break
     }
+    for(const el of mainEl.querySelectorAll<HTMLElement>(LEDGE_SELECTOR)){
+      if(el.closest(`${PROTECTED_MEDIA_SELECTOR},.themed-dialog-root,.workflow-dialog-root,.screenshot-overlay,[data-control="dropdownPopup"]`))continue
+      if(el.matches(':disabled,[aria-disabled="true"],[aria-hidden="true"]'))continue
+      const b=el.getBoundingClientRect()
+      if(b.width<44||b.height<24)continue
+      if(b.top<mainRect.top-16||b.top>mainRect.bottom+16)continue
+      const left=Math.max(b.left,mainRect.left+4)
+      const right=Math.min(b.right,mainRect.right-4)
+      if(right-left<40)continue
+      const cs=getComputedStyle(el)
+      if(cs.visibility==='hidden'||cs.display==='none'||Number.parseFloat(cs.opacity)<0.2)continue
+      const lx=(left-rootRect.left)*scaleX
+      const ly=(b.top-rootRect.top)*scaleY
+      const lw=(right-left)*scaleX
+      const lh=b.height*scaleY
+      if(mediaRects.some(m=>lx<m.x+m.width+8&&lx+lw>m.x-8&&ly>=m.y-12&&ly<=m.y+m.height+8))continue
+      const overlapsSameTop=ledges.some(prev=>{
+        if(Math.abs(prev.y-ly)>9)return false
+        const overlap=Math.min(prev.x+prev.width,lx+lw)-Math.max(prev.x,lx)
+        return overlap>Math.min(prev.width,lw)*0.55
+      })
+      if(overlapsSameTop)continue
+      ledges.push({id:getElementAnchorId(el),x:lx,y:ly,width:lw,height:lh})
+      if(ledges.length>=28)break
+    }
+    ledges.sort((a,b)=>a.y-b.y)
   }
 
-  return{width,height,sidebar,topbarBottom,footerTop,mainRect:mainRectOut,occluders,mediaRects,itemAnchors}
+  return{width,height,sidebar,topbarBottom,footerTop,mainRect:mainRectOut,occluders,mediaRects,itemAnchors,ledges}
 }
 
 function shouldSkipMotion(){
@@ -494,11 +675,25 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     if(mainEl)observer.observe(mainEl)
     const mutations=new MutationObserver(scheduleLayout)
     if(mainEl)mutations.observe(mainEl,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','open','class','data-scene-region']})
+    let scrollRaf=0
+    const syncScroll=()=>{
+      scrollRaf=0
+      if(!root.isConnected)return
+      const measured=measureLayout(root)
+      layoutRef.current=measured
+      const state=latest.current
+      if(!state.visible||state.videoActive||state.reducedMotion||state.highContrast){
+        renderer.resize(measured)
+        renderer.renderStatic()
+      }else{
+        renderer.syncScrollLayout(measured)
+      }
+    }
     const onMainScroll=()=>{
       renderer.setUserBusy(true)
       renderer.setUserBusy(false)
       if(renderer.isStealingActive())renderer.releaseStolenControl(true)
-      scheduleLayout()
+      if(!scrollRaf)scrollRaf=window.requestAnimationFrame(syncScroll)
     }
     if(mainEl)mainEl.addEventListener('scroll',onMainScroll,{passive:true,capture:true})
 
@@ -621,7 +816,24 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       }
       if(event.target instanceof Element&&event.target.closest(SEASON_PICKER_SELECTOR))return
       // 画布小物和穿戴配饰在捕获阶段接管按下事件，避免触发后方控件。
-      if(event.type==='pointerdown'&&event instanceof PointerEvent&&event.button===0&&!draggingCat&&!draggingItem){
+      if(event.type==='pointerdown'&&event instanceof PointerEvent&&event.button===0&&!draggingCat&&!draggingItem&&!aimingYarn){
+        if(!isUiTarget(event.target)&&canDragItems()){
+          const {x,y}=toLocalCoords(event)
+          if(renderer.hitTest(x,y)==='yarn'&&renderer.startAimYarn(x,y)){
+            event.preventDefault()
+            event.stopPropagation()
+            aimingYarn=true
+            aimYarnPointerId=event.pointerId
+            hoveredControlEl=null
+            hoveredControlSince=0
+            armDragClickSuppress()
+            root.dataset.siameseDragging='true'
+            window.getSelection()?.removeAllRanges()
+            try{root.setPointerCapture(event.pointerId)}catch{}
+            renderer.notifyActivity()
+            return
+          }
+        }
         if(!wornAccessoryPress&&canDragItems()&&!isDragRegion(event.target)){
           const {x,y}=toLocalCoords(event)
           const started=renderer.startDragItem(x,y)
@@ -634,7 +846,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
             armDragClickSuppress()
             if(accessory){
               wornAccessoryPress={accessory,pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY}
-              root.setPointerCapture(event.pointerId)
+              try{root.setPointerCapture(event.pointerId)}catch{}
               renderer.notifyActivity()
               renderer.setHover('item')
             }else{
@@ -664,6 +876,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let holdTriggered=false
     let draggingCat=false
     let draggingItem=false
+    let aimingYarn=false
+    let aimYarnPointerId:number|null=null
     let dragSuppressClick=false
     let dragSuppressTimer=0
     let wornAccessoryPress:{accessory:SiameseWornAccessory;pointerId:number;clientX:number;clientY:number}|null=null
@@ -713,11 +927,25 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       endDragItem(commit)
       renderer.setHover(null)
       armDragClickSuppress()
-      if(!commit&&root.hasPointerCapture(pointerId))root.releasePointerCapture(pointerId)
+      try{if(root.hasPointerCapture(pointerId))root.releasePointerCapture(pointerId)}catch{}
+    }
+
+    const endAimYarn=(commit:boolean)=>{
+      if(!aimingYarn)return
+      const pid=aimYarnPointerId
+      aimingYarn=false
+      aimYarnPointerId=null
+      delete root.dataset.siameseDragging
+      armDragClickSuppress()
+      renderer.endAimYarn(commit)
+      if(pid!==null){
+        try{if(root.hasPointerCapture(pid))root.releasePointerCapture(pid)}catch{}
+      }
     }
 
     const cancelHold=()=>{
       if(holdTimer){window.clearTimeout(holdTimer);holdTimer=0}
+      if(aimingYarn)endAimYarn(false)
       if(draggingCat)endDrag(false)
       if(wornAccessoryPress)finishWornAccessory(false)
       else if(draggingItem)endDragItem(false)
@@ -741,12 +969,23 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onSelectStart=(event:Event)=>{
-      if(draggingCat||draggingItem||wornAccessoryPress||pendingCatDown||holdTriggered){
+      if(aimingYarn||draggingCat||draggingItem||wornAccessoryPress||pendingCatDown||holdTriggered){
         event.preventDefault()
       }
     }
 
     const onPointerMove=(event:PointerEvent)=>{
+      if(aimingYarn){
+        if(aimYarnPointerId!==null&&event.pointerId!==aimYarnPointerId)return
+        if(!canDragItems()||(event.buttons&1)===0||!renderer.isAimingYarn()){
+          endAimYarn(false)
+          return
+        }
+        renderer.notifyActivity()
+        const {x,y}=toLocalCoords(event)
+        renderer.moveAimYarn(x,y)
+        return
+      }
       if(wornAccessoryPress){
         if(event.pointerId!==wornAccessoryPress.pointerId)return
         if(!canDragItems()||(event.buttons&1)===0){
@@ -788,12 +1027,6 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         renderer.moveDragCat(x,y)
         return
       }
-      if(isDragRegion(event.target)){
-        hoveredControlEl=null
-        renderer.setHover(null)
-        return
-      }
-      renderer.notifyActivity()
       const state=latest.current
       if(!state.visible||state.videoActive||state.highContrast){
         clearPointer()
@@ -803,6 +1036,21 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       const curLayout=layoutRef.current
       const overUi=isUiTarget(event.target)
       const inMainArea=x>=0&&x<=curLayout.width&&y>=curLayout.topbarBottom&&y<=curLayout.footerTop
+      if(!overUi&&renderer.hitTest(x,y)==='yarn'){
+        renderer.setPointer(x,y,inMainArea,overUi)
+        hoveredControlEl=null
+        hoveredControlSince=0
+        renderer.setHover('yarn')
+        return
+      }
+      if(isDragRegion(event.target)){
+        // Moving onto the native titlebar drag region leaves the main area; update pointer so chase ends cleanly
+        renderer.setPointer(x,y,false,true)
+        hoveredControlEl=null
+        renderer.setHover(null)
+        return
+      }
+      renderer.notifyActivity()
       renderer.setPointer(x,y,inMainArea,overUi)
       if((pendingCatDown||holdTriggered)&&holdOrigin&&Math.hypot(x-holdOrigin.x,y-holdOrigin.y)>12){
         if(!state.reducedMotion&&renderer.startDragCat(holdOrigin.x,holdOrigin.y,holdOrigin.target)){
@@ -893,10 +1141,17 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         holdOrigin=pendingCatDown
         holdTimer=window.setTimeout(()=>{
           holdTimer=0
+          const st=latest.current
+          if(!st.visible||st.videoActive||st.highContrast||st.tabHidden){
+            pendingCatDown=null
+            holdOrigin=null
+            renderer.releasePressCat()
+            return
+          }
           holdTriggered=true
           pendingCatDown=null
           renderer.startHoldPet(x,y,target)
-          if(latest.current.reducedMotion)renderer.renderStatic()
+          if(st.reducedMotion)renderer.renderStatic()
         },280)
       }else if(hit&&hit!=='item'){
         renderer.interactProp(hit,x,y)
@@ -905,6 +1160,13 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onPointerUp=(event:PointerEvent)=>{
+      if(aimingYarn){
+        if(aimYarnPointerId!==null&&event.pointerId!==aimYarnPointerId)return
+        const {x,y}=toLocalCoords(event)
+        renderer.moveAimYarn(x,y)
+        endAimYarn(canDragItems())
+        return
+      }
       if(wornAccessoryPress){
         if(event.pointerId!==wornAccessoryPress.pointerId)return
         const {x,y}=toLocalCoords(event)
@@ -935,15 +1197,17 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
 
     const onLostPointerCapture=(event:PointerEvent)=>{
+      if(aimingYarn&&aimYarnPointerId===event.pointerId)endAimYarn(false)
       if(wornAccessoryPress?.pointerId===event.pointerId)finishWornAccessory(false)
     }
 
     const onPointerCancel=(event:PointerEvent)=>{
+      if(aimingYarn&&aimYarnPointerId===event.pointerId)endAimYarn(false)
       if(!wornAccessoryPress||wornAccessoryPress.pointerId===event.pointerId)cancelHold()
     }
 
     const onKeyActivity=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'&&(wornAccessoryPress||draggingItem)){
+      if(event.key==='Escape'&&(aimingYarn||wornAccessoryPress||draggingItem||draggingCat)){
         cancelHold()
         return
       }
@@ -993,6 +1257,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       stolenEl=null
       returningEl=null
       if(layoutPending)window.clearTimeout(layoutPending)
+      if(scrollRaf){window.cancelAnimationFrame(scrollRaf);scrollRaf=0}
       mutations.disconnect()
       if(mainEl)mainEl.removeEventListener('scroll',onMainScroll,{capture:true})
       observer.disconnect()
@@ -1089,7 +1354,14 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
 
   const chooseSeason=(next:SiameseSeason)=>{
     setSeason(next)
-    rendererRef.current?.setSeason(next)
+    const renderer=rendererRef.current
+    if(renderer){
+      renderer.setSeason(next)
+      const st=latest.current
+      if(!st.visible||st.videoActive||st.reducedMotion||st.highContrast||st.tabHidden){
+        renderer.renderStatic()
+      }
+    }
     try{window.localStorage.setItem(SEASON_STORAGE_KEY,next)}catch{}
   }
 
@@ -1213,9 +1485,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     {sidebarHost&&visible&&!highContrast&&createPortal(
       <section className="siamese-season-picker" role="group" aria-label="季节" data-scene-region="chrome" data-scene-key="siamese-seasons" data-scene-decoration="none">
         <div className="siamese-season-options">
-          {SIAMESE_SEASONS.map(id=><button key={id} type="button" data-control="listItem" data-season={id} className="siamese-season-option" aria-pressed={id===season} style={{'--siamese-season-icon-color':siameseSeasonPalettes[tone][id].detail} as CSSProperties} onClick={()=>chooseSeason(id)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={seasonOptions[id].icon}/></svg>
-            <span className="siamese-season-sr-only">{seasonOptions[id].label}</span>
+          {SIAMESE_SEASONS.map(id=><button key={id} type="button" data-control="listItem" data-season={id} className="siamese-season-option" aria-pressed={id===season} onClick={()=>chooseSeason(id)}>
+            <SeasonWatercolorIcon season={id} tone={tone}/>
+            <span className="siamese-season-sr-only">{seasonLabels[id]}</span>
           </button>)}
         </div>
       </section>,sidebarHost,

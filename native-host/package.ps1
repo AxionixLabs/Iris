@@ -4,7 +4,9 @@ param(
     [string]$VersionOverride = '',
     [Alias('ReleaseNote')]
     [string[]]$ReleaseNotes = @(),
-    [string]$OutputRoot = ''
+    [string]$OutputRoot = '',
+    [switch]$DebugPackage,
+    [switch]$PassThru
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +28,9 @@ $versionFile = Join-Path $repoRoot 'version.json'
 $versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { [string]$versionInfo.version } else { $VersionOverride.Trim() }
 if ($version -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "Invalid package version: $version" }
+if ($DebugPackage -and $version -notmatch '-debug$') {
+    throw 'A debug package version must end with -debug.'
+}
 $normalizedReleaseNotes = @($ReleaseNotes | ForEach-Object {
     if (-not [string]::IsNullOrWhiteSpace($_)) { $_.Trim() }
 })
@@ -50,7 +55,7 @@ if (-not (Test-Path -LiteralPath $uninstallerSource)) {
     throw "Uninstaller source not found: $uninstallerSource"
 }
 if (-not $SkipBuild) {
-    & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version
+    & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version -DebugBuild:$DebugPackage
     if ($LASTEXITCODE -ne 0) { throw "Application build failed with exit code $LASTEXITCODE" }
 }
 
@@ -65,8 +70,8 @@ if ($builtVersion -ne $version) {
     throw "Built runtime version $builtVersion does not match package version $version"
 }
 $builtDebug = [bool]$builtVersionInfo.debugVersionEditable
-if ($builtDebug) {
-    throw 'Debug builds cannot be packaged. Run package.ps1 without -SkipBuild to create an online package.'
+if ($builtDebug -ne [bool]$DebugPackage) {
+    throw 'The build debug flag does not match the requested package mode.'
 }
 
 try {
@@ -130,9 +135,15 @@ try {
     $distRoot = Join-Path $distBase $packageName
     New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
     $output = Join-Path $distRoot ($packageName + '.exe')
+    Copy-Item -LiteralPath $installerBinary -Destination $output -Force
+    if ($DebugPackage) {
+        $file = Get-Item -LiteralPath $output
+        Write-Host ("Packaged debug installer: {0} ({1:N2} MB)" -f $file.FullName, ($file.Length / 1MB))
+        if ($PassThru) { $file }
+        return
+    }
     $releasePackage = Join-Path $distRoot ("Iris-{0}-{1}.zip" -f $version, $hashSuffix)
     $updateResponse = Join-Path $distRoot 'Version.json'
-    Copy-Item -LiteralPath $installerBinary -Destination $output -Force
     Copy-Item -LiteralPath $payload -Destination $releasePackage -Force
     $releaseFile = Get-Item -LiteralPath $releasePackage
     $response = [ordered]@{
@@ -160,3 +171,4 @@ Write-Host ("Packaged: {0} ({1:N2} MB)" -f $file.FullName, ($file.Length / 1MB))
 Write-Host 'Package mode: interactive installer'
 Write-Host ("Update package: {0}" -f $releasePackage)
 Write-Host ("Update API payload: {0}" -f $updateResponse)
+if ($PassThru) { $file }

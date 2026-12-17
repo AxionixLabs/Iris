@@ -5,7 +5,14 @@ import { ArrowUpRight, CircleAlert, Download, HardDrive, LoaderCircle, PackageSe
 type SystemDialogsModel = Record<string, any>
 
 export function SystemDialogs({model}:{model:SystemDialogsModel}) {
-  const { cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate } = model as any
+  const { cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart } = model as any
+  const previewRestart = updateDialog==='preview-restart-confirm'
+  const restartConfirmation = previewRestart || updateDialog==='restart-confirm'
+  const postponeRestart = () => {
+    if (updateDialogBusy) return
+    if (!previewRestart && updateState.status==='ready') void deferPreparedUpdate()
+    else setUpdateDialog(null)
+  }
   return <>
     {cacheClearDialog&&<div className="cache-clear-dialog-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!cacheClearBusy)setCacheClearDialog(false)}}>
       <section className="cache-clear-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="cache-clear-dialog-title">
@@ -35,7 +42,25 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
         <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><Button busy={!!(environmentLoading)} variant="normal" type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()}>{environmentLoading?<LoaderCircle className="spinning" size={14}/>:<RefreshCw size={14}/>}重新检测</Button><Button variant="confirm" type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</Button></div></footer>
       </section>
     </div>}
-    {updateDialog&&<div className="update-dialog-backdrop" role="presentation">
+    {restartConfirmation&&<div className="update-dialog-backdrop" role="presentation">
+      <section className="update-dialog" data-scene-region="overlay" role="alertdialog" aria-modal="true"
+        aria-labelledby="restart-confirm-title" aria-describedby="restart-confirm-description"
+        onKeyDown={event=>{if(event.key==='Escape') postponeRestart()}}>
+        <header>
+          <span className="update-dialog-icon"><CircleAlert size={21}/></span>
+          <div><h2 id="restart-confirm-title">{previewRestart?'模拟采集期间重启':'采集任务仍在进行'}</h2>
+            <p id="restart-confirm-description">{previewRestart?'这是调试预览。可体验稍后重启和立即重启，当前应用会继续运行。':'重启会结束正在进行的日志或录屏采集。可以稍后重启，继续当前任务。'}</p>
+          </div>
+        </header>
+        <footer>
+          <Button autoFocus variant="cancel" className="tool" disabled={updateDialogBusy} onClick={postponeRestart}>稍后重启</Button>
+          <Button busy={!!updateDialogBusy} variant="confirm" className="primary" onClick={()=>previewRestart ? confirmPreviewRestart() : void applyPreparedUpdate(true)}>
+            {updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Rocket size={15}/>}立即重启
+          </Button>
+        </footer>
+      </section>
+    </div>}
+    {updateDialog&&!restartConfirmation&&<div className="update-dialog-backdrop" role="presentation">
       <section className="update-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
         <header>
           <span className="update-dialog-icon">{updateDialog==='available'?<Download size={21}/>:<ShieldCheck size={21}/>}</span>
@@ -45,7 +70,6 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
           <div className="update-version-flow"><span><small>当前版本</small><b>{updateState.current_version}</b></span><i><ArrowUpRight size={15}/></i><span><small>可用版本</small><strong>{updateState.available_version}</strong></span><em><HardDrive size={13}/>{updateState.total_bytes>0?formatFileSize(updateState.total_bytes):'大小未知'}</em></div>
           {updateDialog==='available'?<div className="update-release-notes"><b>更新内容</b>{updateState.release_notes.length?<ul>{updateState.release_notes.map((note:any,index:number)=><li key={`${index}-${note}`}>{note}</li>)}</ul>:<p>服务端未提供更新说明</p>}</div>:<div className="update-verification"><ShieldCheck size={17}/><div><b>更新包完整</b><span>版本、SHA-256 和必要文件均验证成功</span></div></div>}
         </div>
-        {updateDialog==='ready'&&<div className="update-restart-warning"><CircleAlert size={16}/><span>立即更新会重启当前应用，可能导致正在抓取的日志丢失。建议先结束当前采集任务。</span></div>}
         <footer>{updateDialog==='available'?<><Button variant="cancel" type="button" className="tool" disabled={updateDialogBusy} onClick={()=>setUpdateDialog(null)}>否</Button><Button busy={!!(updateDialogBusy)} variant="confirm" type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void confirmUpdateDownload()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Download size={15}/>}是</Button></>:<><Button variant="cancel" type="button" className="tool" disabled={updateDialogBusy} onClick={()=>void deferPreparedUpdate()}>等一会</Button><Button busy={!!(updateDialogBusy)} variant="confirm" type="button" className="primary" disabled={updateDialogBusy} onClick={()=>void applyPreparedUpdate()}>{updateDialogBusy?<LoaderCircle className="spinning" size={15}/>:<Rocket size={15}/>}立即更新</Button></>}</footer>
       </section>
     </div>}

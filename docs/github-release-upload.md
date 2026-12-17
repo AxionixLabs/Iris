@@ -16,9 +16,9 @@ Version.json 仅包含以下字段，与程序目录中的运行时 version.json
 | mandatory | boolean | 是否强制更新 |
 | releaseNotes | string[] | 非空更新说明列表 |
 
-当前 package.ps1 仍额外写入 installerFileName，publish-github-release.ps1 仍兼容读取该字段定位安装器（若缺省则按 `Iris-<version>-<hash6>.exe` 规则匹配）。`package.ps1` 额外写入 `installerFileName` 与 AGENTS.md 中确认的字段集合冲突，属于待修复差异，不能保留为“默认支持的发布字段”。后续应清理 `package.ps1` 中的该字段，只通过现有命名规则或脚本参数定位安装器，并核对清单、大小、哈希与消费端；不能放宽校验、另造兼容清单或修改服务端掩盖差异。
+正式上传脚本按表中的七个字段校验清单，并按 `Iris-<version>-<hash6>.exe` 定位安装器。当前 `package.ps1` 仍额外写入 `installerFileName`，因此正式上传及其 DryRun 会报告协议差异。打包脚本调整需单独确认后执行。
 
-以下真实上传命令仅作为差异修复后的流程说明；DryRun 可检查脚本现有逻辑，但当前脚本的大小/哈希检查不能代替约定字段集合检查。未经明确授权，不新增、删除、重命名或改变更新协议字段。
+以下上传命令用于协议差异修复后。DryRun 会检查清单字段、类型和 ZIP 大小及哈希。未经明确授权，不新增、删除、重命名或改变更新协议字段。
 
 ## 配置与产物
 
@@ -50,6 +50,20 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
 
 脚本会自动加载该文件；如果当前进程已经存在 `GITHUB_TOKEN`，进程环境变量优先。
 `.env` 已被 `.gitignore` 排除，不会提交到 Git。
+
+## 发布调试安装器
+
+`-DebugPackage` 发布 Windows 调试安装器到同版本 GitHub 预发布。版本号须以 `-debug` 结尾。脚本检查安装器哈希、内嵌运行时版本和调试标记，先上传并校验附件，再公开预发布。上传失败时草稿可供下次继续。调试版只上传带哈希的 EXE。
+
+使用已有安装器时，从仓库根目录执行：
+
+```powershell
+.\scripts\publish-github-release.ps1 -DebugPackage -Version 0.2.6-debug `
+  -InstallerPath .\dist\Iris-0.2.6-debug-7b92a9\Iris-0.2.6-debug-7b92a9.exe `
+  -ReleaseNotesFile .\output\Iris-0.2.6-debug-release-notes.md -DryRun
+```
+
+去掉 `-DryRun` 即执行上传。可以用 `-Build` 代替 `-InstallerPath`，由脚本调用 `package.ps1 -DebugPackage` 并发布本次构建生成的安装器。存在多个同标签草稿时，通过 `-ReleaseId` 指定要继续使用的草稿。发布需要能访问 GitHub API 和附件上传地址，并使用具备仓库写权限的令牌。
 
 ## 检查与发布流程（协议差异修复后）
 

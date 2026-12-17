@@ -33,13 +33,34 @@ namespace Iris.Native
             Application.SetCompatibleTextRenderingDefault(false);
             bool selfTest = args.Any(value => String.Equals(value, "--self-test", StringComparison.OrdinalIgnoreCase));
             bool hidden = args.Any(value => String.Equals(value, "--hidden", StringComparison.OrdinalIgnoreCase));
+            bool previewUpdate = !selfTest && ApplicationVersion.DebugVersionEditable &&
+                args.Any(value => String.Equals(value, "--preview-update", StringComparison.OrdinalIgnoreCase));
+            bool installed = IsPackagedInstall(platform.Paths);
             bool packaged = args.Any(value => String.Equals(value, "--packaged", StringComparison.OrdinalIgnoreCase)) ||
-                IsPackagedInstall(platform.Paths);
+                installed;
+            int probeIndex = Array.IndexOf(args, UpdateStartup.ProbeArgument);
+            Guid probe;
+            Func<bool> confirmUpdate = null;
+            if (probeIndex >= 0)
+            {
+                if (probeIndex + 1 >= args.Length || !Guid.TryParseExact(args[probeIndex + 1], "N", out probe)) return;
+                confirmUpdate = () => UpdateStartup.ReportReady(probe.ToString("N"));
+            }
+            else if (installed && !selfTest && !previewUpdate)
+            {
+                try
+                {
+                    if (UpdateStartup.TryLaunchPending(platform.Paths.ApplicationInstallDirectory,
+                        AppDomain.CurrentDomain.BaseDirectory, args, SingleInstanceMutexName)) return;
+                }
+                catch (Exception exception) { NativeLog.Write("update.startup.failed " + exception); }
+            }
             bool show = selfTest || !hidden;
             bool created;
-            using (Mutex instance = new Mutex(true, SingleInstanceMutexName, out created))
+            string previewSuffix = previewUpdate && confirmUpdate == null ? ".UpdatePreview" : "";
+            using (Mutex instance = new Mutex(true, SingleInstanceMutexName + previewSuffix, out created))
             using (EventWaitHandle activation = new EventWaitHandle(
-                false, EventResetMode.AutoReset, ActivateMainWindowEventName))
+                false, EventResetMode.AutoReset, ActivateMainWindowEventName + previewSuffix))
             {
                 if (!created)
                 {
@@ -49,7 +70,7 @@ namespace Iris.Native
                 }
 
                 using (ManualResetEvent shutdown = new ManualResetEvent(false))
-                using (MainForm form = new MainForm(show, selfTest, packaged, platform))
+                using (MainForm form = new MainForm(show, selfTest, packaged, platform, confirmUpdate, previewUpdate))
                 {
                     IntPtr handle = form.Handle;
                     Thread activationThread = new Thread(delegate()

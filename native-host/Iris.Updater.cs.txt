@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Threading;
 using System.Windows.Forms;
-using System.Web.Script.Serialization;
 
 [assembly: System.Reflection.AssemblyTitle("Iris Updater")]
 [assembly: System.Reflection.AssemblyProduct("Iris")]
@@ -22,39 +20,22 @@ namespace Iris.Update
             {
                 Dictionary<string, string> options = Parse(args);
                 int processId = Int32.Parse(Required(options, "pid"));
-                string target = Path.GetFullPath(Required(options, "target"));
-                string version = Required(options, "version");
-                string currentFile = Path.GetFullPath(Required(options, "current"));
                 string launcher = Path.GetFullPath(Required(options, "launcher"));
-                string previousVersion = Required(options, "previous-version");
-                string previousPath = Path.GetFullPath(Required(options, "previous-path"));
-                string application = Path.Combine(target, "Iris.Native.exe");
-                if (!File.Exists(application)) throw new FileNotFoundException("新版本主程序不存在", application);
+                if (!File.Exists(launcher)) throw new FileNotFoundException("缺少 Iris 启动器", launcher);
 
-                Log("updater.wait pid=" + processId + " version=" + version + " target=" + target);
+                Log("updater.wait pid=" + processId);
                 WaitForExit(processId);
                 Log("updater.host_exited pid=" + processId);
-                Directory.CreateDirectory(Path.GetDirectoryName(currentFile));
-                Dictionary<string, object> pointer = new Dictionary<string, object>
+                using (Process restarted = Process.Start(new ProcessStartInfo
                 {
-                    { "version", version },
-                    { "path", target },
-                    { "previousVersion", previousVersion },
-                    { "previousPath", previousPath },
-                    { "updatedAt", DateTime.UtcNow.ToString("o") }
-                };
-                WriteAtomic(currentFile, new JavaScriptSerializer().Serialize(pointer));
-                Log("updater.pointer_saved path=" + currentFile + " version=" + version);
-
-                string executable = File.Exists(launcher) ? launcher : application;
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = executable,
-                    WorkingDirectory = Path.GetDirectoryName(executable),
-                    Arguments = File.Exists(launcher) ? "" : "--packaged",
+                    FileName = launcher,
+                    WorkingDirectory = Path.GetDirectoryName(launcher),
                     UseShellExecute = true
-                });
-                Log("updater.application_started executable=" + executable);
+                }))
+                {
+                    if (restarted == null) throw new InvalidOperationException("无法重新启动 Iris");
+                }
+                Log("updater.launcher_started path=" + launcher);
             }
             catch (Exception exception)
             {
@@ -71,31 +52,11 @@ namespace Iris.Update
         {
             try
             {
-                Process process = Process.GetProcessById(processId);
-                if (!process.WaitForExit(120000))
-                    throw new TimeoutException("等待 Iris 退出超时");
+                using (Process process = Process.GetProcessById(processId))
+                    if (!process.WaitForExit(120000))
+                        throw new TimeoutException("等待 Iris 退出超时");
             }
             catch (ArgumentException) { }
-        }
-
-        private static void WriteAtomic(string path, string content)
-        {
-            string temporary = path + ".new-" + Guid.NewGuid().ToString("N");
-            File.WriteAllText(temporary, content);
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string backup = path + ".bak";
-                    File.Replace(temporary, path, backup, true);
-                    try { File.Delete(backup); } catch { }
-                }
-                else File.Move(temporary, path);
-            }
-            finally
-            {
-                if (File.Exists(temporary)) try { File.Delete(temporary); } catch { }
-            }
         }
 
         private static Dictionary<string, string> Parse(string[] args)

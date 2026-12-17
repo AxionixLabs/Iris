@@ -172,8 +172,14 @@ html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main [da
   background:var(--df-normal-panel) !important;
   border-color:color-mix(in srgb,var(--df-color-border) 72%,transparent);
 }
-html[data-theme-package="siamese-cat"] .app-shell .settings-page :is(.settings-group,.about-card,.settings-category-tabs):where(:not([data-control])) {
+html[data-theme-package="siamese-cat"] .app-shell .settings-page :is(.settings-group,.about-card):where(:not([data-control])) {
   background:var(--df-region-settings-panel) !important;
+}
+html[data-theme-package="siamese-cat"] .app-shell .settings-page .settings-category-tabs:where(:not([data-control])),
+html.native-host[data-theme-package="siamese-cat"] .app-shell .settings-page .settings-category-tabs:where(:not([data-control])) {
+  background:transparent !important;
+  border-color:transparent !important;
+  padding-inline:0;
 }
 html[data-theme-package="siamese-cat"] .app-shell .main-device-page :is(.device-action-panel,.device-selector-bar,.device-operation-panel,.release-package-card,.device-empty):where(:not([data-control])) {
   background:var(--df-region-device-panel) !important;
@@ -290,6 +296,20 @@ html[data-theme-package="siamese-cat"] :is(.app-shell,.themed-dialog-root,.scree
   border-image-outset:1px;
   border-image-repeat:round stretch;
 }
+html[data-theme-package="siamese-cat"] .app-shell .settings-category-tabs [data-control="listItem"]:not(:disabled):not(.active):not([aria-selected="true"]):not([aria-pressed="true"]) {
+  background:var(--df-region-settings-panel);
+}
+html[data-theme-package="siamese-cat"] .app-shell .settings-category-tabs [data-control="listItem"]:not(:disabled) {
+  border-style:solid;
+  border-image-source:var(--siamese-bubble);
+  border-image-slice:14;
+  border-image-width:10px;
+  border-image-outset:1px;
+  border-image-repeat:round stretch;
+}
+html[data-theme-package="siamese-cat"] .app-shell .settings-category-tabs [data-control="listItem"]:not(:disabled):where(:hover,:focus-visible,.active,.selected,[aria-selected="true"],[aria-pressed="true"]) {
+  border-image-source:var(--siamese-bubble-accent);
+}
 html[data-theme-package="siamese-cat"] .app-shell .nav.active::before {
   opacity:0;
 }
@@ -346,6 +366,8 @@ html[data-theme-package="siamese-cat"] .app-shell:not(.clipboard-popup) main :is
 )::after {
   content:"";
   position:absolute;
+  top:auto;
+  left:auto;
   right:10px;
   bottom:0;
   width:32px;
@@ -368,7 +390,7 @@ html[data-theme-package="siamese-cat"] .sidebar .siamese-season-picker {
   display:grid;
   gap:var(--df-button-gap);
   flex:none;
-  margin-block-start:16px;
+  margin-block-start:calc(16px + var(--df-button-size-default) + var(--df-button-gap));
 }
 html[data-theme-package="siamese-cat"] .siamese-season-options {
   display:grid;
@@ -385,12 +407,42 @@ html[data-theme-package="siamese-cat"] .siamese-season-option {
   min-width:0;
   min-height:var(--df-button-size-default);
   padding-inline:0;
+  border:0 !important;
+  border-image:none !important;
+  background:transparent !important;
+  box-shadow:none !important;
+  opacity:1;
+  transition:transform .2s ease;
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option:where(:hover:not(:disabled)) {
+  border:0 !important;
+  border-image:none !important;
+  background:transparent !important;
+  transform:scale(1.08);
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option:where([aria-pressed="true"],.active,.selected) {
+  border:0 !important;
+  border-image:none !important;
+  background:transparent !important;
+  transform:scale(1.14);
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option:focus-visible {
+  outline:2px solid color-mix(in srgb,var(--siamese-season-detail,var(--df-accent)) 65%,transparent);
+  outline-offset:2px;
+  border-radius:var(--df-button-radius);
 }
 html[data-theme-package="siamese-cat"] .siamese-season-option svg {
-  width:15px;
-  height:15px;
+  width:22px;
+  height:22px;
   flex:none;
-  color:var(--siamese-season-icon-color,var(--df-ui-accent-icon));
+  filter:grayscale(1) opacity(.52);
+  transition:filter .24s ease;
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option:where(:hover:not(:disabled)) svg {
+  filter:grayscale(.22) opacity(.90);
+}
+html[data-theme-package="siamese-cat"] .siamese-season-option:where([aria-pressed="true"],.active,.selected) svg {
+  filter:none;
 }
 html[data-theme-package="siamese-cat"] .siamese-season-sr-only {
   position:absolute;
@@ -403,67 +455,6 @@ html[data-theme-package="siamese-cat"] .siamese-season-sr-only {
   white-space:nowrap;
   border:0;
 }
-
-html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season] :is(
-  [data-control="button"]:not([data-variant="iconQuiet"]),
-  [data-control="field"],
-  [data-control="dropdown"],
-  [data-control="card"]
-) {
-  position:relative;
-  transition:box-shadow .52s ease,color .52s ease;
-}
-html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season] :is(
-  [data-control="button"]:not([data-variant="iconQuiet"]),
-  [data-control="field"],
-  [data-control="dropdown"],
-  [data-control="card"]
-)::after {
-  content:'✿';
-  position:absolute;
-  top:-7px;
-  right:8px;
-  z-index:3;
-  color:var(--siamese-season-detail);
-  font-size:13px;
-  line-height:1;
-  pointer-events:none;
-  transform:rotate(-12deg);
-  transition:color .52s ease,transform .52s ease;
-}
-html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season] :is(
-  [data-control="button"]:not([data-variant="iconQuiet"]),
-  [data-control="field"],
-  [data-control="dropdown"],
-  [data-control="card"]
-)::before {
-  content:'';
-  position:absolute;
-  inset:0;
-  border:1px solid color-mix(in srgb,var(--siamese-season-border) 62%,transparent);
-  border-radius:inherit;
-  pointer-events:none;
-  opacity:.72;
-  transition:border-color .52s ease;
-}
-html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season="summer"] :is(
-  [data-control="button"]:not([data-variant="iconQuiet"]),
-  [data-control="field"],
-  [data-control="dropdown"],
-  [data-control="card"]
-)::after {content:'蝉';font-size:10px;transform:rotate(8deg)}
-html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season="autumn"] :is(
-  [data-control="button"]:not([data-variant="iconQuiet"]),
-  [data-control="field"],
-  [data-control="dropdown"],
-  [data-control="card"]
-)::after {content:'❧';font-size:15px;transform:rotate(20deg)}
-html[data-theme-package="siamese-cat"] .app-shell[data-siamese-season="winter"] :is(
-  [data-control="button"]:not([data-variant="iconQuiet"]),
-  [data-control="field"],
-  [data-control="dropdown"],
-  [data-control="card"]
-)::after {content:'❄';font-size:12px;transform:rotate(0deg)}
 
 /* 减少动态效果与系统高对比度策略优先。 */
 @media (prefers-contrast:more),(forced-colors:active) {

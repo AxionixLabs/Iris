@@ -7,7 +7,7 @@ import {Button} from './components/controls/Button'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUpRight, Camera, Check, ChevronDown, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, X } from './themes/icons'
-import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, normalizeAiPromptTemplates, saveMainViewState, uiFeatureVisibility } from './app/config'
+import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, loadUpdatePreviewPreference, normalizeAiPromptTemplates, resolveFooterUpdate, saveMainViewState, saveUpdatePreviewPreference, uiFeatureVisibility } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
@@ -40,6 +40,7 @@ import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWai
 import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
 import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
 import {AppHeader} from './components/layout/AppHeader'
+import {UpdateRestartButton} from './components/layout/UpdateRestartButton'
 import {AppSidebar} from './components/layout/AppSidebar'
 import {ClipboardView} from './components/views/ClipboardView'
 import {SettingsView} from './components/views/SettingsView'
@@ -90,6 +91,7 @@ export default function App() {
   const initialTheme=useInitialTheme()
   const dialogParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const dialogMode = (dialogParams.get('dialog') || '') as NativeDialogMode
+  const launchUpdatePreview = !dialogMode && dialogParams.has('previewUpdate')
   const clipboardDialog = dialogMode === 'clipboard'
   const screenshotDialog = dialogMode === 'screenshot'
   const submissionRecordsWindow = dialogMode === 'submission-records'
@@ -101,7 +103,7 @@ export default function App() {
   const [configReady, setConfigReady] = useState(false)
   const [phoneToolsActivated, setPhoneToolsActivated] = useState(false)
   const initialMainView = useMemo<MainViewState>(() => ({...loadMainViewState(),tab:'device'}),[])
-  const [tab, setTab] = useState<AppTab>(clipboardDialog ? 'clipboard' : initialMainView.tab)
+  const [tab, setTab] = useState<AppTab>(clipboardDialog ? 'clipboard' : launchUpdatePreview ? 'pc-desktop' : initialMainView.tab)
   const previousMainTabRef = useRef<MainTab>(initialMainView.tab)
   const [windowFullscreen, setWindowFullscreen] = useState(false)
   const [windowScale, setWindowScale] = useState(1)
@@ -168,8 +170,10 @@ export default function App() {
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
   const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false, ...initialTheme.config }))
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
+  const [updatePreviewEnabled, setUpdatePreviewEnabled] = useState(()=>launchUpdatePreview || loadUpdatePreviewPreference())
+  const updatePreview = !dialogMode && updatePreviewEnabled && (launchUpdatePreview || config.debug_version_editable)
   const [updateState, setUpdateState] = useState<UpdateState>({ok:true,status:'idle',message:'尚未检查更新',current_version:'0.0.0',available_version:'',release_notes:[],mandatory:false,bytes_received:0,total_bytes:0,progress:0,update_endpoint:''})
-  const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|null>(null)
+  const [updateDialog, setUpdateDialog] = useState<'available'|'ready'|'restart-confirm'|'preview-restart-confirm'|null>(null)
   const [updateDialogBusy, setUpdateDialogBusy] = useState(false)
   const [aiTemplateEditorId, setAiTemplateEditorId] = useState(defaultAiPromptTemplate.id)
   const [aiTemplateDraftName, setAiTemplateDraftName] = useState(defaultAiPromptTemplate.name)
@@ -286,7 +290,8 @@ export default function App() {
   const resumedSubmissionTasksRef = useRef(false)
   const textInputRef = useRef('')
   const toastTimerRef = useRef<number|null>(null)
-  const previousUpdateStatusRef = useRef<UpdateState['status']>('idle')
+  const manualUpdateDownloadRef = useRef(false)
+  const updateStateRequestRef = useRef(0)
   const updateAnnotations = (next:Annotation[]|((current:Annotation[])=>Annotation[]), record=true) => {
     const current = annotationsRef.current
     const resolved = typeof next === 'function' ? next(current) : next
@@ -342,49 +347,45 @@ export default function App() {
     toastTimerRef.current=window.setTimeout(()=>{setToast('');toastTimerRef.current=null},3200)
   }
   const refreshUpdateState = async (providedApi?:NativeApi) => {
+    const request = ++updateStateRequestRef.current
     const nativeApi = providedApi || await waitForApi(3000)
     if (!hasApiMethod(nativeApi,'get_update_state')) return
     try {
       const next = await nativeApi.get_update_state()
-      if (next?.status) setUpdateState(next as UpdateState)
+      if (next?.status && request===updateStateRequestRef.current) setUpdateState(next as UpdateState)
     } catch {}
   }
-  const checkForUpdate = async (silent=false) => {
+  const acceptUpdateState = (next:UpdateState) => {
+    updateStateRequestRef.current++
+    setUpdateState(next)
+  }
+  const checkForUpdate = async () => {
     const nativeApi = await waitForApi(3000)
     if (!hasApiMethod(nativeApi,'check_for_update')) {
-      if (!silent) showToast('更新服务不可用','error')
+      showToast('更新服务不可用','error')
       return
     }
+    updateStateRequestRef.current++
     setUpdateState(value=>({...value,status:'checking',message:'正在检查更新'}))
     try {
       const next = await nativeApi.check_for_update()
-      if (next?.status) {
-        setUpdateState(next as UpdateState)
-        if (!silent && next.status==='up_to_date') showToast('当前已是最新版本')
-        else if (next.status==='available') setUpdateDialog('available')
-        else if (!silent && next.status==='failed') showToast(next.message||'检查更新失败','error')
-      }
+      if (!next?.status) throw new Error('更新服务未返回检查状态')
+      acceptUpdateState(next as UpdateState)
+      if (next.status==='up_to_date') showToast('当前已是最新版本')
+      else if (next.status==='available') setUpdateDialog('available')
+      else if (next.status==='ready' || next.status==='scheduled') setUpdateDialog('ready')
+      else if (next.status==='failed') showToast(next.message||'检查更新失败','error')
     } catch (error) {
-      if (!silent) showToast(error instanceof Error?error.message:'检查更新失败','error')
+      showToast(error instanceof Error?error.message:'检查更新失败','error')
       await refreshUpdateState(nativeApi)
     }
   }
   const runUpdateAction = async () => {
-    const nativeApi = await waitForApi(3000)
-    if (!nativeApi) return
-    if (updateState.status==='available') {
-      setUpdateDialog('available')
-      return
-    }
-    if (updateState.status==='ready') {
+    if (updateState.status==='ready' || updateState.status==='scheduled') {
       setUpdateDialog('ready')
       return
     }
-    if (updateState.status==='scheduled') {
-      showToast('更新将在下次启动时生效')
-      return
-    }
-    await checkForUpdate(false)
+    await checkForUpdate()
   }
   const confirmUpdateDownload = async () => {
     if (updateDialogBusy) return
@@ -397,8 +398,10 @@ export default function App() {
     try {
       const next = await nativeApi.download_update()
       if (!next?.status) throw new Error('更新服务未返回下载状态')
-      setUpdateState(next as UpdateState)
+      manualUpdateDownloadRef.current = next.status==='downloading'
+      acceptUpdateState(next as UpdateState)
       if (next.status==='failed') showToast(next.message||'下载更新失败','error')
+      else if (next.status==='ready' || next.status==='scheduled') setUpdateDialog('ready')
       else {
         setUpdateDialog(null)
         showToast('更新包正在后台下载')
@@ -420,28 +423,35 @@ export default function App() {
     try {
       const next = await nativeApi.schedule_update()
       if (!next?.ok || next.status!=='scheduled') throw new Error(next?.message||'无法安排下次启动更新')
-      setUpdateState(next as UpdateState)
+      acceptUpdateState(next as UpdateState)
       setUpdateDialog(null)
-      showToast('已准备更新，关闭并重新打开应用后生效')
+      showToast('更新已就绪，从托盘退出 Iris 后下次启动生效')
     } catch (error) {
       showToast(error instanceof Error?error.message:'无法安排下次启动更新','error')
     } finally {
       setUpdateDialogBusy(false)
     }
   }
-  const applyPreparedUpdate = async () => {
+  const applyPreparedUpdate = async (interruptCapture=false) => {
     if (updateDialogBusy) return
+    setUpdateDialogBusy(true)
     const nativeApi = await waitForApi(3000)
     if (!hasApiMethod(nativeApi,'apply_update')) {
+      setUpdateDialogBusy(false)
       showToast('更新助手不可用','error')
       return
     }
-    setUpdateDialogBusy(true)
-    setUpdateDialog(null)
-    setUpdateState(value=>({...value,status:'applying',message:'正在重启并应用更新'}))
     try {
-      const result = await nativeApi.apply_update()
+      const result = await nativeApi.apply_update(interruptCapture)
+      if (result?.requires_restart_confirmation) {
+        setUpdateDialogBusy(false)
+        setUpdateDialog('restart-confirm')
+        return
+      }
       if (!result?.ok) throw new Error(result?.message||'无法立即更新')
+      setUpdateDialog(null)
+      updateStateRequestRef.current++
+      setUpdateState(value=>({...value,status:'applying',message:'正在重启并应用更新'}))
     } catch (error) {
       setUpdateDialogBusy(false)
       showToast(error instanceof Error?error.message:'无法立即更新','error')
@@ -834,7 +844,7 @@ export default function App() {
         }
         if (active && nextConfig) {
           setConfig(nextConfig)
-          if (!dialogMode) setTab(nextConfig.default_start_tab === 'pc-desktop' ? 'pc-desktop' : 'device')
+          if (!dialogMode && !launchUpdatePreview) setTab(nextConfig.default_start_tab === 'pc-desktop' ? 'pc-desktop' : 'device')
           setDebugVersionDraft(String(nextConfig.current_version||'0.0.0'))
         }
       } catch {}
@@ -856,17 +866,29 @@ export default function App() {
     }
   }, [])
   useEffect(() => {
-    if (updateState.status!=='downloading') return
-    const timer = window.setInterval(()=>void refreshUpdateState(),500)
+    if (dialogMode || (tab!=='settings' && tab!=='pc-desktop' && !manualUpdateDownloadRef.current)) return
+    let pending = false
+    const refresh = async () => {
+      if (pending) return
+      pending = true
+      try { await refreshUpdateState() }
+      finally { pending = false }
+    }
+    void refresh()
+    const timer = window.setInterval(()=>void refresh(),updateState.status==='downloading'?500:2000)
     return () => window.clearInterval(timer)
-  },[updateState.status])
+  },[dialogMode,tab,updateState.status])
   useEffect(() => {
-    const previous = previousUpdateStatusRef.current
-    previousUpdateStatusRef.current = updateState.status
-    if (updateState.status==='ready' && previous!=='ready') setUpdateDialog('ready')
-    if (updateState.status==='failed' && previous==='downloading')
+    if (!manualUpdateDownloadRef.current || updateState.status==='downloading') return
+    manualUpdateDownloadRef.current = false
+    if (updateState.status==='ready') setUpdateDialog('ready')
+    if (updateState.status==='failed')
       showToast(updateState.message||'下载或校验更新包失败','error')
   },[updateState.status,updateState.message])
+  useEffect(() => {
+    if (updateDialog==='available' && updateState.status!=='available' && updateState.status!=='failed')
+      setUpdateDialog(null)
+  },[updateDialog,updateState.status])
   useEffect(() => {
     screenshotActiveRef.current = screenshotActive
     document.body.classList.toggle('screenshot-active', screenshotActive)
@@ -3568,7 +3590,17 @@ export default function App() {
       return
     }
     setConfig(current => ({...current, ...result, debug_version_editable:false}))
+    changeUpdatePreview(false)
     showToast('调试模式已关闭')
+  }
+  const changeUpdatePreview = (enabled:boolean) => {
+    setUpdatePreviewEnabled(enabled)
+    saveUpdatePreviewPreference(enabled)
+    if (!enabled) setUpdateDialog(current=>current==='preview-restart-confirm' ? null : current)
+  }
+  const confirmPreviewRestart = () => {
+    setUpdateDialog(null)
+    showToast('已模拟点击立即重启')
   }
   const refreshEnvironmentStatus = async (showLoading=true) => {
     if (showLoading) setEnvironmentLoading(true)
@@ -3894,6 +3926,7 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
+  const footerUpdate = clipboardPopup ? null : resolveFooterUpdate(tab, updatePreview, updateState)
   return <ThemePackageProvider value={activeThemePackage} runtime={themeManager.runtime}>
     {screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
@@ -4015,18 +4048,29 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>
-       <footer className="app-footer" data-scene-region="chrome" data-scene-key="window-footer"><span><i className="status-dot"/> 后台服务可用</span>{uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><Button variant="normal" type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</Button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
+       <footer className="app-footer" data-scene-region="chrome" data-scene-key="window-footer">
+         <div className="footer-status-slot">
+           {/* 状态文本保留底栏原有的行盒高度，更新操作覆盖在同一区域。 */}
+           <span aria-hidden={!!footerUpdate}><i className="status-dot"/> 后台服务可用</span>
+           {footerUpdate && <UpdateRestartButton
+             version={footerUpdate.version}
+             simulated={footerUpdate.simulated}
+             restarting={!footerUpdate.simulated && (updateDialogBusy || updateState.status==='applying')}
+             onRestart={()=>footerUpdate.simulated ? setUpdateDialog('preview-restart-confirm') : void applyPreparedUpdate()}
+           />}
+         </div>
+         {uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><Button variant="normal" type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</Button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
     {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow||submissionDecisionWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     {(!nativeRecordsAvailable||submissionRecordsWindow)&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
-    <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate}} />
+    <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart}} />
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><Button variant="icon" type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></Button>
     </div>}

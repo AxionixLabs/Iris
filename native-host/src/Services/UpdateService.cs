@@ -18,6 +18,10 @@ namespace Iris.Native
     internal sealed class UpdateService
     {
         private const long MaximumPackageBytes = 512L * 1024L * 1024L;
+        private const int InitialCheckDelay = 60 * 1000;
+        private const int RegularCheckDelay = 6 * 60 * 60 * 1000;
+        private const int FirstRetryDelay = 5 * 60 * 1000;
+        private const int MaximumRetryDelay = 60 * 60 * 1000;
         private readonly object sync = new object();
         private readonly IPlatformPaths paths;
         private readonly Func<string> endpointProvider;
@@ -33,6 +37,10 @@ namespace Iris.Native
         private long bytesReceived;
         private long totalBytes;
         private bool downloadRunning;
+        private Timer backgroundTimer;
+        private bool backgroundRunning;
+        private bool backgroundNetworkFailure;
+        private int retryDelay = FirstRetryDelay;
 
         internal UpdateService(IPlatformPaths platformPaths, Func<string> updateEndpointProvider)
         {
@@ -56,15 +64,81 @@ namespace Iris.Native
             lock (sync) return Snapshot();
         }
 
-        internal bool IsScheduled
+        internal void StartBackgroundChecks()
         {
-            get { lock (sync) return status == "scheduled"; }
+            lock (sync)
+            {
+                if (backgroundTimer == null)
+                    backgroundTimer = new Timer(RunBackgroundCheck, null, InitialCheckDelay, Timeout.Infinite);
+            }
+        }
+
+        internal void RescheduleBackgroundCheck()
+        {
+            lock (sync)
+            {
+                if (!backgroundRunning && backgroundTimer != null)
+                    backgroundTimer.Change(InitialCheckDelay, Timeout.Infinite);
+            }
+        }
+
+        internal void StopBackgroundChecks()
+        {
+            lock (sync)
+            {
+                if (backgroundTimer != null) backgroundTimer.Dispose();
+                backgroundTimer = null;
+            }
+        }
+
+        private void RunBackgroundCheck(object ignored)
+        {
+            string endpoint = UpdateEndpoint();
+            lock (sync)
+            {
+                if (backgroundTimer == null || backgroundRunning) return;
+                if (!IsLoopbackHttp(endpoint) || status == "scheduled" || status == "applying") return;
+                if (downloadRunning || status == "checking" || status == "ready")
+                {
+                    backgroundTimer.Change(InitialCheckDelay, Timeout.Infinite);
+                    return;
+                }
+                backgroundRunning = true;
+                backgroundNetworkFailure = false;
+            }
+            try
+            {
+                Dictionary<string, object> result = CheckForUpdate(endpoint, true);
+                if (String.Equals(result["status"] as string, "downloading", StringComparison.Ordinal))
+                    DownloadAndStage(endpoint);
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("update.background.failed " + exception.Message);
+            }
+            finally
+            {
+                lock (sync)
+                {
+                    backgroundRunning = false;
+                    int delay = backgroundNetworkFailure ? retryDelay : RegularCheckDelay;
+                    retryDelay = backgroundNetworkFailure ? Math.Min(retryDelay * 2, MaximumRetryDelay) : FirstRetryDelay;
+                    if (!String.Equals(endpoint, UpdateEndpoint(), StringComparison.Ordinal))
+                        delay = InitialCheckDelay;
+                    if (backgroundTimer != null && status != "scheduled")
+                        backgroundTimer.Change(delay, Timeout.Infinite);
+                }
+            }
         }
 
         /// <summary>向更新接口拉取版本清单并校验必要字段（更新包 URL、SHA-256、大小）与版本号大小关系。</summary>
         internal Dictionary<string, object> CheckForUpdate()
         {
-            string endpoint = UpdateEndpoint();
+            return CheckForUpdate(UpdateEndpoint(), false);
+        }
+
+        private Dictionary<string, object> CheckForUpdate(string endpoint, bool background)
+        {
             string checkId = Guid.NewGuid().ToString("N");
             Stopwatch timer = Stopwatch.StartNew();
             NativeLog.Event("update.check.start", new Dictionary<string, object>
@@ -73,22 +147,24 @@ namespace Iris.Native
             });
             lock (sync)
             {
-                if (downloadRunning)
+                if ((!background && backgroundRunning) || downloadRunning || status == "checking" ||
+                    status == "ready" || status == "scheduled" || status == "applying")
                 {
-                    NativeLog.Write("update.check.skipped check_id=" + checkId + " reason=download_running");
+                    NativeLog.Write("update.check.reused check_id=" + checkId + " status=" + status);
                     return Snapshot();
                 }
                 status = "checking";
                 message = "正在检查更新";
                 bytesReceived = 0;
                 totalBytes = 0;
+                packageUrl = "";
             }
 
             try
             {
                 if (String.IsNullOrWhiteSpace(endpoint))
                     throw new InvalidOperationException("尚未配置更新服务地址");
-                string json = ReadText(BuildCheckSource(endpoint), checkId);
+                string json = ReadText(BuildCheckSource(endpoint), checkId, background);
                 Dictionary<string, object> response = serializer.Deserialize<Dictionary<string, object>>(json);
                 if (response == null) throw new InvalidDataException("更新接口返回格式无效");
                 object dataRaw;
@@ -97,8 +173,10 @@ namespace Iris.Native
                     : null;
                 if (payload == null) payload = response;
                 object updateRaw;
-                bool updateAvailable = payload.TryGetValue("updateAvailable", out updateRaw) &&
-                    JsonUtil.BoolValue(updateRaw, false);
+                bool hasUpdateFlag = payload.TryGetValue("updateAvailable", out updateRaw);
+                if (background && (!hasUpdateFlag || !(updateRaw is bool)))
+                    throw new InvalidDataException("更新接口未返回有效的 updateAvailable");
+                bool updateAvailable = hasUpdateFlag && JsonUtil.BoolValue(updateRaw, false);
                 string nextVersion = OptionalString(payload, "latestVersion");
                 if (!updateAvailable)
                 {
@@ -128,6 +206,16 @@ namespace Iris.Native
                 string[] notes = StringArray(payload, "releaseNotes");
                 bool forced = BoolValue(payload, "mandatory");
                 int comparison = CompareVersions(nextVersion, ApplicationVersion.Current);
+                if (background && comparison > 0)
+                {
+                    if (!IsLoopbackHttp(nextPackageUrl) || expectedSize == 0)
+                        throw new InvalidDataException("后台联调仅支持本机 HTTP 更新包，且必须提供包大小");
+                    if (!nextVersion.EndsWith("-debug", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("后台联调仅接受调试版本");
+                    string target = VersionDirectory(SafeVersion(nextVersion), nextSha256);
+                    if (UpdateStartup.WasRejected(paths.ApplicationInstallDirectory, target))
+                        throw new InvalidDataException("该更新包启动验收失败，已保留当前版本");
+                }
 
                 lock (sync)
                 {
@@ -140,12 +228,19 @@ namespace Iris.Native
                     readyDirectory = "";
                     status = comparison > 0 ? "available" : "up_to_date";
                     message = comparison > 0 ? "发现新版本 " + nextVersion : "当前已是最新版本";
+                    if (background && comparison > 0)
+                    {
+                        if (backgroundTimer == null || !String.Equals(endpoint, UpdateEndpoint(), StringComparison.Ordinal))
+                            return Snapshot();
+                        MarkDownloading();
+                    }
                     LogCheckResult(checkId, timer);
                     return Snapshot();
                 }
             }
             catch (Exception exception)
             {
+                if (background) backgroundNetworkFailure = exception is WebException;
                 NativeLog.Event("update.check.failed", new Dictionary<string, object>
                 {
                     { "check_id", checkId }, { "elapsed_ms", timer.ElapsedMilliseconds }, { "endpoint", endpoint },
@@ -169,7 +264,7 @@ namespace Iris.Native
             NativeLog.Write("update.download.requested");
             lock (sync)
             {
-                if (downloadRunning)
+                if (downloadRunning || backgroundRunning)
                 {
                     NativeLog.Write("update.download.skipped reason=already_running");
                     return Snapshot();
@@ -187,13 +282,18 @@ namespace Iris.Native
                     NativeLog.Event("update.download.skipped", Snapshot());
                     return Snapshot();
                 }
-                downloadRunning = true;
-                status = "downloading";
-                message = "正在下载更新";
-                bytesReceived = 0;
+                MarkDownloading();
             }
             ThreadPool.QueueUserWorkItem(delegate { DownloadAndStage(); });
             return GetState();
+        }
+
+        private void MarkDownloading()
+        {
+            downloadRunning = true;
+            status = "downloading";
+            message = "正在下载更新";
+            bytesReceived = 0;
         }
 
         /// <summary>启动后台更新助手进程，待当前宿主退出后切换版本指针并重启。</summary>
@@ -202,9 +302,11 @@ namespace Iris.Native
             NativeLog.Write("update.apply.requested pid=" + processId);
             string target;
             string version;
+            bool alreadyScheduled;
             lock (sync)
             {
-                if (status != "ready" || !Directory.Exists(readyDirectory))
+                alreadyScheduled = status == "scheduled";
+                if ((!alreadyScheduled && status != "ready") || !Directory.Exists(readyDirectory))
                 {
                     NativeLog.Write("update.apply.skipped reason=not_ready");
                     return Result(false, "更新尚未准备完成");
@@ -219,15 +321,13 @@ namespace Iris.Native
             {
                 string helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Iris.Updater.exe");
                 if (!File.Exists(helper)) throw new FileNotFoundException("缺少更新助手", helper);
-                string currentFile = Path.Combine(paths.ApplicationInstallDirectory, "current.json");
-                Directory.CreateDirectory(paths.ApplicationInstallDirectory);
+                if (!File.Exists(paths.StableLauncherPath))
+                    throw new FileNotFoundException("缺少 Iris 启动器", paths.StableLauncherPath);
+                if (!alreadyScheduled)
+                    UpdateStartup.Schedule(paths.ApplicationInstallDirectory, version, target,
+                        AppDomain.CurrentDomain.BaseDirectory);
                 string arguments = "--pid " + processId +
-                    " --target " + Quote(target) +
-                    " --version " + Quote(version) +
-                    " --current " + Quote(currentFile) +
-                    " --launcher " + Quote(paths.StableLauncherPath) +
-                    " --previous-version " + Quote(ApplicationVersion.Current) +
-                    " --previous-path " + Quote(AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+                    " --launcher " + Quote(paths.StableLauncherPath);
                 NativeLog.Write("update.apply.launch helper=" + helper + " args=" + arguments);
                 Process.Start(new ProcessStartInfo
                 {
@@ -244,56 +344,54 @@ namespace Iris.Native
             catch (Exception exception)
             {
                 NativeLog.Write("update.apply.failed " + exception);
+                if (alreadyScheduled)
+                {
+                    lock (sync)
+                    {
+                        status = "scheduled";
+                        message = "更新将在下次启动时生效";
+                        return Result(false, "无法立即重启：" + exception.Message);
+                    }
+                }
                 return Fail("无法应用更新：" + exception.Message);
             }
         }
 
-        /// <summary>将更新版本指针写入 current.json，安排在下次启动时自动生效。</summary>
+        /// <summary>记录待验收版本，下次启动成功后再更新 current.json。</summary>
         internal Dictionary<string, object> ScheduleApply()
         {
             NativeLog.Write("update.schedule.requested");
-            string target;
-            string version;
             lock (sync)
             {
+                if (status == "scheduled") return Snapshot();
                 if (status != "ready" || !Directory.Exists(readyDirectory))
                 {
                     NativeLog.Write("update.schedule.skipped reason=not_ready");
                     return Result(false, "更新尚未准备完成");
                 }
-                target = readyDirectory;
-                version = availableVersion;
-            }
-
-            try
-            {
-                string currentFile = Path.Combine(paths.ApplicationInstallDirectory, "current.json");
-                Directory.CreateDirectory(paths.ApplicationInstallDirectory);
-                Dictionary<string, object> pointer = new Dictionary<string, object>
+                try
                 {
-                    { "version", version },
-                    { "path", target },
-                    { "previousVersion", ApplicationVersion.Current },
-                    { "previousPath", AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar) },
-                    { "updatedAt", DateTime.UtcNow.ToString("o") }
-                };
-                WriteAtomic(currentFile, serializer.Serialize(pointer));
-                NativeLog.Event("update.schedule.saved", pointer);
-                lock (sync)
-                {
-                    status = "scheduled";
-                    message = "更新将在下次启动时生效";
+                    SchedulePreparedVersion();
                     return Snapshot();
                 }
-            }
-            catch (Exception exception)
-            {
-                NativeLog.Write("update.schedule.failed " + exception);
-                return Fail("无法安排更新：" + exception.Message);
+                catch (Exception exception)
+                {
+                    NativeLog.Write("update.schedule.failed " + exception);
+                    return Fail("无法安排更新：" + exception.Message);
+                }
             }
         }
 
-        private void DownloadAndStage()
+        private void SchedulePreparedVersion()
+        {
+            UpdateStartup.Schedule(paths.ApplicationInstallDirectory, availableVersion, readyDirectory,
+                AppDomain.CurrentDomain.BaseDirectory);
+            status = "scheduled";
+            message = "更新将在下次启动时生效";
+            NativeLog.Write("update.schedule.saved version=" + availableVersion);
+        }
+
+        private void DownloadAndStage(string backgroundEndpoint = null)
         {
             string partial = "";
             Stopwatch timer = Stopwatch.StartNew();
@@ -304,25 +402,44 @@ namespace Iris.Native
             });
             try
             {
+                long expectedSize = totalBytes;
                 Directory.CreateDirectory(paths.UpdateCacheDirectory);
                 string safeVersion = SafeVersion(availableVersion);
+                string target = VersionDirectory(safeVersion, packageSha256);
+                if (UpdateStartup.WasRejected(paths.ApplicationInstallDirectory, target))
+                    throw new InvalidDataException("该更新包启动验收失败，已保留当前版本");
                 partial = Path.Combine(paths.UpdateCacheDirectory, "Iris-" + safeVersion + ".zip.partial");
-                DownloadFile(packageUrl, partial);
+                DownloadFile(packageUrl, partial, expectedSize, backgroundEndpoint != null);
+                long actualSize = new FileInfo(partial).Length;
+                if (expectedSize > 0 && actualSize != expectedSize)
+                    throw new InvalidDataException("更新包大小与清单不一致");
                 string actualHash = HashFile(partial);
                 NativeLog.Event("update.download.hash", new Dictionary<string, object>
                 {
                     { "actual_sha256", actualHash }, { "expected_sha256", packageSha256 },
-                    { "bytes", new FileInfo(partial).Length }
+                    { "bytes", actualSize }
                 });
                 if (!String.Equals(actualHash, packageSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("更新包校验失败");
-                string staged = ExtractPackage(partial, safeVersion, actualHash.Substring(0, 8));
+                string staged = ExtractPackage(partial, target);
                 lock (sync)
                 {
                     readyDirectory = staged;
-                    status = "ready";
-                    message = "版本 " + availableVersion + " 已准备完成";
-                    downloadRunning = false;
+                    if (backgroundEndpoint == null)
+                    {
+                        status = "ready";
+                        message = "版本 " + availableVersion + " 已准备完成";
+                    }
+                    else if (backgroundTimer != null && String.Equals(backgroundEndpoint, UpdateEndpoint(), StringComparison.Ordinal))
+                    {
+                        SchedulePreparedVersion();
+                    }
+                    else
+                    {
+                        readyDirectory = "";
+                        status = "idle";
+                        message = "后台更新已取消";
+                    }
                     NativeLog.Event("update.download.ready", new Dictionary<string, object>
                     {
                         { "elapsed_ms", timer.ElapsedMilliseconds }, { "directory", staged }, { "state", Snapshot() }
@@ -331,8 +448,8 @@ namespace Iris.Native
             }
             catch (Exception exception)
             {
+                if (backgroundEndpoint != null) backgroundNetworkFailure = exception is WebException;
                 NativeLog.Write("update.download.failed elapsed_ms=" + timer.ElapsedMilliseconds + " error=" + exception);
-                lock (sync) downloadRunning = false;
                 Fail("下载更新失败：" + exception.Message);
             }
             finally
@@ -342,10 +459,11 @@ namespace Iris.Native
                     try { File.Delete(partial); NativeLog.Write("update.download.partial_removed path=" + partial); }
                     catch (Exception exception) { NativeLog.Write("update.download.cleanup_failed " + exception); }
                 }
+                lock (sync) downloadRunning = false;
             }
         }
 
-        private void DownloadFile(string source, string destination)
+        private void DownloadFile(string source, string destination, long expectedSize, bool background)
         {
             NativeLog.Write("update.download.transfer source=" + source + " destination=" + destination);
             Uri uri;
@@ -353,8 +471,7 @@ namespace Iris.Native
             {
                 using (FileStream input = File.OpenRead(uri.LocalPath))
                 {
-                    lock (sync) totalBytes = input.Length;
-                    CopyWithProgress(input, destination, input.Length);
+                    CopyWithProgress(input, destination, expectedSize > 0 ? expectedSize : input.Length);
                 }
                 return;
             }
@@ -362,8 +479,7 @@ namespace Iris.Native
             {
                 using (FileStream input = File.OpenRead(source))
                 {
-                    lock (sync) totalBytes = input.Length;
-                    CopyWithProgress(input, destination, input.Length);
+                    CopyWithProgress(input, destination, expectedSize > 0 ? expectedSize : input.Length);
                 }
                 return;
             }
@@ -372,6 +488,11 @@ namespace Iris.Native
             request.UserAgent = "Iris/" + ApplicationVersion.Current;
             request.Timeout = 30000;
             request.ReadWriteTimeout = 30000;
+            if (background)
+            {
+                request.AllowAutoRedirect = false;
+                request.Proxy = null;
+            }
             Stopwatch timer = Stopwatch.StartNew();
             LogRequest("download", request);
             try
@@ -380,10 +501,11 @@ namespace Iris.Native
                 using (Stream input = response.GetResponseStream())
                 {
                     LogResponse("download", response, timer);
+                    if (background && response.StatusCode != HttpStatusCode.OK)
+                        throw new InvalidDataException("本机更新包返回了意外的 HTTP 状态");
                     long length = response.ContentLength;
                     if (length > MaximumPackageBytes) throw new InvalidDataException("更新包超过 512 MiB 限制");
-                    lock (sync) if (length > 0) totalBytes = length;
-                    CopyWithProgress(input, destination, length);
+                    CopyWithProgress(input, destination, expectedSize > 0 ? expectedSize : length);
                 }
             }
             catch (WebException exception)
@@ -405,6 +527,8 @@ namespace Iris.Native
                 {
                     received += count;
                     if (received > MaximumPackageBytes) throw new InvalidDataException("更新包超过 512 MiB 限制");
+                    if (expectedLength > 0 && received > expectedLength)
+                        throw new InvalidDataException("更新包大小与清单不一致");
                     output.Write(buffer, 0, count);
                     lock (sync)
                     {
@@ -424,14 +548,19 @@ namespace Iris.Native
         }
 
         /// <summary>安全解压更新 ZIP 到独立版本目录，校验防目录穿越、核心文件存在性与 version.json 一致性。</summary>
-        private string ExtractPackage(string archivePath, string safeVersion, string hashPrefix)
+        private string VersionDirectory(string safeVersion, string hash)
         {
-            string applications = Path.Combine(paths.ApplicationInstallDirectory, "App");
+            return Path.Combine(paths.ApplicationInstallDirectory, "App", safeVersion + "-" + hash);
+        }
+
+        private string ExtractPackage(string archivePath, string target)
+        {
+            string applications = Path.GetDirectoryName(target);
             Directory.CreateDirectory(applications);
-            string target = Path.Combine(applications, safeVersion + "-" + hashPrefix);
             NativeLog.Write("update.extract.start archive=" + archivePath + " target=" + target);
             if (File.Exists(Path.Combine(target, "Iris.Native.exe")))
             {
+                ValidateStagedVersion(target);
                 NativeLog.Write("update.extract.reused target=" + target);
                 return target;
             }
@@ -460,16 +589,12 @@ namespace Iris.Native
                             input.CopyTo(output);
                     }
                 }
-                if (!File.Exists(Path.Combine(temporary, "Iris.Native.exe")) ||
-                    !File.Exists(Path.Combine(temporary, "version.json")))
-                    throw new InvalidDataException("更新包缺少必要文件");
-                string stagedVersion = ReadVersion(Path.Combine(temporary, "version.json"));
-                if (!String.Equals(stagedVersion, availableVersion, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("更新包版本与清单不一致");
+                ValidateStagedVersion(temporary);
                 try { Directory.Move(temporary, target); }
                 catch (IOException)
                 {
-                    if (!File.Exists(Path.Combine(target, "Iris.Native.exe"))) throw;
+                    if (!Directory.Exists(target)) throw;
+                    ValidateStagedVersion(target);
                 }
                 NativeLog.Write("update.extract.complete target=" + target);
                 return target;
@@ -482,6 +607,18 @@ namespace Iris.Native
                     catch (Exception exception) { NativeLog.Write("update.extract.cleanup_failed " + exception); }
                 }
             }
+        }
+
+        private void ValidateStagedVersion(string directory)
+        {
+            foreach (string relative in new[] { "Iris.Native.exe", "Iris.Updater.exe", "version.json", "frontend/dist/index.html" })
+            {
+                if (!File.Exists(Path.Combine(directory, relative)))
+                    throw new InvalidDataException("更新包缺少必要文件：" + relative);
+            }
+            string stagedVersion = ReadVersion(Path.Combine(directory, "version.json"));
+            if (!String.Equals(stagedVersion, availableVersion, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("更新包版本与清单不一致");
         }
 
         private Dictionary<string, object> Snapshot()
@@ -529,7 +666,14 @@ namespace Iris.Native
             return endpoint + separator + "currentVersion=" + Uri.EscapeDataString(ApplicationVersion.Current);
         }
 
-        private static string ReadText(string source, string checkId)
+        private static bool IsLoopbackHttp(string source)
+        {
+            Uri uri;
+            return Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.IsLoopback &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+        }
+
+        private static string ReadText(string source, string checkId, bool background)
         {
             Stopwatch timer = Stopwatch.StartNew();
             NativeLog.Write("update.manifest.read check_id=" + checkId + " source=" + source);
@@ -538,7 +682,7 @@ namespace Iris.Native
             if (Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.IsFile)
                 body = File.ReadAllText(uri.LocalPath);
             else if (Path.IsPathRooted(source)) body = File.ReadAllText(source);
-            else using (WebClient client = new UpdateWebClient(checkId))
+            else using (WebClient client = new UpdateWebClient(checkId, background))
             {
                 client.Headers[HttpRequestHeader.UserAgent] = "Iris Update Client";
                 client.Encoding = Encoding.UTF8;
@@ -554,7 +698,27 @@ namespace Iris.Native
         private sealed class UpdateWebClient : WebClient
         {
             private readonly string checkId;
-            internal UpdateWebClient(string id) { checkId = id; }
+            private readonly bool background;
+            internal UpdateWebClient(string id, bool backgroundCheck)
+            {
+                checkId = id;
+                background = backgroundCheck;
+                if (background) Proxy = null;
+            }
+
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                WebRequest request = base.GetWebRequest(address);
+                if (background)
+                {
+                    HttpWebRequest http = (HttpWebRequest)request;
+                    http.AllowAutoRedirect = false;
+                    http.Timeout = 30000;
+                    http.ReadWriteTimeout = 30000;
+                }
+                return request;
+            }
+
             protected override WebResponse GetWebResponse(WebRequest request)
             {
                 Stopwatch timer = Stopwatch.StartNew();
@@ -563,6 +727,11 @@ namespace Iris.Native
                 {
                     WebResponse response = base.GetWebResponse(request);
                     LogResponse(checkId, response, timer);
+                    if (background && ((HttpWebResponse)response).StatusCode != HttpStatusCode.OK)
+                    {
+                        response.Dispose();
+                        throw new InvalidDataException("本机更新清单返回了意外的 HTTP 状态");
+                    }
                     return response;
                 }
                 catch (WebException exception)
@@ -647,26 +816,6 @@ namespace Iris.Native
             Dictionary<string, object> value = new JavaScriptSerializer()
                 .Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
             return RequiredString(value, "version");
-        }
-
-        private static void WriteAtomic(string path, string content)
-        {
-            string temporary = path + ".new-" + Guid.NewGuid().ToString("N");
-            File.WriteAllText(temporary, content);
-            try
-            {
-                if (File.Exists(path))
-                {
-                    string backup = path + ".bak";
-                    File.Replace(temporary, path, backup, true);
-                    try { File.Delete(backup); } catch { }
-                }
-                else File.Move(temporary, path);
-            }
-            finally
-            {
-                if (File.Exists(temporary)) try { File.Delete(temporary); } catch { }
-            }
         }
 
         /// <summary>对比语义化版本号（支持预发布后缀比较）。</summary>

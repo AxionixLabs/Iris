@@ -138,21 +138,29 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
         }
 
+        private Func<bool> confirmUpdateStartup;
+        private bool awaitingUpdateStartup;
+        private readonly bool previewUpdate;
+
         internal MainForm(bool showAfterLoad, bool runSelfTest, bool isPackagedApplication,
-            IPlatformServices platformServices)
+            IPlatformServices platformServices, Func<bool> confirmUpdate = null, bool previewUpdateBanner = false)
         {
             if (platformServices == null) throw new ArgumentNullException("platformServices");
             platform = platformServices;
             showOnReady = showAfterLoad;
             selfTest = runSelfTest;
             packagedApplication = isPackagedApplication;
+            confirmUpdateStartup = confirmUpdate;
+            awaitingUpdateStartup = confirmUpdate != null;
+            previewUpdate = previewUpdateBanner && !runSelfTest && !awaitingUpdateStartup;
             string root = AppDomain.CurrentDomain.BaseDirectory;
-            config = new ConfigStore(Path.Combine(root, "config.json"), platform.Paths.UserDataDirectory);
+            config = new ConfigStore(Path.Combine(root, "config.json"),
+                previewUpdate ? Path.Combine(root, "preview-data") : platform.Paths.UserDataDirectory);
             themePackages = new ThemePackageCatalog(Path.Combine(root,"frontend","dist"),Path.Combine(config.UserDirectory,"themes"));
             config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
             Dictionary<string, object> startupConfig = config.Get();
             object rawStartTab;
-            phoneToolsActivated = String.Equals(
+            phoneToolsActivated = previewUpdate || String.Equals(
                 JsonUtil.StringValue(startupConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
                 "pc-desktop", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             MigrateMainWindowSize();
@@ -187,7 +195,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
                     Path.Combine(config.UserDirectory, "submission_images")));
 
-            Text = "Iris";
+            Text = previewUpdate ? "Iris - 更新预览" : "Iris";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
             FormBorderStyle = FormBorderStyle.None;
@@ -298,6 +306,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         internal void ReloadAnalysisEndpoint()
         {
             devices.SetAnalysisEndpoint(ResolveAnalysisEndpoint());
+            updates.RescheduleBackgroundCheck();
         }
 
         private string ResolveAnalysisEndpoint()
@@ -471,6 +480,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             else if (message.Msg == NativeMethods.WM_HOTKEY)
             {
                 int id = message.WParam.ToInt32();
+                if (awaitingUpdateStartup && id != HotkeyMain) return;
                 if (id == HotkeyMain) RequestMainWindowActivation();
                 else if (id == HotkeyScreenshot) CaptureScreenshot(true);
                 else if (id == HotkeyClipboard) ShowClipboardWindow();
@@ -586,7 +596,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             try
             {
                 NativeLog.Write("initializing WebView2");
-                string userData = platform.Paths.WebViewDataDirectory;
+                string userData = previewUpdate ? Path.Combine(config.UserDirectory, "WebView2") : platform.Paths.WebViewDataDirectory;
                 Directory.CreateDirectory(userData);
                 // Edge 157 默认启用 Fluent 叠加滚动条，其原生箭头绘于页面外且无法通过 ::-webkit-scrollbar-button 隐藏；
                 // 改用经典 WebView2 滚动条实现，使页面级滚动条样式在所有滚动区域一致生效。
@@ -638,12 +648,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     clipboard.ImageDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
-                browser.Source = new Uri("https://iris.local/index.html");
+                browser.Source = new Uri(previewUpdate ? "https://iris.local/index.html?previewUpdate=1" : "https://iris.local/index.html");
             }
             catch (Exception exception)
             {
                 NativeLog.Write("WebView2 initialization failed: " + exception);
-                MessageBox.Show(exception.ToString(), "Iris 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!awaitingUpdateStartup)
+                    MessageBox.Show(exception.ToString(), "Iris 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 QuitApplication();
             }
         }
@@ -662,7 +673,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (!args.IsSuccess)
             {
-                MessageBox.Show("前端页面加载失败：" + args.WebErrorStatus, "Iris", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (awaitingUpdateStartup) QuitApplication();
+                else MessageBox.Show("前端页面加载失败：" + args.WebErrorStatus, "Iris", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             ready = true;
@@ -672,13 +684,34 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Opacity = 1.0;
             ApplyCurrentBackdrop();
             ReloadHotkeys();
-            SetupTray();
+            if (!previewUpdate) SetupTray();
+            if (awaitingUpdateStartup)
+            {
+                Execute(@"(function(){
+                    async function check(){
+                        if (!document.querySelector('.app-shell:not(.dialog-shell)') ||
+                            typeof window.focusSearch !== 'function') { setTimeout(check, 100); return; }
+                        try {
+                            const config = await window.irisNative.api.get_config();
+                            if (config && typeof config.current_version === 'string')
+                                window.chrome.webview.postMessage({kind:'update-startup-ready'});
+                        } catch (_) {}
+                    }
+                    check();
+                })();");
+                return;
+            }
+            FinishStartup();
+        }
+
+        private void FinishStartup()
+        {
             if (phoneToolsActivated != 0)
             {
                 QueueInitialDeviceNotification();
                 deviceNotificationTimer.Start();
             }
-            clipboardTimer.Start();
+            if (!previewUpdate) clipboardTimer.Start();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
             {
@@ -686,7 +719,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 Opacity = 0;
                 Execute("(function(){var attempts=0;function run(){var reactReady=!!document.querySelector('.app-shell')&&typeof window.focusSearch==='function';if(!reactReady&&attempts++<60){setTimeout(run,50);return;}if(!reactReady){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:'React application did not mount'});return;}var api=window.irisNative.api;var devices=api.get_android_devices();var logApps=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_apps(list[0].serial):{ok:true,apps:[]};});var logRecords=devices.then(function(result){var list=result&&Array.isArray(result.devices)?result.devices:[];return list.length?api.get_android_log_records(list[0].serial):{ok:true,records:[]};});Promise.all([api.get_config(),api.get_clipboard_history(''),api.get_screenshot_history(),api.search_items(''),api.get_device_tool_state(),logApps,api.get_zentao_config(),logRecords]).then(function(v){window.chrome.webview.postMessage({kind:'self-test',ok:true,result:{react:true,webCodecs:typeof window.VideoDecoder==='function'&&typeof window.EncodedVideoChunk==='function',config:!!v[0],analysisEndpoint:v[0]&&v[0].analysis_endpoint,analysisEndpointMode:v[0]&&v[0].analysis_endpoint_effective_mode,packagedApplication:!!(v[0]&&v[0].packaged_application),clipboard:Array.isArray(v[1]),screenshots:Array.isArray(v[2]),launcher:Array.isArray(v[3]),deviceTools:!!v[4],logApps:!!v[5]&&Array.isArray(v[5].apps),zentaoConfig:!!v[6]&&typeof v[6].address==='string',logRecords:!!v[7]&&Array.isArray(v[7].records)}});}).catch(function(e){window.chrome.webview.postMessage({kind:'self-test',ok:false,error:String(e)});});}run();})();");
             }
-            else RestoreStartupWindow();
+            else
+            {
+                RestoreStartupWindow();
+                if (!previewUpdate && packagedApplication && ApplicationVersion.DebugVersionEditable &&
+                    File.Exists(platform.Paths.StableLauncherPath))
+                    updates.StartBackgroundChecks();
+            }
             if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
         }
 
@@ -774,6 +813,21 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Dictionary<string, object> request = payload as Dictionary<string, object>;
             if (request == null) return;
             string kind = JsonUtil.StringValue(Get(request, "kind"), "");
+            if (kind == "update-startup-ready")
+            {
+                if (!String.IsNullOrWhiteSpace(dialogId) || confirmUpdateStartup == null ||
+                    !String.Equals(args.Source, "https://iris.local/index.html", StringComparison.Ordinal)) return;
+                Func<bool> confirm = confirmUpdateStartup;
+                confirmUpdateStartup = null;
+                bool accepted = false;
+                try { accepted = await Task.Run(confirm); }
+                catch (Exception exception) { NativeLog.Write("update.startup.confirm_failed " + exception.Message); }
+                if (IsDisposed || quitting) return;
+                if (!accepted) { QuitApplication(); return; }
+                awaitingUpdateStartup = false;
+                FinishStartup();
+                return;
+            }
             if (kind == "screenshot-renderer-ready")
             {
                 WebViewDialogForm dialog = FindWebViewDialog(source);
@@ -1169,7 +1223,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         internal void ShowMainWindow()
         {
-            if (!ready)
+            if (!ready || awaitingUpdateStartup)
             {
                 // WebView2 启动期间可能提前收到全局热键；暂存激活请求待导航完成后兑现，避免冷启动首次唤醒被丢弃。
                 externalActivationRequested = true;
@@ -1711,13 +1765,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         internal void HideIris()
         {
-            if (screenshotActive) return;
-            CancelWindowTransition();
-            if (updates.IsScheduled)
+            if (previewUpdate)
             {
-                BeginInvoke(new Action(QuitApplication));
+                QuitApplication();
                 return;
             }
+            if (screenshotActive) return;
+            CancelWindowTransition();
             Hide();
             if (separateScreenMode)
             {
@@ -1866,8 +1920,14 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             };
         }
 
-        internal Dictionary<string, object> ApplyUpdate()
+        internal Dictionary<string, object> ApplyUpdate(bool interruptCapture)
         {
+            if (!interruptCapture && devices.HasCaptureInProgress())
+                return new Dictionary<string, object>
+                {
+                    { "ok", false },
+                    { "requires_restart_confirmation", true }
+                };
             Dictionary<string, object> result = updates.BeginApply(Process.GetCurrentProcess().Id);
             object raw;
             if (result.TryGetValue("ok", out raw) && JsonUtil.BoolValue(raw, false))
@@ -2321,7 +2381,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         internal void ReloadHotkeys()
         {
-            if (!IsHandleCreated) return;
+            if (previewUpdate || !IsHandleCreated) return;
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 platform.Hotkeys.Unregister(Handle, id);
             RegisterHotkey(HotkeyMain, JsonUtil.StringValue(ConfigValue("hotkey"), "ctrl+shift+space"));
@@ -2757,6 +2817,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (quitting) return;
             quitting = true;
+            updates.StopBackgroundChecks();
             CancelWindowTransition();
             Stopwatch shutdown = Stopwatch.StartNew();
             NativeLog.Write("shutdown requested");

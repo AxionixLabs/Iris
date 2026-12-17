@@ -23,14 +23,17 @@ import {
   drawButterflyProp,
   drawCarrierBack,
   drawCarrierFront,
+  drawCatSeasonalMicroProp,
   drawControlItem,
   drawDaySkyBackdrop,
   drawFishProp,
   drawLaserProp,
   drawLeafProp,
   drawNightSkyBackdrop,
+  drawSeasonalAccumulation,
   drawSunbeamProp,
   drawSummonBell,
+  drawYarnAimArrow,
   drawYarnProp,
   getBoxRim,
   getWandFeatherOffset,
@@ -40,7 +43,10 @@ import {
   type LaserEntity,
   type LeafEntity,
   type PerchedItemKind,
+  type SeasonalFaller,
+  type SnowLedgeState,
   type SunbeamEntity,
+  type YarnAimPreview,
   type YarnEntity,
 } from './decorations'
 
@@ -54,6 +60,7 @@ export interface SiameseSidebarRect{
 }
 
 export interface SiameseRect{
+  id?:number
   x:number
   y:number
   width:number
@@ -61,6 +68,7 @@ export interface SiameseRect{
 }
 
 export interface SiameseItemAnchor{
+  id?:number
   x:number
   y:number
   width:number
@@ -77,6 +85,7 @@ export interface SiameseLayout{
   occluders?:SiameseRect[]
   mediaRects?:SiameseRect[]
   itemAnchors?:SiameseItemAnchor[]
+  ledges?:SiameseRect[]
 }
 
 export type SiameseHitTarget='cat'|'bowl'|'carrier'|'bell'|'item'|'yarn'|'box'|'fish'|'butterfly'|'leaf'|'sunbeam'|null
@@ -122,6 +131,7 @@ export interface SiameseRenderer{
   setTone:(tone:ThemeTone)=>void
   setSeason:(season:SiameseSeason)=>void
   resize:(layout:SiameseLayout)=>void
+  syncScrollLayout:(layout:SiameseLayout)=>void
   setHover:(target:SiameseHitTarget)=>void
   setPointer:(x:number,y:number,inside:boolean,overUi:boolean)=>void
   cancelChase:()=>void
@@ -142,6 +152,10 @@ export interface SiameseRenderer{
   moveDragItem:(x:number,y:number)=>void
   endDragItem:(commit?:boolean)=>void
   isDraggingItem:()=>boolean
+  startAimYarn:(x:number,y:number)=>boolean
+  moveAimYarn:(x:number,y:number)=>void
+  endAimYarn:(commit?:boolean)=>void
+  isAimingYarn:()=>boolean
   interactProp:(target:Exclude<SiameseHitTarget,'cat'|'bowl'|'carrier'|'bell'|'item'|null>,x:number,y:number)=>void
   clickCarrier:()=>void
   toggleCompanion:()=>boolean
@@ -253,9 +267,13 @@ type CatState=
   |'return-rub'
   |'page-relocate'
   |'tired-walk'
+  |'spring-sneeze'
+  |'summer-cool'
+  |'autumn-leaf-hop'
+  |'winter-snow-shake'
 
 interface Particle{
-  kind:'heart'|'sparkle'|'purr'|'crumb'|'paw'|'alert'|'zzz'|'scratch'|'feather'|'question'|'pop'|'moon'
+  kind:'heart'|'sparkle'|'purr'|'crumb'|'paw'|'alert'|'zzz'|'scratch'|'feather'|'question'|'pop'|'moon'|'petal'|'maple'|'snow'|'mist'
   x:number
   y:number
   vx:number
@@ -402,6 +420,10 @@ interface CatAgent{
   pendingReturnHome:boolean
   feedDragAwayCount:number
   dodgeHopCooldown:number
+  dodgeFaceCooldown:number
+  dodgeSide:number
+  dodgeMoveX:number
+  dodgeMoveY:number
   eatGuardAlertCooldown:number
   // Pair interaction & hysteresis flags
   pairTargetX:number
@@ -410,6 +432,8 @@ interface CatAgent{
   pairWaypointTimer:number
   leafWalking:boolean
   butterflyWalking:boolean
+  seasonalTriggerDone:boolean
+  winterBreathCooldown:number
   // 3-layer lifelike model: Attention (80-120ms), Body (200-400ms), Mood/Schedule (s-min)
   earFocusX:number
   eyeGazeX:number
@@ -459,11 +483,12 @@ const computeSiameseScale=(layout:SiameseLayout)=>clamp(Math.min(layout.width/10
 
 const computeSiameseHome=(layout:SiameseLayout)=>{
   const w=Math.max(320,layout.width)
-  const fTop=layout.footerTop>0?layout.footerTop:layout.height-28
+  const h=Math.max(220,layout.height)
+  const fTop=layout.footerTop>0?layout.footerTop:h-28
   const s=computeSiameseScale(layout)
   return{
     x:clamp(w-Math.round(148*s),200,w-88),
-    y:clamp(fTop-Math.round(32*s),180,layout.height-22),
+    y:clamp(fTop-Math.round(32*s),180,Math.max(180,h-22)),
   }
 }
 
@@ -579,8 +604,6 @@ export function createSiameseRenderer(
   let tone:ThemeTone=initialTone
   let season=options?.initialSeason??'spring'
   let seasonTransition:{from:SiameseSeason;to:SiameseSeason;progress:number}|null=null
-  let seasonAnimationFrame=0
-  let seasonAnimationStartedAt=0
   let palette:SiameseCanvasPalette=siamesePalettes[tone]
   let layout:SiameseLayout={width:960,height:720,sidebar:null,topbarBottom:54,footerTop:692}
   let hover:SiameseHitTarget=null
@@ -647,10 +670,22 @@ export function createSiameseRenderer(
     phase:'none',x:0,y:0,rx:68,ry:18,alpha:0,timer:0,motePhase:0,
   }
   const yarn:YarnEntity={
-    phase:'none',x:0,y:0,vx:0,rot:0,radius:14,timer:0,bats:0,trailX:[],trailY:[],
+    phase:'none',x:0,y:0,vx:0,vy:0,rot:0,radius:14,timer:0,bats:0,trailX:[],trailY:[],
+  }
+  const yarnAim={
+    active:false,
+    holdTime:0,
+    pointerX:0,
+    pointerY:0,
+    maxPull:0,
+    dirX:1,
+    dirY:0,
+    power:0,
+    length:0,
+    offerHostId:null as CatId|null,
   }
   const leaf:LeafEntity={
-    phase:'none',x:0,y:0,vx:0,vy:0,groundY:0,rot:0,swayPhase:0,timer:0,
+    phase:'none',variant:'ginkgo',x:0,y:0,vx:0,vy:0,groundY:0,rot:0,swayPhase:0,timer:0,
   }
   const laser:LaserEntity={
     phase:'none',x:0,y:0,timer:0,jumpsLeft:0,pounceCount:0,jitterPhase:0,
@@ -680,6 +715,7 @@ export function createSiameseRenderer(
   // Randomly perched interactive cat items on UI controls (小鱼干/猫条/逗猫棒/猫薄荷叶/铃铛毛球)
   interface PerchedItem{
     id:number
+    anchorId:number
     kind:PerchedItemKind
     x:number
     y:number
@@ -711,6 +747,10 @@ export function createSiameseRenderer(
   }
   let nextItemId=1
   const perchedItems:PerchedItem[]=[]
+  // Remembers which item kind is bound to each DOM control anchorId on the current page so scrolling never re-rolls or flashes items!
+  const rememberedAnchorKinds=new Map<number,PerchedItemKind>()
+  // Caches scrolled-off UI ledges by anchorId on the current page so snowdrifts & settled petals/leaves survive scrolling!
+  const offscreenLedges=new Map<number,SnowLedgeState>()
   let hoveredItemId:number|null=null
   let heldItem:HeldItem|null=null
   const wornAccessoryHits:(SiameseWornAccessory&{
@@ -720,6 +760,10 @@ export function createSiameseRenderer(
   const petAreaHits:(SiamesePetTarget&{contains:(x:number,y:number)=>boolean})[]=[]
   let groundItem:GroundItem|null=null
   let itemRespawnTimer=2.2
+  const seasonalFallers:SeasonalFaller[]=[]
+  const snowLedges:SnowLedgeState[]=[]
+  let nextSnowLedgeId=1
+  let seasonalSpawnAccum=0
 
   // Dynamic single/dual cat toggle (default: 1 cat; click hand-drawn summon bell to call/dismiss 2nd cat)
   let companionEnabled=Boolean(options?.companionEnabled)
@@ -734,11 +778,31 @@ export function createSiameseRenderer(
   let pressedCatId:CatId|null=null
 
   const isNight=()=>tone==='dark'
+  const activeSeason=():SiameseSeason=>seasonTransition?seasonTransition.to:season
+  const pickWeighted=<T,>(entries:[T,number][]):T=>{
+    let total=0
+    for(const [,w] of entries)if(w>0)total+=w
+    if(total<=0)return entries[0][0]
+    let r=Math.random()*total
+    for(const [val,w] of entries){
+      if(w<=0)continue
+      r-=w
+      if(r<=0)return val
+    }
+    return entries[entries.length-1][0]
+  }
   const sleepDurationForTone=(cat:CatAgent)=>{
     const mul=cat.breed==='ginger'?0.86:1.0
-    return (isNight()?(40+Math.random()*20):(20+Math.random()*10))*mul
+    const cur=activeSeason()
+    const seasonMul=cur==='winter'?1.30:cur==='summer'?(isNight()?0.82:1.15):cur==='autumn'?0.88:0.95
+    return (isNight()?(40+Math.random()*20):(20+Math.random()*10))*mul*seasonMul
   }
-  const nextEventInterval=()=>isNight()?(22+Math.random()*10):(13+Math.random()*7)
+  const nextEventInterval=()=>{
+    const cur=activeSeason()
+    const base=isNight()?(22+Math.random()*10):(13+Math.random()*7)
+    const mul=cur==='winter'?1.14:cur==='summer'?(isNight()?0.84:1.15):cur==='autumn'?0.88:0.96
+    return base*mul
+  }
   const deepSleepThreshold=()=>isNight()?35:75
   const baseScale=()=>computeSiameseScale(layout)
   const catU=(cat:CatAgent)=>0.78*baseScale()*cat.scaleMul
@@ -747,6 +811,7 @@ export function createSiameseRenderer(
 
   // Space-capsule cat carrier sits on the left desk edge (sidebar bottom); food bowl shifts rightward beside it!
   const carrierPosition=()=>{
+    if(layout.width<140||layout.height<140)return null
     const s=baseScale()
     const sb=layout.sidebar
     const fTop=layout.footerTop>0?layout.footerTop:layout.height-28
@@ -760,6 +825,7 @@ export function createSiameseRenderer(
   }
 
   const bowlPosition=()=>{
+    if(layout.width<180||layout.height<140)return null
     const s=baseScale()
     const sb=layout.sidebar
     const fTop=layout.footerTop>0?layout.footerTop:layout.height-28
@@ -767,13 +833,14 @@ export function createSiameseRenderer(
       const bottomLimit=Math.min(fTop,sb.top+sb.height)-18
       const minTop=sb.navBottom+52
       if(bottomLimit<minTop-12)return null
-      return{x:clamp(sb.left+sb.width+46*s,130,layout.width-160),y:Math.max(minTop,bottomLimit)}
+      return{x:clamp(sb.left+sb.width+46*s,130,Math.max(130,layout.width-160)),y:Math.max(minTop,bottomLimit)}
     }
-    return{x:clamp(168*s,140,layout.width-160),y:Math.max(layout.topbarBottom+120,fTop-18)}
+    return{x:clamp(168*s,140,Math.max(140,layout.width-160)),y:Math.max(layout.topbarBottom+120,fTop-18)}
   }
 
   // Hanging branch + summon bell anchored on the left edge of the sidebar between nav and carrier
   const bellPosition=()=>{
+    if(layout.width<140||layout.height<160)return null
     const s=baseScale()
     const u=0.78*s
     const sb=layout.sidebar
@@ -788,7 +855,9 @@ export function createSiameseRenderer(
       return{x,y:branchY+29*u,branchStartX,branchY}
     }
     const fTop=layout.footerTop>0?layout.footerTop:layout.height-28
-    const branchY=clamp(fTop-195*s,layout.topbarBottom+46*s,fTop-110*s)
+    const minBranchY=layout.topbarBottom+46*s
+    const maxBranchY=Math.max(minBranchY,fTop-110*s)
+    const branchY=clamp(fTop-195*s,minBranchY,maxBranchY)
     return{x:58*s,y:branchY+29*u,branchStartX:0,branchY}
   }
 
@@ -797,10 +866,10 @@ export function createSiameseRenderer(
     if(!bowl)return homePoint(id)
     const s=baseScale()
     if(id===0){
-      return{x:clamp(bowl.x+58,64,layout.width-80),y:bowl.y+4}
+      return{x:clamp(bowl.x+58,64,Math.max(64,layout.width-80)),y:bowl.y+4}
     }
     return{
-      x:clamp(bowl.x+68*s,68,layout.width-80),
+      x:clamp(bowl.x+68*s,68,Math.max(68,layout.width-80)),
       y:Math.max(layout.topbarBottom+104*s,bowl.y-36*s),
     }
   }
@@ -934,6 +1003,10 @@ export function createSiameseRenderer(
       pendingReturnHome:false,
       feedDragAwayCount:0,
       dodgeHopCooldown:0,
+      dodgeFaceCooldown:0,
+      dodgeSide:0,
+      dodgeMoveX:0,
+      dodgeMoveY:0,
       eatGuardAlertCooldown:0,
       pairTargetX:0,
       pairTargetY:0,
@@ -941,6 +1014,8 @@ export function createSiameseRenderer(
       pairWaypointTimer:0,
       leafWalking:false,
       butterflyWalking:false,
+      seasonalTriggerDone:false,
+      winterBreathCooldown:2.4+id*1.3,
       earFocusX:0,
       eyeGazeX:0,
       eyeGazeY:0,
@@ -1010,7 +1085,8 @@ export function createSiameseRenderer(
   const isCatAwakeIdle=(cat:CatAgent)=>!isPrelude&&!isCatInEntry(cat)&&(
     cat.state==='sit-calm'||cat.state==='sit-meow'||cat.state==='yawn'||cat.state==='groom'||
     cat.state==='head-tilt'||cat.state==='chase-tail'||cat.state==='loaf-happy'||cat.state==='knead'||
-    cat.state==='belly-roll'||cat.state==='stretch'||cat.state==='scratch'||cat.state==='stroll'
+    cat.state==='belly-roll'||cat.state==='stretch'||cat.state==='scratch'||cat.state==='stroll'||
+    cat.state==='spring-sneeze'||cat.state==='summer-cool'||cat.state==='autumn-leaf-hop'||cat.state==='winter-snow-shake'
   )
   // User-initiated items (wand/treat/fish/catnip/bellball/props) can also interrupt a cat walking back
   // to its resting spot or guarding the carrier; once finished, it naturally resumes resting/guarding.
@@ -1053,6 +1129,15 @@ export function createSiameseRenderer(
     if(next==='pair-tag-runner')cat.pairWaypointTimer=0
     if(next==='leaf-catch')cat.leafWalking=false
     if(next==='butterfly-play')cat.butterflyWalking=false
+    if(next==='spring-sneeze'||next==='summer-cool'||next==='autumn-leaf-hop'||next==='winter-snow-shake'){
+      cat.seasonalTriggerDone=false
+    }
+    if(next==='walk-to-bowl'){
+      cat.dodgeSide=0
+      cat.dodgeMoveX=0
+      cat.dodgeMoveY=0
+      cat.dodgeFaceCooldown=0
+    }
     if(next==='sit-calm'||next==='loaf-happy'){
       cat.actionGapTimer=0.2+Math.random()*0.6
     }
@@ -1076,10 +1161,10 @@ export function createSiameseRenderer(
     const hoveredCat=hoveredCatId!==null?cats[hoveredCatId]:null
     const catClickable=hover==='cat'&&hoveredCat!==null&&!isRestingState(hoveredCat)&&!isCatHidden(hoveredCat)
     const carrierClickable=hover==='carrier'&&carrier.occupantId!==null
-    const propClickable=hover==='yarn'||hover==='box'||hover==='fish'||hover==='butterfly'||hover==='leaf'||hover==='sunbeam'
-    const next:SiameseCursorMode=(anyCatDragging()||heldItem!==null)
+    const propClickable=hover==='box'||hover==='fish'||hover==='butterfly'||hover==='leaf'||hover==='sunbeam'
+    const next:SiameseCursorMode=(anyCatDragging()||heldItem!==null||yarnAim.active)
       ?'grabbing'
-      :hover==='item'
+      :(hover==='item'||hover==='yarn')
         ?'grab'
         :anyCatChasing()
           ?'mouse-toy'
@@ -1187,7 +1272,7 @@ export function createSiameseRenderer(
 
   const propBounds=()=>{
     const sbRight=layout.sidebar?layout.sidebar.left+layout.sidebar.width+68:68
-    const minX=Math.min(sbRight,layout.width-140)
+    const minX=Math.max(32,Math.min(sbRight,layout.width-140))
     const maxX=Math.max(minX+40,layout.width-76)
     const minY=Math.max(layout.topbarBottom+88,150)
     const maxY=Math.max(minY+20,layout.footerTop-26)
@@ -1222,6 +1307,12 @@ export function createSiameseRenderer(
     bird.phase='none'
     butterfly.phase='none'
     yarn.phase='none'
+    yarn.vx=0
+    yarn.vy=0
+    yarnAim.active=false
+    yarnAim.power=0
+    yarnAim.length=0
+    yarnAim.offerHostId=null
     endYarnOffer()
     yarnResumeDelay=0
     yarn.trailX.length=0
@@ -1271,7 +1362,8 @@ export function createSiameseRenderer(
     butterfly.phase='flutter'
     butterfly.kind=kind
     butterfly.x=fromRight?layout.width+24:(layout.sidebar?layout.sidebar.left+layout.sidebar.width+10:10)
-    butterfly.baseY=clamp(anchor.y-72*s,layout.topbarBottom+70,layout.footerTop-78)
+    const minButterflyY=layout.topbarBottom+70
+    butterfly.baseY=clamp(anchor.y-72*s,minButterflyY,Math.max(minButterflyY,layout.footerTop-78))
     butterfly.y=butterfly.baseY
     const spd=kind==='firefly'?(44+Math.random()*18):(62+Math.random()*24)
     butterfly.vx=(fromRight?-1:1)*spd
@@ -1287,8 +1379,9 @@ export function createSiameseRenderer(
     const b=propBounds()
     const side=anchor.x>b.minX+200?-1:1
     sunbeam.phase='appear'
-    sunbeam.x=clamp(anchor.x+side*(115+Math.random()*55),b.minX+56,b.maxX-56)
-    sunbeam.y=clamp(anchor.y+(Math.random()-0.5)*32,b.minY+16,b.maxY)+2
+    const sunMinX=b.minX+56
+    sunbeam.x=clamp(anchor.x+side*(115+Math.random()*55),sunMinX,Math.max(sunMinX,b.maxX-56))
+    sunbeam.y=clamp(anchor.y+(Math.random()-0.5)*32,b.minY+16,Math.max(b.minY+16,b.maxY))+2
     sunbeam.rx=78
     sunbeam.ry=20
     sunbeam.alpha=0
@@ -1296,12 +1389,17 @@ export function createSiameseRenderer(
     sunbeam.motePhase=Math.random()*Math.PI*2
   }
 
-  const placeYarn=(x:number,y:number,vx:number)=>{
+  const placeYarn=(x:number,y:number,vx:number,vy=0)=>{
     yarnResumeDelay=0
+    yarnAim.active=false
+    yarnAim.power=0
+    yarnAim.length=0
+    yarnAim.offerHostId=null
     yarn.phase='rolling'
     yarn.x=x
     yarn.y=y
     yarn.vx=vx
+    yarn.vy=vy
     yarn.rot=0
     yarn.radius=14
     yarn.timer=0
@@ -1316,7 +1414,7 @@ export function createSiameseRenderer(
     const s=baseScale()
     const b=propBounds()
     const fromLeft=anchor.x>layout.width*0.52
-    const x=fromLeft?(layout.sidebar?layout.sidebar.left+layout.sidebar.width+22:22):layout.width-20
+    const x=fromLeft?22:Math.max(22,layout.width-20)
     const y=clamp(anchor.y-10*s+(Math.random()-0.5)*28,b.minY+12,b.maxY)
     placeYarn(x,y,(fromLeft?1:-1)*(165+Math.random()*45))
   }
@@ -1324,12 +1422,14 @@ export function createSiameseRenderer(
   const spawnLeaf=()=>{
     const anchor=pickAnchorCat()
     const b=propBounds()
+    const cur=activeSeason()
     const targetX=clamp(anchor.x+(anchor.x>b.minX+160?-1:1)*(95+Math.random()*85),b.minX,b.maxX)
     leaf.phase='falling'
+    leaf.variant=cur==='spring'?'petal':cur==='winter'?'snow':(Math.random()<0.55?'ginkgo':'maple')
     leaf.x=targetX
     leaf.y=layout.topbarBottom+16
-    leaf.vx=(Math.random()-0.5)*16
-    leaf.vy=38+Math.random()*14
+    leaf.vx=(Math.random()-0.5)*(leaf.variant==='snow'?12:16)
+    leaf.vy=leaf.variant==='snow'?(24+Math.random()*10):leaf.variant==='petal'?(28+Math.random()*10):(38+Math.random()*14)
     leaf.groundY=clamp(anchor.y-4+(Math.random()-0.5)*28,b.minY+18,b.maxY)
     leaf.rot=Math.random()*Math.PI
     leaf.swayPhase=Math.random()*Math.PI*2
@@ -1354,8 +1454,9 @@ export function createSiameseRenderer(
     const b=propBounds()
     const side=anchor.x>b.minX+210?-1:1
     box.phase='appear'
-    box.x=clamp(anchor.x+side*(135+Math.random()*55),b.minX+36,b.maxX-36)
-    box.y=clamp(anchor.y+(Math.random()-0.5)*30,b.minY+18,b.maxY)
+    const boxMinX=b.minX+36
+    box.x=clamp(anchor.x+side*(135+Math.random()*55),boxMinX,Math.max(boxMinX,b.maxX-36))
+    box.y=clamp(anchor.y+(Math.random()-0.5)*30,b.minY+18,Math.max(b.minY+18,b.maxY))
     box.alpha=0
     box.scale=0.72
     box.shake=0
@@ -1380,11 +1481,29 @@ export function createSiameseRenderer(
   }
 
   const triggerNextRandomEvent=()=>{
-    const candidates=isNight()
-      ?['firefly','laser','laser','box','fish','leaf']
-      :['bird','butterfly','sunbeam','yarn','leaf','box','fish']
+    const cur=activeSeason()
+    const night=isNight()
+    let candidates:string[]
+    if(cur==='spring'){
+      candidates=night
+        ?['firefly','laser','box','leaf','fish','yarn']
+        :['butterfly','butterfly','bird','leaf','leaf','sunbeam','yarn','box','fish']
+    }else if(cur==='summer'){
+      candidates=night
+        ?['firefly','firefly','firefly','laser','laser','fish','box']
+        :['butterfly','laser','fish','yarn','bird','box']
+    }else if(cur==='autumn'){
+      candidates=night
+        ?['box','box','laser','leaf','fish','yarn']
+        :['leaf','leaf','yarn','yarn','box','box','sunbeam','bird','fish']
+    }else{
+      // winter: warm sunbeams, cozy boxes, yarn, snow crystals; no butterflies/fireflies/birds
+      candidates=night
+        ?['box','box','sunbeam','laser','leaf','fish']
+        :['sunbeam','sunbeam','box','box','yarn','yarn','leaf','leaf','fish']
+    }
     const pool=candidates.filter(k=>k!==lastRandomEvent)
-    const picked=pool[Math.floor(Math.random()*pool.length)]??(isNight()?'firefly':'butterfly')
+    const picked=pool[Math.floor(Math.random()*pool.length)]??candidates[0]
     lastRandomEvent=picked
     if(picked==='bird')spawnBird()
     else if(picked==='butterfly')spawnButterfly('butterfly')
@@ -1543,7 +1662,10 @@ export function createSiameseRenderer(
     const cPos=carrierPosition()
     const bPos=bowlPosition()
     const bellPos=bellPosition()
+    const mr=layout.mainRect
     const candidates=anchors.filter(a=>{
+      if(a.id&&perchedItems.some(p=>p.anchorId===a.id))return false
+      if(mr&&(a.y<mr.y+6||a.y>mr.y+mr.height-12))return false
       if(perchedItems.some(p=>Math.hypot(p.x-a.x,p.y-a.y)<84))return false
       if(cPos&&Math.hypot(cPos.x-a.x,cPos.y-a.y)<96)return false
       if(bPos&&Math.hypot(bPos.x-a.x,bPos.y-a.y)<72)return false
@@ -1552,12 +1674,17 @@ export function createSiameseRenderer(
     })
     if(candidates.length===0)return false
     const chosen=candidates[Math.floor(Math.random()*candidates.length)]
+    const anchorId=chosen.id??0
+    const remembered=anchorId>0?rememberedAnchorKinds.get(anchorId):undefined
+    const kind=remembered??pickNextItemKind()
+    if(anchorId>0)rememberedAnchorKinds.set(anchorId,kind)
     perchedItems.push({
       id:nextItemId++,
-      kind:pickNextItemKind(),
+      anchorId,
+      kind,
       x:chosen.x,
       y:chosen.y,
-      alpha:0,
+      alpha:remembered?1:0,
       phase:Math.random()*Math.PI*2,
     })
     return true
@@ -1567,33 +1694,560 @@ export function createSiameseRenderer(
     if(isPrelude)return
     const anchors=layout.itemAnchors??[]
     if(anchors.length===0){
+      for(const item of perchedItems){
+        if(item.anchorId>0)rememberedAnchorKinds.set(item.anchorId,item.kind)
+      }
       perchedItems.length=0
       hoveredItemId=null
       return
     }
     const usedIdx=new Set<number>()
+    const anchorIdxById=new Map<number,number>()
+    for(let j=0;j<anchors.length;j++){
+      const aid=anchors[j].id
+      if(aid!==undefined&&aid>0)anchorIdxById.set(aid,j)
+    }
+
+    // 1) Match existing perched items by stable DOM anchorId first (immune to fast scroll jumps!)
     for(let i=perchedItems.length-1;i>=0;i--){
       const item=perchedItems[i]
       let bestIdx=-1
-      let bestDist=54
-      for(let j=0;j<anchors.length;j++){
-        if(usedIdx.has(j))continue
-        const d=Math.hypot(anchors[j].x-item.x,anchors[j].y-item.y)
-        if(d<bestDist){bestDist=d;bestIdx=j}
+      if(item.anchorId>0){
+        const exact=anchorIdxById.get(item.anchorId)
+        if(exact!==undefined&&!usedIdx.has(exact))bestIdx=exact
+      }else{
+        let bestDist=54
+        for(let j=0;j<anchors.length;j++){
+          if(usedIdx.has(j)||anchors[j].id)continue
+          const d=Math.hypot(anchors[j].x-item.x,anchors[j].y-item.y)
+          if(d<bestDist){bestDist=d;bestIdx=j}
+        }
       }
       if(bestIdx>=0){
         usedIdx.add(bestIdx)
         item.x=anchors[bestIdx].x
         item.y=anchors[bestIdx].y
       }else{
+        // Control scrolled off-screen: remember its bound material without re-rolling!
+        if(item.anchorId>0)rememberedAnchorKinds.set(item.anchorId,item.kind)
         if(hoveredItemId===item.id)hoveredItemId=null
         perchedItems.splice(i,1)
       }
     }
+
+    // 2) Restore any previously-bound controls that scrolled back into view (instant alpha=1, exact same material!)
+    if(!heldItem&&rememberedAnchorKinds.size>0){
+      for(let j=0;j<anchors.length;j++){
+        if(usedIdx.has(j))continue
+        const a=anchors[j]
+        if(!a.id||!rememberedAnchorKinds.has(a.id))continue
+        if(perchedItems.length>=4)break
+        const kind=rememberedAnchorKinds.get(a.id)!
+        usedIdx.add(j)
+        perchedItems.push({
+          id:nextItemId++,
+          anchorId:a.id,
+          kind,
+          x:a.x,
+          y:a.y,
+          alpha:1,
+          phase:Math.random()*Math.PI*2,
+        })
+      }
+    }
+
+    // 3) Only fill initial slots up to 4 on fresh controls (never exceeding 4 remembered+active items at once)
     const targetInitial=Math.min(4,anchors.length)
     while(perchedItems.length<targetInitial&&!heldItem){
       if(!spawnOnePerchedItem())break
     }
+  }
+
+  const makeSnowLedge=(r:SiameseRect,tag?:'carrier'|'bowl'):SnowLedgeState=>{
+    const count=clamp(Math.round(r.width/10),4,42)
+    return{
+      id:nextSnowLedgeId++,
+      anchorId:r.id,
+      x:r.x,
+      y:r.y,
+      width:r.width,
+      height:r.height,
+      bins:new Array<number>(count).fill(0),
+      glints:Array.from({length:count},(_,i)=>i*1.93+r.x*0.07),
+      tag,
+    }
+  }
+
+  const syncSeasonalLedges=()=>{
+    if(isPrelude)return
+    const uBase=0.78*baseScale()
+    const cPos=carrierPosition()
+    const bPos=bowlPosition()
+    const nextSpecs:{rect:SiameseRect;tag?:'carrier'|'bowl'}[]=(layout.ledges??[]).map(rect=>({rect}))
+    if(cPos){
+      const cw=84*uBase
+      nextSpecs.push({
+        rect:{x:cPos.x-cw*0.5,y:cPos.y-87*uBase,width:cw,height:24*uBase},
+        tag:'carrier',
+      })
+    }
+    if(bPos){
+      nextSpecs.push({
+        rect:{x:bPos.x-25,y:bPos.y-16,width:50,height:16},
+        tag:'bowl',
+      })
+    }
+    if(nextSpecs.length===0){
+      for(const prev of snowLedges){
+        if(!prev.tag&&prev.anchorId&&prev.anchorId>0){
+          offscreenLedges.set(prev.anchorId,prev)
+        }
+      }
+      snowLedges.length=0
+      return
+    }
+    const usedPrev=new Set<number>()
+    const matched:SnowLedgeState[]=[]
+    const aliveIds=new Map<number,SnowLedgeState>()
+    const prevIdxByAnchor=new Map<number,number>()
+    for(let i=0;i<snowLedges.length;i++){
+      const aid=snowLedges[i].anchorId
+      if(!snowLedges[i].tag&&aid&&aid>0)prevIdxByAnchor.set(aid,i)
+    }
+    for(const spec of nextSpecs){
+      const {rect:r,tag}=spec
+      let bestIdx=-1
+      if(tag){
+        bestIdx=snowLedges.findIndex((prev,idx)=>!usedPrev.has(idx)&&prev.tag===tag)
+      }else if(r.id&&r.id>0){
+        const exact=prevIdxByAnchor.get(r.id)
+        if(exact!==undefined&&!usedPrev.has(exact))bestIdx=exact
+      }else{
+        let bestScore=150
+        for(let i=0;i<snowLedges.length;i++){
+          if(usedPrev.has(i)||snowLedges[i].tag||snowLedges[i].anchorId)continue
+          const prev=snowLedges[i]
+          if(Math.abs(prev.width-r.width)>28)continue
+          const d=Math.hypot(prev.x-r.x,prev.y-r.y)
+          if(d<bestScore){bestScore=d;bestIdx=i}
+        }
+      }
+      if(bestIdx>=0){
+        usedPrev.add(bestIdx)
+        const reused=snowLedges[bestIdx]
+        reused.x=r.x
+        reused.y=r.y
+        reused.width=r.width
+        reused.height=r.height
+        matched.push(reused)
+        aliveIds.set(reused.id,reused)
+      }else if(!tag&&r.id&&r.id>0&&offscreenLedges.has(r.id)){
+        // Restore snowdrift & settled petals/leaves when control scrolls back into view!
+        const restored=offscreenLedges.get(r.id)!
+        offscreenLedges.delete(r.id)
+        restored.x=r.x
+        restored.y=r.y
+        restored.width=r.width
+        restored.height=r.height
+        matched.push(restored)
+        aliveIds.set(restored.id,restored)
+      }else{
+        const created=makeSnowLedge(r,tag)
+        matched.push(created)
+        aliveIds.set(created.id,created)
+      }
+    }
+    // Park scrolled-off UI ledges in offscreenLedges cache (capped at 40) so snow & petals persist on scroll-back
+    for(let i=0;i<snowLedges.length;i++){
+      if(usedPrev.has(i))continue
+      const parked=snowLedges[i]
+      if(!parked.tag&&parked.anchorId&&parked.anchorId>0){
+        offscreenLedges.set(parked.anchorId,parked)
+        if(offscreenLedges.size>40){
+          const firstKey=offscreenLedges.keys().next().value
+          if(firstKey!==undefined)offscreenLedges.delete(firstKey)
+        }
+      }
+    }
+    const parkedIds=new Set<number>()
+    for(const p of offscreenLedges.values())parkedIds.add(p.id)
+
+    snowLedges.length=0
+    snowLedges.push(...matched)
+
+    for(const f of seasonalFallers){
+      if(!f.settled)continue
+      const ledge=aliveIds.get(f.ledgeId)
+      if(ledge){
+        f.relX=clamp(f.relX,8,Math.max(8,ledge.width-8))
+        f.x=ledge.x+f.relX
+        f.y=ledge.y-f.stackY
+      }else if(!parkedIds.has(f.ledgeId)){
+        f.settled=false
+        f.detached=true
+        f.ledgeId=0
+        f.vx=-16+(Math.random()-0.5)*36
+        f.vy=18+Math.random()*28
+      }
+    }
+  }
+
+  const shakePropLedge=(tag:'carrier'|'bowl',clearSnowRatio=0.55)=>{
+    const ledge=snowLedges.find(l=>l.tag===tag)
+    if(!ledge)return
+    for(let i=0;i<ledge.bins.length;i++){
+      ledge.bins[i]=Math.max(0,ledge.bins[i]*(1-clearSnowRatio))
+    }
+    for(const f of seasonalFallers){
+      if(!f.settled||f.ledgeId!==ledge.id)continue
+      f.settled=false
+      f.detached=true
+      f.ledgeId=0
+      f.vx=(Math.random()-0.5)*92
+      f.vy=-(32+Math.random()*44)
+      f.vrot=(Math.random()-0.5)*4.2
+    }
+  }
+
+  const blowAwaySeasonalFallers=(filter:(f:SeasonalFaller)=>boolean)=>{
+    for(const f of seasonalFallers){
+      if(!f.settled||!filter(f))continue
+      f.settled=false
+      f.detached=true
+      f.ledgeId=0
+      f.vx=-(52+Math.random()*58)
+      f.vy=-14+Math.random()*28
+      f.vrot=(Math.random()-0.5)*3.6
+    }
+  }
+
+  const clearSnowBins=(keepProps=false)=>{
+    for(const ledge of snowLedges){
+      if(keepProps&&ledge.tag)continue
+      ledge.bins.fill(0)
+    }
+  }
+
+  const stepSeasonalAccumulation=(dt:number)=>{
+    if(isPrelude||!fgCtx)return
+    const activeSeason=seasonTransition?seasonTransition.to:season
+    const s=baseScale()
+    const u=0.78*s
+    const playTop=Math.max(0,layout.topbarBottom)
+    const playBottom=layout.footerTop>0?layout.footerTop:layout.height-28
+    const minSpawnX=12
+    const maxSpawnX=Math.max(80,layout.width+52)
+
+    const ledgeSnowCap=(ledge:SnowLedgeState)=>{
+      if(ledge.tag==='bowl')return 6.8*s
+      if(ledge.tag==='carrier')return 8.8*s
+      return (ledge.height??80)<58?7.2*s:10.5*s
+    }
+    const ledgeItemCap=(ledge:SnowLedgeState)=>{
+      if(ledge.tag==='bowl')return 2
+      if(ledge.tag==='carrier')return 3
+      return clamp(Math.round(ledge.width/72),2,9)
+    }
+
+    // Smoothly melt snowdrifts when switching away from winter; in winter gently relax steep snow slopes
+    if(activeSeason!=='winter'){
+      for(const ledge of snowLedges){
+        for(let i=0;i<ledge.bins.length;i++){
+          if(ledge.bins[i]>0)ledge.bins[i]=Math.max(0,ledge.bins[i]-dt*6.5)
+        }
+      }
+    }else{
+      const slopeLimit=1.35*s
+      const flowRate=Math.min(0.24,dt*1.9)
+      for(const ledge of snowLedges){
+        const bins=ledge.bins
+        for(let i=0;i<bins.length-1;i++){
+          const diff=bins[i]-bins[i+1]
+          if(Math.abs(diff)>slopeLimit){
+            const excess=diff-Math.sign(diff)*slopeLimit
+            const shift=excess*flowRate
+            bins[i]-=shift
+            bins[i+1]+=shift
+          }
+        }
+      }
+    }
+
+    // Pre-count settled petals/leaves per ledge for capacity-balanced distribution
+    const settledPerLedge=new Map<number,number>()
+    let settledCount=0
+    for(const f of seasonalFallers){
+      if(f.settled){
+        settledCount++
+        settledPerLedge.set(f.ledgeId,(settledPerLedge.get(f.ledgeId)??0)+1)
+      }
+    }
+
+    // Spawn falling sakura petals (spring), ginkgo/maple leaves (autumn), or snowflakes (winter)
+    if(snowLedges.length>0&&(activeSeason==='spring'||activeSeason==='autumn'||activeSeason==='winter')){
+      const activeCount=seasonalFallers.length-settledCount
+      const maxActive=activeSeason==='winter'?24:(activeSeason==='spring'?13:11)
+      const interval=activeSeason==='winter'?0.27:(activeSeason==='spring'?0.64:0.80)
+      seasonalSpawnAccum+=dt
+      if(seasonalSpawnAccum>=interval&&activeCount<maxActive){
+        seasonalSpawnAccum-=interval*(0.75+Math.random()*0.5)
+        // ~82% targeted to a capacity-weighted ledge (passing cleanly over upper rows for 3D depth),
+        // ~18% free-drifting ambient fallers across the full viewport.
+        let targetLedge:SnowLedgeState|null=null
+        if(Math.random()<0.82){
+          const weighted:[SnowLedgeState,number][]=[]
+          for(const ledge of snowLedges){
+            let fillRatio=0
+            if(activeSeason==='winter'){
+              const cap=ledgeSnowCap(ledge)
+              let sum=0
+              for(let bi=0;bi<ledge.bins.length;bi++)sum+=ledge.bins[bi]
+              fillRatio=clamp(sum/Math.max(1,ledge.bins.length*cap),0,1)
+            }else{
+              fillRatio=clamp((settledPerLedge.get(ledge.id)??0)/Math.max(1,ledgeItemCap(ledge)),0,1)
+            }
+            const capacityWeight=Math.pow(Math.max(0.06,1-fillRatio),1.6)
+            const widthWeight=Math.sqrt(Math.max(44,ledge.width))
+            weighted.push([ledge,widthWeight*capacityWeight])
+          }
+          targetLedge=pickWeighted(weighted)
+        }
+
+        const vx=activeSeason==='spring'
+          ?-(14+Math.random()*16)
+          :activeSeason==='autumn'
+            ?-(16+Math.random()*18)
+            :-(8+Math.random()*14)
+        const vy=activeSeason==='spring'
+          ?(26+Math.random()*18)
+          :activeSeason==='autumn'
+            ?(30+Math.random()*20)
+            :(34+Math.random()*24)
+
+        let sx=lerp(minSpawnX,maxSpawnX,Math.random())
+        let sy=playTop-4-Math.random()*14
+        let startFade=1
+        if(targetLedge){
+          // Pick landing X along target ledge, preferring shallower snow spots in winter for even pillows
+          const pad=Math.min(12,targetLedge.width*0.10)
+          let targetX=lerp(targetLedge.x+pad,targetLedge.x+Math.max(pad,targetLedge.width-pad),Math.random())
+          if(activeSeason==='winter'&&targetLedge.bins.length>=3){
+            const span=Math.max(8,targetLedge.width-pad*2)
+            const b1=Math.floor(Math.random()*targetLedge.bins.length)
+            const b2=Math.floor(Math.random()*targetLedge.bins.length)
+            const chosenBin=targetLedge.bins[b1]<=targetLedge.bins[b2]?b1:b2
+            const rel=(chosenBin+0.15+Math.random()*0.7)/targetLedge.bins.length
+            targetX=targetLedge.x+pad+rel*span
+          }
+          const availDrop=Math.max(24,targetLedge.y-playTop)
+          const fallDist=availDrop<=320?availDrop+8+Math.random()*12:Math.min(availDrop,180+Math.random()*160)
+          sy=targetLedge.y-fallDist
+          sx=clamp(targetX-vx*(fallDist/Math.max(16,vy)),minSpawnX-24,maxSpawnX+36)
+          if(sy>playTop+8)startFade=0.05
+        }
+
+        if(activeSeason==='spring'){
+          seasonalFallers.push({
+            kind:'petal',
+            x:sx,y:sy,vx,vy,
+            rot:Math.random()*Math.PI*2,
+            vrot:(Math.random()-0.5)*1.8,
+            size:(4.6+Math.random()*1.8)*u,
+            swayPhase:Math.random()*Math.PI*2,
+            swayAmp:16+Math.random()*14,
+            alpha:(isNight()?0.72:0.86)*startFade,
+            settled:false,ledgeId:0,relX:0,stackY:0,settleTimer:0,detached:false,
+            targetLedgeId:targetLedge?.id??0,
+            fadeIn:startFade,
+          })
+        }else if(activeSeason==='autumn'){
+          const isMaple=Math.random()<0.36
+          seasonalFallers.push({
+            kind:isMaple?'maple':'ginkgo',
+            x:sx,y:sy,vx,vy,
+            rot:(Math.random()-0.5)*1.6,
+            vrot:(Math.random()-0.5)*2.1,
+            size:(6.2+Math.random()*2.0)*u,
+            swayPhase:Math.random()*Math.PI*2,
+            swayAmp:20+Math.random()*16,
+            alpha:(isNight()?0.74:0.88)*startFade,
+            settled:false,ledgeId:0,relX:0,stackY:0,settleTimer:0,detached:false,
+            targetLedgeId:targetLedge?.id??0,
+            fadeIn:startFade,
+          })
+        }else{
+          seasonalFallers.push({
+            kind:'snow',
+            x:sx,y:sy,vx,vy,
+            rot:Math.random()*Math.PI*2,
+            vrot:(Math.random()-0.5)*1.2,
+            size:(2.1+Math.random()*2.3)*u,
+            swayPhase:Math.random()*Math.PI*2,
+            swayAmp:10+Math.random()*12,
+            alpha:(isNight()?0.76:0.86)*startFade,
+            settled:false,ledgeId:0,relX:0,stackY:0,settleTimer:0,detached:false,
+            targetLedgeId:targetLedge?.id??0,
+            fadeIn:startFade,
+          })
+        }
+      }
+    }
+
+    // Pointer brush-off: briskly sweeping cursor over a visible ledge scatters petals/leaves & brushes snow
+    if(pointer.inside&&pointerSpeed>150){
+      const px=pointer.x
+      const py=pointer.y
+      const visibleLedgeIds=new Set<number>()
+      for(const l of snowLedges)visibleLedgeIds.add(l.id)
+      for(const f of seasonalFallers){
+        if(!f.settled||!visibleLedgeIds.has(f.ledgeId))continue
+        if(Math.hypot(f.x-px,f.y-py)<=28*s){
+          f.settled=false
+          f.detached=true
+          f.ledgeId=0
+          const pushDir=f.x>=px?1:-1
+          f.vx=pushDir*(48+Math.random()*62)
+          f.vy=-(32+Math.random()*46)
+          f.vrot=(Math.random()-0.5)*4.5
+        }
+      }
+      if(activeSeason==='winter'){
+        for(const ledge of snowLedges){
+          if(Math.abs(py-ledge.y)>24*s||px<ledge.x-12||px>ledge.x+ledge.width+12)continue
+          const n=ledge.bins.length
+          if(n<2)continue
+          const pad=Math.min(10,ledge.width*0.09)
+          const span=Math.max(8,ledge.width-pad*2)
+          const idx=clamp(Math.round(((px-(ledge.x+pad))/span)*(n-1)),0,n-1)
+          for(let k=Math.max(0,idx-2);k<=Math.min(n-1,idx+2);k++){
+            if(ledge.bins[k]>0.5){
+              ledge.bins[k]=Math.max(0,ledge.bins[k]-dt*15)
+            }
+          }
+        }
+      }
+    }
+
+    // Step all fallers & handle real top-edge landing + progressive piling
+    const maxSettledCap=activeSeason==='spring'?46:38
+
+    for(let i=seasonalFallers.length-1;i>=0;i--){
+      const f=seasonalFallers[i]
+      if(f.settled){
+        f.settleTimer+=dt
+        continue
+      }
+      if(f.fadeIn!==undefined&&f.fadeIn<1){
+        f.fadeIn=Math.min(1,f.fadeIn+dt*2.4)
+        const fullAlpha=f.kind==='snow'?(isNight()?0.76:0.86):f.kind==='petal'?(isNight()?0.72:0.86):(isNight()?0.74:0.88)
+        f.alpha=fullAlpha*f.fadeIn
+      }
+      const prevY=f.y
+      f.swayPhase+=dt*(f.kind==='snow'?2.2:2.8)
+      if(f.detached)f.vy=Math.min(72,f.vy+95*dt)
+      f.x+=(f.vx+Math.sin(f.swayPhase)*f.swayAmp)*dt
+      f.y+=f.vy*dt
+      f.rot+=f.vrot*dt
+
+      if(!f.detached&&f.vy>0&&snowLedges.length>0){
+        let landed=false
+        const assignedId=f.targetLedgeId??0
+        for(const ledge of snowLedges){
+          // Targeted fallers drift naturally past non-target upper ledges (3D depth),
+          // while free-ambient fallers (assignedId===0) only lightly catch on non-full ledges.
+          if(assignedId>0&&ledge.id!==assignedId)continue
+          if(prevY<=ledge.y+3&&f.y>=ledge.y-2&&f.x>=ledge.x+8&&f.x<=ledge.x+ledge.width-8){
+            const catchChance=assignedId>0?0.94:(f.kind==='snow'?0.22:0.18)
+            if(Math.random()>catchChance)continue
+            if(f.kind==='snow'){
+              const cap=ledgeSnowCap(ledge)
+              const n=ledge.bins.length
+              if(n>=2){
+                const pad=Math.min(10,ledge.width*0.09)
+                const span=Math.max(8,ledge.width-pad*2)
+                const rel=(f.x-(ledge.x+pad))/span
+                const center=clamp(Math.round(rel*(n-1)),0,n-1)
+                // Overflow instead of swallowing flakes when this spot is already full!
+                if(ledge.bins[center]>=cap*0.92){
+                  f.targetLedgeId=0
+                  continue
+                }
+                const deposit=(1.15+Math.random()*0.45)*s
+                const weights:[number,number][]=[[-2,0.34],[-1,0.74],[0,1.0],[1,0.74],[2,0.34]]
+                for(const [off,w] of weights){
+                  const bi=center+off
+                  if(bi>=0&&bi<n){
+                    ledge.bins[bi]=Math.min(cap,ledge.bins[bi]+deposit*w)
+                  }
+                }
+              }
+              seasonalFallers.splice(i,1)
+              landed=true
+              break
+            }else{
+              // Respect per-ledge soft cap so top tabs don't hoard all petals/leaves
+              const curOnLedge=settledPerLedge.get(ledge.id)??0
+              if(curOnLedge>=ledgeItemCap(ledge)){
+                f.targetLedgeId=0
+                continue
+              }
+              // Settle petal or autumn leaf right onto the control top rim, gently stacking atop nearby neighbors!
+              const relX=clamp(f.x-ledge.x,8,Math.max(8,ledge.width-8))
+              let nearby=0
+              let maxNearbyY=0
+              for(const other of seasonalFallers){
+                if(!other.settled||other.ledgeId!==ledge.id)continue
+                if(Math.abs(other.relX-relX)<15*s){
+                  nearby++
+                  if(other.stackY>maxNearbyY)maxNearbyY=other.stackY
+                }
+              }
+              if(nearby>=4)continue
+              f.settled=true
+              f.ledgeId=ledge.id
+              f.targetLedgeId=0
+              f.relX=relX
+              f.stackY=Math.min(8.5*s,nearby>0?maxNearbyY+(1.6+Math.random()*1.2)*s:(0.6+Math.random()*1.0)*s)
+              f.x=ledge.x+relX
+              f.y=ledge.y-f.stackY
+              f.rot=(Math.random()-0.5)*0.95
+              f.settleTimer=0
+              settledCount++
+              settledPerLedge.set(ledge.id,curOnLedge+1)
+              // If global cap exceeded, gently lift the oldest settled item so piles stay fresh!
+              if(settledCount>maxSettledCap){
+                const oldest=seasonalFallers.find(o=>o.settled&&o!==f)
+                if(oldest){
+                  const prevC=settledPerLedge.get(oldest.ledgeId)??1
+                  settledPerLedge.set(oldest.ledgeId,Math.max(0,prevC-1))
+                  oldest.settled=false
+                  oldest.detached=true
+                  oldest.ledgeId=0
+                  oldest.vx=-(42+Math.random()*36)
+                  oldest.vy=-16+Math.random()*14
+                  settledCount--
+                }
+              }
+              landed=true
+              break
+            }
+          }
+        }
+        if(landed)continue
+      }
+
+      if(f.y>playBottom+20||f.x<-40||f.x>layout.width+60){
+        seasonalFallers.splice(i,1)
+      }
+    }
+  }
+
+  const syncScrollLayout=(nextLayout:SiameseLayout)=>{
+    if(destroyed)return
+    layout=nextLayout
+    syncPerchedItemsToAnchors()
+    syncSeasonalLedges()
+    drawFrame()
   }
 
   const resize=(nextLayout:SiameseLayout)=>{
@@ -1606,6 +2260,7 @@ export function createSiameseRenderer(
     layout=nextLayout
     applySize()
     syncPerchedItemsToAnchors()
+    syncSeasonalLedges()
     if(!initializedPos){
       for(const cat of cats){
         const h=homePoint(cat.id)
@@ -1693,7 +2348,7 @@ export function createSiameseRenderer(
       const hit=petAreaHits[i]
       if(body&&hit.catId!==body.id)continue
       const cat=cats[hit.catId]
-      if(isCatInEntry(cat)||cat.state==='caged'||cat.state==='caged-escape')continue
+      if(isCatHidden(cat)||isCatInEntry(cat)||cat.state==='caged'||cat.state==='caged-escape')continue
       if(hit.contains(px*dpr,py*dpr))return {catId:hit.catId,area:hit.area}
     }
     return body?{catId:body.id,area:'body'}:null
@@ -1701,11 +2356,6 @@ export function createSiameseRenderer(
 
   const hitTest=(px:number,py:number):SiameseHitTarget=>{
     const u=0.78*baseScale()
-    const cPos=carrierPosition()
-    if(cPos&&Math.abs(px-cPos.x)<=60*u&&py>=cPos.y-96*u&&py<=cPos.y+8*u){
-      hoveredCatId=null
-      return 'carrier'
-    }
     const bowl=bowlPosition()
     if(bowl&&Math.abs(px-bowl.x)<=40&&py>=bowl.y-30&&py<=bowl.y+18){
       hoveredCatId=null
@@ -1725,14 +2375,20 @@ export function createSiameseRenderer(
       hoveredCatId=null
       return 'box'
     }
-    if((sunbeam.phase==='active'||sunbeam.phase==='appear')&&Math.abs(px-sunbeam.x)<=sunbeam.rx*u&&Math.abs(py-sunbeam.y)<=sunbeam.ry*u+16){
-      hoveredCatId=null
-      return 'sunbeam'
-    }
+    // Free cats are drawn in front of the carrier & sunbeam, so test them before carrier/sunbeam (caged cats are skipped by findPetTarget!)
     const catTarget=findPetTarget(px,py)
     if(catTarget){
       hoveredCatId=catTarget.catId
       return 'cat'
+    }
+    const cPos=carrierPosition()
+    if(cPos&&Math.abs(px-cPos.x)<=60*u&&py>=cPos.y-96*u&&py<=cPos.y+8*u){
+      hoveredCatId=null
+      return 'carrier'
+    }
+    if((sunbeam.phase==='active'||sunbeam.phase==='appear')&&Math.abs(px-sunbeam.x)<=sunbeam.rx*u&&Math.abs(py-sunbeam.y)<=sunbeam.ry*u+16){
+      hoveredCatId=null
+      return 'sunbeam'
     }
     hoveredCatId=null
     return null
@@ -1740,6 +2396,8 @@ export function createSiameseRenderer(
 
   const findPerchedItemIndex=(px:number,py:number):number=>{
     if(isPrelude||heldItem!==null||anyCatDragging())return -1
+    const mr=layout.mainRect
+    if(mr&&(px<mr.x||px>mr.x+mr.width||py<mr.y||py>mr.y+mr.height))return -1
     const u=0.78*baseScale()
     const hitR=26*u
     for(let i=perchedItems.length-1;i>=0;i--){
@@ -1945,6 +2603,11 @@ export function createSiameseRenderer(
   }
 
   const stepYarnOffer=(dt:number,windowFocused:boolean)=>{
+    if(yarnAim.active){
+      yarnAim.holdTime+=dt
+      yarnResumeDelay=0
+      return
+    }
     const activeGame=yarn.phase==='rolling'||yarn.phase==='idle'
     const attentionShifted=!windowFocused||isUserBusy()
     yarnResumeDelay=activeGame?(attentionShifted?0.45:Math.max(0,yarnResumeDelay-dt)):0
@@ -2141,6 +2804,11 @@ export function createSiameseRenderer(
 
   const onPageSwitch=()=>{
     if(isPrelude||isUserBusy())return
+    rememberedAnchorKinds.clear()
+    offscreenLedges.clear()
+    const propLedgeIds=new Set(snowLedges.filter(l=>l.tag).map(l=>l.id))
+    blowAwaySeasonalFallers(f=>!propLedgeIds.has(f.ledgeId))
+    clearSnowBins(true)
     const s=baseScale()
     for(const cat of cats){
       if(isCatHidden(cat)||isCatInEntry(cat)||cat.dragActive||cat.holdPetActive||cat.chaseActive)continue
@@ -2304,7 +2972,7 @@ export function createSiameseRenderer(
     const cPos=carrierPosition()
     const bowl=bowlPosition()
     const sbRight=layout.sidebar?layout.sidebar.left+layout.sidebar.width+84*s:136*s
-    const exitX=clamp(bowl?bowl.x+64*s:(cPos?cPos.x+108*s:sbRight),sbRight,layout.width-80)
+    const exitX=clamp(bowl?bowl.x+64*s:(cPos?cPos.x+108*s:sbRight),sbRight,Math.max(sbRight,layout.width-80))
     const exitY=cPos?cPos.y:homePoint(cat.id).y
     cat.x=exitX
     cat.y=exitY
@@ -2320,8 +2988,9 @@ export function createSiameseRenderer(
     spawnPetBurst(exitX,exitY-44*u)
     if(wasJailbreak){
       spawnParticle({kind:'alert',x:exitX,y:exitY-92*u,vx:10,vy:-22,maxLife:0.7,size:12,rot:0.1,vrot:0})
-      const dashX=clamp(exitX+130*s,sbRight,layout.width-96)
-      const dashY=clamp(exitY-58*s,Math.max(layout.topbarBottom+110*u,140),layout.footerTop-20)
+      const dashX=clamp(exitX+130*s,sbRight,Math.max(sbRight,layout.width-96))
+      const dashMinY=Math.max(layout.topbarBottom+110*u,140)
+      const dashY=clamp(exitY-58*s,dashMinY,Math.max(dashMinY,layout.footerTop-20))
       cat.strollTargetX=dashX
       cat.strollTargetY=dashY
       enterState(cat,'stroll',0)
@@ -2343,6 +3012,7 @@ export function createSiameseRenderer(
 
   const clickCarrier=()=>{
     inactivityTimer=0
+    shakePropLedge('carrier',0.58)
     if(carrier.occupantId!==null){
       releaseCagedCat(false)
     }else{
@@ -2369,7 +3039,7 @@ export function createSiameseRenderer(
     const hasFood=foodLevel>0.02||pourTimer>0
 
     // Check drop into space-capsule cat carrier (holds at most 1 cat!)
-    if(cPos&&Math.hypot(cat.x-cPos.x,(cat.y-36*u)-(cPos.y-44*uBase))<=86*s){
+    if(commit&&cPos&&Math.hypot(cat.x-cPos.x,(cat.y-36*u)-(cPos.y-44*uBase))<=86*s){
       if(carrier.occupantId===null){
         carrier.occupantId=cat.id
         carrier.trappedTime=0
@@ -2405,8 +3075,9 @@ export function createSiameseRenderer(
       carrier.shake=5.2
       spawnParticle({kind:'alert',x:cPos.x,y:cPos.y-92*uBase,vx:0,vy:-16,maxLife:0.55,size:11,rot:0,vrot:0})
       const sbRight=layout.sidebar?layout.sidebar.left+layout.sidebar.width+84*s:136*s
-      cat.fallTargetX=clamp(bowl?bowl.x+72*s:sbRight+40*s,sbRight,layout.width-80)
-      cat.fallTargetY=clamp(cPos.y-20*s,Math.max(layout.topbarBottom+104*u,138),layout.footerTop-10)
+      const minBounceY=Math.max(layout.topbarBottom+104*u,138)
+      cat.fallTargetX=clamp(bowl?bowl.x+72*s:sbRight+40*s,sbRight,Math.max(sbRight,layout.width-80))
+      cat.fallTargetY=clamp(cPos.y-20*s,minBounceY,Math.max(minBounceY,layout.footerTop-10))
       cat.fallVy=45
       enterState(cat,'drag-fall',0)
       syncCursor()
@@ -2418,7 +3089,7 @@ export function createSiameseRenderer(
       cat.fallTargetY=feed.y
     }else{
       // Allow landing anywhere on the full 2D layout plane (including sidebar), avoiding only window edges & protected media
-      const minSafeX=Math.min(58*s,layout.width-90)
+      const minSafeX=Math.max(24,Math.min(58*s,layout.width-90))
       const maxSafeX=Math.max(minSafeX+20,layout.width-66*s)
       const minSafeY=Math.max(layout.topbarBottom+104*u,138)
       const maxSafeY=Math.max(minSafeY,layout.footerTop-10)
@@ -2502,6 +3173,7 @@ export function createSiameseRenderer(
     const hitIdx=findPerchedItemIndex(px,py)
     if(hitIdx<0)return false
     const item=perchedItems.splice(hitIdx,1)[0]
+    if(item.anchorId>0)rememberedAnchorKinds.delete(item.anchorId)
     holdItem(item.kind,px,py)
     startleBird()
     spawnParticle({kind:'pop',x:item.x,y:item.y,vx:0,vy:0,maxLife:0.42,size:9,rot:0.2,vrot:0})
@@ -2524,8 +3196,11 @@ export function createSiameseRenderer(
   const moveDragItem=(px:number,py:number)=>{
     if(!heldItem)return
     inactivityTimer=0
-    heldItem.x=heldItem.accessorySource===undefined?clamp(px,22,Math.max(22,layout.width-22)):px
-    heldItem.y=heldItem.accessorySource===undefined?clamp(py,layout.topbarBottom+10,Math.max(layout.topbarBottom+10,layout.footerTop-8)):py
+    const fullPlane=heldItem.accessorySource!==undefined||heldItem.kind==='bellball'
+    heldItem.x=fullPlane?clamp(px,18,Math.max(18,layout.width-18)):clamp(px,22,Math.max(22,layout.width-22))
+    heldItem.y=fullPlane
+      ?clamp(py,18,Math.max(18,layout.height-18))
+      :clamp(py,layout.topbarBottom+10,Math.max(layout.topbarBottom+10,layout.footerTop-8))
   }
 
   const findNearestFreeCat=(px:number,py:number,maxDist:number):CatAgent|null=>{
@@ -2569,7 +3244,7 @@ export function createSiameseRenderer(
           if(directCat.state==='box-inside'){box.phase='fade';boxOwnerId=null}
           const cu=catU(directCat)
           fish.phase='landed'
-          fish.x=clamp(directCat.x+directCat.facing*28*cu,40,layout.width-40)
+          fish.x=clamp(directCat.x+directCat.facing*28*cu,40,Math.max(40,layout.width-40))
           fish.y=directCat.y-4
           fish.groundY=directCat.y-4
           fish.rot=0.05
@@ -2642,15 +3317,17 @@ export function createSiameseRenderer(
         }
       }
     }else if(item.kind==='bellball'){
-      // Flick-launch the jingle yarn ball into the real two-cat yarn passing game!
-      const b=propBounds()
+      // Flick-launch the jingle yarn ball across the entire window plane (including sidebar, topbar & footer!)
       endYarnOffer()
       yarnResumeDelay=0
       yarn.phase='rolling'
-      yarn.x=clamp(dropX,b.minX,b.maxX)
-      yarn.y=clamp(dropY,b.minY,b.maxY)
+      yarn.x=clamp(item.x,22,Math.max(22,layout.width-22))
+      yarn.y=clamp(item.y,22,Math.max(22,layout.height-22))
       const rawVx=item.vx*0.72
-      yarn.vx=Math.abs(rawVx)>45?clamp(rawVx,-340,340):(dropX>layout.width*0.5?-215:215)
+      const rawVy=item.vy*0.65
+      const hasDragVel=Math.hypot(rawVx,rawVy)>45
+      yarn.vx=hasDragVel?clamp(rawVx,-340,340):(dropX>layout.width*0.5?-215:215)
+      yarn.vy=hasDragVel?clamp(rawVy,-280,280):0
       yarn.rot=0
       yarn.radius=14
       yarn.timer=0
@@ -2786,7 +3463,7 @@ export function createSiameseRenderer(
         carrier.doorHoldTimer=1.0
         carrier.shake=4.2
         if(cPos){
-          c1.x=clamp(cPos.x+92*s,64,layout.width-80)
+          c1.x=clamp(cPos.x+92*s,64,Math.max(64,layout.width-80))
           c1.y=cPos.y
         }
       }
@@ -2816,6 +3493,161 @@ export function createSiameseRenderer(
     return companionEnabled
   }
 
+  const computeYarnAimPreview=():YarnAimPreview|null=>{
+    if(!yarnAim.active||yarn.phase==='none')return null
+    const u=0.78*baseScale()
+    const preview:YarnAimPreview={
+      active:true,
+      holdTime:yarnAim.holdTime,
+      dirX:yarnAim.dirX,
+      dirY:yarnAim.dirY,
+      power:yarnAim.power,
+      length:yarnAim.length,
+    }
+    // Ray-cast against full window bounce bounds for bank-shot preview hint at medium-high power
+    if(yarnAim.power>0.32){
+      const minX=24
+      const maxX=Math.max(24,layout.width-24)
+      const minY=24
+      const maxY=Math.max(24,layout.height-24)
+      const maxLook=lerp(130,300,yarnAim.power)*u
+      let bestT=maxLook
+      let hitX=false
+      let hitY=false
+      if(Math.abs(yarnAim.dirX)>0.02){
+        const edgeX=yarnAim.dirX>0?maxX:minX
+        const tx=(edgeX-yarn.x)/yarnAim.dirX
+        if(tx>12&&tx<bestT){bestT=tx;hitX=true;hitY=false}
+      }
+      if(Math.abs(yarnAim.dirY)>0.02){
+        const edgeY=yarnAim.dirY>0?maxY:minY
+        const ty=(edgeY-yarn.y)/yarnAim.dirY
+        if(ty>12&&ty<bestT){bestT=ty;hitX=false;hitY=true}
+      }
+      if(hitX||hitY){
+        preview.bounceX=clamp(yarn.x+yarnAim.dirX*bestT,minX,maxX)
+        preview.bounceY=clamp(yarn.y+yarnAim.dirY*bestT,minY,maxY)
+        preview.bounceDirX=hitX?-yarnAim.dirX:yarnAim.dirX
+        preview.bounceDirY=hitY?-yarnAim.dirY:yarnAim.dirY
+      }
+    }
+    return preview
+  }
+
+  const startAimYarn=(px:number,py:number):boolean=>{
+    if(yarn.phase==='none'||yarn.phase==='exit'||isPrelude)return false
+    const u=0.78*baseScale()
+    if(Math.hypot(px-yarn.x,py-yarn.y)>yarn.radius*u+20)return false
+    inactivityTimer=0
+    const host=endYarnOffer()
+    yarnResumeDelay=0
+    yarn.phase='idle'
+    yarn.vx=0
+    yarn.vy=0
+    yarn.timer=0
+    yarnAim.active=true
+    yarnAim.holdTime=0
+    yarnAim.pointerX=px
+    yarnAim.pointerY=py
+    yarnAim.maxPull=0
+    yarnAim.dirX=1
+    yarnAim.dirY=0
+    yarnAim.power=0
+    yarnAim.length=0
+    yarnAim.offerHostId=host?host.id:null
+    spawnParticle({kind:'sparkle',x:yarn.x,y:yarn.y-10*u,vx:0,vy:-16,maxLife:0.42,size:5.5,rot:0.2,vrot:1.6})
+    syncCursor()
+    return true
+  }
+
+  const moveAimYarn=(px:number,py:number)=>{
+    if(!yarnAim.active||yarn.phase==='none')return
+    inactivityTimer=0
+    const s=baseScale()
+    const u=0.78*s
+    yarnAim.pointerX=px
+    yarnAim.pointerY=py
+    const dx=px-yarn.x
+    const dy=py-yarn.y
+    const dist=Math.hypot(dx,dy)
+    if(dist>yarnAim.maxPull)yarnAim.maxPull=dist
+    const minPull=14*s
+    const maxRange=168*s
+    if(dist>=minPull){
+      yarnAim.dirX=dx/dist
+      yarnAim.dirY=dy/dist
+      yarnAim.power=clamp((dist-minPull)/(maxRange-minPull),0.08,1)
+      yarnAim.length=lerp(36*u,148*u,Math.pow(yarnAim.power,0.85))
+    }else{
+      yarnAim.power=0
+      yarnAim.length=0
+    }
+  }
+
+  const endAimYarn=(commit=true)=>{
+    if(!yarnAim.active)return
+    const s=baseScale()
+    const u=0.78*s
+    const {power,dirX,dirY,maxPull,holdTime,pointerX,pointerY,offerHostId}=yarnAim
+    yarnAim.active=false
+    yarnAim.power=0
+    yarnAim.length=0
+    yarnAim.offerHostId=null
+    if(!commit||yarn.phase==='none'){
+      if(yarn.phase!=='none'){
+        yarn.phase='idle'
+        yarn.timer=0
+      }
+      syncCursor()
+      return
+    }
+    if(power>0.01){
+      const launchSpeed=lerp(205,560,Math.pow(power,0.9))
+      yarn.vx=dirX*launchSpeed
+      yarn.vy=dirY*launchSpeed
+      yarn.phase='rolling'
+      yarn.timer=0
+      yarn.bats=0
+      yarnLastBatter=null
+      yarn.trailX=[yarn.x]
+      yarn.trailY=[yarn.y]
+      const burstCount=2+Math.round(power*3)
+      for(let i=0;i<burstCount;i++){
+        const spread=(Math.random()-0.5)*0.85
+        const ang=Math.atan2(-dirY,-dirX)+spread
+        const spd=24+Math.random()*36*(0.5+power*0.6)
+        spawnParticle({
+          kind:i===0?'paw':'sparkle',
+          x:yarn.x-dirX*yarn.radius*u*0.6,
+          y:yarn.y-dirY*yarn.radius*u*0.6,
+          vx:Math.cos(ang)*spd,
+          vy:Math.sin(ang)*spd-8,
+          maxLife:0.45+Math.random()*0.25,
+          size:i===0?5.2:(5.5+power*2.5),
+          rot:Math.atan2(dirY,dirX),
+          vrot:i===0?0:2.0,
+        })
+      }
+      const offerCat=offerHostId!==null?cats[offerHostId]:null
+      const player=(offerCat&&canRespondToUserItem(offerCat)?offerCat:null)
+        ??closestItemResponderTo(yarn.x,yarn.y)
+        ??closestIdleCatTo(yarn.x,yarn.y)
+      if(player&&player.state!=='eating'&&player.state!=='walk-to-bowl'&&player.state!=='yarn-chase'&&!isCatInEntry(player)){
+        enterState(player,'yarn-chase',0)
+      }
+    }else if(maxPull<14*s&&holdTime<0.35){
+      // Quick tap fallback: playful nudge just like before
+      interactProp('yarn',pointerX,pointerY)
+    }else{
+      // User pulled out then returned to center to cancel cleanly
+      yarn.phase='idle'
+      yarn.timer=0
+    }
+    syncCursor()
+  }
+
+  const isAimingYarn=()=>yarnAim.active
+
   const interactProp=(target:Exclude<SiameseHitTarget,'cat'|'bowl'|'carrier'|'bell'|'item'|null>,px:number,py:number)=>{
     inactivityTimer=0
     const u=0.78*baseScale()
@@ -2825,6 +3657,7 @@ export function createSiameseRenderer(
       const player=host&&canRespondToUserItem(host)?host:responder
       const dir=host?(host.x>=yarn.x?1:-1):(px>=yarn.x?-1:1)
       yarn.vx=dir*(210+Math.random()*55)
+      yarn.vy=(Math.random()-0.5)*42
       yarn.phase='rolling'
       yarn.bats=Math.max(0,yarn.bats-1)
       yarn.timer=0
@@ -2914,7 +3747,8 @@ export function createSiameseRenderer(
       const b=propBounds()
       const awayDir=burstX>=cat.x?-1:1
       cat.facing=-awayDir
-      cat.tsundereTargetX=clamp(cat.x+awayDir*(92+Math.random()*42)*baseScale(),b.minX+24,b.maxX-24)
+      const tsMinX=b.minX+24
+      cat.tsundereTargetX=clamp(cat.x+awayDir*(92+Math.random()*42)*baseScale(),tsMinX,Math.max(tsMinX,b.maxX-24))
       cat.swatExtend=1
       cat.squashX=0.90
       cat.squashY=1.12
@@ -2965,6 +3799,7 @@ export function createSiameseRenderer(
   const triggerPour=()=>{
     const bowl=bowlPosition()
     if(!bowl)return
+    shakePropLedge('bowl',0.85)
     if(foodLevel<=0.02&&pourTimer<=0){
       for(const c of cats)c.feedDragAwayCount=0
     }
@@ -3422,6 +4257,71 @@ export function createSiameseRenderer(
         ctx.closePath()
         ctx.fill()
         ctx.restore()
+      }else if(p.kind==='petal'){
+        ctx.save()
+        ctx.translate(p.x,p.y)
+        ctx.rotate(p.rot)
+        ctx.globalAlpha*=alpha*0.92
+        const r=Math.max(1.2,p.size*0.55)
+        ctx.fillStyle=palette.heartFill
+        ctx.strokeStyle=palette.outline
+        ctx.lineWidth=1.15
+        ctx.beginPath()
+        ctx.ellipse(0,0,r,r*0.62,0,0,Math.PI*2)
+        ctx.fill()
+        ctx.stroke()
+        ctx.restore()
+      }else if(p.kind==='maple'){
+        ctx.save()
+        ctx.translate(p.x,p.y)
+        ctx.rotate(p.rot)
+        ctx.globalAlpha*=alpha*0.92
+        const r=Math.max(1.2,p.size*0.56)
+        ctx.fillStyle=p.rot>=0?palette.leafFill:palette.leafVein
+        ctx.strokeStyle=palette.outline
+        ctx.lineWidth=1.15
+        ctx.beginPath()
+        ctx.moveTo(0,-r)
+        ctx.quadraticCurveTo(r*0.95,-r*0.1,0,r)
+        ctx.quadraticCurveTo(-r*0.95,-r*0.1,0,-r)
+        ctx.closePath()
+        ctx.fill()
+        ctx.stroke()
+        ctx.restore()
+      }else if(p.kind==='snow'){
+        ctx.save()
+        ctx.translate(p.x,p.y)
+        ctx.rotate(p.rot)
+        ctx.globalAlpha*=alpha*0.90
+        const r=Math.max(1.1,p.size*0.48)
+        ctx.strokeStyle=palette.bubbleShine
+        ctx.lineWidth=1.35
+        ctx.lineCap='round'
+        for(let k=0;k<3;k++){
+          const a=(k*Math.PI)/3
+          ctx.beginPath()
+          ctx.moveTo(-Math.cos(a)*r,-Math.sin(a)*r)
+          ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r)
+          ctx.stroke()
+        }
+        ctx.fillStyle=palette.bubbleShine
+        ctx.beginPath()
+        ctx.arc(0,0,Math.max(0.8,r*0.35),0,Math.PI*2)
+        ctx.fill()
+        ctx.restore()
+      }else if(p.kind==='mist'){
+        ctx.save()
+        ctx.translate(p.x,p.y)
+        const expand=0.72+t*0.95
+        const r=Math.max(1.5,p.size*0.52*expand)
+        ctx.globalAlpha*=clamp(Math.sin(t*Math.PI),0,1)*0.42
+        ctx.fillStyle=palette.bubbleShine
+        ctx.beginPath()
+        ctx.arc(0,0,r,0,Math.PI*2)
+        ctx.arc(r*0.52,-r*0.16,r*0.68,0,Math.PI*2)
+        ctx.arc(-r*0.44,r*0.12,r*0.58,0,Math.PI*2)
+        ctx.fill()
+        ctx.restore()
       }
     }
   }
@@ -3433,6 +4333,19 @@ export function createSiameseRenderer(
     if(st==='caged')return carrier.comfortTimer>0?'enjoy':'sad'
     if(st==='caged-escape')return 'pout'
     if(st==='carrier-guard')return 'wide'
+    if(st==='spring-sneeze'){
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      return p<0.46?'wide':p<0.68?'closed':'enjoy'
+    }
+    if(st==='summer-cool')return 'enjoy'
+    if(st==='autumn-leaf-hop'){
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      return p<0.56?'wide':'happy'
+    }
+    if(st==='winter-snow-shake'){
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      return p>=0.28&&p<=0.68?'closed':'calm'
+    }
     if(st==='loaf-happy'||st==='caught'||st==='scratch'||st==='leaf-catch'||st==='steal-guard'||st==='treat-follow'||(st==='exit-run'&&cat.stateTimer<cat.stateDuration))return 'happy'
     if(st==='enjoy'||st==='rubbing'||st==='return-rub'||st==='stretch'||st==='yawn'||st==='groom'||st==='wash-face'||st==='knead'||st==='belly-roll'||st==='pair-groomer'||st==='pair-groomee'||st==='catnip-bliss')return 'enjoy'
     if(st==='eating'&&cat.feedDragAwayCount>6&&pointer.inside&&Math.hypot(pointer.x-cat.x,pointer.y-(cat.y-34*u))<155*s)return 'pout'
@@ -3462,8 +4375,11 @@ export function createSiameseRenderer(
     const watchingYawn=sharedYawn?.listener===cat.id&&sib?.id===sharedYawn.source
     const reactionAge=reaction?clamp((time-reaction.startedAt)/reaction.duration,0,1):0
     const rim=boxOccupant()===cat?getBoxRim(box,0.78*baseScale()):null
-    let drawX=rim?.x??cat.x
-    let drawY=cat.y
+    // With boxScale (0.84 Siamese / 0.92 Ginger), head+torso fit snugly inside the ±48u box opening with full face above rim.
+    const boxHeadCenterOffset=8*u*cat.facingScale
+    const baseBoxY=rim?(rim.y+44*u):cat.y
+    let drawX=rim?(rim.x+boxHeadCenterOffset):cat.x
+    let drawY=baseBoxY
     if(rim&&boxPeek){
       const age=time-boxPeek.startedAt
       const ease=(t:number)=>{
@@ -3472,10 +4388,9 @@ export function createSiameseRenderer(
       }
       const rise=ease((age-0.39)/0.28)
       const settle=ease((age-1.02)/0.40)
-      const faceOffset=22*u*cat.facingScale
-      drawX+=(boxPeek.side*24*rim.unit+faceOffset)*rise*(1-settle)
-      const hiddenY=lerp(rim.y+152*u,rim.y+92*u,rise)
-      drawY=lerp(lerp(cat.y,hiddenY,ease(age/0.14)),cat.y,settle)
+      drawX+=boxPeek.side*5*rim.unit*rise*(1-settle)
+      const hiddenY=lerp(rim.y+112*u,rim.y+40*u,rise)
+      drawY=lerp(lerp(baseBoxY,hiddenY,ease(age/0.14)),baseBoxY,settle)
     }
     const visibleHit=(contains:(x:number,y:number)=>boolean)=>rim
       ?(x:number,y:number)=>Math.abs(x/dpr-rim.x)<=rim.halfWidth&&y/dpr<=rim.y&&contains(x,y)
@@ -3495,6 +4410,8 @@ export function createSiameseRenderer(
       lookTarget={x:box.x,y:box.y-42*u}
     }else if((cat.state==='pair-tag-chaser'||cat.state==='pair-tag-runner')&&sib){
       lookTarget={x:sib.x,y:sib.y-38*catU(sib)}
+    }else if(yarnAim.active&&yarn.phase!=='none'&&!isRestingState(cat)&&cat.state!=='caged'&&cat.state!=='caged-escape'&&!cat.dragActive){
+      lookTarget={x:yarn.x,y:yarn.y}
     }
     if(sib&&(watchingYawn||(reaction?.kind==='watch-outfit'&&sib.id===reaction.lookAtCat))){
       lookTarget={x:sib.x,y:sib.y-58*catU(sib)}
@@ -3582,6 +4499,23 @@ export function createSiameseRenderer(
       },
     )
     if(rim)ctx.restore()
+    if(
+      !isPrelude&&
+      (cat.state==='spring-sneeze'||cat.state==='summer-cool'||cat.state==='winter-snow-shake')&&
+      cat.stateDuration>0
+    ){
+      drawCatSeasonalMicroProp(
+        ctx,
+        cat.state,
+        drawX,
+        drawY-cat.jumpOffsetY,
+        cat.facingScale,
+        u,
+        clamp(cat.stateTimer/cat.stateDuration,0,1),
+        time,
+        palette,
+      )
+    }
   }
 
   const drawFrame=()=>{
@@ -3707,6 +4641,8 @@ export function createSiameseRenderer(
           active:companionEnabled,
           hovered:hover==='bell',
           ringAngle:summonBell.angle,
+          season:seasonTransition?seasonTransition.to:season,
+          mode:isNight()?'night':'day',
         },uDraw,time,palette)
       }
       // Draw space-capsule carrier back -> caged cat inside dome -> carrier front rim & transparent bubble hatch
@@ -3717,6 +4653,16 @@ export function createSiameseRenderer(
         }
         drawCarrierFront(ctx,carrierRenderState,uDraw,palette)
       }
+      // Draw carrier & food-bowl snow/petals/leaves on bgCtx BEFORE bgCats so cats sitting/sleeping
+      // on or in front of the carrier/bowl naturally render in front of the prop snowdrifts!
+      const propLedges=snowLedges.filter(l=>Boolean(l.tag))
+      if(propLedges.length>0){
+        const propLedgeIds=new Set(propLedges.map(l=>l.id))
+        const propSettled=seasonalFallers.filter(f=>f.settled&&propLedgeIds.has(f.ledgeId))
+        if(propSettled.length>0||propLedges.some(l=>l.bins.some(h=>h>0.35))){
+          drawSeasonalAccumulation(ctx,propSettled,propLedges,uDraw,time,isNight()?'night':'day',palette)
+        }
+      }
     }
 
     const bgCats=cats.filter(c=>!isCatHidden(c)&&c.state!=='caged'&&c.state!=='caged-escape'&&(!c.catOnForeground||fgCtx===null||isPrelude)).sort((a,b)=>a.y-b.y)
@@ -3724,13 +4670,14 @@ export function createSiameseRenderer(
     const boxOnFg=!isPrelude&&fgCtx!==null&&boxOwnerId!==null&&Boolean(cats[boxOwnerId]?.catOnForeground)
     const propsOnFg=fgCats.length>0
 
+    const yarnAimPreview=computeYarnAimPreview()
     const drawPropsBack=(includeBox:boolean)=>{
       drawSunbeamProp(ctx,sunbeam,uDraw,palette)
       if(includeBox)drawBoxBack(ctx,box,uDraw,palette)
       drawLaserProp(ctx,laser,uDraw,palette)
       drawLeafProp(ctx,leaf,uDraw,palette)
       drawFishProp(ctx,fish,uDraw,palette)
-      drawYarnProp(ctx,yarn,uDraw,palette)
+      if(!yarnAimPreview||fgCtx===null)drawYarnProp(ctx,yarn,uDraw,palette,yarnAimPreview)
       drawBird()
     }
     const drawCardboardFront=()=>{
@@ -3753,17 +4700,44 @@ export function createSiameseRenderer(
     if(!isPrelude){
       if(!propsOnFg){
         drawPropsFront(!boxOnFg)
+        if(yarnAimPreview&&fgCtx===null)drawYarnAimArrow(ctx,yarn,yarnAimPreview,uDraw,time,palette)
         drawParticles()
       }else if(!boxOnFg){
         drawCardboardFront()
       }
     }
 
-    const hasFgItems=!isPrelude&&(perchedItems.length>0||heldItem!==null||groundItem!==null)
+    const uiLedges=!isPrelude?snowLedges.filter(l=>!l.tag):[]
+    const uiLedgeIdsForFg=new Set<number>()
+    for(const l of uiLedges)uiLedgeIdsForFg.add(l.id)
+    const uiSettledFallers=!isPrelude
+      ?seasonalFallers.filter(f=>f.settled&&uiLedgeIdsForFg.has(f.ledgeId))
+      :[]
+    const freeAirFallers=!isPrelude
+      ?seasonalFallers.filter(f=>!f.settled)
+      :[]
+    const hasActiveUiSnow=!isPrelude&&uiLedges.some(l=>l.bins.some(h=>h>0.35))
+    const hasFgItems=!isPrelude&&(perchedItems.length>0||heldItem!==null||groundItem!==null||uiSettledFallers.length>0||freeAirFallers.length>0||hasActiveUiSnow||yarnAimPreview!==null)
     if((fgCats.length>0||hasFgItems)&&fgCtx){
       ctx=fgCtx
       ctx.setTransform(dpr,0,0,dpr,0,0)
       ctx.clearRect(0,0,layout.width,layout.height)
+      const mr=layout.mainRect
+      if(!isPrelude&&(uiSettledFallers.length>0||hasActiveUiSnow)){
+        if(mr){
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(mr.x,mr.y,mr.width,mr.height)
+          ctx.clip()
+          drawSeasonalAccumulation(ctx,uiSettledFallers,uiLedges,uDraw,time,isNight()?'night':'day',palette)
+          ctx.restore()
+        }else{
+          drawSeasonalAccumulation(ctx,uiSettledFallers,uiLedges,uDraw,time,isNight()?'night':'day',palette)
+        }
+      }
+      if(!isPrelude&&freeAirFallers.length>0){
+        drawSeasonalAccumulation(ctx,freeAirFallers,[],uDraw,time,isNight()?'night':'day',palette)
+      }
       if(fgCats.length>0){
         drawPropsBack(boxOnFg)
         for(const c of fgCats)renderCat(c)
@@ -3771,17 +4745,26 @@ export function createSiameseRenderer(
         drawParticles()
       }
       if(!isPrelude){
-        for(const item of perchedItems){
-          drawControlItem(ctx,{
-            kind:item.kind,
-            x:item.x,
-            y:item.y,
-            held:false,
-            hovered:hover==='item'&&hoveredItemId===item.id,
-            alpha:item.alpha,
-            progress:1,
-            swingAngle:0,
-          },uDraw,time,palette)
+        if(perchedItems.length>0){
+          if(mr){
+            ctx.save()
+            ctx.beginPath()
+            ctx.rect(mr.x,mr.y,mr.width,mr.height)
+            ctx.clip()
+          }
+          for(const item of perchedItems){
+            drawControlItem(ctx,{
+              kind:item.kind,
+              x:item.x,
+              y:item.y,
+              held:false,
+              hovered:hover==='item'&&hoveredItemId===item.id,
+              alpha:item.alpha,
+              progress:1,
+              swingAngle:0,
+            },uDraw,time,palette)
+          }
+          if(mr)ctx.restore()
         }
         if(groundItem){
           drawControlItem(ctx,{
@@ -3807,6 +4790,10 @@ export function createSiameseRenderer(
             swingAngle:heldItem.swingAngle,
           },uDraw,time,palette)
         }
+        if(yarnAimPreview){
+          drawYarnProp(ctx,yarn,uDraw,palette,yarnAimPreview)
+          drawYarnAimArrow(ctx,yarn,yarnAimPreview,uDraw,time,palette)
+        }
       }
       fgDirty=true
       ctx=bgCtx
@@ -3817,27 +4804,6 @@ export function createSiameseRenderer(
     }
   }
 
-  const stopSeasonAnimation=()=>{
-    if(seasonAnimationFrame){
-      cancelAnimationFrame(seasonAnimationFrame)
-      seasonAnimationFrame=0
-    }
-  }
-
-  const animateSeason=(now:number)=>{
-    if(destroyed||!seasonTransition){seasonAnimationFrame=0;return}
-    seasonTransition.progress=clamp((now-seasonAnimationStartedAt)/780,0,1)
-    drawFrame()
-    if(seasonTransition.progress>=1){
-      season=seasonTransition.to
-      seasonTransition=null
-      seasonAnimationFrame=0
-      drawFrame()
-      return
-    }
-    seasonAnimationFrame=requestAnimationFrame(animateSeason)
-  }
-
   // ---------- Per-Cat State Machine Step ----------
   const stepCat=(cat:CatAgent,dt:number)=>{
     cat.stateTimer+=dt
@@ -3846,6 +4812,7 @@ export function createSiameseRenderer(
       (isUserBusy()&&(cat.reaction.kind==='greeting'||cat.reaction.kind==='sleepy-greeting'))))cat.reaction=null
     if(cat.chaseCooldown>0)cat.chaseCooldown=Math.max(0,cat.chaseCooldown-dt)
     if(cat.dodgeHopCooldown>0)cat.dodgeHopCooldown=Math.max(0,cat.dodgeHopCooldown-dt)
+    if(cat.dodgeFaceCooldown>0)cat.dodgeFaceCooldown=Math.max(0,cat.dodgeFaceCooldown-dt)
     if(cat.eatGuardAlertCooldown>0)cat.eatGuardAlertCooldown=Math.max(0,cat.eatGuardAlertCooldown-dt)
     if(cat.hopCooldown>0)cat.hopCooldown=Math.max(0,cat.hopCooldown-dt)
 
@@ -3865,6 +4832,33 @@ export function createSiameseRenderer(
     const feed=feedTarget(cat.id)
     const bowl=bowlPosition()
     const sib=getSibling(cat)
+
+    // Passive winter warm breath mist when resting/calm in winter
+    if(
+      !isPrelude&&
+      activeSeason()==='winter'&&
+      !isCatHidden(cat)&&
+      !cat.dragActive&&
+      (cat.state==='loaf-happy'||cat.state==='sit-calm'||cat.state==='sleeping'||cat.state==='knead'||cat.state==='yawn'||cat.state==='winter-snow-shake')
+    ){
+      cat.winterBreathCooldown-=dt
+      if(cat.winterBreathCooldown<=0){
+        cat.winterBreathCooldown=cat.state==='sleeping'?(3.2+Math.random()*1.4):(2.8+Math.random()*1.6)
+        const noseX=cat.x-cat.facingScale*(cat.state==='sleeping'?38:28)*u
+        const noseY=cat.y-(cat.state==='sleeping'?40:58+cat.sitBlend*14)*u
+        spawnParticle({
+          kind:'mist',
+          x:noseX,
+          y:noseY,
+          vx:-cat.facingScale*(10+Math.random()*6),
+          vy:-(12+Math.random()*6),
+          maxLife:1.25+Math.random()*0.35,
+          size:8.5+Math.random()*2.5,
+          rot:0,
+          vrot:0,
+        })
+      }
+    }
 
     // Waiting off-screen for sequential entrance
     if(cat.state==='entry-wait'){
@@ -4893,22 +5887,51 @@ export function createSiameseRenderer(
         targetHeadTilt=clamp((pointer.y-(cat.y-48*s))*0.0014,-0.14,0.14)
       }
       if(!isUserBusy()&&yarnOffer?.catId!==cat.id&&sharedYawn?.listener!==cat.id&&cat.actionGapTimer<=0&&cat.stateTimer>=cat.stateDuration){
-        const r=Math.random()
         const lively=cat.breed==='ginger'
-        if(isNight()){
-          if(r<(lively?0.24:0.32))enterState(cat,'yawn',2.75)
-          else if(r<0.54)enterState(cat,'head-tilt',3.0)
-          else if(r<0.74)enterState(cat,'groom',3.0)
-          else if(r<0.90)enterState(cat,'loaf-happy',2.8)
-          else{cat.squashX=0.86;cat.squashY=1.18;enterState(cat,'startle',1.45)}
+        const cur=activeSeason()
+        const night=isNight()
+        type SitNext='yawn'|'head-tilt'|'groom'|'loaf-happy'|'sit-meow'|'chase-tail'|'startle'|'spring-sneeze'|'summer-cool'|'autumn-leaf-hop'|'winter-snow-shake'
+        let weights:[SitNext,number][]
+        if(night){
+          weights=[
+            ['yawn',cur==='winter'?3.2:cur==='spring'?2.8:cur==='summer'?1.8:(lively?2.2:2.8)],
+            ['head-tilt',cur==='autumn'||cur==='spring'?2.4:2.0],
+            ['groom',cur==='summer'?2.4:1.9],
+            ['loaf-happy',cur==='winter'?3.2:cur==='summer'?0.9:1.6],
+            ['chase-tail',cur==='summer'?1.6:cur==='autumn'?1.4:0.4],
+            ['startle',0.8],
+            ...(cur==='spring'?[['spring-sneeze',1.15] as [SitNext,number]]:[]),
+            ...(cur==='summer'?[['summer-cool',0.75] as [SitNext,number]]:[]),
+            ...(cur==='autumn'?[['autumn-leaf-hop',1.15] as [SitNext,number]]:[]),
+            ...(cur==='winter'?[['winter-snow-shake',1.25] as [SitNext,number]]:[]),
+          ]
         }else{
-          if(r<(lively?0.26:0.22))enterState(cat,'sit-meow',1.85)
-          else if(r<0.44)enterState(cat,'groom',3.2)
-          else if(r<(lively?0.68:0.60))enterState(cat,'chase-tail',2.6)
-          else if(r<0.80)enterState(cat,'head-tilt',2.6)
-          else if(r<0.92)enterState(cat,'yawn',2.5)
-          else{cat.squashX=0.86;cat.squashY=1.18;enterState(cat,'startle',1.45)}
+          weights=[
+            ['sit-meow',cur==='spring'?2.6:(lively?2.4:2.0)],
+            ['groom',cur==='summer'?2.8:cur==='autumn'?2.0:1.8],
+            ['chase-tail',cur==='winter'?0.7:cur==='summer'?1.0:cur==='autumn'?2.6:(lively?2.5:2.1)],
+            ['head-tilt',cur==='spring'||cur==='autumn'?2.2:1.6],
+            ['yawn',cur==='spring'||cur==='winter'?1.9:cur==='summer'?2.0:1.1],
+            ['loaf-happy',cur==='winter'?2.8:cur==='summer'?0.7:1.0],
+            ['startle',0.7],
+            ...(cur==='spring'?[['spring-sneeze',1.65] as [SitNext,number]]:[]),
+            ...(cur==='summer'?[['summer-cool',1.95] as [SitNext,number]]:[]),
+            ...(cur==='autumn'?[['autumn-leaf-hop',1.75] as [SitNext,number]]:[]),
+            ...(cur==='winter'?[['winter-snow-shake',1.65] as [SitNext,number]]:[]),
+          ]
         }
+        const next=pickWeighted(weights)
+        if(next==='yawn')enterState(cat,'yawn',night?2.75:2.5)
+        else if(next==='head-tilt')enterState(cat,'head-tilt',night?3.0:2.6)
+        else if(next==='groom')enterState(cat,'groom',night?3.0:3.2)
+        else if(next==='loaf-happy')enterState(cat,'loaf-happy',cur==='winter'?3.8:2.8)
+        else if(next==='sit-meow')enterState(cat,'sit-meow',1.85)
+        else if(next==='chase-tail')enterState(cat,'chase-tail',2.6)
+        else if(next==='spring-sneeze')enterState(cat,'spring-sneeze',2.2)
+        else if(next==='summer-cool')enterState(cat,'summer-cool',2.8)
+        else if(next==='autumn-leaf-hop')enterState(cat,'autumn-leaf-hop',2.1)
+        else if(next==='winter-snow-shake')enterState(cat,'winter-snow-shake',1.9)
+        else{cat.squashX=0.86;cat.squashY=1.18;enterState(cat,'startle',1.45)}
       }
     }else if(st==='groom'){
       targetSit=1
@@ -4989,6 +6012,171 @@ export function createSiameseRenderer(
         cat.squashY=0.985
         enterState(cat,'loaf-happy',3.0)
       }
+    }else if(st==='spring-sneeze'){
+      // 春 · 鼻尖落花小喷嚏
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      targetSit=1
+      if(p<0.44){
+        targetEarFold=-0.20
+        targetHeadTilt=0.14*Math.sin(p/0.44*Math.PI*0.7)
+        targetTailWagAmp=0.14
+      }else if(p<0.54){
+        const ip=(p-0.44)/0.10
+        targetHeadDrop=-0.16*ip
+        targetEarFold=0.18*ip
+        cat.squashX=lerp(1,0.93,ip)
+        cat.squashY=lerp(1,1.09,ip)
+      }else if(p<0.70){
+        const sp=(p-0.54)/0.16
+        const jolt=Math.sin(sp*Math.PI)
+        targetHeadDrop=0.36*jolt
+        targetEarFold=0.48*jolt
+        targetMouthOpen=0.45*jolt
+        targetTailWagAmp=0.42
+        tailSpeed=9.0
+        cat.squashX=1+0.16*jolt
+        cat.squashY=1-0.14*jolt
+        if(!cat.seasonalTriggerDone){
+          cat.seasonalTriggerDone=true
+          const noseX=cat.x-cat.facingScale*28*u
+          const noseY=cat.y-66*u
+          for(let k=0;k<3;k++){
+            spawnParticle({
+              kind:'petal',
+              x:noseX,
+              y:noseY+(k-1)*3*u,
+              vx:-cat.facingScale*(48+Math.random()*38),
+              vy:-22-Math.random()*28,
+              maxLife:1.05+Math.random()*0.35,
+              size:8.5+Math.random()*2.5,
+              rot:Math.random()*Math.PI,
+              vrot:(Math.random()-0.5)*5,
+            })
+          }
+          spawnParticle({
+            kind:'mist',
+            x:noseX-cat.facingScale*6*u,
+            y:noseY,
+            vx:-cat.facingScale*36,
+            vy:-10,
+            maxLife:0.65,
+            size:9.5,
+            rot:0,
+            vrot:0,
+          })
+        }
+      }else{
+        targetBlushBoost=0.72
+        targetTailWagAmp=0.22
+        tailSpeed=3.4
+      }
+      if(cat.stateTimer>=cat.stateDuration)enterState(cat,'sit-calm',2.8)
+    }else if(st==='summer-cool'){
+      // 夏 · 摊凉散热 + 抖耳赶小飞虫
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      targetSit=0
+      targetHeadDrop=0.18
+      targetBlushBoost=0.55
+      targetTailWagAmp=0.10
+      tailSpeed=1.6
+      cat.squashX=lerp(cat.squashX,1.07,Math.min(1,dt*5))
+      cat.squashY=lerp(cat.squashY,0.93,Math.min(1,dt*5))
+      // Cute subtle cooling pant
+      const pantWave=Math.sin(cat.stateTimer*11.5)
+      if(p>0.12&&p<0.86)targetMouthOpen=Math.max(0,pantWave)*0.32
+      // Two crisp ear-twitch snaps when the summer speck zips past
+      const twitch1=p>0.34&&p<0.44?Math.sin(((p-0.34)/0.10)*Math.PI):0
+      const twitch2=p>0.58&&p<0.68?Math.sin(((p-0.58)/0.10)*Math.PI):0
+      const twitch=Math.max(twitch1,twitch2)
+      if(twitch>0.01){
+        targetEarFold=0.46*twitch
+        targetHeadTilt=0.09*twitch*(twitch1>0?1:-1)
+      }
+      if(cat.stateTimer>=cat.stateDuration)enterState(cat,'belly-roll',3.2)
+    }else if(st==='autumn-leaf-hop'){
+      // 秋 · 踩落叶炸毛小跳
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      if(p<0.24){
+        const cp=p/0.24
+        targetSit=0.6
+        targetHeadDrop=0.16*cp
+        targetEarFold=-0.24
+        cat.squashX=lerp(1,1.12,cp)
+        cat.squashY=lerp(1,0.88,cp)
+        targetTailWagAmp=0.45
+        tailSpeed=8.5
+      }else if(p<0.58){
+        const hp=(p-0.24)/0.34
+        targetSit=0.5
+        targetJumpY=Math.sin(hp*Math.PI)*38*u
+        targetStartle=0.82*Math.sin(hp*Math.PI)
+        targetEarFold=-0.28
+        targetTailWagAmp=0.58
+        tailSpeed=10.5
+        if(!cat.seasonalTriggerDone){
+          cat.seasonalTriggerDone=true
+          for(let k=0;k<4;k++){
+            const side=k%2===0?-1:1
+            spawnParticle({
+              kind:'maple',
+              x:cat.x+side*(10+Math.random()*16)*u,
+              y:cat.y-4*u,
+              vx:side*(34+Math.random()*32),
+              vy:-(36+Math.random()*32),
+              maxLife:1.05+Math.random()*0.35,
+              size:9+Math.random()*3,
+              rot:(Math.random()-0.5)*2,
+              vrot:side*(3.2+Math.random()*2.5),
+            })
+          }
+          spawnParticle({kind:'sparkle',x:cat.x,y:cat.y-64*u,vx:0,vy:-18,maxLife:0.55,size:7,rot:0.2,vrot:1.8})
+        }
+      }else{
+        targetSit=1
+        targetBlushBoost=0.72
+        targetTailWagAmp=0.46
+        tailSpeed=6.2
+      }
+      if(cat.stateTimer>=cat.stateDuration)enterState(cat,'sit-calm',2.8)
+    }else if(st==='winter-snow-shake'){
+      // 冬 · 头顶抖雪 + 暖团回缩
+      const p=clamp(cat.stateTimer/Math.max(0.01,cat.stateDuration),0,1)
+      targetSit=1
+      if(p<0.30){
+        targetEarFold=0.18
+        targetHeadTilt=0.06
+        targetTailWagAmp=0.10
+      }else if(p<0.68){
+        const sp=(p-0.30)/0.38
+        const decay=1-sp*0.55
+        targetHeadTilt=Math.sin(sp*Math.PI*6.5)*0.27*decay
+        targetEarFold=0.38+Math.abs(Math.sin(sp*Math.PI*6.5))*0.24*decay
+        targetTailWagAmp=0.28
+        tailSpeed=7.5
+        if(!cat.seasonalTriggerDone){
+          cat.seasonalTriggerDone=true
+          for(let k=0;k<6;k++){
+            const a=(k/6)*Math.PI*2+Math.random()*0.4
+            spawnParticle({
+              kind:'snow',
+              x:cat.x+(Math.random()-0.5)*22*u,
+              y:cat.y-88*u,
+              vx:Math.cos(a)*(32+Math.random()*34),
+              vy:Math.sin(a)*18-24-Math.random()*18,
+              maxLife:0.95+Math.random()*0.35,
+              size:7.5+Math.random()*2.5,
+              rot:Math.random()*Math.PI,
+              vrot:(Math.random()-0.5)*4,
+            })
+          }
+          spawnParticle({kind:'sparkle',x:cat.x,y:cat.y-92*u,vx:0,vy:-16,maxLife:0.48,size:6.2,rot:0.2,vrot:2.0})
+        }
+      }else{
+        targetSit=0
+        targetBlushBoost=0.65
+        targetTailWagAmp=0.12
+      }
+      if(cat.stateTimer>=cat.stateDuration)enterState(cat,'loaf-happy',3.8)
     }else if(st==='hold-pet'){
       targetKnead=0.75
       cat.kneadPhase+=dt*4.8
@@ -5080,6 +6268,13 @@ export function createSiameseRenderer(
     }else if(st==='yarn-chase'){
       if(yarn.phase==='none'||yarn.phase==='exit'){
         enterState(cat,'sit-calm',2.5)
+      }else if(yarnAim.active){
+        // Eagerly crouch/sit & watch the held yarn ball while user aims their flick!
+        if(Math.abs(yarn.x-cat.x)>4)cat.facing=yarn.x<cat.x?-1:1
+        targetSit=1
+        targetEarFold=-0.22
+        targetTailWagAmp=0.44
+        tailSpeed=8.8
       }else if(yarnResumeDelay>0){
         targetSit=1
         targetTailWagAmp=0.14
@@ -5102,19 +6297,27 @@ export function createSiameseRenderer(
           targetSwat=1
           yarn.bats++
           yarnLastBatter=cat.id
-          // Two-cat pass: aim yarn ball toward idle sibling if available!
-          const canPass=sib!==null&&isCatAwakeIdle(sib)&&Math.abs(sib.x-cat.x)>70*s
-          const batDir=canPass?(sib.x>=yarn.x?1:-1):(dx>=0?1:-1)
-          yarn.vx=batDir*(195+Math.random()*55)
+          // Two-cat pass: aim yarn ball in 2D toward idle sibling if available!
+          const canPass=sib!==null&&isCatAwakeIdle(sib)&&Math.hypot(sib.x-cat.x,sib.y-cat.y)>70*s
+          const batSpeed=195+Math.random()*60
+          let bdx=canPass&&sib?(sib.x-yarn.x):(dx||cat.facing)
+          let bdy=canPass&&sib?((sib.y-14*s)-yarn.y):(dy+(Math.random()-0.5)*46)
+          const bLen=Math.hypot(bdx,bdy)
+          if(bLen>1){bdx/=bLen;bdy/=bLen}else{bdx=cat.facing;bdy=0}
+          yarn.vx=bdx*batSpeed
+          yarn.vy=bdy*batSpeed
+          yarn.phase='rolling'
+          yarn.timer=0
           cat.squashX=0.92
           cat.squashY=1.10
-          spawnParticle({kind:'sparkle',x:yarn.x,y:yarn.y-10*u,vx:Math.sign(yarn.vx)*18,vy:-18,maxLife:0.5,size:6.5,rot:0.3,vrot:1.7})
+          spawnParticle({kind:'sparkle',x:yarn.x,y:yarn.y-10*u,vx:bdx*20,vy:bdy*20-16,maxLife:0.5,size:6.5,rot:0.3,vrot:1.7})
           if(canPass&&sib&&yarn.bats<4){
             enterState(cat,'sit-calm',2.2)
             enterState(sib,'yarn-chase',0)
-          }else if(yarn.bats>=(activeCatCount()>1?3:2)){
+          }else if(yarn.bats>=(activeCatCount()>1?4:3)){
             yarn.phase='exit'
-            yarn.vx=batDir*230
+            yarn.vx=(bdx>=0?1:-1)*240
+            yarn.vy=bdy*90
             enterState(cat,'sit-calm',2.6)
           }
         }
@@ -5153,10 +6356,31 @@ export function createSiameseRenderer(
         targetBlushBoost=0.75
         targetTailWagAmp=0.45
         tailSpeed=6.5
-        if(leaf.timer>2.6){
+        if(leaf.variant==='snow'&&leaf.timer>0.72){
+          // Winter snowflake melts into delicate icy sparkles on paw touch!
+          for(let k=0;k<4;k++){
+            const a=(k/4)*Math.PI*2+0.4
+            spawnParticle({
+              kind:k%2===0?'snow':'sparkle',
+              x:leaf.x,
+              y:leaf.y,
+              vx:Math.cos(a)*26,
+              vy:Math.sin(a)*18-16,
+              maxLife:0.65,
+              size:6.5,
+              rot:0.2,
+              vrot:2.0,
+            })
+          }
+          leaf.phase='none'
+          enterState(cat,'sit-calm',2.4)
+        }else if(leaf.timer>2.6){
           leaf.phase='blow'
           leaf.vx=165
           leaf.vy=-58
+          if(leaf.variant==='petal'){
+            spawnParticle({kind:'petal',x:leaf.x,y:leaf.y,vx:58,vy:-28,maxLife:0.85,size:8,rot:0.3,vrot:2.5})
+          }
           enterState(cat,'sit-calm',2.4)
         }
       }
@@ -5559,18 +6783,42 @@ export function createSiameseRenderer(
         targetHeadTilt=clamp((pointer.y-(cat.y-38*s))*0.0012,-0.12,0.12)
       }
       if(!isUserBusy()&&sharedYawn?.listener!==cat.id&&cat.actionGapTimer<=0&&cat.stateTimer>=cat.stateDuration){
-        const r=Math.random()
-        if(isNight()){
-          if(r<0.58)startNap(cat)
-          else if(r<0.80)enterState(cat,'knead',3.6)
-          else if(r<0.94)enterState(cat,'loaf-love',3.4)
-          else{cat.squashX=0.86;cat.squashY=1.18;enterState(cat,'startle',1.4)}
+        const cur=activeSeason()
+        const night=isNight()
+        type LoafNext='nap'|'knead'|'loaf-love'|'startle'|'belly-roll'|'scratch'|'spring-sneeze'|'summer-cool'|'autumn-leaf-hop'|'winter-snow-shake'
+        let weights:[LoafNext,number][]
+        if(night){
+          weights=[
+            ['nap',cur==='winter'?6.8:cur==='summer'?3.6:cur==='autumn'?4.5:5.4],
+            ['knead',cur==='winter'?2.8:cur==='summer'?1.3:2.0],
+            ['loaf-love',cur==='winter'?1.8:1.2],
+            ['belly-roll',cur==='summer'?2.0:cur==='winter'?0.2:0.5],
+            ['startle',0.5],
+            ...(cur==='winter'?[['winter-snow-shake',1.1] as [LoafNext,number]]:[]),
+          ]
         }else{
-          if(r<0.30)enterState(cat,'belly-roll',3.6)
-          else if(r<0.54)enterState(cat,'scratch',2.9)
-          else if(r<0.74)enterState(cat,'knead',3.0)
-          else startNap(cat)
+          weights=[
+            ['belly-roll',cur==='summer'?4.4:cur==='winter'?0.4:cur==='spring'?2.8:2.4],
+            ['scratch',cur==='autumn'?3.2:cur==='summer'?1.2:cur==='winter'?1.4:2.2],
+            ['knead',cur==='winter'?3.0:cur==='summer'?1.0:cur==='autumn'?2.2:1.9],
+            ['nap',cur==='winter'?4.2:cur==='summer'?2.2:cur==='autumn'?1.5:2.2],
+            ...(cur==='spring'?[['spring-sneeze',1.3] as [LoafNext,number]]:[]),
+            ...(cur==='summer'?[['summer-cool',2.1] as [LoafNext,number]]:[]),
+            ...(cur==='autumn'?[['autumn-leaf-hop',1.6] as [LoafNext,number]]:[]),
+            ...(cur==='winter'?[['winter-snow-shake',1.5] as [LoafNext,number]]:[]),
+          ]
         }
+        const next=pickWeighted(weights)
+        if(next==='nap')startNap(cat)
+        else if(next==='knead')enterState(cat,'knead',cur==='winter'?3.8:3.0)
+        else if(next==='loaf-love')enterState(cat,'loaf-love',3.4)
+        else if(next==='belly-roll')enterState(cat,'belly-roll',cur==='summer'?4.2:3.6)
+        else if(next==='scratch')enterState(cat,'scratch',2.9)
+        else if(next==='spring-sneeze')enterState(cat,'spring-sneeze',2.2)
+        else if(next==='summer-cool')enterState(cat,'summer-cool',2.8)
+        else if(next==='autumn-leaf-hop')enterState(cat,'autumn-leaf-hop',2.1)
+        else if(next==='winter-snow-shake')enterState(cat,'winter-snow-shake',1.9)
+        else{cat.squashX=0.86;cat.squashY=1.18;enterState(cat,'startle',1.4)}
       }
     }else if(st==='sleeping'){
       targetHeadDrop=0.36
@@ -5767,15 +7015,22 @@ export function createSiameseRenderer(
         targetEarFold=-0.22
         targetTailWagAmp=0.45
         tailSpeed=8.5
-        const minY=Math.max(84,layout.topbarBottom+68)
-        const maxY=Math.max(minY,layout.footerTop-18)
-        const tx=clamp(pointer.x,58,Math.max(58,layout.width-58))
+        const padX=Math.round(38*s)
+        const minX=Math.min(padX,layout.width*0.5)
+        const maxX=Math.max(minX,layout.width-padX)
+        const minY=Math.max(64*s,layout.topbarBottom+52*s)
+        const maxY=Math.max(minY,layout.footerTop-8*s)
+        const tx=clamp(pointer.x,minX,maxX)
         const ty=clamp(pointer.y+18*s,minY,maxY)
         const dx=tx-cat.x
         const dy=ty-cat.y
         const dist=Math.hypot(dx,dy)
         const catchDist=Math.hypot(pointer.x-cat.x,pointer.y-(cat.y-32*u))
-        if(catchDist<=40*s*cat.scaleMul){
+        const catchRadius=Math.max(36,42*s*cat.scaleMul)
+        const edgeClamped=Math.abs(tx-pointer.x)>1||Math.abs(ty-(pointer.y+18*s))>1
+        const edgeReached=edgeClamped&&dist<=Math.max(12,18*s*cat.scaleMul)&&catchDist<=Math.max(76,92*s)
+        if(catchDist<=catchRadius||edgeReached){
+          if(Math.abs(pointer.x-cat.x)>4)cat.facing=pointer.x<cat.x?-1:1
           cat.chaseActive=false
           cat.chaseCooldown=4.2
           cat.nearCatTimer=0
@@ -5801,6 +7056,9 @@ export function createSiameseRenderer(
               vx:(Math.random()-0.5)*14,vy:-10,maxLife:0.4,size:4.2,rot:Math.random()*Math.PI,vrot:1.5,
             })
           }
+        }else{
+          // Safety net: never freeze at clamped bounds on degenerate window layouts
+          cancelChase()
         }
       }
     }else if(st==='caught'){
@@ -5899,44 +7157,67 @@ export function createSiameseRenderer(
         const dx=feed.x-cat.x
         const dy=feed.y-cat.y
         const dist=Math.hypot(dx,dy)
-        if(dist>4){
-          let moveX=dx/dist
-          let moveY=dy/dist
+        if(dist>6){
+          const goalX=dx/dist
+          const goalY=dy/dist
+          let moveX=goalX
+          let moveY=goalY
           let speed=rushToBowl?188:(cat.breed==='ginger'?118:106)
 
-          if(evadeMouse&&pointer.inside&&dist>55*s){
+          const clampMinX=Math.min(feed.x,layout.sidebar?layout.sidebar.left+layout.sidebar.width+56*s:56*s)
+          const clampMaxX=Math.max(feed.x,clampMinX+20,layout.width-60*s)
+          const clampMinY=Math.min(feed.y,Math.max(layout.topbarBottom+104*u,138))
+          const clampMaxY=Math.max(feed.y,clampMinY,layout.footerTop-10)
+
+          if(evadeMouse&&pointer.inside){
             const mx=cat.x-pointer.x
             const my=(cat.y-34*u)-pointer.y
             const mDist=Math.hypot(mx,my)
             const alertRadius=155*s
             if(mDist<alertRadius){
               const repel=clamp((alertRadius-mDist)/alertRadius,0,1)
-              const ax=mDist>1?mx/mDist:-moveX
-              const ay=mDist>1?my/mDist:-moveY
-              const minX=Math.min(feed.x,layout.sidebar?layout.sidebar.left+layout.sidebar.width+60*s:60*s)
-              const maxX=Math.max(minX+20,layout.width-66*s)
-              const minY=Math.max(layout.topbarBottom+104*u,138)
-              const maxY=Math.max(minY+20,layout.footerTop-12)
-              const p1x=-moveY;const p1y=moveX
-              const p2x=moveY;const p2y=-moveX
-              const edgeBiasX=cat.x<minX+95*s?1:cat.x>maxX-95*s?-1:0
-              const edgeBiasY=cat.y<minY+85*s?1:cat.y>maxY-85*s?-1:0
-              const score1=(p1x*ax+p1y*ay)*1.4+p1x*edgeBiasX*0.9+p1y*edgeBiasY*0.9
-              const score2=(p2x*ax+p2y*ay)*1.4+p2x*edgeBiasX*0.9+p2y*edgeBiasY*0.9
-              const tx=score1>=score2?p1x:p2x
-              const ty=score1>=score2?p1y:p2y
+              // Smoothly taper sidestep near the bowl or when the pointer camps next to the bowl
+              // so the cat commits straight into eating instead of oscillating in a force-field.
+              const pointerToFeed=Math.hypot(pointer.x-feed.x,pointer.y-(feed.y-34*u))
+              const approachFade=clamp((dist-48*s)/(110*s),0,1)
+              const bowlCampFade=clamp((pointerToFeed-72*s)/(96*s),0,1)
+              const evadeAuthority=approachFade*bowlCampFade
+              const effectiveRepel=repel*evadeAuthority
 
-              const steerX=moveX*(1.0-repel*0.42)+ax*(repel*1.45)+tx*(repel*1.18)
-              const steerY=moveY*(1.0-repel*0.42)+ay*(repel*1.45)+ty*(repel*1.18)
-              const steerLen=Math.hypot(steerX,steerY)
-              if(steerLen>0.01){moveX=steerX/steerLen;moveY=steerY/steerLen}
+              if(effectiveRepel>0.01){
+                const ax=mDist>1?mx/mDist:-goalX
+                const ay=mDist>1?my/mDist:-goalY
+                const p1x=-goalY;const p1y=goalX
+                const p2x=goalY;const p2y=-goalX
+                const edgeBiasX=cat.x<clampMinX+95*s?1:cat.x>clampMaxX-95*s?-1:0
+                const edgeBiasY=cat.y<clampMinY+85*s?1:cat.y>clampMaxY-85*s?-1:0
+                const score1=(p1x*ax+p1y*ay)*1.35+p1x*edgeBiasX*0.95+p1y*edgeBiasY*0.95
+                const score2=(p2x*ax+p2y*ay)*1.35+p2x*edgeBiasX*0.95+p2y*edgeBiasY*0.95
+                // Lock tangent side with hysteresis so moving near the centerline never flips left/right
+                if(cat.dodgeSide===0){
+                  cat.dodgeSide=score1>=score2?1:-1
+                }else if(cat.dodgeSide===1&&score2>score1+0.55){
+                  cat.dodgeSide=-1
+                }else if(cat.dodgeSide===-1&&score1>score2+0.55){
+                  cat.dodgeSide=1
+                }
+                const tx=cat.dodgeSide===1?p1x:p2x
+                const ty=cat.dodgeSide===1?p1y:p2y
+
+                // Forward progress along goal stays strictly positive (>= +0.33) while curving sharply around the cursor
+                const steerX=goalX*(1.0-effectiveRepel*0.22)+tx*(effectiveRepel*1.15)+ax*(effectiveRepel*0.45)
+                const steerY=goalY*(1.0-effectiveRepel*0.22)+ty*(effectiveRepel*1.15)+ay*(effectiveRepel*0.45)
+                const steerLen=Math.hypot(steerX,steerY)
+                if(steerLen>0.01){moveX=steerX/steerLen;moveY=steerY/steerLen}
+              }
+
               speed=lerp(198,272,repel)
               targetAirplane=repel*0.68
               targetStartle=repel*0.36
               targetTailWagAmp=0.56
               tailSpeed=10.5
 
-              if(mDist<78*s&&cat.dodgeHopCooldown<=0){
+              if(evadeAuthority>0.2&&mDist<78*s&&cat.dodgeHopCooldown<=0){
                 cat.dodgeHopCooldown=0.78
                 cat.jumpOffsetY=Math.max(cat.jumpOffsetY,26*u)
                 cat.squashX=0.86
@@ -5945,18 +7226,39 @@ export function createSiameseRenderer(
                 spawnParticle({kind:'alert',x:cat.x,y:cat.y-86*u,vx:0,vy:-18,maxLife:0.5,size:12,rot:0,vrot:0})
                 spawnParticle({kind:'sparkle',x:cat.x-moveX*16*u,y:cat.y-18*u,vx:-moveX*24,vy:-16,maxLife:0.45,size:6.5,rot:0.2,vrot:1.8})
               }
+            }else if(mDist>alertRadius*1.15){
+              cat.dodgeSide=0
+            }
+          }else{
+            cat.dodgeSide=0
+          }
+
+          if(evadeMouse){
+            if(cat.dodgeMoveX===0&&cat.dodgeMoveY===0){
+              cat.dodgeMoveX=moveX
+              cat.dodgeMoveY=moveY
+            }else{
+              cat.dodgeMoveX=damp(cat.dodgeMoveX,moveX,12,dt)
+              cat.dodgeMoveY=damp(cat.dodgeMoveY,moveY,12,dt)
+            }
+            const smoothLen=Math.hypot(cat.dodgeMoveX,cat.dodgeMoveY)
+            if(smoothLen>0.01){
+              moveX=cat.dodgeMoveX/smoothLen
+              moveY=cat.dodgeMoveY/smoothLen
             }
           }
 
-          if(Math.abs(moveX)>0.08)cat.facing=moveX<0?-1:1
+          if(Math.abs(moveX)>(evadeMouse?0.22:0.08)){
+            const desiredFacing:1|-1=moveX<0?-1:1
+            if(!evadeMouse||desiredFacing===cat.facing||cat.dodgeFaceCooldown<=0){
+              if(evadeMouse&&desiredFacing!==cat.facing)cat.dodgeFaceCooldown=0.22
+              cat.facing=desiredFacing
+            }
+          }
           const stepDist=Math.min(dist,speed*dt)
           cat.x+=moveX*stepDist
           cat.y+=moveY*stepDist
           if(evadeMouse){
-            const clampMinX=Math.min(feed.x,layout.sidebar?layout.sidebar.left+layout.sidebar.width+56*s:56*s)
-            const clampMaxX=Math.max(clampMinX+20,layout.width-60*s)
-            const clampMinY=Math.max(layout.topbarBottom+104*u,138)
-            const clampMaxY=Math.max(clampMinY,layout.footerTop-10)
             cat.x=clamp(cat.x,clampMinX,clampMaxX)
             cat.y=clamp(cat.y,clampMinY,clampMaxY)
           }
@@ -5973,6 +7275,9 @@ export function createSiameseRenderer(
           cat.catOnForeground=false
           cat.squashX=1.08
           cat.squashY=0.92
+          cat.dodgeSide=0
+          cat.dodgeMoveX=0
+          cat.dodgeMoveY=0
           enterState(cat,'eating',0)
         }
       }
@@ -6256,6 +7561,20 @@ export function createSiameseRenderer(
       cat.chestSighDrop=damp(cat.chestSighDrop,0,14,dt)
     }
 
+    if(st==='spring-sneeze'&&cat.stateDuration>0){
+      const sp=clamp(cat.stateTimer/cat.stateDuration,0,1)
+      if(sp<0.44){
+        targetEyeGazeX=-cat.facingScale*0.6
+        targetEyeGazeY=0.9
+      }
+    }else if(st==='summer-cool'&&cat.stateDuration>0){
+      const sp=clamp(cat.stateTimer/cat.stateDuration,0,1)
+      const twitch1=sp>0.34&&sp<0.44?Math.sin(((sp-0.34)/0.10)*Math.PI):0
+      const twitch2=sp>0.58&&sp<0.68?Math.sin(((sp-0.58)/0.10)*Math.PI):0
+      const twitch=Math.max(twitch1,twitch2)
+      if(twitch>0.01)targetEarFocus=-cat.facingScale*0.85*twitch
+    }
+
     // Layer 1 fast damping: ears ~80ms (rate 20), eyes ~120ms (rate 13.5)
     cat.earFocusX=damp(cat.earFocusX,targetEarFocus,20.0,dt)
     cat.eyeGazeX=damp(cat.eyeGazeX,targetEyeGazeX,13.5,dt)
@@ -6362,7 +7681,7 @@ export function createSiameseRenderer(
     const u=0.78*s
 
     // 1) Mouse-toy chase arbitration: ONLY the single closest awake idle cat lingers & chases!
-    if(!isUserBusy()&&!yarnOffer&&yarnResumeDelay===0&&!anyCatChasing()&&pointer.inside&&!pointer.overUi&&hover!=='cat'&&hover!=='bowl'&&hover!=='carrier'&&hover!=='bell'&&hover!=='item'&&!anyCatDragging()&&heldItem===null){
+    if(!isUserBusy()&&!yarnOffer&&!yarnAim.active&&yarnResumeDelay===0&&!anyCatChasing()&&pointer.inside&&!pointer.overUi&&hover!=='cat'&&hover!=='bowl'&&hover!=='carrier'&&hover!=='bell'&&hover!=='item'&&hover!=='yarn'&&!anyCatDragging()&&heldItem===null){
       let best:CatAgent|null=null
       let bestDist=320*s
       for(const c of cats){
@@ -6436,15 +7755,22 @@ export function createSiameseRenderer(
         const c0Sleeping=c0.state==='sleeping'&&isCatAwakeIdle(c1)
         const c1Sleeping=c1.state==='sleeping'&&isCatAwakeIdle(c0)
 
-        if(c0Sleeping&&Math.hypot(c0.x-c1.x,c0.y-c1.y)>86*s){
+        const cur=activeSeason()
+        const cuddleChance=cur==='winter'?1.0:cur==='summer'&&!isNight()?0.25:0.85
+        if(c0Sleeping&&Math.hypot(c0.x-c1.x,c0.y-c1.y)>86*s&&Math.random()<cuddleChance){
           enterState(c1,'pair-cuddle-approach',0)
-          pairCooldown=isNight()?(18+Math.random()*10):(14+Math.random()*8)
-        }else if(c1Sleeping&&Math.hypot(c0.x-c1.x,c0.y-c1.y)>86*s){
+          pairCooldown=(cur==='winter'?11:isNight()?18:14)+Math.random()*8
+        }else if(c1Sleeping&&Math.hypot(c0.x-c1.x,c0.y-c1.y)>86*s&&Math.random()<cuddleChance){
           enterState(c0,'pair-cuddle-approach',0)
-          pairCooldown=isNight()?(18+Math.random()*10):(14+Math.random()*8)
+          pairCooldown=(cur==='winter'?11:isNight()?18:14)+Math.random()*8
         }else if(bothIdle){
           const roll=Math.random()
-          if(roll<(isNight()?0.65:0.46)){
+          const groomChance=cur==='winter'?0.72:cur==='spring'?0.38:cur==='summer'?(isNight()?0.35:0.65):(isNight()?0.65:0.46)
+          if(cur==='winter'&&roll<0.28&&Math.hypot(c0.x-c1.x,c0.y-c1.y)>86*s){
+            // Winter cozy cuddle: one curls up to nap, the sibling snuggles right beside!
+            startNap(c0)
+            enterState(c1,'pair-cuddle-approach',0)
+          }else if(roll<groomChance){
             // Mutual grooming!
             const groomer=Math.random()<0.55?c0:c1
             enterState(groomer,'pair-groom-approach',0)
@@ -6459,7 +7785,8 @@ export function createSiameseRenderer(
             enterState(runner,'pair-tag-runner',3.6)
             enterState(chaser,'pair-tag-chaser',3.6)
           }
-          pairCooldown=isNight()?(22+Math.random()*10):(14+Math.random()*9)
+          const cdBase=cur==='spring'||cur==='autumn'?12:cur==='winter'?16:(isNight()?20:14)
+          pairCooldown=cdBase+Math.random()*8
         }else{
           pairCooldown=5+Math.random()*4
         }
@@ -6477,7 +7804,9 @@ export function createSiameseRenderer(
       const dx=c1.x-c0.x
       const dy=c1.y-c0.y
       const dist=Math.hypot(dx,dy)
-      const minSep=74*s
+      // Summer daytime: keep a slightly wider cooling gap; winter: sit a bit closer
+      const cur=activeSeason()
+      const minSep=(cur==='summer'&&!isNight()?86:cur==='winter'?64:74)*s
       if(dist>0.1&&dist<minSep){
         const push=(minSep-dist)*Math.min(1,dt*3.5)*0.5
         const nx=dx/dist
@@ -6511,6 +7840,13 @@ export function createSiameseRenderer(
   const step=(dt:number,draw=true,windowFocused=true)=>{
     if(destroyed)return
     time+=dt
+    if(seasonTransition){
+      seasonTransition.progress=clamp(seasonTransition.progress+dt/0.78,0,1)
+      if(seasonTransition.progress>=1){
+        season=seasonTransition.to
+        seasonTransition=null
+      }
+    }
     if(stealCooldown>0)stealCooldown=Math.max(0,stealCooldown-dt)
     if(!userBusyHeld&&userBusyTimer>0)userBusyTimer=Math.max(0,userBusyTimer-dt)
 
@@ -6699,35 +8035,73 @@ export function createSiameseRenderer(
         if(butterfly.y<layout.topbarBottom-40||butterfly.x<-40||butterfly.x>layout.width+40)butterfly.phase='none'
       }
 
-      // Yarn ball physics
-      if(!yarnOffer&&yarnResumeDelay===0&&(yarn.phase==='rolling'||yarn.phase==='exit')){
-        yarn.timer+=dt
-        yarn.x+=yarn.vx*dt
-        yarn.rot+=(yarn.vx*dt)/Math.max(8,yarn.radius*u)
-        if(yarn.phase==='rolling')yarn.vx*=Math.exp(-1.1*dt)
-        yarn.trailX.unshift(yarn.x-Math.sign(yarn.vx||1)*yarn.radius*u*0.7)
-        yarn.trailY.unshift(yarn.y+yarn.radius*u*0.65)
-        if(yarn.trailX.length>14){yarn.trailX.pop();yarn.trailY.pop()}
-        if(yarn.phase==='rolling'){
-          const bBounds=propBounds()
-          if(yarn.x<bBounds.minX-12||yarn.x>bBounds.maxX+12){
-            yarn.vx*=-0.75
-            yarn.x=clamp(yarn.x,bBounds.minX-10,bBounds.maxX+10)
+      // Yarn ball 2D physics (freezes smoothly while user holds & aims directional flick)
+      if(!yarnOffer&&!yarnAim.active&&yarnResumeDelay===0){
+        if(yarn.phase==='rolling'||yarn.phase==='exit'){
+          yarn.timer+=dt
+          yarn.x+=yarn.vx*dt
+          yarn.y+=yarn.vy*dt
+          const ySpeed=Math.hypot(yarn.vx,yarn.vy)
+          const spinSign=Math.abs(yarn.vx)>=Math.abs(yarn.vy)*0.35?(yarn.vx>=0?1:-1):(yarn.vy>=0?1:-1)
+          yarn.rot+=(ySpeed*dt*spinSign)/Math.max(8,yarn.radius*u)
+          if(yarn.phase==='rolling'){
+            const decay=Math.exp(-1.12*dt)
+            yarn.vx*=decay
+            yarn.vy*=decay
           }
-          const chasingYarn=cats.some(c=>c.state==='yarn-chase')
-          if(!chasingYarn&&pourTimer<=0&&yarn.timer>0.25){
-            const chaser=closestIdleCatTo(yarn.x,yarn.y,yarnLastBatter)??closestIdleCatTo(yarn.x,yarn.y)
-            if(chaser)enterState(chaser,'yarn-chase',0)
+          if(ySpeed>12){
+            const nx=yarn.vx/ySpeed
+            const ny=yarn.vy/ySpeed
+            yarn.trailX.unshift(yarn.x-nx*yarn.radius*u*0.72)
+            yarn.trailY.unshift(yarn.y-ny*yarn.radius*u*0.72+yarn.radius*u*0.35)
+            if(yarn.trailX.length>14){yarn.trailX.pop();yarn.trailY.pop()}
           }
-          if((Math.abs(yarn.vx)<18&&yarn.bats>=2)||yarn.timer>8.5){
+          if(yarn.phase==='rolling'){
+            const yarnMinX=24
+            const yarnMaxX=Math.max(24,layout.width-24)
+            const yarnMinY=24
+            const yarnMaxY=Math.max(24,layout.height-24)
+            let bounced=false
+            if(yarn.x<yarnMinX||yarn.x>yarnMaxX){
+              yarn.vx*=-0.78
+              yarn.vy*=0.92
+              yarn.x=clamp(yarn.x,yarnMinX,yarnMaxX)
+              bounced=true
+            }
+            if(yarn.y<yarnMinY||yarn.y>yarnMaxY){
+              yarn.vy*=-0.78
+              yarn.vx*=0.92
+              yarn.y=clamp(yarn.y,yarnMinY,yarnMaxY)
+              bounced=true
+            }
+            if(bounced&&ySpeed>125){
+              spawnParticle({kind:'sparkle',x:yarn.x,y:yarn.y,vx:(Math.random()-0.5)*28,vy:-16-Math.random()*14,maxLife:0.42,size:5.5,rot:0.2,vrot:2.0})
+            }
+            const chasingYarn=cats.some(c=>c.state==='yarn-chase')
+            if(!chasingYarn&&pourTimer<=0&&yarn.timer>0.25){
+              const chaser=closestIdleCatTo(yarn.x,yarn.y,yarnLastBatter)??closestIdleCatTo(yarn.x,yarn.y)
+              if(chaser)enterState(chaser,'yarn-chase',0)
+            }
+            if((ySpeed<18&&yarn.bats>=2)||yarn.timer>11.5){
+              yarn.phase='exit'
+              yarn.vx=(yarn.x>=layout.width*0.5?1:-1)*220
+              yarn.vy=(Math.random()-0.5)*36
+            }
+          }else if(yarn.x<-60||yarn.x>layout.width+60||yarn.y<-60||yarn.y>layout.height+60){
+            yarn.phase='none'
+            yarn.vx=0
+            yarn.vy=0
+            yarn.trailX.length=0
+            yarn.trailY.length=0
+            yarnLastBatter=null
+          }
+        }else if(yarn.phase==='idle'){
+          yarn.timer+=dt
+          if(yarn.timer>10.5){
             yarn.phase='exit'
-            yarn.vx=(yarn.x>=layout.width*0.5?1:-1)*220
+            yarn.vx=(yarn.x>=layout.width*0.5?1:-1)*210
+            yarn.vy=0
           }
-        }else if(yarn.x<-60||yarn.x>layout.width+60){
-          yarn.phase='none'
-          yarn.trailX.length=0
-          yarn.trailY.length=0
-          yarnLastBatter=null
         }
       }
 
@@ -6919,11 +8293,15 @@ export function createSiameseRenderer(
       stepCat(cat,dt)
     }
 
+    stepSeasonalAccumulation(dt)
+
     for(let i=particles.length-1;i>=0;i--){
       const p=particles[i]
       p.life+=dt
       if(p.kind==='crumb')p.vy+=240*dt
-      if(p.kind==='feather')p.x+=Math.sin(time*6+i)*18*dt
+      if(p.kind==='feather'||p.kind==='petal'||p.kind==='maple')p.x+=Math.sin(time*6+i)*18*dt
+      if(p.kind==='petal'||p.kind==='maple')p.vy+=52*dt
+      if(p.kind==='snow'){p.x+=Math.sin(time*4.5+i)*12*dt;p.vy+=28*dt}
       p.x+=p.vx*dt
       p.y+=p.vy*dt
       p.rot+=p.vrot*dt
@@ -6935,6 +8313,10 @@ export function createSiameseRenderer(
 
   const renderStatic=()=>{
     if(destroyed)return
+    if(seasonTransition){
+      season=seasonTransition.to
+      seasonTransition=null
+    }
     if(steal.active)releaseStolenControl(true)
     carrier.occupantId=null
     carrier.shake=0
@@ -6949,6 +8331,11 @@ export function createSiameseRenderer(
     groundItem=null
     hoveredItemId=null
     perchedItems.length=0
+    rememberedAnchorKinds.clear()
+    offscreenLedges.clear()
+    seasonalFallers.length=0
+    snowLedges.length=0
+    seasonalSpawnAccum=0
     summonBell.angle=0
     summonBell.vel=0
     pressedCatId=null
@@ -7033,7 +8420,7 @@ export function createSiameseRenderer(
 
   const destroy=()=>{
     destroyed=true
-    stopSeasonAnimation()
+    seasonTransition=null
     if(steal.active)releaseStolenControl(true)
     carrier.occupantId=null
     carrier.shake=0
@@ -7048,6 +8435,11 @@ export function createSiameseRenderer(
     groundItem=null
     hoveredItemId=null
     perchedItems.length=0
+    rememberedAnchorKinds.clear()
+    offscreenLedges.clear()
+    seasonalFallers.length=0
+    snowLedges.length=0
+    seasonalSpawnAccum=0
     summonBell.angle=0
     summonBell.vel=0
     for(const cat of cats){
@@ -7058,30 +8450,60 @@ export function createSiameseRenderer(
     clearTransientProps()
     particles.length=0
     kibbles.length=0
+    seasonalFallers.length=0
+    snowLedges.length=0
+    wornAccessoryHits.length=0
+    petAreaHits.length=0
   }
 
   return{
     setTone,
     setSeason(nextSeason){
-      if(destroyed||nextSeason===season&&seasonTransition===null)return
+      const currentTarget=seasonTransition?seasonTransition.to:season
+      if(destroyed||nextSeason===currentTarget)return
+      blowAwaySeasonalFallers(f=>
+        (nextSeason!=='spring'&&f.kind==='petal')||
+        (nextSeason!=='autumn'&&(f.kind==='ginkgo'||f.kind==='maple'))
+      )
+      // Gently clear out-of-season transient props on season change
+      if(nextSeason==='winter'&&butterfly.phase==='flutter'){
+        butterfly.phase='flee'
+        butterfly.vx=(butterfly.x>=layout.width*0.5?1:-1)*150
+        butterfly.vy=-45
+      }
+      if(nextSeason==='summer'&&!isNight()&&sunbeam.phase==='appear'){
+        sunbeam.phase='fade'
+      }
+      if(leaf.phase==='falling'||leaf.phase==='caught'){
+        const validVariant=(nextSeason==='spring'&&leaf.variant==='petal')||
+          (nextSeason==='winter'&&leaf.variant==='snow')||
+          (nextSeason==='autumn'&&(leaf.variant==='ginkgo'||leaf.variant==='maple'))
+        if(!validVariant){
+          leaf.phase='blow'
+          leaf.vx=165
+          leaf.vy=-58
+        }
+      }
+      randomEventCooldown=Math.min(randomEventCooldown,7.5)
       const reducedMotion=typeof window!=='undefined'&&(
         window.matchMedia('(prefers-reduced-motion: reduce)').matches||
         window.matchMedia('(prefers-contrast: more)').matches||
         window.matchMedia('(forced-colors: active)').matches
       )
-      if(reducedMotion){
-        stopSeasonAnimation()
+      if(reducedMotion||isPrelude){
         season=nextSeason
         seasonTransition=null
       }else{
-        stopSeasonAnimation()
-        seasonTransition={from:season,to:nextSeason,progress:0}
-        seasonAnimationStartedAt=performance.now()
-        seasonAnimationFrame=requestAnimationFrame(animateSeason)
+        const fromSeason=seasonTransition
+          ?(seasonTransition.progress>=0.5?seasonTransition.to:seasonTransition.from)
+          :season
+        seasonTransition=fromSeason===nextSeason?null:{from:fromSeason,to:nextSeason,progress:0}
+        if(!seasonTransition)season=nextSeason
       }
-      if(initializedPos) drawFrame()
+      if(initializedPos)drawFrame()
     },
     resize,
+    syncScrollLayout,
     setHover,
     setPointer,
     cancelChase,
@@ -7102,6 +8524,10 @@ export function createSiameseRenderer(
     moveDragItem,
     endDragItem,
     isDraggingItem,
+    startAimYarn,
+    moveAimYarn,
+    endAimYarn,
+    isAimingYarn,
     interactProp,
     clickCarrier,
     toggleCompanion,

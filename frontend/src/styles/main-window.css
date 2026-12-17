@@ -78,8 +78,12 @@
 
 /* Settings keep one page scroll and use horizontal space for related groups. */
 .app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page{padding:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-base-padding);max-width:1100px}
-.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-layout.settings-section-appearance{
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-layout-settings-section-appearance-base-gap);align-items:start;
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-layout.settings-section-appearance,
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .appearance-settings-pair:not([hidden]){
+  gap:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-layout-settings-section-appearance-base-gap);
+}
+.app-shell:not(.clipboard-popup):not(.dialog-shell) .appearance-settings-pair:not([hidden]){
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));align-items:start;
 }
 .app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .settings-group{padding-inline:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-settings-group-base-padding-inline)}
 .app-shell:not(.clipboard-popup):not(.dialog-shell) .settings-page .setting-row{gap:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-setting-row-base-gap);padding-block:var(--df-style-clipboard-app-shell-not-clipboard-popup-not-dialog-shell-settings-page-setting-row-base-padding-block)}

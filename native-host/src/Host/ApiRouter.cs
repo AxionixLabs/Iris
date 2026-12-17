@@ -171,7 +171,7 @@ namespace Iris.Native
                 case "check_for_update": return updates.CheckForUpdate();
                 case "download_update": return updates.StartDownload();
                 case "schedule_update": return form.ScheduleUpdate();
-                case "apply_update": return form.ApplyUpdate();
+                case "apply_update": return form.ApplyUpdate(BoolArg(args, 0));
                 case "get_release_latest": return releases.GetLatest(StringArg(args, 0), StringArg(args, 1));
                 case "get_release_token_settings": return ReleaseTokenSettings(false, null);
                 case "save_release_token": return ReleaseTokenSettings(true, StringArg(args, 0));

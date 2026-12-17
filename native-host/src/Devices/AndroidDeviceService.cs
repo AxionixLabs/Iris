@@ -536,6 +536,21 @@ namespace Iris.Native
 
         internal object GetState() { return taskStatePublisher.Read(); }
 
+        internal bool HasCaptureInProgress()
+        {
+            Dictionary<string, object> monitor = phoneMonitor.GetState();
+            lock (gate)
+            {
+                RefreshLogState();
+                return logProcess != null || recordingSerial.Length > 0 ||
+                    new[] { "active", "pending", "stopping" }.Any(key =>
+                    {
+                        object value;
+                        return monitor.TryGetValue(key, out value) && JsonUtil.BoolValue(value, false);
+                    });
+            }
+        }
+
         private Dictionary<string, object> ReadTaskState()
         {
             Dictionary<string, object> external = GetExternalScrcpyState();
