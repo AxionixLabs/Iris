@@ -126,6 +126,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private int mainResizeEdge;
         private Point mainResizeStartPoint;
         private Rectangle mainResizeStartBounds;
+        private Size sizeMoveStartSize;
 
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
@@ -411,6 +412,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     mainResizeEdge = edge;
                     mainResizeStartPoint = MessagePoint(message.LParam);
                     mainResizeStartBounds = Bounds;
+                    sizeMoveStartSize = Size;
                     Capture = true;
                     SetNativeWindowMoveMode(true);
                     message.Result = IntPtr.Zero;
@@ -435,7 +437,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
             if (message.Msg == WmSysCommand && (message.WParam.ToInt64() & 0xFFF0L) == 0xF120)
             {
-                Rectangle expected = minimizedMainBounds;
+                Rectangle expected = !minimizedMainBounds.IsEmpty ? minimizedMainBounds
+                    : (fullScreen ? fullScreenBounds : windowedBounds);
                 base.WndProc(ref message);
                 FinishMainWindowRestore(expected);
                 return;
@@ -473,6 +476,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
             if (message.Msg == NativeMethods.WM_ENTERSIZEMOVE)
             {
+                sizeMoveStartSize = Size;
                 SetNativeWindowMoveMode(true);
             }
             else if (message.Msg == NativeMethods.WM_EXITSIZEMOVE)
@@ -534,9 +538,23 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             return base.ProcessCmdKey(ref message, keyData);
         }
 
+        private bool IsMainWindowIconic()
+        {
+            return WindowState == FormWindowState.Minimized ||
+                (IsHandleCreated && NativeMethods.IsIconic(Handle));
+        }
+
+        private bool CanRecordWindowedBounds(Rectangle bounds)
+        {
+            if (fullScreen || IsMainWindowIconic() || bounds.Width <= 0 || bounds.Height <= 0) return false;
+            Rectangle area = Screen.FromRectangle(bounds).WorkingArea;
+            Size minimum = MainWindowGeometry.MinimumFor(area);
+            return bounds.Width >= minimum.Width && bounds.Height >= minimum.Height;
+        }
+
         protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
         {
-            if (!fullScreen && WindowState == FormWindowState.Normal && (specified & BoundsSpecified.Size) != 0)
+            if (!fullScreen && !IsMainWindowIconic() && WindowState == FormWindowState.Normal && (specified & BoundsSpecified.Size) != 0)
             {
                 bool heightOnly = (specified & BoundsSpecified.Width) == 0 || (width == Width && height != Height);
                 int requestedWidth = heightOnly ? (int)Math.Round(height * 8.0 / 5.0) : width;
@@ -546,32 +564,40 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 specified |= BoundsSpecified.Size;
             }
             base.SetBoundsCore(x, y, width, height, specified);
-            if (ready && !fullScreen && minimizedMainBounds.IsEmpty && WindowState == FormWindowState.Normal && Width > 0 && Height > 0)
+            if (ready && minimizedMainBounds.IsEmpty && CanRecordWindowedBounds(Bounds))
                 windowedBounds = Bounds;
         }
 
         protected override void OnResizeEnd(EventArgs args)
         {
             base.OnResizeEnd(args);
-            if (fullScreen || WindowState != FormWindowState.Normal || !ready) return;
+            Size previousSize = sizeMoveStartSize;
+            sizeMoveStartSize = Size.Empty;
+            if (!ready || !Visible || !CanRecordWindowedBounds(Bounds)) return;
             windowedBounds = Bounds;
-            config.Update(new Dictionary<string, object> { { "window_width", Width }, { "window_height", Height } });
+            if (previousSize.IsEmpty || Width != previousSize.Width || Height != previousSize.Height)
+                config.Update(new Dictionary<string, object> { { "window_width", Width }, { "window_height", Height } });
         }
 
         private void RestoreMainWindowState()
         {
-            Rectangle expected = minimizedMainBounds;
+            if (!Visible) return;
+            Rectangle expected = !minimizedMainBounds.IsEmpty ? minimizedMainBounds
+                : (fullScreen ? fullScreenBounds : windowedBounds);
             WindowState = FormWindowState.Normal;
+            if (IsHandleCreated && NativeMethods.IsIconic(Handle))
+                NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
             FinishMainWindowRestore(expected);
         }
 
         private void FinishMainWindowRestore(Rectangle expected)
         {
-            if (WindowState != FormWindowState.Normal || expected.IsEmpty) return;
+            if (!Visible || IsMainWindowIconic() || WindowState != FormWindowState.Normal) return;
             // WinForms 恢复窗口时会补偿不可见的缩放边框；保留最小化前边界直至原生恢复过程完成。
-            Bounds = fullScreen ? expected : NormalizeWindowBounds(expected);
+            if (!expected.IsEmpty)
+                Bounds = fullScreen ? expected : NormalizeWindowBounds(expected);
             minimizedMainBounds = Rectangle.Empty;
-            if (!fullScreen) windowedBounds = Bounds;
+            if (CanRecordWindowedBounds(Bounds)) windowedBounds = Bounds;
         }
 
         private void SetNativeWindowMoveMode(bool moving)
@@ -923,6 +949,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     String.Equals(method, "preview_pc_log_excerpt", StringComparison.Ordinal) ||
                     String.Equals(method, "submit_pc_log_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "get_pc_log_analysis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_iris_projects", StringComparison.Ordinal) ||
                     String.Equals(method, "get_pc_zentao_products", StringComparison.Ordinal) ||
                     String.Equals(method, "get_pc_zentao_users", StringComparison.Ordinal) ||
                     String.Equals(method, "reanalyze_pc_log_analysis", StringComparison.Ordinal) ||
@@ -1238,10 +1265,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (screenshotActive) return;
             HideClipboardWindows();
             bool wasVisible = Visible;
+            bool wasIconic = IsMainWindowIconic();
+            Rectangle restoreBounds = !minimizedMainBounds.IsEmpty ? minimizedMainBounds
+                : (fullScreen ? fullScreenBounds : windowedBounds);
             bool reconnectDevice = mainWindowShown && !Visible;
             mainWindowShown = true;
-            NativeLog.Write("show main window");
-            RestoreMainWindowState();
+            NativeLog.Write("show main window visible=" + wasVisible + " state=" + WindowState +
+                " iconic=" + wasIconic + " bounds=" + Bounds);
             string focusScript = "window.focusSearch&&window.focusSearch(" +
                 (reconnectDevice ? "true" : "false") + ")";
             if (deviceToolsActivationRequested)
@@ -1256,8 +1286,34 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
             if (wasVisible)
             {
+                RestoreMainWindowState();
                 TopMost = false;
                 Execute(focusScript);
+                ActivateWindow(false);
+                return;
+            }
+            if (wasIconic)
+            {
+                // 隐藏且处于最小化状态时，Win32 会拒绝在 Show() 前设置 Bounds；先显示并解除最小化再恢复窗口边界，防止 160x28 污染 windowedBounds。
+                ShowView(focusScript, false, false);
+                RestoreMainWindowState();
+                if (!fullScreen)
+                {
+                    if (!restoreBounds.IsEmpty)
+                    {
+                        Rectangle targetBounds = NormalizeWindowBounds(restoreBounds);
+                        if (Bounds != targetBounds) Bounds = targetBounds;
+                        if (CanRecordWindowedBounds(Bounds)) windowedBounds = Bounds;
+                    }
+                    else if (!CanRecordWindowedBounds(Bounds))
+                    {
+                        PositionMainWindow();
+                    }
+                }
+                else if (!restoreBounds.IsEmpty && Bounds != restoreBounds)
+                {
+                    Bounds = restoreBounds;
+                }
                 ActivateWindow(false);
                 return;
             }
@@ -2562,11 +2618,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private void ActivateWindow(bool keepTopMost)
         {
             if (!Visible) return;
-            TopMost = keepTopMost;
-            WindowState = FormWindowState.Normal;
-            Activate();
-            BringToFront();
-            browser.Focus();
             IntPtr foreground = NativeMethods.GetForegroundWindow();
             uint foregroundProcess = 0;
             uint foregroundThread = foreground == IntPtr.Zero
@@ -2574,29 +2625,41 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             uint currentThread = NativeMethods.GetCurrentThreadId();
             bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
                 NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
-            bool activated;
+            bool activated = false;
+            bool isForeground = false;
             try
             {
-                // 点击通知激活时，前台输入队列可能属于资源管理器或其他应用；短时附加输入线程以允许 Windows 接受置前请求，避免仅闪烁任务栏图标。
-                NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
+                if (IsMainWindowIconic())
+                {
+                    WindowState = FormWindowState.Normal;
+                    NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
+                }
+                TopMost = keepTopMost;
+                // 点击通知或热键激活时，前台输入队列可能属于其他应用；先读取真实前台句柄再短时附加输入线程，避免过早 Activate 导致绕过置前兜底。
                 NativeMethods.BringWindowToTop(Handle);
                 NativeMethods.SetActiveWindow(Handle);
                 activated = NativeMethods.SetForegroundWindow(Handle);
-                if (!activated && !keepTopMost)
+                isForeground = activated && NativeMethods.GetForegroundWindow() == Handle;
+                if (!isForeground && !keepTopMost)
                 {
-                    // 部分 Windows 构建版本仍会拒绝通知激活后的首次置前请求；通过一次瞬时 TopMost 脉冲建立合法 Z 序切换，随后立即恢复。
+                    // 部分 Windows 构建版本仍会拒绝通知或后台激活后的首次置前请求；通过一次瞬时 TopMost 脉冲建立合法 Z 序切换，随后立即恢复。
                     TopMost = true;
                     NativeMethods.BringWindowToTop(Handle);
+                    NativeMethods.SetActiveWindow(Handle);
                     activated = NativeMethods.SetForegroundWindow(Handle);
+                    isForeground = activated && NativeMethods.GetForegroundWindow() == Handle;
                 }
+                Activate();
+                BringToFront();
+                browser.Focus();
             }
             finally
             {
                 if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+                TopMost = keepTopMost;
             }
-            NativeLog.Write("main window activation foreground=" + activated +
-                " attached_input=" + attached + " previous=" + foreground);
-            TopMost = keepTopMost;
+            NativeLog.Write("main window activation foreground=" + isForeground +
+                " attached_input=" + attached + " previous=" + foreground + " bounds=" + Bounds);
         }
 
         private void HandleScreenMirrorControl(Dictionary<string, object> request)

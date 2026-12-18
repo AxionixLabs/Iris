@@ -60,20 +60,23 @@
 调试构建。`package.ps1` 只生成线上包，并会拒绝通过 `-SkipBuild` 打包调试构建。
 线上包默认隐藏版本编辑入口，可通过设置页版本图标连续点击 5 次显式解锁。
 
-当前发布脚本同时生成：
+当前发布脚本生成单一制品目录：
 
 ```text
-dist\Iris-<version>-<installer-hash6>\Iris-<version>-<installer-hash6>.exe
-dist\Iris-<version>-<installer-hash6>\Iris-<version>-<zip-hash6>.zip
-dist\Iris-<version>-<installer-hash6>\Version.json
+dist\Iris-<version>-<installer-hash6>\releases\latest.json
+dist\Iris-<version>-<installer-hash6>\releases\<version>\Iris-<version>-<installer-hash6>.exe
+dist\Iris-<version>-<installer-hash6>\releases\<version>\Iris-<version>-<zip-hash6>.zip
+dist\Iris-<version>-<installer-hash6>\releases\<version>\Version.json
+dist\Iris-<version>-<installer-hash6>\releases\<version>\SHA256SUMS.txt
 ```
 
 `hash6` 是各自文件 SHA-256 的后六位，安装器与 ZIP 的哈希分别计算。
-`Version.json` 的 `installerFileName` 和 `downloadUrl` 分别记录安装器与更新包文件名。
+`Version.json` 记录更新清单字段（由 `downloadUrl` 指向更新 ZIP 文件名）。
 调试便携包及其解压目录也使用 `Iris-<version>-<hash6>`，版本号保留 `-debug` 标记。
 
-安装器 EXE 是首次分发入口。首次运行后会在
-用户选择的安装目录建立固定启动器、`current.json` 和版本目录。
+安装器 EXE 由 Inno Setup 7（`Iris.Setup.iss`）打包（需在本机安装 Inno Setup 7，或通过
+`-InnoSetupCompiler` / `IRIS_ISCC_PATH` 指定 `ISCC.exe`）。首次运行后会在
+用户选择的安装目录建立轻量启动器 `Iris.exe`、`current.json` 和版本目录。
 后续应用更新下载完整 ZIP，校验接口返回的 SHA-256 后释放到新版本目录，再由
 `Iris.Updater.exe` 等待主程序退出、切换 `current.json` 并重启。用户配置、
 WebView2 Profile、日志和手机工具数据不会随版本切换被覆盖。

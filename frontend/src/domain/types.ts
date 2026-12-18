@@ -65,7 +65,7 @@ export type SubmissionResponse = {
   decisionStatus?:'awaiting_confirmation'|'reanalyzing'|'created'|'expired'|string
   analysisRevision?:number; analysisExpiresAt?:string
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
-  requestedProduct?:{id:number;name:string}
+  requestedProduct?:{id?:number;name:string}
   attachments?:Array<{category:'log'|'screen_recording'|'screenshot'|'other';role?:string;fileName:string;mediaType:string;size:number;sha256:string}>
   receivedAt?:string; startedAt?:string; completedAt?:string; analysis?:SubmissionAnalysis
   queuedAt?:string; phaseStartedAt?:string; queueDeadlineAt?:string; runDeadlineAt?:string; creationDeadlineAt?:string; serverNow?:string
@@ -99,7 +99,7 @@ export type PcZentaoUser = {account:string; name:string}
 export type PcLogFile = {id:string; name:string; date:string; size_bytes:number; modified_at:string}
 export type PcLogPreviewLine = {time:string; level:string; message:string}
 export type PcLogPreview = {ok:boolean; message:string; snapshot_id:string; from:string; to:string; source_bytes:number; excerpt_bytes:number; record_count:number; collapsed_count:number; lines:PcLogPreviewLine[]}
-export type PcSubmissionOptions = {app_id:string; file_id:string; snapshot_id:string; product_id:string; project_name:string; system_prompt:string; additional_context:string; supplemental_images:Array<{path:string;role:SupplementalImageRole}>}
+export type PcSubmissionOptions = {app_id:string; file_id:string; snapshot_id:string; project_name:string; system_prompt:string; additional_context:string; supplemental_images:Array<{path:string;role:SupplementalImageRole}>}
 /** 主窗口一级导航与设置分区 */
 export type MainTab = 'settings'|'device'|'aether'|'pc-desktop'
 export type AppTab = MainTab|'clipboard'|'screenshot'

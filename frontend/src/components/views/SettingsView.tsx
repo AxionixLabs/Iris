@@ -47,7 +47,7 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
   const themeCards:Array<{id:string;name:string;description:string;installed:boolean;hasUpdate:boolean;size:number;previewUrl?:string}> = [...installedCards, ...remoteOnlyCards]
   const installingId = String(onlineThemes?.installingId || '')
   const themePickerBusy = !!sceneThemeBusy || !!installingId
-  const { settingsSection, setSettingsSection, config, changeTheme, updateFontSetting, formatFileSize, separateScreenBusy, changeSeparateScreenMode, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages } = model as any
+  const { settingsSection, setSettingsSection, config, changeTheme, updateFontSetting, formatFileSize, separateScreenBusy, changeSeparateScreenMode, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, irisProjects, irisProjectsLoading, irisProjectsError, loadIrisProjects, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages } = model as any
   const updateButtonLabels: Record<string,string> = {
     checking: '检查中',
     downloading: `下载中 ${updateState.progress}%`,
@@ -149,13 +149,27 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
               <div data-control-part="icon" className="settings-category"><Sparkles className="settings-feature-icon" size={16}/><div><b>提示词模板</b><span>管理 AI 一键提单使用的系统提示词</span></div></div>
               <div className="ai-template-manager">
                 <div className="ai-template-list-panel">
-                  <div className="ai-template-list-heading"><span>模板列表</span><button data-control="listItem" type="button" title="新增提示词模板" aria-label="新增提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length>=20} onClick={()=>void addAiPromptTemplate()}><Plus size={15}/></button></div>
+                  <div className="ai-template-list-heading"><span>模板列表</span><button data-control="listItem" type="button" title="新增提示词模板" aria-label="新增提示词模板" disabled={aiTemplateBusy||irisProjectsLoading||aiPromptTemplates.length>=20} onClick={()=>void addAiPromptTemplate()}><Plus size={15}/></button></div>
                   <div className="ai-template-list">{aiPromptTemplates.map((template:any)=><button data-control="listItem" type="button" key={template.id} className={template.id===aiTemplateEditorId?'active':''} onClick={()=>selectAiTemplateEditor(template)}><Sparkles size={14}/><span>{template.name}</span></button>)}</div>
                 </div>
                 <div className="ai-template-editor">
-                  <label><span>模板名称</span><input data-control="field" type="text" maxLength={80} disabled={aiTemplateBusy} value={aiTemplateDraftName} onChange={event=>setAiTemplateDraftName(event.target.value)}/></label>
+                  <label>
+                    <span>项目名称</span>
+                    <div className="ai-template-project-row">
+                      <select data-control="dropdown" aria-label="项目名称" disabled={aiTemplateBusy||(irisProjectsLoading&&!irisProjects.length)} value={aiTemplateDraftName} onChange={event=>setAiTemplateDraftName(event.target.value)}>
+                        <option value="">{irisProjectsLoading?'正在加载项目列表...':'请选择项目'}</option>
+                        {aiTemplateDraftName&&!irisProjects.includes(aiTemplateDraftName)&&<option value={aiTemplateDraftName}>{irisProjects.length?`${aiTemplateDraftName}（未在项目列表中）`:aiTemplateDraftName}</option>}
+                        {irisProjects.map((project:string)=>{
+                          const usedByOther = aiPromptTemplates.some((item:any)=>item.id!==aiTemplateEditorId&&item.name===project)
+                          return <option key={project} value={project} disabled={usedByOther}>{usedByOther?`${project}（已创建）`:project}</option>
+                        })}
+                      </select>
+                      <Button variant="icon" type="button" className="icon-btn" title="刷新项目列表" aria-label="刷新项目列表" disabled={aiTemplateBusy||irisProjectsLoading} onClick={()=>void loadIrisProjects()}><RefreshCw size={14} className={irisProjectsLoading?'spinning':''}/></Button>
+                    </div>
+                    {irisProjectsError&&<small className="ai-template-project-error" role="alert">{irisProjectsError}</small>}
+                  </label>
                   <label><span>系统提示词</span><textarea data-control="field" maxLength={12000} disabled={aiTemplateBusy} value={aiTemplateDraftPrompt} onChange={event=>setAiTemplateDraftPrompt(event.target.value)} rows={10}/></label>
-                  <div className="ai-template-editor-footer"><span>至少保留一个模板，最多 20 个</span><div><Button variant="delete" type="button" className="tool danger-action" title="删除提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length<=1} onClick={()=>void deleteAiPromptTemplate()}><Trash2 size={15}/><span>删除</span></Button><Button busy={!!(aiTemplateBusy)} variant="confirm" type="button" className="primary" title="保存提示词模板修改" disabled={aiTemplateBusy||!aiTemplateDraftName.trim()||!aiTemplateDraftPrompt.trim()} onClick={()=>void saveAiPromptTemplate()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}<span>保存修改</span></Button></div></div>
+                  <div className="ai-template-editor-footer"><span>至少保留一个模板，最多 20 个</span><div><Button variant="delete" type="button" className="tool danger-action" title="删除提示词模板" disabled={aiTemplateBusy||aiPromptTemplates.length<=1} onClick={()=>void deleteAiPromptTemplate()}><Trash2 size={15}/><span>删除</span></Button><Button busy={!!(aiTemplateBusy)} variant="confirm" type="button" className="primary" title="保存提示词模板修改" disabled={aiTemplateBusy||!aiTemplateDraftName.trim()||!aiTemplateDraftPrompt.trim()||(irisProjects.length>0&&!irisProjects.includes(aiTemplateDraftName.trim()))} onClick={()=>void saveAiPromptTemplate()}>{aiTemplateBusy?<LoaderCircle className="spinning" size={15}/>:<Save size={15}/>}<span>保存修改</span></Button></div></div>
                 </div>
               </div>
             </section>

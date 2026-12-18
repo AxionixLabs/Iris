@@ -326,7 +326,7 @@ namespace Iris.Native
             string prompt = "产品名称：" + projectName + "\r\n影响版本：Windows 桌面端\r\n" +
                 "日志来源：" + appName + "（PC）\r\n" + systemPrompt;
             if (additionalContext.Length > 0) prompt += "\r\n补充说明：" + additionalContext;
-            return PostSnapshot(snapshotPath, submissionId, zentaoToken, prompt, endpoint, images);
+            return PostSnapshot(snapshotPath, submissionId, projectName, zentaoToken, prompt, endpoint, images);
         }
 
         internal string ValidateSupplementalImages(IEnumerable<Dictionary<string, object>> supplementalImages)
@@ -437,13 +437,13 @@ namespace Iris.Native
         }
 
         private Dictionary<string, object> PostSnapshot(string snapshotPath, string submissionId,
-            string token, string prompt, string endpoint, IList<Dictionary<string, object>> images)
+            string projectName, string token, string prompt, string endpoint, IList<Dictionary<string, object>> images)
         {
             try
             {
                 using (HttpClientHandler handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
                 using (HttpClient client = new HttpClient(handler))
-                using (MultipartFormDataContent form = CreateAnalysisForm(snapshotPath, submissionId, token, prompt, images))
+                using (MultipartFormDataContent form = CreateAnalysisForm(snapshotPath, submissionId, projectName, token, prompt, images))
                 {
                     client.Timeout = TimeSpan.FromSeconds(30);
                     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -464,7 +464,7 @@ namespace Iris.Native
         }
 
         internal static MultipartFormDataContent CreateAnalysisForm(string snapshotPath, string submissionId,
-            string token, string prompt, IList<Dictionary<string, object>> images)
+            string projectName, string token, string prompt, IList<Dictionary<string, object>> images)
         {
             var form = new MultipartFormDataContent();
             try
@@ -472,6 +472,8 @@ namespace Iris.Native
                 form.Add(new StringContent(submissionId, Encoding.UTF8), "submissionId");
                 form.Add(new StringContent("manual_review", Encoding.UTF8), "submissionSource");
                 form.Add(new StringContent("true", Encoding.UTF8), "echo");
+                if (!String.IsNullOrWhiteSpace(projectName))
+                    form.Add(new StringContent(projectName.Trim(), Encoding.UTF8), "projectName");
                 form.Add(new StringContent(token, Encoding.UTF8), "token");
                 form.Add(new StringContent(prompt, Encoding.UTF8), "prompt");
                 StreamContent file = new StreamContent(File.OpenRead(snapshotPath));

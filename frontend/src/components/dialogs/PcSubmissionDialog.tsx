@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { FileText, LoaderCircle, Plus, Sparkles, X } from '../../themes/icons'
 import { defaultPcAiPromptTemplate, includePcAiPromptTemplate } from '../../app/config'
 import { normalizeSupplementalImage } from '../../domain/submissions'
-import type { AiPromptTemplate, PcLogFile, PcLogPreview, PcSoftware, PcSubmissionOptions, PcZentaoProduct, SupplementalImage } from '../../domain/types'
+import type { AiPromptTemplate, PcLogFile, PcLogPreview, PcSoftware, PcSubmissionOptions, SupplementalImage } from '../../domain/types'
 import { hasApiMethod, waitForApi } from '../../platform/nativeApi'
 
 type Props = {
@@ -33,10 +33,11 @@ const discardStagedImage = async (path:string) => {
 export function PcSubmissionDialog({software,file,preview,templates,description,activeTheme,accent,styleVariables,onClose,onSubmit}:Props) {
   const dialogRef = useRef<HTMLElement>(null)
   const pcTemplates = includePcAiPromptTemplate(templates)
-  const initialTemplate = pcTemplates.find(item => item.name === software.name)
+  const initialTemplate = pcTemplates.find(item => item.name.toLowerCase() === software.target_name.toLowerCase())
+    || pcTemplates.find(item => item.name.toLowerCase() === software.name.toLowerCase())
     || pcTemplates.find(item => item.id === defaultPcAiPromptTemplate.id) || pcTemplates[0]
-  const [targets, setTargets] = useState<PcZentaoProduct[]>([])
-  const [targetId, setTargetId] = useState('')
+  const [targets, setTargets] = useState<string[]>([])
+  const [projectName, setProjectName] = useState('')
   const [loading, setLoading] = useState(true)
   const [targetError, setTargetError] = useState('')
   const [demo, setDemo] = useState(false)
@@ -129,7 +130,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
   useEffect(() => {
     let active = true
     setTargets([])
-    setTargetId('')
+    setProjectName('')
     setTargetError('')
     setLoading(true)
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -137,31 +138,30 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     void (async () => {
       try {
         const native = await waitForApi(1200)
-        if (!hasApiMethod(native, 'get_pc_zentao_products')) throw new Error('当前版本无法读取禅道产品')
-        const result = await native.get_pc_zentao_products() as {ok:boolean; products:PcZentaoProduct[]; demo?:boolean; message?:string}
-        if (!result.ok) throw new Error(result.message || '无法读取禅道产品')
+        if (!hasApiMethod(native, 'get_iris_projects') || !native.get_iris_projects) throw new Error('当前版本无法读取项目列表')
+        const result = await native.get_iris_projects() as {ok:boolean; items?:string[]; demo?:boolean; message?:string}
+        if (!result.ok) throw new Error(result.message || '无法读取项目列表')
         if (!active) return
-        const items = Array.isArray(result.products) ? result.products : []
-        if (!items.length) throw new Error('当前禅道账号没有可用产品')
+        const items = Array.isArray(result.items) ? result.items.filter((item): item is string => typeof item === 'string' && !!item.trim()) : []
+        if (!items.length) throw new Error('当前没有可用项目')
         setTargets(items)
         setDemo(!!result.demo)
-        setTargetId(items.find(item => item.name === software.target_name)?.id || '')
-      } catch (error) { if (active) setTargetError(error instanceof Error ? error.message : '无法读取禅道产品') }
+        setProjectName(items.find(item => item.toLowerCase() === software.target_name.toLowerCase()) || '')
+      } catch (error) { if (active) setTargetError(error instanceof Error ? error.message : '无法读取项目列表') }
       finally { if (active) setLoading(false) }
     })()
     return () => { active = false; previousFocus?.focus() }
   }, [software.id,software.target_name])
 
   const submit = async () => {
-    if (submitBusyRef.current || imageBusyRef.current || loading || !targetId || !systemPrompt.trim()) return
+    if (submitBusyRef.current || imageBusyRef.current || loading || !projectName || !systemPrompt.trim()) return
     submitBusyRef.current = true
     setSubmitBusy(true); setSubmitError('')
     try {
-      const product = targets.find(item=>item.id===targetId)
-      if (!product) throw new Error('请选择有效的禅道产品')
+      if (!targets.includes(projectName)) throw new Error('请选择有效的项目')
       const supplementalImages:PcSubmissionOptions['supplemental_images'] = imagesRef.current.map(({staged}) => ({path:staged.path,role:staged.role}))
       await onSubmit({app_id:software.id,file_id:file.id,snapshot_id:preview.snapshot_id,
-        product_id:product.id,project_name:product.name,system_prompt:systemPrompt.trim(),
+        project_name:projectName,system_prompt:systemPrompt.trim(),
         additional_context:supplement.trim(),supplemental_images:supplementalImages})
       await Promise.all(imagesRef.current.map(item => discardStagedImage(item.staged.path)))
       imagesRef.current = []
@@ -219,11 +219,11 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
       <div className="pc-submission-body">
         <div className="pc-submission-source"><FileText size={17}/><div><b>{software.name}</b><span>{file.name} · {preview.record_count} 条日志</span></div><time>{preview.from}</time></div>
         <div className="pc-submission-fields">
-          <label><span>禅道产品</span><select data-control="dropdown" aria-label="禅道产品" value={targetId} disabled={loading || !targets.length}
-            onChange={event => setTargetId(event.target.value)}><option value="">{loading ? '正在读取产品' : '请选择禅道产品'}</option>
-            {targets.map(item => <option key={item.id} value={item.id}>{item.name} (#{item.id})</option>)}</select></label>
+          <label><span>所属项目</span><select data-control="dropdown" aria-label="所属项目" value={projectName} disabled={loading || !targets.length}
+            onChange={event => setProjectName(event.target.value)}><option value="">{loading ? '正在读取项目列表' : '请选择项目'}</option>
+            {targets.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
           {targetError && <p className="pc-target-error" role="alert">{targetError}</p>}
-          {demo && <p className="pc-target-demo">演示产品列表</p>}
+          {demo && <p className="pc-target-demo">演示项目列表</p>}
           <label><span>提示词模板</span><select data-control="dropdown" aria-label="提示词模板" value={templateId} onChange={event => {
             const next = pcTemplates.find(item => item.id === event.target.value)
             setTemplateId(next?.id || ''); setSystemPrompt(next?.prompt || '')
@@ -241,7 +241,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
         </div>
       </div>
       <footer><Button variant="cancel" type="button" onClick={onClose} disabled={imageBusy || submitBusy}>取消</Button><Button busy={!!(loading || imageBusy || submitBusy)} variant="confirm" type="button"
-        disabled={loading || imageBusy || submitBusy || !targetId || !systemPrompt.trim()} onClick={() => void submit()}>
+        disabled={loading || imageBusy || submitBusy || !projectName || !systemPrompt.trim()} onClick={() => void submit()}>
         {loading || imageBusy || submitBusy ? <LoaderCircle className="spinning" size={15}/> : <Sparkles size={15}/>}提交 AI 分析</Button></footer>
     </section>
   </div>, document.body)

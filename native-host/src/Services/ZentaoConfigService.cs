@@ -107,6 +107,89 @@ namespace Iris.Native
             }
         }
 
+        internal Dictionary<string, object> GetIrisProjects(string analysisEndpoint)
+        {
+            StoredSession stored = LoadStoredSession();
+            if (!stored.Configured || String.IsNullOrWhiteSpace(stored.Token))
+                return IrisProjectsResult(false, "禅道登录已失效，请在设置中重新连接", new string[0]);
+
+            string url = "http://192.168.2.82/api/v1/iris/projects";
+            Uri baseUri;
+            if (Uri.TryCreate((analysisEndpoint ?? "").Trim(), UriKind.Absolute, out baseUri) &&
+                (baseUri.Scheme == Uri.UriSchemeHttp || baseUri.Scheme == Uri.UriSchemeHttps))
+                url = baseUri.GetLeftPart(UriPartial.Authority) + "/api/v1/iris/projects";
+
+            try
+            {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "GET";
+                request.Accept = "application/json";
+                request.UserAgent = "Iris/1.0";
+                request.Headers["X-Zentao-Token"] = stored.Token;
+                request.Timeout = RequestTimeoutMilliseconds;
+                request.ReadWriteTimeout = RequestTimeoutMilliseconds;
+                request.AllowAutoRedirect = false;
+                request.Proxy = null;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    return ParseIrisProjects(ReadBody(response));
+            }
+            catch (WebException exception)
+            {
+                HttpWebResponse response = exception.Response as HttpWebResponse;
+                if (response != null)
+                {
+                    int code = (int)response.StatusCode;
+                    string body = "";
+                    using (response) { body = ReadBody(response); }
+                    if (code == 401 || code == 403)
+                        return IrisProjectsResult(false, "禅道登录已失效，请在设置中重新连接", new string[0]);
+                    Dictionary<string, object> errorRoot = ParseObject(body) as Dictionary<string, object>;
+                    string detail = FirstValue(errorRoot, "message", "error", "detail", "reason", "msg");
+                    return IrisProjectsResult(false,
+                        String.IsNullOrWhiteSpace(detail) ? "项目列表接口返回 HTTP " + code : detail,
+                        new string[0]);
+                }
+                return IrisProjectsResult(false, "无法读取项目列表：" + exception.Message, new string[0]);
+            }
+            catch (Exception exception)
+            {
+                return IrisProjectsResult(false, "读取项目列表失败：" + exception.Message, new string[0]);
+            }
+        }
+
+        private Dictionary<string, object> ParseIrisProjects(string body)
+        {
+            object parsed = ParseObject(body);
+            Dictionary<string, object> root = parsed as Dictionary<string, object>;
+            if (root == null)
+                return IrisProjectsResult(false, "项目列表接口未返回有效 JSON", new string[0]);
+
+            object rawItems;
+            IEnumerable sequence = root.TryGetValue("items", out rawItems) ? rawItems as IEnumerable : null;
+            if (sequence == null || rawItems is string)
+                return IrisProjectsResult(false, "项目列表接口缺少 items 字段", new string[0]);
+
+            List<string> items = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object rawItem in sequence)
+            {
+                string name = rawItem == null ? "" : Convert.ToString(rawItem).Trim();
+                if (name.Length == 0 || !seen.Add(name)) continue;
+                items.Add(name);
+            }
+            return IrisProjectsResult(true, "", items.ToArray());
+        }
+
+        private static Dictionary<string, object> IrisProjectsResult(bool ok, string message, string[] items)
+        {
+            return new Dictionary<string, object>
+            {
+                { "ok", ok },
+                { "message", message ?? "" },
+                { "items", items ?? new string[0] }
+            };
+        }
+
         internal Dictionary<string, object> GetUsers()
         {
             StoredSession stored = LoadStoredSession();

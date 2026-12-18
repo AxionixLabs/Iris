@@ -17,7 +17,7 @@ export type ReleaseTokenSettings = {ok:boolean;configured?:boolean;source?:'save
 export type ReleaseNativeApi = {
   get_release_token_settings:()=>Promise<ReleaseTokenSettings>
   save_release_token:(token:string)=>Promise<ReleaseTokenSettings>
-  get_release_latest:(project:ReleaseProject,channel:ReleaseChannel)=>Promise<{ok:true;artifact:ReleaseArtifact}|ReleaseFailure>
+  get_release_latest:(project:ReleaseProject,channel:ReleaseChannel)=>Promise<{ok:true;artifact:ReleaseArtifact|null}|ReleaseFailure>
   get_release_history:(project:ReleaseProject,channel:ReleaseChannel,limit:number)=>Promise<{ok:true;items:ReleaseArtifact[]}|ReleaseFailure>
   get_release_detail:(id:string)=>Promise<{ok:true;artifact:ReleaseArtifact}|ReleaseFailure>
   get_release_download_state:()=>Promise<ReleaseDownloadState>
@@ -31,7 +31,10 @@ export type WindowTransitionNativeApi = {
   toggle_fullscreen:(options?:WindowTransitionOptions)=>Promise<WindowFullscreenResult>
   complete_window_transition:(transitionId:string)=>Promise<{ok:boolean;message?:string}>
 }
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi>
+export type IrisProjectsApi = {
+  get_iris_projects:()=>Promise<{ok:boolean;items?:string[];demo?:boolean;message?:string}>
+}
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
 // 设备提单 RPC 末尾可选布尔参数：传入 false 表示明确忽略默认视频抽帧，原生宿主不得自动补帧兜底。
 export type DeviceSubmissionFrameChoice = boolean
 export type RecordsDialogMode = 'submission-records' | 'device-logs'

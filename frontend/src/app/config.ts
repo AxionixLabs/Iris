@@ -41,8 +41,8 @@ export const defaultMainView:MainViewState = {tab:'device',settingsSection:'appe
 
 /** 支持进行日志分析与提单的 PC 桌面软件目录。 */
 export const pcSoftwareCatalog:PcSoftware[] = [
-  {id:'neewer-control-center',name:'NEEWER Control Center',target_name:'NEEWER Control Center',prompt_template_id:'default-pc-ncc'},
-  {id:'neewer-teleprompter',name:'NEEWER Teleprompter',target_name:'NEEWER Teleprompter',prompt_template_id:'default-pc-teleprompter'},
+  {id:'neewer-control-center',name:'NEEWER Control Center',target_name:'Neewer Control Center',prompt_template_id:'default-pc-ncc'},
+  {id:'neewer-teleprompter',name:'NEEWER Teleprompter',target_name:'Neewer Teleprompter',prompt_template_id:'default-pc-teleprompter'},
 ]
 
 /**
@@ -77,7 +77,7 @@ export const defaultAiPromptTemplate:AiPromptTemplate = {
 /** NEEWER Control Center 桌面端日志分析的默认 AI 提示词模板。 */
 export const defaultPcAiPromptTemplate:AiPromptTemplate = {
   id:'default-pc-ncc',
-  name:'NEEWER Control Center',
+  name:'Neewer Control Center',
   prompt:[
     '你是 NEEWER Control Center（Windows 桌面端）的缺陷分析助手。请根据所选时间范围的日志、问题现象和补充图片，生成供人工二次确认的 Bug 草稿。',
     '给出缺陷标题、复现步骤、实际结果、预期结果、关键日志证据（含时间戳）、影响范围及可能原因。缺少证据时明确标记待确认。',
@@ -89,7 +89,7 @@ export const defaultPcAiPromptTemplate:AiPromptTemplate = {
 /** NEEWER Teleprompter 桌面端日志分析的默认 AI 提示词模板。 */
 export const defaultPcTeleprompterAiPromptTemplate:AiPromptTemplate = {
   id:'default-pc-teleprompter',
-  name:'NEEWER Teleprompter',
+  name:'Neewer Teleprompter',
   prompt:[
     '你是 NEEWER Teleprompter（Windows 桌面端）的缺陷分析助手。请根据所选时间范围的日志、问题现象和补充图片，生成供人工二次确认的 Bug 草稿。',
     '给出缺陷标题、复现步骤、实际结果、预期结果、关键日志证据（含时间戳）、影响范围及可能原因。缺少证据时明确标记待确认。',
@@ -104,7 +104,8 @@ export const defaultPcTeleprompterAiPromptTemplate:AiPromptTemplate = {
  */
 export const includePcAiPromptTemplate = (templates:AiPromptTemplate[]):AiPromptTemplate[] =>
   [defaultPcAiPromptTemplate,defaultPcTeleprompterAiPromptTemplate].reduce((current,template) =>
-    current.length>=20 || current.some(item => item.id === template.id || item.name === template.name)
+    current.length>=20 || current.some(item => item.id === template.id ||
+      item.name.toLowerCase() === template.name.toLowerCase())
       ? current : [...current,template],templates)
 
 /**
@@ -115,12 +116,16 @@ export const normalizeAiPromptTemplates = (raw:unknown):AiPromptTemplate[] => {
   const seen = new Set<string>()
   const templates = (Array.isArray(raw) ? raw : []).flatMap((item:any) => {
     const id = String(item?.id || '').trim()
-    const name = String(item?.name || '').trim()
+    let name = String(item?.name || '').trim()
     const prompt = String(item?.prompt || '').trim()
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(id) || seen.has(id) || !name || !prompt) return []
     seen.add(id)
     if (id===defaultAiPromptTemplate.id && name==='通用移动端缺陷' && prompt===legacyDefaultAiPrompt)
       return [{...defaultAiPromptTemplate}]
+    if (id===defaultPcAiPromptTemplate.id && name==='NEEWER Control Center')
+      name = defaultPcAiPromptTemplate.name
+    if (id===defaultPcTeleprompterAiPromptTemplate.id && name==='NEEWER Teleprompter')
+      name = defaultPcTeleprompterAiPromptTemplate.name
     return [{id,name:name.slice(0,80),prompt:prompt.slice(0,12000)}]
   }).slice(0,20)
   return templates.length ? templates : [{...defaultAiPromptTemplate}]

@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Windows.Forms;
+using System.Web.Script.Serialization;
+
+[assembly: AssemblyTitle("Iris")]
+[assembly: AssemblyDescription("Iris desktop launcher")]
+[assembly: AssemblyCompany("Iris")]
+[assembly: AssemblyProduct("Iris")]
+[assembly: AssemblyVersion("__IRIS_ASSEMBLY_VERSION__")]
+[assembly: AssemblyFileVersion("__IRIS_ASSEMBLY_VERSION__")]
+
+namespace Iris.Launcher
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            try
+            {
+                string executablePath = Path.GetFullPath(Application.ExecutablePath);
+                string installRoot = Path.GetDirectoryName(executablePath);
+                string appRoot = Path.Combine(installRoot, "App");
+                string targetApplication = ResolveTargetApplication(installRoot, appRoot);
+                if (String.IsNullOrEmpty(targetApplication))
+                    throw new FileNotFoundException("未找到可用的 Iris 主程序，请重新运行安装程序。", Path.Combine(appRoot, "Iris.Native.exe"));
+
+                string targetDirectory = Path.GetDirectoryName(targetApplication);
+                string[] launchArguments = ForwardArguments(args)
+                    .Concat(new[] { "--packaged" })
+                    .ToArray();
+
+                using (Process started = Process.Start(new ProcessStartInfo
+                {
+                    FileName = targetApplication,
+                    WorkingDirectory = targetDirectory,
+                    Arguments = String.Join(" ", launchArguments.Select(Quote)),
+                    UseShellExecute = false
+                }))
+                {
+                    if (started == null) throw new InvalidOperationException("无法启动 Iris 主程序。");
+                }
+            }
+            catch (Exception exception)
+            {
+                Environment.ExitCode = 1;
+                if (!HasArgument(args, "--hidden"))
+                {
+                    MessageBox.Show(
+                        "Iris 无法启动。\r\n\r\n" + exception.Message,
+                        "Iris",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private static string ResolveTargetApplication(string installRoot, string appRoot)
+        {
+            Dictionary<string, object> current = ReadCurrent(Path.Combine(installRoot, "current.json"));
+            string primary = CandidateExecutable(appRoot, Value(current, "path"));
+            if (!String.IsNullOrEmpty(primary)) return primary;
+
+            string previous = CandidateExecutable(appRoot, Value(current, "previousPath"));
+            if (!String.IsNullOrEmpty(previous)) return previous;
+
+            if (!Directory.Exists(appRoot)) return "";
+            DirectoryInfo rootInfo = new DirectoryInfo(appRoot);
+            foreach (DirectoryInfo directory in rootInfo.GetDirectories()
+                .OrderByDescending(item => item.LastWriteTimeUtc))
+            {
+                string candidate = CandidateExecutable(appRoot, directory.FullName);
+                if (!String.IsNullOrEmpty(candidate)) return candidate;
+            }
+            return "";
+        }
+
+        private static string CandidateExecutable(string appRoot, string candidateDirectory)
+        {
+            if (String.IsNullOrWhiteSpace(candidateDirectory)) return "";
+            try
+            {
+                if (!IsUnderAppRoot(appRoot, candidateDirectory)) return "";
+                string executable = Path.Combine(Path.GetFullPath(candidateDirectory), "Iris.Native.exe");
+                return File.Exists(executable) ? executable : "";
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static bool IsUnderAppRoot(string appRoot, string candidateDirectory)
+        {
+            string rootPrefix = Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string candidateFull = Path.GetFullPath(candidateDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return candidateFull.Length > rootPrefix.Length &&
+                candidateFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static Dictionary<string, object> ReadCurrent(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new Dictionary<string, object>();
+                return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    File.ReadAllText(path, Encoding.UTF8)) ?? new Dictionary<string, object>();
+            }
+            catch
+            {
+                return new Dictionary<string, object>();
+            }
+        }
+
+        private static string Value(Dictionary<string, object> value, string key)
+        {
+            object raw;
+            return value != null && value.TryGetValue(key, out raw) && raw != null
+                ? Convert.ToString(raw).Trim()
+                : "";
+        }
+
+        private static bool HasArgument(string[] args, string name)
+        {
+            return args.Any(value => String.Equals(value, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static IEnumerable<string> ForwardArguments(string[] args)
+        {
+            foreach (string value in args)
+            {
+                if (String.Equals(value, "--packaged", StringComparison.OrdinalIgnoreCase)) continue;
+                yield return value;
+            }
+        }
+
+        private static string Quote(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return "\"\"";
+            if (value.IndexOfAny(new[] { ' ', '\t', '"', '\n', '\r', '\v' }) < 0) return value;
+
+            StringBuilder builder = new StringBuilder();
+            builder.Append('"');
+            int backslashes = 0;
+            for (int index = 0; index < value.Length; index++)
+            {
+                char current = value[index];
+                if (current == '\\')
+                {
+                    backslashes++;
+                    continue;
+                }
+                if (current == '"')
+                {
+                    builder.Append('\\', backslashes * 2 + 1);
+                    builder.Append('"');
+                    backslashes = 0;
+                    continue;
+                }
+                if (backslashes > 0)
+                {
+                    builder.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                builder.Append(current);
+            }
+            if (backslashes > 0) builder.Append('\\', backslashes * 2);
+            builder.Append('"');
+            return builder.ToString();
+        }
+    }
+}

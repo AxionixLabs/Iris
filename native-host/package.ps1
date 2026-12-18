@@ -8,6 +8,7 @@
     [switch]$DebugPackage,
     [switch]$PassThru,
     [string]$BuildDirectory = '',
+    [string]$InnoSetupCompiler = '',
     [string]$IrisRoot = (Split-Path -Parent $PSScriptRoot)
 )
 
@@ -25,10 +26,11 @@ $distBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     [IO.Path]::GetFullPath((Join-Path $repoRoot $OutputRoot))
 }
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$launcherSource = Join-Path $hostRoot 'Iris.Installer.cs.txt'
-$uninstallerSource = Join-Path $hostRoot 'Iris.Uninstaller.cs.txt'
+$launcherSource = Join-Path $hostRoot 'Iris.Launcher.cs.txt'
+$setupScript = Join-Path $hostRoot 'Iris.Setup.iss'
 $icon = Join-Path $hostRoot 'Iris.ico'
 $payload = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Payload.' + [Guid]::NewGuid().ToString('N') + '.zip')
+$payloadStage = Join-Path ([IO.Path]::GetTempPath()) ('Iris.PayloadStage.' + [Guid]::NewGuid().ToString('N'))
 $versionFile = Join-Path $repoRoot 'version.json'
 $versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
 $version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { [string]$versionInfo.version } else { $VersionOverride.Trim() }
@@ -50,20 +52,45 @@ if (-not $DebugPackage) {
 }
 $distRoot = $null
 $output = $null
-$installerBinary = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Installer.' + [Guid]::NewGuid().ToString('N') + '.exe')
+$setupOutputDir = Join-Path ([IO.Path]::GetTempPath()) ('Iris.SetupOut.' + [Guid]::NewGuid().ToString('N'))
+$setupBaseName = 'Iris.Setup'
+$installerBinary = Join-Path $setupOutputDir ($setupBaseName + '.exe')
 $releasePackage = $null
 $updateResponse = $null
 $versionCore = ($version -split '-', 2)[0]
-$assemblyVersion = ([version]$versionCore).ToString()
+$parsedCore = [version]$versionCore
+$assemblyVersion = if ($parsedCore.Revision -ge 0) {
+    $parsedCore.ToString()
+} else {
+    '{0}.{1}.{2}.0' -f $parsedCore.Major, $parsedCore.Minor, ([Math]::Max(0, $parsedCore.Build))
+}
 $launcherBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Launcher.' + [Guid]::NewGuid().ToString('N') + '.cs')
-$uninstallerBuildSource = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Uninstaller.' + [Guid]::NewGuid().ToString('N') + '.cs')
-$uninstallerBinary = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Uninstall.' + [Guid]::NewGuid().ToString('N') + '.exe')
+$launcherBinary = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Launcher.' + [Guid]::NewGuid().ToString('N') + '.exe')
 
+$isccCandidates = @()
+if (-not [string]::IsNullOrWhiteSpace($InnoSetupCompiler)) { $isccCandidates += $InnoSetupCompiler }
+if (-not [string]::IsNullOrWhiteSpace($env:IRIS_ISCC_PATH)) { $isccCandidates += $env:IRIS_ISCC_PATH }
+$isccFromPath = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+if ($isccFromPath) { $isccCandidates += $isccFromPath.Source }
+$isccCandidates += @(
+    'C:\Program Files\Inno Setup 7\ISCC.exe',
+    'C:\Program Files (x86)\Inno Setup 7\ISCC.exe',
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+    'C:\Program Files\Inno Setup 6\ISCC.exe'
+)
+$iscc = $isccCandidates | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+if (-not $iscc) {
+    throw 'Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 7 or pass -InnoSetupCompiler / set IRIS_ISCC_PATH.'
+}
 if (-not (Test-Path -LiteralPath $icon)) {
     throw "Application icon not found: $icon"
 }
-if (-not (Test-Path -LiteralPath $uninstallerSource)) {
-    throw "Uninstaller source not found: $uninstallerSource"
+if (-not (Test-Path -LiteralPath $launcherSource)) {
+    throw "Launcher source not found: $launcherSource"
+}
+if (-not (Test-Path -LiteralPath $setupScript)) {
+    throw "Inno Setup script not found: $setupScript"
 }
 if (-not $SkipBuild) {
     & (Join-Path $hostRoot 'build.ps1') -VersionOverride $version -DebugBuild:$DebugPackage -OutputDirectory $binRoot
@@ -90,23 +117,6 @@ try {
         $builtVersionInfo.debugVersionEditable -isnot [bool])) {
         throw 'Intranet publication requires an explicitly marked stable build.'
     }
-    $uninstallerContent = [IO.File]::ReadAllText($uninstallerSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
-    [IO.File]::WriteAllText($uninstallerBuildSource, $uninstallerContent, [Text.UTF8Encoding]::new($false))
-    & $compiler `
-        /nologo `
-        /target:winexe `
-        /platform:x64 `
-        /codepage:65001 `
-        /win32icon:"$icon" `
-        /out:"$uninstallerBinary" `
-        /reference:System.dll `
-        /reference:System.Core.dll `
-        /reference:System.Drawing.dll `
-        /reference:System.Windows.Forms.dll `
-        /reference:System.Web.Extensions.dll `
-        "$uninstallerBuildSource"
-    if ($LASTEXITCODE -ne 0) { throw "Uninstaller compilation failed with exit code $LASTEXITCODE" }
-
     $launcherContent = [IO.File]::ReadAllText($launcherSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($launcherBuildSource, $launcherContent, [Text.UTF8Encoding]::new($false))
     $binThemesDir = Join-Path $binRoot 'frontend\dist\themes'
@@ -115,6 +125,7 @@ try {
             Where-Object { $_.Name -ine 'classic.iristheme' } |
             Remove-Item -Force
     }
+    New-Item -ItemType Directory -Path $payloadStage -Force | Out-Null
     $packageInputs = @(
         (Join-Path $binRoot 'Iris.Native.exe'),
         (Join-Path $binRoot 'Iris.Updater.exe'),
@@ -125,7 +136,10 @@ try {
         (Join-Path $binRoot 'WebView2Loader.dll'),
         (Join-Path $binRoot 'frontend')
     )
-    Compress-Archive -Path $packageInputs -DestinationPath $payload -CompressionLevel Optimal
+    foreach ($inputItem in $packageInputs) {
+        Copy-Item -LiteralPath $inputItem -Destination $payloadStage -Recurse -Force
+    }
+    Compress-Archive -Path (Join-Path $payloadStage '*') -DestinationPath $payload -CompressionLevel Optimal
     if (-not $DebugPackage) {
         if ((Get-Item -LiteralPath $payload).Length -gt 512MB) { throw 'ZIP exceeds the 512 MiB client limit.' }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -147,27 +161,38 @@ try {
     }
     $releaseHash = (Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash.ToLowerInvariant()
     $hashSuffix = $releaseHash.Substring($releaseHash.Length - 6)
-    $outputArgument = '/out:' + $installerBinary
-    $resourceArgument = '/resource:' + $payload + ',Iris.Payload.zip'
-    $uninstallerResourceArgument = '/resource:' + $uninstallerBinary + ',Iris.Uninstaller.exe'
+    $safeVersion = ($version -replace '[^0-9A-Za-z._-]', '-')
+    $versionFolder = '{0}-{1}' -f $safeVersion, $releaseHash.Substring(0, 8)
     & $compiler `
         /nologo `
         /target:winexe `
         /platform:x64 `
         /codepage:65001 `
         /win32icon:"$icon" `
-        $outputArgument `
+        /out:"$launcherBinary" `
         /reference:System.dll `
         /reference:System.Core.dll `
-        /reference:System.Drawing.dll `
         /reference:System.Windows.Forms.dll `
-        /reference:System.IO.Compression.dll `
-        /reference:System.IO.Compression.FileSystem.dll `
         /reference:System.Web.Extensions.dll `
-        $resourceArgument `
-        $uninstallerResourceArgument `
         "$launcherBuildSource"
-    if ($LASTEXITCODE -ne 0) { throw "Package compilation failed with exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed with exit code $LASTEXITCODE" }
+
+    New-Item -ItemType Directory -Path $setupOutputDir -Force | Out-Null
+    & $iscc `
+        /Qp `
+        "/DAppVersion=$version" `
+        "/DAssemblyVersion=$assemblyVersion" `
+        "/DVersionFolder=$versionFolder" `
+        "/DLauncherExe=$launcherBinary" `
+        "/DPayloadDir=$payloadStage" `
+        "/DOutputDir=$setupOutputDir" `
+        "/DOutputBaseFilename=$setupBaseName" `
+        "/DIconFile=$icon" `
+        "$setupScript"
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed with exit code $LASTEXITCODE" }
+    if (-not (Test-Path -LiteralPath $installerBinary)) {
+        throw "Inno Setup did not produce expected installer: $installerBinary"
+    }
 
     $installerHash = (Get-FileHash -LiteralPath $installerBinary -Algorithm SHA256).Hash.ToLowerInvariant()
     $installerHashSuffix = $installerHash.Substring($installerHash.Length - 6)
@@ -177,17 +202,25 @@ try {
         throw "Package already exists. Choose another -OutputRoot to preserve existing files: $distRoot"
     }
     New-Item -ItemType Directory -Force -Path $distRoot | Out-Null
-    $output = Join-Path $distRoot ($packageName + '.exe')
-    Copy-Item -LiteralPath $installerBinary -Destination $output -Force
     if ($DebugPackage) {
+        $output = Join-Path $distRoot ($packageName + '.exe')
+        Copy-Item -LiteralPath $installerBinary -Destination $output -Force
         $file = Get-Item -LiteralPath $output
         Write-Host ("Packaged debug installer: {0} ({1:N2} MB)" -f $file.FullName, ($file.Length / 1MB))
         if ($PassThru) { $file }
         return
     }
-    $releasePackage = Join-Path $distRoot ("Iris-{0}-{1}.zip" -f $version, $hashSuffix)
-    $updateResponse = Join-Path $distRoot 'Version.json'
+    $releaseRoot = Join-Path $distRoot 'releases'
+    $versionRoot = Join-Path $releaseRoot $version
+    New-Item -ItemType Directory -Path $versionRoot -Force | Out-Null
+    $output = Join-Path $versionRoot ($packageName + '.exe')
+    $releasePackage = Join-Path $versionRoot ("Iris-{0}-{1}.zip" -f $version, $hashSuffix)
+    $updateResponse = Join-Path $versionRoot 'Version.json'
+    Copy-Item -LiteralPath $installerBinary -Destination $output -Force
     Copy-Item -LiteralPath $payload -Destination $releasePackage -Force
+    if ((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash -ne $installerHash) {
+        throw "Staged installer failed SHA-256 verification: $([IO.Path]::GetFileName($output))"
+    }
     $releaseFile = Get-Item -LiteralPath $releasePackage
     $response = [ordered]@{
         updateAvailable = $true
@@ -203,24 +236,12 @@ try {
     if ((Get-Item -LiteralPath $updateResponse).Length -gt 65536) { throw 'Version.json exceeds 64 KiB.' }
     if ($response.sha256 -ne $releaseHash) { throw 'ZIP copy failed verification.' }
 
-    # Preserve the existing package layout and PassThru. Publish only the releases subtree.
-    $releaseRoot = Join-Path $distRoot 'releases'
-    $versionRoot = Join-Path $releaseRoot $version
-    New-Item -ItemType Directory -Path $versionRoot -Force | Out-Null
     $metadataHash = (Get-FileHash -LiteralPath $updateResponse -Algorithm SHA256).Hash.ToLowerInvariant()
-    $hashes = [ordered]@{}
-    $hashes[$releasePackage] = $releaseHash
-    $hashes[$output] = $installerHash
-    $hashes[$updateResponse] = $metadataHash
-    $checksums = foreach ($item in $hashes.GetEnumerator()) {
-        $name = [IO.Path]::GetFileName($item.Key)
-        $destination = Join-Path $versionRoot $name
-        [IO.File]::Copy($item.Key, $destination, $false)
-        if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $item.Value) {
-            throw "Staged file failed SHA-256 verification: $name"
-        }
-        '{0}  {1}' -f $item.Value, $name
-    }
+    $checksums = @(
+        ('{0}  {1}' -f $releaseHash, $releaseFile.Name),
+        ('{0}  {1}' -f $installerHash, ([IO.Path]::GetFileName($output))),
+        ('{0}  Version.json' -f $metadataHash)
+    )
     [IO.File]::WriteAllLines((Join-Path $versionRoot 'SHA256SUMS.txt'), [string[]]$checksums, $utf8)
     $pointer = [ordered]@{
         enabled = $true
@@ -238,15 +259,15 @@ try {
 }
 finally {
     if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
+    if (Test-Path -LiteralPath $payloadStage) { Remove-Item -LiteralPath $payloadStage -Recurse -Force }
     if (Test-Path -LiteralPath $launcherBuildSource) { Remove-Item -LiteralPath $launcherBuildSource -Force }
-    if (Test-Path -LiteralPath $uninstallerBuildSource) { Remove-Item -LiteralPath $uninstallerBuildSource -Force }
-    if (Test-Path -LiteralPath $uninstallerBinary) { Remove-Item -LiteralPath $uninstallerBinary -Force }
-    if (Test-Path -LiteralPath $installerBinary) { Remove-Item -LiteralPath $installerBinary -Force }
+    if (Test-Path -LiteralPath $launcherBinary) { Remove-Item -LiteralPath $launcherBinary -Force }
+    if (Test-Path -LiteralPath $setupOutputDir) { Remove-Item -LiteralPath $setupOutputDir -Recurse -Force }
 }
 
 $file = Get-Item -LiteralPath $output
 Write-Host ("Packaged: {0} ({1:N2} MB)" -f $file.FullName, ($file.Length / 1MB))
-Write-Host 'Package mode: interactive installer'
+Write-Host 'Package mode: Inno Setup installer'
 Write-Host ("Update package: {0}" -f $releasePackage)
 Write-Host ("Update API payload: {0}" -f $updateResponse)
 if ($PassThru) { $file }

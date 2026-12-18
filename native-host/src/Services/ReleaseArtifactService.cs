@@ -126,8 +126,18 @@ namespace Iris.Native
 
         internal Dictionary<string, object> GetLatest(string project, string channel)
         {
-            try { return ReadArtifact("/api/v1/releases/latest" + Filter(project, channel), ""); }
-            catch (Exception error) { return Fail(ErrorMessage(error)); }
+            try
+            {
+                Dictionary<string, object> artifact = GetJson("/api/v1/releases/latest" + Filter(project, channel)) as Dictionary<string, object>;
+                if (artifact == null) return new Dictionary<string, object> { { "ok", true }, { "artifact", null } };
+                ValidateArtifact(artifact, "");
+                return new Dictionary<string, object> { { "ok", true }, { "artifact", artifact } };
+            }
+            catch (Exception error)
+            {
+                if (IsNotFound(error)) return new Dictionary<string, object> { { "ok", true }, { "artifact", null } };
+                return Fail(ErrorMessage(error));
+            }
         }
 
         internal Dictionary<string, object> GetDetail(string id)
@@ -147,7 +157,11 @@ namespace Iris.Native
                 foreach (object item in items) ValidateArtifact(item as Dictionary<string, object>, "");
                 return new Dictionary<string, object> { { "ok", true }, { "items", items } };
             }
-            catch (Exception error) { return Fail(ErrorMessage(error)); }
+            catch (Exception error)
+            {
+                if (IsNotFound(error)) return new Dictionary<string, object> { { "ok", true }, { "items", new object[0] } };
+                return Fail(ErrorMessage(error));
+            }
         }
 
         internal Dictionary<string, object> GetDownloadState()
@@ -368,6 +382,14 @@ namespace Iris.Native
             string value = Environment.GetEnvironmentVariable(name);
             if (String.IsNullOrWhiteSpace(value) && fallback.Length > 0) value = Environment.GetEnvironmentVariable(fallback);
             return String.IsNullOrWhiteSpace(value) ? defaultValue : value.Trim();
+        }
+        private static bool IsNotFound(Exception error)
+        {
+            WebException web = error as WebException;
+            HttpWebResponse response = web != null ? web.Response as HttpWebResponse : null;
+            if (response == null || response.StatusCode != HttpStatusCode.NotFound) return false;
+            response.Dispose();
+            return true;
         }
         private static string ErrorMessage(Exception error)
         {

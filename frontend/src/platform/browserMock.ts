@@ -151,6 +151,10 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       if (!item) return {ok:false,state:'not_installed',app_id:appId,name:'',install_dir:'',executable_path:'',process_id:0,process_state:'unknown',product_name:'',display_version:'',file_version:'',product_version:'',windows_version:'',windows_build:'',architecture:'',message:'未找到应用'}
       return {ok:true,state:'found',app_id:appId,name:item.name,install_dir:item.install_dir,executable_path:item.install_dir+'\\'+item.exe,process_id:18420,process_state:'running',product_name:item.name,display_version:item.version,file_version:item.version+'.0.0',product_version:item.version+'.0',windows_version:'Windows 11 Pro',windows_build:'26100',architecture:'x64',message:'应用信息可用 · 演示数据'}
     },
+    async get_iris_projects() {
+      await delay(140)
+      return {ok:true,demo:true,items:['Neewer Home','Neewer Studio','Neewer Flash','Neewer Teleprompter','Neewer Mic','Neewer Control Center','Neewer Studio Tablet']}
+    },
     async get_pc_zentao_products() {
       await delay()
       return {ok:true,demo:true,products:[
@@ -191,7 +195,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
           {time:time.slice(11),level:'Debug',message:options.keyword ? '匹配关键词：'+options.keyword : '连续事件已按时间窗口整理'},
         ]}
     },
-    async submit_pc_log_analysis(options:{app_id:string;file_id:string;snapshot_id:string;product_id:string;project_name:string;system_prompt:string;additional_context:string;supplemental_images:Array<{path:string;role:string}>}) {
+    async submit_pc_log_analysis(options:{app_id:string;file_id:string;snapshot_id:string;project_name:string;system_prompt:string;additional_context:string;supplemental_images:Array<{path:string;role:string}>}) {
       await delay(180)
       if (!options.snapshot_id) return {ok:false,message:'日志快照不存在'}
       if (options.supplemental_images.length > 5) return {ok:false,message:'补充图片不能超过 5 张'}
@@ -200,7 +204,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
         ...options.supplemental_images.map((image,index)=>({category:'screenshot',role:image.role,
           fileName:`${image.role==='expected_screenshot'?'expected':'actual'}_${index+1}.png`,mediaType:'image/png',size:0,sha256:''}))]
       pcAnalysis.set(submissionId,{createdAt:Date.now(),response:{ok:true,submissionId,status:'queued',analysis_status:'queued',echo:true,
-        product:{id:Number(options.product_id),name:options.project_name},attachments,message:'日志已进入分析队列',analysis_endpoint:'mock'}})
+        product:{id:1,name:options.project_name},attachments,message:'日志已进入分析队列',analysis_endpoint:'mock'}})
       return pcAnalysis.get(submissionId)!.response
     },
     async get_pc_log_analysis(submissionId:string) {
@@ -244,7 +248,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       const records = serial===devices[0].serial ? logRecords : logRecords.slice(1).map(item=>({...item,device:serial,device_name:'Xiaomi 15'}))
       return {ok:true,records}
     },
-    async get_release_latest(project:string,channel:string) { await delay(120); const artifact=releaseArtifacts.find(item=>item.project===project&&item.channel===channel); return artifact?{ok:true,artifact}:{ok:false,message:'暂无可用测试包'} },
+    async get_release_latest(project:string,channel:string) { await delay(120); const artifact=releaseArtifacts.find(item=>item.project===project&&item.channel===channel)||null; return {ok:true,artifact} },
     async get_release_token_settings() { await delay(50); return config.debug_version_editable?{ok:true,configured:releaseTokenConfigured,source:releaseTokenConfigured?'saved':'none'}:{ok:false,message:'仅调试模式可查看或修改测试包令牌配置'} },
     async save_release_token(token:string) {
       await delay(80)

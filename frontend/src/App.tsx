@@ -180,6 +180,10 @@ export default function App() {
   const [aiTemplateDraftName, setAiTemplateDraftName] = useState(defaultAiPromptTemplate.name)
   const [aiTemplateDraftPrompt, setAiTemplateDraftPrompt] = useState(defaultAiPromptTemplate.prompt)
   const [aiTemplateBusy, setAiTemplateBusy] = useState(false)
+  const [irisProjects, setIrisProjects] = useState<string[]>([])
+  const [irisProjectsLoading, setIrisProjectsLoading] = useState(false)
+  const [irisProjectsError, setIrisProjectsError] = useState('')
+  const irisProjectsRequestRef = useRef(0)
   const [zentaoConfig, setZentaoConfig] = useState({address:'', username:'', password:''})
   const [zentaoPasswordVisible, setZentaoPasswordVisible] = useState(false)
   const [zentaoLoading, setZentaoLoading] = useState(false)
@@ -1659,7 +1663,7 @@ export default function App() {
     const feature = 'PC 日志 AI 提单'
     const operationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
     const response = updateSubmissionTask({...result,submissionId,submission_source:'pc_log',submissionSource:'pc_log',
-      requestedProduct:{id:Number(options.product_id),name:options.project_name}},feature,sessionPath,undefined,{operationId})
+      requestedProduct:{name:options.project_name}},feature,sessionPath,undefined,{operationId})
     if (requiresSubmissionConfirmation(response)) {
       await openSubmissionFeedback(submissionId,response.analysis_endpoint||'', 'pc-desktop', 'get_pc_log_analysis')
       return
@@ -3698,11 +3702,53 @@ export default function App() {
     showToast(message)
     return saved
   }
+  const loadIrisProjects = async (notifyOnError = false):Promise<string[]> => {
+    const ticket = ++irisProjectsRequestRef.current
+    setIrisProjectsLoading(true)
+    setIrisProjectsError('')
+    try {
+      const result = await call('get_iris_projects')
+      if (ticket !== irisProjectsRequestRef.current) return []
+      if (!result?.ok || !Array.isArray(result.items)) {
+        const message = String(result?.message || '无法获取项目列表')
+        setIrisProjectsError(message)
+        if (notifyOnError) showToast(message, 'error')
+        return []
+      }
+      const items = result.items
+        .filter((item:unknown): item is string => typeof item === 'string' && !!item.trim())
+        .map((item:string) => item.trim())
+      setIrisProjects(items)
+      if (!items.length) {
+        setIrisProjectsError('当前没有可用项目')
+        if (notifyOnError) showToast('当前没有可用项目', 'error')
+      }
+      return items
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '无法获取项目列表'
+      if (ticket === irisProjectsRequestRef.current) setIrisProjectsError(message)
+      if (notifyOnError) showToast(message, 'error')
+      return []
+    } finally {
+      if (ticket === irisProjectsRequestRef.current) setIrisProjectsLoading(false)
+    }
+  }
+  useEffect(() => {
+    if (dialogMode || tab !== 'settings' || settingsSection !== 'zentao') return
+    void loadIrisProjects()
+  }, [dialogMode, tab, settingsSection, zentaoConnection.status, config.analysis_endpoint])
   const addAiPromptTemplate = async () => {
-    if (aiPromptTemplates.length >= 20 || aiTemplateBusy) return
+    if (aiPromptTemplates.length >= 20 || aiTemplateBusy || irisProjectsLoading) return
+    const projects = irisProjects.length ? irisProjects : await loadIrisProjects(true)
+    if (!projects.length) return
+    const available = projects.find(name => !aiPromptTemplates.some(item => item.name === name))
+    if (!available) {
+      showToast('所有项目均已创建提示词模板')
+      return
+    }
     const template:AiPromptTemplate = {
       id:`prompt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`,
-      name:`新建模板 ${aiPromptTemplates.length+1}`,
+      name:available,
       prompt:defaultAiPromptTemplate.prompt,
     }
     const saved = await persistAiPromptTemplates([...aiPromptTemplates,template],'提示词模板已新增')
@@ -3713,7 +3759,15 @@ export default function App() {
     const name = aiTemplateDraftName.trim()
     const prompt = aiTemplateDraftPrompt.trim()
     if (!name || !prompt) {
-      showToast('模板名称和系统提示词不能为空')
+      showToast('请选择项目并填写系统提示词')
+      return
+    }
+    if (aiPromptTemplates.some(item=>item.id!==aiTemplateEditorId && item.name===name)) {
+      showToast('该项目已存在提示词模板')
+      return
+    }
+    if (irisProjects.length > 0 && !irisProjects.includes(name)) {
+      showToast('请从项目列表中选择有效的项目')
       return
     }
     const next = aiPromptTemplates.map(item=>item.id===aiTemplateEditorId
@@ -4038,7 +4092,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, irisProjects, irisProjectsLoading, irisProjectsError, loadIrisProjects, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>

@@ -692,7 +692,7 @@ namespace Iris.Native
                         item.Category + ":" + item.Role + ":" + item.FileName + ":" +
                         new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
-                    submissionSource, "", zentaoToken, prompt, echo);
+                    submissionSource, "", zentaoToken, prompt, echo, promptTitle);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                     return result;
                 result["path"] = "";
@@ -869,7 +869,7 @@ namespace Iris.Native
                     " files=" + String.Join(",", attachments.Select(item => item.Category + ":" + item.Role + ":" +
                         item.FileName + ":" + new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
-                    submissionSource, previousSubmissionId, zentaoToken, prompt, echo);
+                    submissionSource, previousSubmissionId, zentaoToken, prompt, echo, promptTitle);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                 {
                     NativeLog.Write("submission rejected id=" + submissionId + " message=" +
@@ -2286,7 +2286,7 @@ namespace Iris.Native
 
         private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
             string submissionId, string submissionSource, string previousSubmissionId,
-            string zentaoToken, string prompt, bool echo = true)
+            string zentaoToken, string prompt, bool echo = true, string projectName = "")
         {
             string endpoint = SubmissionEndpoint;
             try
@@ -2305,6 +2305,8 @@ namespace Iris.Native
                     form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
                     form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
                     form.Add(new StringContent(echo ? "true" : "false", Encoding.UTF8), "echo");
+                    if (!String.IsNullOrWhiteSpace(projectName))
+                        form.Add(new StringContent(projectName.Trim(), Encoding.UTF8), "projectName");
                     if (!String.IsNullOrWhiteSpace(previousSubmissionId))
                         form.Add(new StringContent(previousSubmissionId, Encoding.UTF8), "previousSubmissionId");
                     form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");

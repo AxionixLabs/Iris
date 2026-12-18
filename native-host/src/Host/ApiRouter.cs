@@ -127,6 +127,7 @@ namespace Iris.Native
                         DictionaryListArg(new[] { submitOptions.ContainsKey("supplemental_images") ? submitOptions["supplemental_images"] : null }, 0),
                         zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(config.Get()));
                 case "get_pc_log_analysis": return pcLogs.GetAnalysisStatus(StringArg(args, 0), StringArg(args, 1));
+                case "get_iris_projects": return zentao.GetIrisProjects(form.AnalysisEndpoint);
                 case "get_pc_zentao_products": return zentao.GetProducts();
                 case "get_pc_zentao_users": return zentao.GetUsers();
                 case "reanalyze_pc_log_analysis":
@@ -573,6 +574,16 @@ namespace Iris.Native
                     {
                         name = DefaultAiPromptTemplateName;
                         prompt = DefaultAiPrompt;
+                    }
+                    else if (String.Equals(id, "default-pc-ncc", StringComparison.OrdinalIgnoreCase) &&
+                        String.Equals(name, "NEEWER Control Center", StringComparison.Ordinal))
+                    {
+                        name = "Neewer Control Center";
+                    }
+                    else if (String.Equals(id, "default-pc-teleprompter", StringComparison.OrdinalIgnoreCase) &&
+                        String.Equals(name, "NEEWER Teleprompter", StringComparison.Ordinal))
+                    {
+                        name = "Neewer Teleprompter";
                     }
                     if (name.Length > 80) name = name.Substring(0, 80);
                     if (prompt.Length > 12000) prompt = prompt.Substring(0, 12000);

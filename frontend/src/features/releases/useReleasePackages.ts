@@ -8,6 +8,7 @@ import {callReleaseApi} from '../../platform/nativeApi'
 
 const idleState:ReleaseDownloadState = {ok:true,status:'idle',message:'',operation_id:'',operation:'download',artifact_id:'',serial:'',bytes_received:0,total_bytes:0,progress:0,path:''}
 const isActive = (state:ReleaseDownloadState) => state.status==='downloading'||state.status==='installing'
+const isNoAvailableReleaseMessage = (message?:string) => !!message && (message.includes('没有可用测试包') || message.includes('暂无可用测试包'))
 const messageOf = (error:unknown) => error instanceof Error ? error.message : '测试包请求失败，请重试'
 
 export function useReleasePackages(enabled:boolean, onResult:(feature:string,message:string,status:DeviceOperation['status'],path:string)=>void) {
@@ -60,8 +61,9 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
     setHistoryOpen(false)
     void callReleaseApi('get_release_latest',project,channel).then(result=>{
       if(scope!==scopeRef.current) return
-      if(!result.ok) {setError(result.message);return}
-      if(!result.artifact?.id) {setError('测试包元数据缺少制品 ID');return}
+      if(!result.ok) {if(!isNoAvailableReleaseMessage(result.message))setError(result.message);return}
+      if(!result.artifact) return
+      if(!result.artifact.id) {setError('测试包元数据缺少制品 ID');return}
       setLatest(result.artifact)
       setSelected(result.artifact)
     }).catch(error=>{if(scope===scopeRef.current)setError(messageOf(error))})
@@ -112,7 +114,11 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
     try {
       const result=await callReleaseApi('get_release_history',project,channel,150)
       if(scope!==scopeRef.current||request!==historyRequestRef.current) return
-      if(!result.ok) {setError(result.message);return}
+      if(!result.ok) {
+        if(isNoAvailableReleaseMessage(result.message)) {setHistory([]);return}
+        setError(result.message)
+        return
+      }
       setHistory(result.items)
     } catch(error) {if(scope===scopeRef.current&&request===historyRequestRef.current)setError(messageOf(error))}
     finally {if(scope===scopeRef.current&&request===historyRequestRef.current)setHistoryLoading(false)}
