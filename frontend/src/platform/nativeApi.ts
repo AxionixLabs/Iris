@@ -8,6 +8,8 @@ import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseD
 type ReleaseFailure = {ok:false;message:string}
 export type ThemeBundleApi={
  get_theme_packages:()=>Promise<{ok:boolean;items?:import('../themes/types').ThemePackageSummary[];message?:string}>
+ get_online_themes:()=>Promise<{ok:boolean;items?:import('../themes/types').OnlineThemeItem[];message?:string}>
+ install_online_theme:(id:string)=>Promise<{ok:boolean;id?:string;version?:string;hash?:string;items?:import('../themes/types').ThemePackageSummary[];message?:string}>
  import_theme_package:()=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
  export_theme_package:(id:string)=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
 }
@@ -51,12 +53,10 @@ declare global {
     } }
     openScreenshot?:(url?:string,path?:string)=>void
     applyScreenshotStartupSelection?:(captureId:string,selection:{x:number;y:number;w:number;h:number})=>void
-    openClipboard?:()=>void
     openAiSubmission?:()=>void
     openSubmissionFeedback?:(submissionId:string,analysisEndpoint?:string)=>void
     focusSearch?:(reconnectDevice?:boolean,targetView?:MainTab)=>void
     restoreMain?:()=>void
-    exitSeparateScreenMode?:()=>void
   }
 }
 

@@ -78,7 +78,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 源文件 → theme-source.mjs 按固定映射组装 → 完整渲染校验 → 本包虚拟配置/CSS → index.ts 动态导入 → ThemeManager/Provider → 各窗口。同一页面不会预先加载所有包；场景只在主窗口需要时加载，独立窗口加载基础配置、图标、品牌。
 
-正式构建为每个主题生成 `frontend/dist/themes/<id>.iristheme`，不再另外输出 `<id>/theme.json` 或将全部主题编进业务 JS。包内 `compiled/theme.json` 是聚合机器文件，供宿主读取材质与颜色，不能手工编辑或作为作者模板。原生 ThemePackageCatalog 先校验包，再从运行缓存读取材质；前端和宿主需一起构建。v4 单文件包不能直接使用，应转成完整 v5 结构；没有旧字段别名或静默兼容层。
+正式构建默认仅产出离线兜底主题 `frontend/dist/themes/classic.iristheme`，其余主题与线上更新统一由原生宿主按需从 `http://192.168.2.82/iris/themes/index.json` 拉取并在校验文件大小与 SHA-256 后安装到用户目录 `themes/online/`（可通过环境变量 `IRIS_BUNDLE_ALL_THEMES=1` 在构建期全量打出所有内置 `.iristheme` 供主题包服务端分发）；不再另外输出 `<id>/theme.json` 或将全部主题编进业务 JS。包内 `compiled/theme.json` 是聚合机器文件，供宿主读取材质与颜色，不能手工编辑或作为作者模板。原生 ThemePackageCatalog 先校验包，再从运行缓存读取材质；前端和宿主需一起构建。v4 单文件包不能直接使用，应转成完整 v5 结构；没有旧字段别名或静默兼容层。
 
 契约职责：theme-authoring.contract.json 固定作者文件、短路径、页面说明与内部映射；theme-package.contract.json 固定编译后的渲染形状、CSS 绑定与变量白名单。二者不参与主业务 JS，参数索引和预览工具仅开发服务可用，不随正式入口加载。
 

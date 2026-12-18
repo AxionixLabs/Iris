@@ -154,5 +154,11 @@ if ($output -eq $defaultOutput -and (Test-Path -LiteralPath $frontendOutput)) {
 }
 New-Item -ItemType Directory -Force -Path $frontendOutput | Out-Null
 Copy-Item -Path (Join-Path $frontendRoot 'dist\*') -Destination $frontendOutput -Recurse -Force
+$bundledThemesDir = Join-Path $frontendOutput 'themes'
+if (Test-Path -LiteralPath $bundledThemesDir) {
+    Get-ChildItem -LiteralPath $bundledThemesDir -Filter '*.iristheme' -File |
+        Where-Object { $_.Name -ine 'classic.iristheme' } |
+        Remove-Item -Force
+}
 
 Write-Host "Built: $output\Iris.Native.exe (version $buildVersion)"

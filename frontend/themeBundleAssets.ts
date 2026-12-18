@@ -76,10 +76,15 @@ export function themeBundleAssets():Plugin{
   })
  },async generateBundle(){
   const root=fileURLToPath(new URL('./src/themes/',import.meta.url))
-  for(const entry of readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory())){
-   const result=await compileTheme(join(root,entry.name),{includeSource:false})
-   this.emitFile({type:'asset',fileName:'themes/'+entry.name+'.iristheme',source:result.buffer})
+  if(process.env.IRIS_BUNDLE_ALL_THEMES==='1'){
+   for(const entry of readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory())){
+    const result=await compileTheme(join(root,entry.name),{includeSource:false})
+    this.emitFile({type:'asset',fileName:'themes/'+entry.name+'.iristheme',source:result.buffer})
+   }
+   for(const bundle of readBundledThemes(frontend))this.emitFile({type:'asset',fileName:'themes/'+bundle.compiledManifest.id+'.iristheme',source:bundle.buffer})
+   return
   }
-  for(const bundle of readBundledThemes(frontend))this.emitFile({type:'asset',fileName:'themes/'+bundle.compiledManifest.id+'.iristheme',source:bundle.buffer})
+  const result=await compileTheme(join(root,'classic'),{includeSource:false})
+  this.emitFile({type:'asset',fileName:'themes/classic.iristheme',source:result.buffer})
  }}
 }

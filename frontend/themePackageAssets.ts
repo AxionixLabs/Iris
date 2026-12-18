@@ -1,4 +1,4 @@
-import {readFileSync,readdirSync,existsSync} from 'node:fs'
+import {readdirSync,existsSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {resolve,dirname,sep} from 'node:path'
 import type {Plugin} from 'vite'
@@ -18,8 +18,13 @@ export function themePackageAssets():Plugin {
   const configId='\0iris-theme-config:'
   const normalize=(path:string)=>path.replaceAll('\\','/')
   const styleModule=(manifestPath:string)=>styleId+normalize(manifestPath)+'.css'
-  const manifests=()=>[...readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>
-    readThemeSource(root+entry.name) as ThemeManifest),...readBundledThemes(resolve(root,'../..')).map(bundle=>bundle.compiledManifest as ThemeManifest)]
+  let isBuild=false
+  const manifests=()=>{
+    const all=[...readdirSync(root,{withFileTypes:true}).filter(entry=>entry.isDirectory()).map(entry=>
+      readThemeSource(root+entry.name) as ThemeManifest),...readBundledThemes(resolve(root,'../..')).map(bundle=>bundle.compiledManifest as ThemeManifest)]
+    if(isBuild&&process.env.IRIS_BUNDLE_ALL_THEMES!=='1')return all.filter(item=>item.id==='classic')
+    return all
+  }
   const preview=(manifest:ThemeManifest,tone:'dark'|'light')=>{
     const variables=resolveThemeVariables(manifest,tone) as Record<string,string>
     let value=manifest.regions[tone].page
@@ -27,6 +32,9 @@ export function themePackageAssets():Plugin {
     return value==='transparent'||value.includes('var(')?manifest.window.background[tone]:value
   }
   return {name:'iris-theme-packages',enforce:'pre',
+  configResolved(config){
+    isBuild=config.command==='build'
+  },
   resolveId(id,importer){
     if(id===virtualId)return resolvedId
     if((id==='./theme.json?theme-styles.css'||id==='./theme.json?theme-config')&&importer){

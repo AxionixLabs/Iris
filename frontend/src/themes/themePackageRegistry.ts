@@ -34,7 +34,7 @@ export async function refreshThemeCatalog(force=false){
   if(installed.get(item.id)===item.bundle.hash)continue
   const bundle=item.bundle
   const builtIn=catalog[item.id]
-  themeCatalog[item.id]={...item,preview:builtIn?.version===item.version&&builtIn.preview.dark.startsWith('url(')?builtIn.preview:item.preview}
+  themeCatalog[item.id]={...item,preview:item.preview.dark.startsWith('url(')?item.preview:(builtIn?.preview??item.preview)}
   themePackageLoader.register(item.id,async()=>{
    const sheets:HTMLLinkElement[]=[]
    try{

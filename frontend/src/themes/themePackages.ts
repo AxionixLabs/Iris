@@ -6,7 +6,7 @@ import {themeCatalog} from './themePackageRegistry'
 export const themePackages=themeCatalog
 export type ThemePackageId=string
 export type ThemePackageTone='dark'|'light'
-export type {ThemeManifest as ThemePackage,ThemeIconRole} from './types'
+export type {ThemeIconRole} from './types'
 export type SceneTheme=string
 export {resolveThemeVariables} from './themeVariables'
 

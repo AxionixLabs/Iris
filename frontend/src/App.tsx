@@ -51,7 +51,8 @@ import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionD
 import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
 import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
 import {MonitorDialog} from './components/dialogs/MonitorDialog'
-import {normalizeThemePackage,themePackages,type SceneTheme} from './themes/themePackages'
+import {normalizeThemePackage,sceneThemeValue,themePackages,type SceneTheme} from './themes/themePackages'
+import {useOnlineThemes} from './themes/useOnlineThemes'
 import {useThemeManager} from './themes/useThemeManager'
 import {ThemePackageProvider} from './themes/ThemePackageProvider'
 import {useInitialTheme} from './themes/ThemeBootstrap'
@@ -799,21 +800,6 @@ export default function App() {
         }
       })()
     }
-    window.openClipboard = () => {
-      setClipboardPopup(true)
-      setClipQuery('')
-      clipQueryRef.current = ''
-      setTab('clipboard')
-      void refreshClips('')
-      resetClipboardScroll()
-      window.requestAnimationFrame(() => {
-        resetClipboardScroll()
-        window.requestAnimationFrame(() => {
-          resetClipboardScroll()
-          clipSearchRef.current?.focus()
-        })
-      })
-    }
     let active = true
     // 应用启动时补种桌面端默认 AI 提示词模板、拉取剪贴板与禅道连接状态。
     const loadInitialData = async () => {
@@ -1545,14 +1531,6 @@ export default function App() {
       setSeparateScreenBusy(false)
     }
   }
-  useEffect(() => {
-    window.exitSeparateScreenMode = () => {
-      showToast('分离投屏已关闭，主页面保持隐藏')
-    }
-    return () => {
-      window.exitSeparateScreenMode = undefined
-    }
-  },[])
   useEffect(() => {
     if (dialogMode || !configReady || !phoneToolsActivated) return
     let active = true
@@ -3840,6 +3818,7 @@ export default function App() {
   }
 
   const themeManager=useThemeManager(config,setConfig,patch=>call('save_config',patch))
+  const onlineThemes=useOnlineThemes(!dialogMode&&tab==='settings'&&settingsSection==='appearance')
   useEffect(()=>{if(themeManager.error)showToast(themeManager.error,'error')},[themeManager.error])
   const activeTheme=themeManager.tone
   const sceneTheme=themeManager.scene
@@ -3853,6 +3832,17 @@ export default function App() {
       await themeManager.change({scene_theme:next})
       showToast('已切换到'+themePackages[normalizeThemePackage(next)].name+'主题')
     }catch(error){showToast(error instanceof Error?error.message:'界面风格保存失败','error')}
+  }
+  const selectSceneThemeCard = async (id:string, needsDownload:boolean, needsUpdate:boolean) => {
+    if(needsDownload||needsUpdate){
+      try{
+        await onlineThemes.install(id)
+        const label=themePackages[id]?.name||onlineThemes.items.find(item=>item.id===id)?.name||id
+        showToast((needsUpdate?'已更新':'已下载')+label+'主题')
+      }catch(error){showToast(error instanceof Error?error.message:'主题下载安装失败','error')}
+      return
+    }
+    await changeSceneTheme(sceneThemeValue(id))
   }
   const activeThemeAccent = {color:activeThemePackage.interaction[activeTheme].accent,foreground:activeThemePackage.interaction[activeTheme].foreground}
   const screenMirrorMessage = (screenMirror.error || '').split(/\r?\n/).filter(Boolean).pop() || ''
@@ -4048,7 +4038,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,changeSceneTheme,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
 
        </main>
        </div>

@@ -170,14 +170,6 @@ namespace Iris.Native
                 catch (Exception exception) { NativeLog.Write("monitor state notification failed: " + exception.Message); }
         }
 
-        internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, string outputDirectory,
-            Action<Process> registerChildProcess, string analysisEndpoint = LocalSubmissionEndpoint)
-            : this(getAdb, getScrcpy,
-                delegate { return new WindowsDeviceToolProvider(new WindowsPlatformPaths()).FindFfmpeg(); },
-                outputDirectory, registerChildProcess, analysisEndpoint)
-        {
-        }
-
         internal PhoneMonitorService(Func<string> getAdb, Func<string> getScrcpy, Func<string> getFfmpeg,
             string outputDirectory, Action<Process> registerChildProcess,
             string analysisEndpoint = LocalSubmissionEndpoint)

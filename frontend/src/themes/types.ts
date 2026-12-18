@@ -41,6 +41,11 @@ export type ThemePackageSummary = Pick<ThemeManifest,'id'|'name'|'description'|'
   preview:Record<ThemeTone,string>
   bundle?:{hash:string;entry:string;styles:string[]}
 }
+export type OnlineThemeItem = {
+  id:string;name:string;description:string;version:string;size:number;sha256:string;downloadUrl:string
+  previewUrl?:string
+  previewUrls?:Partial<Record<ThemeTone,string>>
+}
 export type ThemePackageDefinition = Omit<ThemeRuntime,'Scene'> & {
   manifest:ThemeManifest
   loadScene?:()=>Promise<ThemeSceneComponent|null>

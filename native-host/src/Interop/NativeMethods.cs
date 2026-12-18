@@ -23,7 +23,6 @@ namespace Iris.Native
         // DWM 窗口属性常量：禁用过渡动画及控制/查询窗口遮蔽（Cloak）状态
         internal const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
         internal const int DWMWA_CLOAK = 13;
-        internal const int DWMWA_CLOAKED = 14;
         // RegisterHotKey 修饰键标志；MOD_NOREPEAT 用于避免长按快捷键时重复触发
         internal const uint MOD_ALT = 0x0001;
         internal const uint MOD_CONTROL = 0x0002;
@@ -71,9 +70,6 @@ namespace Iris.Native
 
         [DllImport("user32.dll")]
         internal static extern bool ShowWindow(IntPtr hwnd, int command);
-
-        [DllImport("user32.dll")]
-        internal static extern bool IsChild(IntPtr parent, IntPtr child);
 
         [DllImport("user32.dll")]
         internal static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);

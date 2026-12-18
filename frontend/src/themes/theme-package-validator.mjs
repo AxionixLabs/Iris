@@ -6,11 +6,9 @@ import {authoring,readThemeSource,sourceFiles} from './theme-source.mjs'
 
 const contractPath=new URL('./theme-package.contract.json',import.meta.url)
 const contract=JSON.parse(readFileSync(contractPath,'utf8'))
-const set=value=>new Set(value)
 
 function checkExact(value,requiredFields,path,errors,optionalFields=[]){
   if(!value||typeof value!=='object'||Array.isArray(value)){errors.push(`${path} 必须是对象`);return false}
-  const required=set(requiredFields)
   const allowed=new Set([...requiredFields,...optionalFields])
   let valid=true
   for(const key of requiredFields)if(!Object.prototype.hasOwnProperty.call(value,key)){errors.push(`${path}.${key} 缺少必填字段`);valid=false}

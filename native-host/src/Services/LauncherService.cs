@@ -14,11 +14,6 @@ namespace Iris.Native
         private readonly IPlatformPaths paths;
         private readonly IDesktopIntegration desktop;
 
-        internal LauncherService()
-            : this(new WindowsPlatformServices())
-        {
-        }
-
         internal LauncherService(IPlatformServices platform)
         {
             paths = platform.Paths;

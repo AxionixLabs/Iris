@@ -162,7 +162,7 @@ namespace Iris.Native
                 foreach (object style in stylePaths) { string path = style as string; if (!Safe(path) || !path.StartsWith("runtime/",StringComparison.Ordinal) || !path.EndsWith(".css",StringComparison.Ordinal) || !entries.ContainsKey(path)) throw new InvalidDataException("主题样式缺失"); styles.Add(path); }
                 string relative = archiveHash, directory = Path.Combine(CacheRoot, archiveHash);
                 // 读取缓存目录时仍复核内容哈希，不把以哈希命名的目录直接视作可信。
-                foreach (var pair in entries.Where(pair=>pair.Key.StartsWith("runtime/",StringComparison.Ordinal)||pair.Key=="compiled/theme.json"))
+                foreach (var pair in entries.Where(pair=>pair.Key.StartsWith("runtime/",StringComparison.Ordinal)))
                 {
                     string target = Path.Combine(directory, pair.Key.Replace('/', Path.DirectorySeparatorChar));
                     if(target.Length>=260||Path.GetDirectoryName(target).Length>=248)throw new InvalidDataException("主题运行资源的缓存路径超过 Windows 限制，请缩短资源文件名或用户目录");
@@ -174,7 +174,7 @@ namespace Iris.Native
                 return new Dictionary<string, object> {
                     {"id", id}, {"name", Text(theme,"name")}, {"description",Text(theme,"description")}, {"version",Text(theme,"version")},
                     {"preview", BuildPreview(Map(window["background"]), interaction, logo, entries.Keys, baseUrl)}, {"bundle",new Dictionary<string,object>{{"hash",archiveHash},{"entry",baseUrl+"runtime/index.js"},{"styles",styles.Select(path=>baseUrl+path).ToArray()}}},
-                    {"theme",theme},{"bundleFile",file},{"manifestPath",Path.Combine(directory,"compiled","theme.json")}
+                    {"theme",theme},{"bundleFile",file}
                 };
             }
         }
@@ -184,16 +184,70 @@ namespace Iris.Native
             {
                 items.Clear();
                 if (Directory.Exists(bundledDirectory)) foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme")) Add(file);
-                string approvals = Path.Combine(userDirectory, "approved");
-                if (Directory.Exists(approvals)) foreach (string file in Directory.GetFiles(approvals, "*.iristheme"))
-                    try{if (File.Exists(file+".sha256") && File.ReadAllText(file+".sha256")==Hash(Bytes(file))) Add(file);}catch(Exception error){NativeLog.Write("Theme approval rejected: "+error.Message);}
-                return items.Values.Select(item => (object)new Dictionary<string, object>(item.Where(pair => pair.Key != "theme" && pair.Key != "manifestPath" && pair.Key != "bundleFile").ToDictionary(pair => pair.Key, pair => pair.Value))).ToArray();
+                LoadVerifiedDirectory(Path.Combine(userDirectory, "online"));
+                LoadVerifiedDirectory(Path.Combine(userDirectory, "approved"));
+                return items.Values.Select(item => (object)Summary(item)).ToArray();
             }
+        }
+        private void LoadVerifiedDirectory(string directory)
+        {
+            if (!Directory.Exists(directory)) return;
+            foreach (string file in Directory.GetFiles(directory, "*.iristheme"))
+                try
+                {
+                    string sidecar = file + ".sha256";
+                    if (File.Exists(sidecar) && String.Equals(File.ReadAllText(sidecar).Trim(), Hash(Bytes(file)), StringComparison.OrdinalIgnoreCase)) Add(file);
+                }
+                catch (Exception error) { NativeLog.Write("Theme approval rejected: " + error.Message); }
+        }
+        private static Dictionary<string, object> Summary(Dictionary<string, object> item)
+        {
+            return new Dictionary<string, object>(item.Where(pair => pair.Key != "theme" && pair.Key != "bundleFile").ToDictionary(pair => pair.Key, pair => pair.Value));
         }
         private void Add(string file) { try { var item = Read(file); items[Text(item, "id")] = item; } catch (Exception error) { NativeLog.Write("Theme bundle rejected: " + Path.GetFileName(file) + " " + error.Message); } }
         internal Dictionary<string, object> Theme(string id)
         {
             lock(items) { Dictionary<string,object> item; return items.TryGetValue(id,out item) ? Map(item["theme"]) : null; }
+        }
+        internal object[] InstallOnline(string expectedId, string expectedVersion, long expectedSize, string expectedSha256, byte[] snapshot)
+        {
+            if (String.IsNullOrEmpty(expectedId) || !Regex.IsMatch(expectedId, "^[a-z][a-z0-9-]{0,63}$") || expectedId == "none")
+                throw new InvalidDataException("线上主题 ID 无效");
+            if (expectedSize <= 0 || expectedSize > 64L * 1024L * 1024L)
+                throw new InvalidDataException("线上主题包大小超出限制");
+            if (String.IsNullOrEmpty(expectedSha256) || !Regex.IsMatch(expectedSha256, "^[a-f0-9]{64}$", RegexOptions.IgnoreCase))
+                throw new InvalidDataException("线上主题包 SHA-256 无效");
+            if (snapshot == null || snapshot.LongLength != expectedSize)
+                throw new InvalidDataException("主题包文件大小校验失败");
+            string actualHash = Hash(snapshot);
+            if (!String.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("主题包 SHA-256 校验失败");
+            var item = Read(expectedId + ".iristheme", snapshot);
+            if (!String.Equals(Text(item, "id"), expectedId, StringComparison.Ordinal) ||
+                !String.Equals(Text(item, "version"), expectedVersion, StringComparison.Ordinal))
+                throw new InvalidDataException("主题包元数据与线上列表不匹配");
+            lock (items)
+            {
+                string root = Path.Combine(userDirectory, "online");
+                Directory.CreateDirectory(root);
+                string target = Path.Combine(root, expectedId + ".iristheme");
+                string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(temporary, snapshot);
+                    if (File.Exists(target)) File.Replace(temporary, target, null); else File.Move(temporary, target);
+                }
+                finally
+                {
+                    if (File.Exists(temporary)) try { File.Delete(temporary); } catch { }
+                }
+                File.WriteAllText(target + ".sha256", actualHash);
+                string approvedBundle = Path.Combine(userDirectory, "approved", expectedId + ".iristheme");
+                if (File.Exists(approvedBundle)) try { File.Delete(approvedBundle); } catch { }
+                string approvedHash = approvedBundle + ".sha256";
+                if (File.Exists(approvedHash)) try { File.Delete(approvedHash); } catch { }
+                return Refresh();
+            }
         }
         internal void Import(string file, bool developerMode)
         {

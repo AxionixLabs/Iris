@@ -103,11 +103,6 @@ namespace Iris.Native
         internal event Action<string, string, long> DeviceRecordingStarted;
         internal event Action<Dictionary<string, object>> DeviceTasksChanged;
 
-        internal AndroidDeviceService(string analysisEndpoint = PhoneMonitorService.LocalSubmissionEndpoint)
-            : this(analysisEndpoint, new WindowsPlatformServices())
-        {
-        }
-
         internal AndroidDeviceService(string analysisEndpoint, IPlatformServices platform, bool startTracking = true)
         {
             if (platform == null) throw new ArgumentNullException("platform");
@@ -666,16 +661,6 @@ namespace Iris.Native
             };
         }
 
-        internal static string BuildEnvironmentInstallCommand(string winget, string packageId)
-        {
-            return WindowsDeviceToolProvider.BuildInstallCommand(winget, packageId);
-        }
-
-        internal static string BuildEnvironmentInstallCommand(string winget, string packageId, string version)
-        {
-            return WindowsDeviceToolProvider.BuildInstallCommand(winget, packageId, version);
-        }
-
         internal Dictionary<string, object> StartMonitor(string serial, string deviceName, IEnumerable<string> packages)
         {
             lock (deviceLifecycleGate)
@@ -824,26 +809,6 @@ namespace Iris.Native
             if (previous != null) previous.Dispose();
             current.Start();
             return current.State.ToDictionary(true);
-        }
-
-        internal Dictionary<string, object> GetMirrorState(string serial)
-        {
-            lock (gate)
-            {
-                if (mirrorSession == null)
-                    return new ScrcpyStreamState { Serial = serial }.ToDictionary(true);
-                ScrcpyStreamState state = mirrorSession.State;
-                if (!String.IsNullOrWhiteSpace(serial) && state.Serial != serial)
-                {
-                    ScrcpyStreamState waiting = new ScrcpyStreamState
-                    {
-                        Serial = serial,
-                        Error = "等待切换设备"
-                    };
-                    return waiting.ToDictionary(false);
-                }
-                return state.ToDictionary(true);
-            }
         }
 
         internal Dictionary<string, object> StopMirror(string serial)

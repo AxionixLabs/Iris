@@ -519,8 +519,6 @@ namespace Iris.Native
                 return new Size(520, 168);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
                 return new Size(1180, 900);
-            if (String.Equals(type, "monitor-frame-editor", StringComparison.Ordinal))
-                return new Size(1120, 820);
             return new Size(760, 560);
         }
 
@@ -532,8 +530,6 @@ namespace Iris.Native
                 return new Size(420, 147);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
                 return new Size(760, 620);
-            if (String.Equals(type, "monitor-frame-editor", StringComparison.Ordinal))
-                return new Size(760, 560);
             return new Size(520, 360);
         }
     }

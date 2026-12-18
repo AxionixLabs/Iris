@@ -100,6 +100,8 @@ namespace Iris.Native
             {
                 case "get_config": return GetConfig();
                 case "get_theme_packages": return form.GetThemePackages();
+                case "get_online_themes": return form.GetOnlineThemes();
+                case "install_online_theme": return form.InstallOnlineTheme(StringArg(args,0));
                 case "import_theme_package": return form.ImportThemePackage(requestOwner,sessionDebugMode);
                 case "export_theme_package": return form.ExportThemePackage(requestOwner,StringArg(args,0),sessionDebugMode);
                 case "get_pc_app_status": return pcLogs.GetAppStatus(StringArg(args, 0));
@@ -146,13 +148,11 @@ namespace Iris.Native
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2));
                 case "check_zentao_session": return zentao.CheckSession();
                 case "reconnect_zentao_session": return zentao.ReconnectSession();
-                case "set_window_opacity": return SetOpacity(Arg(args, 0));
                 case "choose_screenshot_output_dir": return form.ChooseScreenshotOutputDirectory(requestOwner);
                 case "choose_submission_images": return form.ChooseSubmissionImages(requestOwner);
                 case "stage_submission_image": return form.StageSubmissionImage(
                     StringArg(args, 0), StringArg(args, 1));
                 case "discard_staged_submission_image": return form.DiscardStagedSubmissionImage(StringArg(args, 0));
-                case "get_submission_image_data": return form.GetSubmissionImageData(StringArg(args, 0));
                 case "open_webview_dialog": return form.OpenWebViewDialog(
                     StringArg(args, 0), DictionaryArg(args, 1));
                 case "get_webview_dialog_context": return form.GetWebViewDialogContext(StringArg(args, 0));
@@ -199,7 +199,6 @@ namespace Iris.Native
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "start_android_screen_mirror": return form.StartAndroidScreenMirror(StringArg(args, 0));
-                case "get_android_screen_mirror_state": return form.GetAndroidScreenMirrorState(StringArg(args, 0));
                 case "stop_android_screen_mirror": return form.StopAndroidScreenMirror(StringArg(args, 0));
                 case "start_external_scrcpy": return devices.StartExternalScrcpy(
                     StringArg(args, 0), StringArg(args, 1));
@@ -439,12 +438,6 @@ namespace Iris.Native
                 { "ok", false }, { "message", "仅调试模式可查看或修改测试包令牌配置" }
             };
             return save ? releases.SaveToken(token) : releases.GetTokenSettings();
-        }
-
-        private Dictionary<string, object> SetOpacity(object raw)
-        {
-            double value = form.SetWindowOpacity(raw, true);
-            return new Dictionary<string, object> { { "ok", true }, { "window_opacity", value } };
         }
 
         private void ConfigureAutomaticMonitor(Dictionary<string, object> settings)

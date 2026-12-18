@@ -1222,21 +1222,6 @@ namespace Iris.Package
                 if (disposing) hoverTimer.Dispose();
                 base.Dispose(disposing);
             }
-
-            private static void DrawButtonShadow(Graphics graphics, Rectangle buttonBounds)
-            {
-                for (int layer = 6; layer >= 1; layer--)
-                {
-                    Rectangle shadowBounds = buttonBounds;
-                    shadowBounds.Offset(0, 1);
-                    int expansion = layer / 3;
-                    shadowBounds.Inflate(expansion, expansion);
-                    int alpha = Math.Max(1, (int)Math.Round((4 + (7 - layer) * 3) * 0.3));
-                    using (GraphicsPath shadow = RoundedRectangle(shadowBounds, 17 + expansion))
-                    using (SolidBrush brush = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0)))
-                        graphics.FillPath(brush, shadow);
-                }
-            }
         }
 
         private sealed class ProgressTrack : Control

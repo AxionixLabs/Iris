@@ -1,4 +1,24 @@
 .scene-theme-setting {flex-direction:column;align-items:stretch;gap:12px}
+.scene-theme-setting>.scene-theme-header {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  width:100%;
+}
+.scene-theme-header-copy {
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  min-width:0;
+}
+.scene-theme-online-error {
+  font-size:var(--df-description-size);
+  font-weight:var(--df-description-weight);
+  line-height:var(--df-description-line-height);
+  color:var(--df-color-warning);
+}
 .scene-theme-setting .scene-theme-options {
   display:grid;
   grid-template-columns:repeat(auto-fill,minmax(144px,1fr));
@@ -31,6 +51,7 @@ html .app-shell .settings-page .scene-theme-option:is(.active,[aria-pressed="tru
 }
 .scene-theme-option:disabled {cursor:default;transform:none}
 .scene-theme-swatch {
+  position:relative;
   display:block;
   width:100%;
   aspect-ratio:16 / 10;
@@ -41,6 +62,78 @@ html .app-shell .settings-page .scene-theme-option:is(.active,[aria-pressed="tru
   background-size:cover;
   background-position:center;
   background-repeat:no-repeat;
+}
+.scene-theme-swatch.is-remote {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:radial-gradient(ellipse at 78% 20%,color-mix(in srgb,var(--df-accent) 20%,transparent),transparent 62%),var(--df-color-inset);
+}
+.scene-theme-remote-overlay {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:4px;
+  color:var(--df-ui-muted);
+}
+.scene-theme-remote-overlay svg {
+  color:var(--df-ui-accent-icon);
+}
+.scene-theme-remote-overlay small {
+  font-size:var(--df-description-size);
+  font-weight:var(--df-description-weight);
+  line-height:var(--df-description-line-height);
+  color:var(--df-text-description);
+}
+.scene-theme-swatch.is-remote-preview,
+.scene-theme-swatch.is-downloading {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.scene-theme-swatch.is-remote-preview::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:rgb(128 128 128 / 50%);
+  transition:background var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
+}
+.scene-theme-option:hover:not(:disabled) .scene-theme-swatch.is-remote-preview::after {
+  background:rgb(128 128 128 / 38%);
+}
+.scene-theme-swatch.is-downloading::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:rgb(128 128 128 / 62%);
+}
+.scene-theme-download-indicator {
+  position:relative;
+  z-index:1;
+  width:34px;
+  height:34px;
+  border-radius:999px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:color-mix(in srgb,var(--df-color-surface) 84%,transparent);
+  border:1px solid var(--df-color-border);
+  color:var(--df-ui-accent-icon);
+}
+.scene-theme-badge {
+  position:absolute;
+  top:6px;
+  right:6px;
+  z-index:1;
+  font-style:normal;
+  padding:2px 6px;
+  border-radius:999px;
+  background:var(--df-color-surface);
+  border:1px solid var(--df-accent-border);
+  color:var(--df-text-feature-body);
+  font-size:var(--df-description-size);
+  font-weight:var(--df-description-weight);
+  line-height:var(--df-description-line-height);
 }
 .scene-theme-name {
   display:flex;
@@ -67,12 +160,30 @@ html .app-shell .settings-page .scene-theme-option:is(.active,[aria-pressed="tru
   flex:none;
   color:var(--df-ui-accent-icon);
 }
+.scene-theme-action-icon {
+  flex:none;
+  color:var(--df-ui-accent-icon);
+}
+.scene-theme-action-icon.is-muted {
+  color:var(--df-ui-muted);
+}
+
+@keyframes iris-spin {
+  from {transform:rotate(0deg)}
+  to {transform:rotate(360deg)}
+}
+.spinning {
+  animation:iris-spin .85s linear infinite;
+  transform-origin:center;
+}
 
 @media (max-width:850px) {
   .scene-theme-setting {gap:var(--df-style-settings-scene-theme-setting-narrow-window-gap)}
   .scene-theme-setting .scene-theme-options {grid-template-columns:repeat(auto-fill,minmax(124px,1fr))}
 }
 @media (prefers-reduced-motion:reduce) {
-  .scene-theme-option {transition:none}
+  .scene-theme-option,
+  .scene-theme-swatch.is-remote-preview::after {transition:none}
   .scene-theme-option:hover:not(:disabled) {transform:none}
+  .spinning {animation:none}
 }

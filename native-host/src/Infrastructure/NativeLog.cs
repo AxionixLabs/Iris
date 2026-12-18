@@ -13,11 +13,6 @@ namespace Iris.Native
         private static string logPath = Path.Combine(directoryPath, "native.log");
 
         /// <summary>
-        /// 获取当前日志文件的完整路径。
-        /// </summary>
-        internal static string PathName { get { return logPath; } }
-
-        /// <summary>
         /// 重新指定本地日志目录，用于在平台路径初始化后切换至最终数据目录。
         /// </summary>
         internal static void Configure(string localDataDirectory)

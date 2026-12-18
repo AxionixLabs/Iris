@@ -141,11 +141,6 @@ namespace Iris.Native
             });
         }
 
-        internal static string BuildInstallCommand(string winget, string packageId)
-        {
-            return BuildInstallCommand(winget, packageId, "");
-        }
-
         internal static string BuildInstallCommand(string winget, string packageId, string version)
         {
             string versionArgument = String.IsNullOrWhiteSpace(version)

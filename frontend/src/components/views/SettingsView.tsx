@@ -2,20 +2,51 @@
 import {Button} from '../controls/Button'
 import {FontSizeField} from '../controls/FontSizeField'
 import {ThemeBrand} from '../../themes/ThemeBrand'
-import {themePackages,themePreviewVariables,normalizeThemePackage,sceneThemeValue} from '../../themes/themePackages'
+import {themePackages,themePreviewVariables,normalizeThemePackage} from '../../themes/themePackages'
+import type {OnlineThemeItem} from '../../themes/types'
 import {ReleaseTokenSetting} from '../ReleaseTokenSetting'
 import {ThemeBundleActions} from '../ThemeBundleActions'
-import {useSyncExternalStore} from 'react'
+import {useSyncExternalStore,type CSSProperties} from 'react'
 import {subscribeThemeCatalog,themeCatalogRevision} from '../../themes/themePackageRegistry'
-import { Camera, Check, ChevronDown, ChevronRight, Clipboard, Command, Eye, EyeOff, FolderOpen, Globe2, LoaderCircle, Moon, PackageSearch, Plus, Power, RefreshCw, Save, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Type, Video } from '../../themes/icons'
+import { Camera, Check, ChevronDown, ChevronRight, Clipboard, Command, Download, Eye, EyeOff, FolderOpen, Globe2, LoaderCircle, Moon, PackageSearch, Plus, Power, RefreshCw, Save, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Type, Video } from '../../themes/icons'
 
 
 type SettingsViewModel = Record<string, any>
 
 export function SettingsView({model}:{model:SettingsViewModel}) {
   useSyncExternalStore(subscribeThemeCatalog,themeCatalogRevision)
-  const {sceneThemeBusy,changeSceneTheme,appliedTheme,appliedScene}=model
+  const {sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme,appliedScene}=model
   const selectedTheme=normalizeThemePackage(appliedScene)
+  const remoteItems:OnlineThemeItem[] = Array.isArray(onlineThemes?.items) ? onlineThemes.items : []
+  const remoteById = new Map<string, OnlineThemeItem>(remoteItems.map(item => [item.id, item]))
+  const installedCards = Object.values(themePackages)
+    .sort((a, b) => (a.id === 'classic' ? -1 : b.id === 'classic' ? 1 : 0))
+    .map(local => {
+      const remote = remoteById.get(local.id)
+      const hasUpdate = !!remote && !!local.bundle?.hash && remote.sha256.toLowerCase() !== local.bundle.hash.toLowerCase()
+      return {
+        id: local.id,
+        name: local.name,
+        description: local.description,
+        installed: true as const,
+        hasUpdate,
+        size: remote?.size || 0,
+      }
+    })
+  const remoteOnlyCards = remoteItems
+    .filter(item => !Object.prototype.hasOwnProperty.call(themePackages, item.id))
+    .map(remote => ({
+      id: remote.id,
+      name: remote.name,
+      description: remote.description,
+      installed: false as const,
+      hasUpdate: false,
+      size: remote.size,
+      previewUrl: remote.previewUrls?.[appliedTheme==='light'?'light':'dark'] || remote.previewUrl || '',
+    }))
+  const themeCards:Array<{id:string;name:string;description:string;installed:boolean;hasUpdate:boolean;size:number;previewUrl?:string}> = [...installedCards, ...remoteOnlyCards]
+  const installingId = String(onlineThemes?.installingId || '')
+  const themePickerBusy = !!sceneThemeBusy || !!installingId
   const { settingsSection, setSettingsSection, config, changeTheme, updateFontSetting, formatFileSize, separateScreenBusy, changeSeparateScreenMode, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages } = model as any
   const updateButtonLabels: Record<string,string> = {
     checking: '检查中',
@@ -42,15 +73,52 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                   <button data-control="listItem" type="button" className={appliedTheme==='light'?'theme-option active':''} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button>
                 </div></div>
                 <div className="setting-row scene-theme-setting">
-                  <div><b>界面风格</b><span>{themePackages[selectedTheme].description}</span></div>
+                  <div className="scene-theme-header">
+                    <div className="scene-theme-header-copy">
+                      <b>界面风格</b>
+                      <span>{themePackages[selectedTheme]?.description || '简洁面板与 Windows 原生毛玻璃'}</span>
+                      {onlineThemes?.error && <small className="scene-theme-online-error">{onlineThemes.error}</small>}
+                    </div>
+                    <Button variant="icon" type="button" className="icon-btn" title="刷新线上主题列表" aria-label="刷新线上主题列表" disabled={!!onlineThemes?.loading} onClick={()=>void onlineThemes?.refresh()}>
+                      <RefreshCw size={14} className={onlineThemes?.loading?'spinning':''}/>
+                    </Button>
+                  </div>
                   <div className="scene-theme-options" role="group" aria-label="界面风格">
-                    {Object.values(themePackages).map(theme=>{
-                      const active=selectedTheme===theme.id
-                      return <button data-control="card" key={theme.id} type="button" className={active?'scene-theme-option active':'scene-theme-option'} aria-pressed={active} aria-disabled={sceneThemeBusy||undefined} disabled={sceneThemeBusy} onClick={()=>void changeSceneTheme(sceneThemeValue(theme.id))}>
-                        <i className={'scene-theme-swatch is-'+theme.id} style={themePreviewVariables(theme.id,appliedTheme)} aria-hidden="true"/>
+                    {themeCards.map(card=>{
+                      const active = card.installed && selectedTheme===card.id
+                      const downloading = installingId===card.id
+                      return <button data-control="card" key={card.id} type="button" title={card.description} className={active?'scene-theme-option active':'scene-theme-option'} aria-pressed={active} aria-busy={downloading||undefined} aria-disabled={themePickerBusy||undefined} disabled={themePickerBusy} onClick={()=>void selectSceneThemeCard(card.id,!card.installed,card.hasUpdate)}>
+                        {card.installed ? (
+                          <i className={downloading?'scene-theme-swatch is-'+card.id+' is-downloading':'scene-theme-swatch is-'+card.id} style={themePreviewVariables(card.id,appliedTheme)} aria-hidden="true">
+                            {downloading && (
+                              <span className="scene-theme-download-indicator" aria-hidden="true">
+                                <LoaderCircle size={16} className="spinning"/>
+                              </span>
+                            )}
+                            {downloading ? <em className="scene-theme-badge">下载中...</em> : card.hasUpdate ? <em className="scene-theme-badge">可更新</em> : null}
+                          </i>
+                        ) : card.previewUrl ? (
+                          <i className={downloading?'scene-theme-swatch is-remote-preview is-downloading':'scene-theme-swatch is-remote-preview'} style={{'--df-region-page':`url(${JSON.stringify(card.previewUrl)}) center / cover no-repeat, var(--df-color-inset)`} as CSSProperties} aria-hidden="true">
+                            <span className="scene-theme-download-indicator" aria-hidden="true">
+                              {downloading ? <LoaderCircle size={16} className="spinning"/> : <Download size={16}/>}
+                            </span>
+                            <em className="scene-theme-badge">{downloading ? '下载中...' : formatFileSize(card.size)}</em>
+                          </i>
+                        ) : (
+                          <i className="scene-theme-swatch is-remote" aria-hidden="true">
+                            <span className="scene-theme-remote-overlay">
+                              {downloading ? <LoaderCircle size={18} className="spinning"/> : <Download size={18}/>}
+                              <small>{downloading ? '下载中...' : formatFileSize(card.size)}</small>
+                            </span>
+                          </i>
+                        )}
                         <div className="scene-theme-name">
-                          <b>{theme.name}</b>
-                          {active&&<Check size={14} className="scene-theme-check" aria-hidden="true"/>}
+                          <b>{card.name}</b>
+                          {downloading ? <LoaderCircle size={14} className="spinning scene-theme-action-icon" aria-hidden="true"/>
+                            : card.hasUpdate ? <Download size={14} className="scene-theme-action-icon" aria-hidden="true"/>
+                            : active ? <Check size={14} className="scene-theme-check" aria-hidden="true"/>
+                            : !card.installed ? <Download size={14} className="scene-theme-action-icon is-muted" aria-hidden="true"/>
+                            : null}
                         </div>
                       </button>
                     })}

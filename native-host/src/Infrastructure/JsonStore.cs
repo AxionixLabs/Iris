@@ -65,11 +65,6 @@ namespace Iris.Native
         private readonly string userPath;
         private readonly Dictionary<string, object> defaults;
 
-        internal ConfigStore(string defaultPath)
-            : this(defaultPath, new WindowsPlatformPaths().UserDataDirectory)
-        {
-        }
-
         internal ConfigStore(string defaultPath, string userDirectory)
         {
             Directory.CreateDirectory(userDirectory);

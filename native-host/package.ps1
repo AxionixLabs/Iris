@@ -109,6 +109,12 @@ try {
 
     $launcherContent = [IO.File]::ReadAllText($launcherSource, [Text.Encoding]::UTF8).Replace('__IRIS_ASSEMBLY_VERSION__', $assemblyVersion)
     [IO.File]::WriteAllText($launcherBuildSource, $launcherContent, [Text.UTF8Encoding]::new($false))
+    $binThemesDir = Join-Path $binRoot 'frontend\dist\themes'
+    if (Test-Path -LiteralPath $binThemesDir) {
+        Get-ChildItem -LiteralPath $binThemesDir -Filter '*.iristheme' -File |
+            Where-Object { $_.Name -ine 'classic.iristheme' } |
+            Remove-Item -Force
+    }
     $packageInputs = @(
         (Join-Path $binRoot 'Iris.Native.exe'),
         (Join-Path $binRoot 'Iris.Updater.exe'),
@@ -126,9 +132,11 @@ try {
         $zip = [IO.Compression.ZipFile]::OpenRead($payload)
         try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-            foreach ($entry in @('Iris.Native.exe', 'Iris.Updater.exe', 'frontend/dist/index.html', 'version.json')) {
+            foreach ($entry in @('Iris.Native.exe', 'Iris.Updater.exe', 'frontend/dist/index.html', 'frontend/dist/themes/classic.iristheme', 'version.json')) {
                 if ($entries -cnotcontains $entry) { throw "Missing ZIP entry: $entry" }
             }
+            $extraThemes = @($entries | Where-Object { $_ -like 'frontend/dist/themes/*.iristheme' -and $_ -cne 'frontend/dist/themes/classic.iristheme' })
+            if ($extraThemes.Count) { throw "Unexpected bundled themes in release ZIP: $($extraThemes -join ', ')" }
             $reader = [IO.StreamReader]::new($zip.GetEntry('version.json').Open())
             try { $embedded = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($embedded.version -cne $version -or $embedded.channel -cne 'stable' -or

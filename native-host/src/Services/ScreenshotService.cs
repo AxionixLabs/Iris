@@ -24,11 +24,6 @@ namespace Iris.Native
         private List<Dictionary<string, object>> history;
         private string outputDirectory;
 
-        internal ScreenshotService(ConfigStore configStore)
-            : this(configStore, new WindowsPlatformPaths().DefaultScreenshotDirectory)
-        {
-        }
-
         internal ScreenshotService(ConfigStore configStore, string defaultDirectory)
         {
             config = configStore;

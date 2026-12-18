@@ -104,13 +104,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private bool quitting;
         private bool clipboardListenerRegistered;
         private bool screenshotActive;
-        private bool suspendAutoHide;
-        private bool autoHideOnDeactivate;
         private Dictionary<string, object> pendingScreenshot;
         private ScreenshotCapture pendingScreenshotCapture;
         private Task<Dictionary<string, object>> pendingScreenshotEncoding;
         private Stopwatch screenshotStartupTimer;
-        private DateTime focusGraceUntil = DateTime.MinValue;
         private string activeView = "settings";
         private bool mainWindowShown;
         private bool fullScreen;
@@ -118,7 +115,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private int phoneToolsActivated;
         private bool nativeBackdropActive;
         private bool nativeWindowMoveActive;
-        private bool externalActivationRequested;
         private bool startupActivationRequested;
         private bool deviceToolsActivationRequested;
         private double fullScreenScale = 1.0;
@@ -134,11 +130,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
         internal string DialogClipboardImageDirectory { get { return clipboard.ImageDirectory; } }
-
-        internal MainForm(bool showAfterLoad, bool runSelfTest, bool isPackagedApplication)
-            : this(showAfterLoad, runSelfTest, isPackagedApplication, new WindowsPlatformServices())
-        {
-        }
 
         private Func<bool> confirmUpdateStartup;
         private bool awaitingUpdateStartup;
@@ -159,6 +150,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             config = new ConfigStore(Path.Combine(root, "config.json"),
                 previewUpdate ? Path.Combine(root, "preview-data") : platform.Paths.UserDataDirectory);
             themePackages = new ThemePackageCatalog(Path.Combine(root,"frontend","dist"),Path.Combine(config.UserDirectory,"themes"));
+            onlineThemes = new OnlineThemeService(themePackages.Bundles, NotifyThemePackagesChanged);
             config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
             Dictionary<string, object> startupConfig = config.Get();
             object rawStartTab;
@@ -242,7 +234,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 NotifyWindowVisibility();
             };
             Resize += delegate { NotifyWindowVisibility(); };
-            Deactivate += OnWindowDeactivated;
             FormClosing += OnFormClosing;
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
@@ -691,7 +682,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             ready = true;
             Hide();
             ShowInTaskbar = true;
-            SetWindowOpacity(ConfigValue("window_opacity"), false);
             Opacity = 1.0;
             ApplyCurrentBackdrop();
             ReloadHotkeys();
@@ -776,8 +766,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private void RestoreStartupWindow()
         {
             // 根据已保存的原生配置决定启动时显露哪类窗口：React 异步恢复设置较晚，先显示主窗口再切分离模式会导致闪烁；显式热键/二次唤醒仍优先。
-            bool activateMain = externalActivationRequested || startupActivationRequested;
-            externalActivationRequested = false;
+            bool activateMain = startupActivationRequested;
             startupActivationRequested = false;
             if (phoneToolsActivated != 0 && ConfigBool("separate_screen_mode", true))
             {
@@ -1242,7 +1231,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (!ready || awaitingUpdateStartup)
             {
                 // WebView2 启动期间可能提前收到全局热键；暂存激活请求待导航完成后兑现，避免冷启动首次唤醒被丢弃。
-                externalActivationRequested = true;
                 startupActivationRequested = true;
                 NativeLog.Write("main window activation deferred; WebView2 not ready");
                 return;
@@ -1253,7 +1241,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             bool reconnectDevice = mainWindowShown && !Visible;
             mainWindowShown = true;
             NativeLog.Write("show main window");
-            autoHideOnDeactivate = false;
             RestoreMainWindowState();
             string focusScript = "window.focusSearch&&window.focusSearch(" +
                 (reconnectDevice ? "true" : "false") + ")";
@@ -1283,7 +1270,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (quitting) return;
             if (!ready)
             {
-                externalActivationRequested = true;
                 startupActivationRequested = true;
                 return;
             }
@@ -1432,7 +1418,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NativeLog.Write("show AI submission window");
             HideClipboardWindows();
             // 提单报告窗口刻意与隐藏的主 WebView 解耦；再次按下 AI 提单热键时优先复用已有弹窗，保留未完成草稿。
-            foreach (string dialogType in new[] { "monitor-frame-editor", "monitor-report", "monitor-confirm" })
+            foreach (string dialogType in new[] { "monitor-report", "monitor-confirm" })
             {
                 WebViewDialogForm existing = webViewDialogs.Values.FirstOrDefault(item =>
                     String.Equals(item.DialogType, dialogType, StringComparison.OrdinalIgnoreCase));
@@ -1588,7 +1574,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         private void ShowView(string script, bool activate, bool keepTopMost)
         {
-            focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
             TopMost = keepTopMost;
             Opacity = 1.0;
             ApplyCurrentBackdrop();
@@ -1806,7 +1791,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (screenshotActive || !Visible) return;
             CancelWindowTransition();
-            autoHideOnDeactivate = false;
             TopMost = false;
             if (WindowState != FormWindowState.Minimized) minimizedMainBounds = Bounds;
             WindowState = FormWindowState.Minimized;
@@ -1815,12 +1799,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private void ShowTrayWindow()
         {
             if (!ready || quitting || screenshotActive) return;
-            if (separateScreenMode)
-            {
-                // 设备等待与录制恢复状态均通过 Windows Toast 提示；托盘点击直接打开主详情窗口，而非恢复旧浮动状态窗。
-                ShowMainWindow();
-                return;
-            }
+            // 设备等待与录制恢复状态均通过 Windows Toast 提示；托盘点击直接打开主详情窗口，而非恢复旧浮动状态窗。
             ShowMainWindow();
         }
 
@@ -1874,7 +1853,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (!enabled)
             {
                 startupActivationRequested = false;
-                externalActivationRequested = false;
             }
             if (enabled == separateScreenMode)
                 return new Dictionary<string, object>
@@ -1914,7 +1892,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 if (preserveStartupActivation)
                 {
                     startupActivationRequested = false;
-                    externalActivationRequested = false;
                     ShowMainWindow();
                 }
                 NativeLog.Write("separate screen enabled without visible resize bounds=" + Bounds);
@@ -1976,11 +1953,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         internal Dictionary<string, object> ScheduleUpdate()
         {
             return updates.ScheduleApply();
-        }
-
-        internal Dictionary<string, object> ToggleFullscreen()
-        {
-            return ToggleFullscreen(null);
         }
 
         internal Dictionary<string, object> ToggleFullscreen(Dictionary<string, object> transitionOptions)
@@ -2144,11 +2116,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 });
         }
 
-        internal Dictionary<string, object> GetAndroidScreenMirrorState(string serial)
-        {
-            return devices.GetMirrorState(serial);
-        }
-
         internal Dictionary<string, object> StopAndroidScreenMirror(string serial)
         {
             return devices.StopMirror(serial);
@@ -2166,11 +2133,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         private Dictionary<string, object> RunDeviceRecordingAction(Func<Dictionary<string, object>> action)
         {
-            suspendAutoHide = true;
             try { return action(); }
             finally
             {
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(900);
                 if (Form.ActiveForm == this) ActivateWindow(false);
                 System.Windows.Forms.Timer release = new System.Windows.Forms.Timer();
                 release.Interval = 500;
@@ -2178,7 +2143,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 {
                     release.Stop();
                     release.Dispose();
-                    suspendAutoHide = false;
                     if (Visible && Form.ActiveForm == this) ActivateWindow(false);
                 };
                 release.Start();
@@ -2194,14 +2158,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         internal DialogResult ShowPlatformDialog(CommonDialog dialog, Form requestOwner)
         {
-            bool previousSuspend = suspendAutoHide;
-            suspendAutoHide = true;
-            try { return dialog.ShowDialog(requestOwner != null && !requestOwner.IsDisposed ? requestOwner : this); }
-            finally
-            {
-                suspendAutoHide = previousSuspend;
-                focusGraceUntil = DateTime.UtcNow.AddMilliseconds(500);
-            }
+            return dialog.ShowDialog(requestOwner != null && !requestOwner.IsDisposed ? requestOwner : this);
         }
 
         internal Dictionary<string, object> ChooseScreenshotOutputDirectory(Form requestOwner = null)
@@ -2345,36 +2302,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
         }
 
-        internal Dictionary<string, object> GetSubmissionImageData(string requestedPath)
-        {
-            try
-            {
-                string path = Path.GetFullPath((requestedPath ?? "").Trim());
-                FileInfo file = new FileInfo(path);
-                if (!file.Exists) throw new FileNotFoundException("补充图片不存在", path);
-                if (file.Length > 10L * 1024L * 1024L)
-                    throw new InvalidOperationException("补充图片不能超过 10 MiB");
-                string extension = Path.GetExtension(path).ToLowerInvariant();
-                string mediaType = extension == ".png" ? "image/png" :
-                    extension == ".jpg" || extension == ".jpeg" ? "image/jpeg" : "";
-                if (mediaType.Length == 0) throw new InvalidOperationException("补充图片格式不受支持");
-                using (FileStream input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                using (Image ignored = Image.FromStream(input, true, true)) { }
-                return new Dictionary<string, object>
-                {
-                    { "ok", true },
-                    { "data", "data:" + mediaType + ";base64," + Convert.ToBase64String(File.ReadAllBytes(path)) }
-                };
-            }
-            catch (Exception exception)
-            {
-                return new Dictionary<string, object>
-                {
-                    { "ok", false }, { "message", "无法预览补充图片：" + exception.Message }
-                };
-            }
-        }
-
         private static Dictionary<string, object> SubmissionImageItem(string path, string displayName)
         {
             FileInfo file = new FileInfo(path);
@@ -2467,8 +2394,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         }
 
         private readonly ThemePackageCatalog themePackages;
+        private readonly OnlineThemeService onlineThemes;
         internal string ThemeCacheDirectory {get{return themePackages.Bundles.CacheRoot;}}
         internal object GetThemePackages(){return new Dictionary<string,object>{{"ok",true},{"items",themePackages.Bundles.Refresh()}};}
+        internal object GetOnlineThemes(){return onlineThemes.GetThemes();}
+        internal object InstallOnlineTheme(string id){return onlineThemes.InstallTheme(id);}
         internal object ImportThemePackage(Form owner,bool debugMode)
         {
             if(InvokeRequired)return Invoke(new Func<object>(()=>ImportThemePackage(owner,debugMode)));
@@ -2486,6 +2416,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         }
         internal void NotifyThemePackagesChanged()
         {
+            if(IsDisposed||!IsHandleCreated)return;
+            if(InvokeRequired){BeginInvoke(new Action(NotifyThemePackagesChanged));return;}
             const string updated="{\"kind\":\"theme-packages-updated\"}";
             if(browser.CoreWebView2!=null)browser.CoreWebView2.PostWebMessageAsJson(updated);
             foreach(var window in webViewDialogs.Values.ToArray())if(window.CoreWebView!=null)window.CoreWebView.PostWebMessageAsJson(updated);
@@ -2720,14 +2652,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             catch { }
         }
 
-        private bool HasIrisFocus()
-        {
-            if (ContainsFocus) return true;
-            IntPtr foreground = NativeMethods.GetForegroundWindow();
-            return foreground == Handle || (foreground != IntPtr.Zero &&
-                NativeMethods.IsChild(Handle, foreground));
-        }
-
         private void Execute(string script)
         {
             if (!ready || browser.CoreWebView2 == null) return;
@@ -2782,29 +2706,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 }
                 catch { }
             }
-        }
-
-        private void OnWindowDeactivated(object sender, EventArgs args)
-        {
-            if (!ready || screenshotActive || suspendAutoHide || !autoHideOnDeactivate || !Visible) return;
-            int delay = DateTime.UtcNow < focusGraceUntil
-                ? Math.Max(30, (int)(focusGraceUntil - DateTime.UtcNow).TotalMilliseconds + 30)
-                : 30;
-            System.Windows.Forms.Timer check = new System.Windows.Forms.Timer();
-            check.Interval = Math.Min(1000, delay);
-            check.Tick += delegate
-            {
-                check.Stop();
-                check.Dispose();
-                if (!screenshotActive && !suspendAutoHide && autoHideOnDeactivate && Visible && !HasIrisFocus())
-                {
-                    IntPtr foreground = NativeMethods.GetForegroundWindow();
-                    NativeLog.Write("auto hide after deactivate foreground=" + foreground);
-                    StopAndroidScreenMirror("");
-                    Hide();
-                }
-            };
-            check.Start();
         }
 
         private void SetupTray()
@@ -2868,6 +2769,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             aetherDisposeTimer.Stop();
             ShowInTaskbar = false;
             Hide();
+            try { if (onlineThemes != null) onlineThemes.Dispose(); } catch { }
             try { releases.Dispose(); } catch { }
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 platform.Hotkeys.Unregister(Handle, id);

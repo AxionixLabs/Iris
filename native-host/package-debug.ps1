@@ -88,6 +88,12 @@ try {
     }
     New-Item -ItemType Directory -Force -Path (Join-Path $staging 'frontend') | Out-Null
     Copy-Item -LiteralPath (Join-Path $binRoot 'frontend\dist') -Destination (Join-Path $staging 'frontend\dist') -Recurse -Force
+    $stagingThemesDir = Join-Path $staging 'frontend\dist\themes'
+    if (Test-Path -LiteralPath $stagingThemesDir) {
+        Get-ChildItem -LiteralPath $stagingThemesDir -Filter '*.iristheme' -File |
+            Where-Object { $_.Name -ine 'classic.iristheme' } |
+            Remove-Item -Force
+    }
     Copy-Item -LiteralPath $runtimeSource -Destination (Join-Path $staging 'WebView2Runtime') -Recurse -Force
 
     @('@echo off', 'setlocal', 'cd /d "%~dp0"', 'if not exist "Iris.Native.exe" (', '  echo Iris.Native.exe is missing.', '  pause', '  exit /b 1', ')', 'start "Iris Debug" "%~dp0Iris.Native.exe"', 'endlocal'

@@ -308,6 +308,21 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async apply_update() { return {ok:true,message:'演示模式不会重启'} },
     async open_device_output_dir() { return {ok:true,message:'演示目录'} },
     async open_url() { return {ok:true} },
+    async get_online_themes() {
+      await delay(140)
+      return {
+        ok:true,
+        items:[
+          {id:'classic',name:'经典',description:'简洁面板与 Windows 原生毛玻璃',version:'4.0.0',size:73648,sha256:'4'.repeat(64),downloadUrl:'/iris/themes/classic.iristheme',previewUrl:'/src/themes/classic/assets/preview-light.svg',previewUrls:{dark:'/src/themes/classic/assets/preview-dark.svg',light:'/src/themes/classic/assets/preview-light.svg'}},
+          {id:'coast',name:'海岛',description:'海浪、岸线、鸟、船、树的动态场景',version:'4.0.0',size:2988950,sha256:'1'.repeat(64),downloadUrl:'/iris/themes/coast.iristheme',previewUrl:'/src/themes/coast/assets/preview-light.svg',previewUrls:{dark:'/src/themes/coast/assets/preview-dark.svg',light:'/src/themes/coast/assets/preview-light.svg'}},
+          {id:'lotus',name:'莲',description:'莲影为底，墨青与藕粉的静色主题',version:'1.0.0',size:275190,sha256:'2'.repeat(64),downloadUrl:'/iris/themes/lotus.iristheme',previewUrl:'/src/themes/lotus/assets/preview-light.webp',previewUrls:{dark:'/src/themes/lotus/assets/preview-dark.webp',light:'/src/themes/lotus/assets/preview-light.webp'}},
+        ],
+      }
+    },
+    async install_online_theme(id:string) {
+      await delay(280)
+      return {ok:true,id,version:'1.0.0',hash:'0'.repeat(64)}
+    },
     async minimize_window() { return {ok:true} },
     async close_window() { return {ok:true} },
     async toggle_fullscreen() { return {ok:true,fullscreen:false} },

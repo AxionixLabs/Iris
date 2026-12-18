@@ -45,14 +45,6 @@ namespace Iris.Native
         }
 
         /// <summary>
-        /// 在调试模式下设置版本号（默认需程序集开启调试可编辑标记）。
-        /// </summary>
-        internal static string SetDebugVersion(string requestedVersion)
-        {
-            return SetDebugVersion(requestedVersion, false);
-        }
-
-        /// <summary>
         /// 在程序集标记允许或用户显式解锁调试模式时，校验并覆盖写入本地版本号。
         /// </summary>
         internal static string SetDebugVersion(string requestedVersion, bool userUnlocked)
