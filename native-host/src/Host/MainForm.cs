@@ -1010,6 +1010,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     String.Equals(method, "install_release", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_device_info", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_device_imeis", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_records", StringComparison.Ordinal) ||
                     String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
@@ -2854,6 +2856,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private static object SummarizeRpcResponseForLog(string method, Dictionary<string, object> response)
         {
             if (response == null) return null;
+            if (method == "get_android_device_info" || method == "get_android_device_imeis") return new { ok = Get(response, "ok") };
             bool isClipboard = method.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0;
             if (!JsonUtil.BoolValue(Get(response, "ok"), false))
                 return isClipboard ? LogRedactor.Sanitize(response, true) : response;

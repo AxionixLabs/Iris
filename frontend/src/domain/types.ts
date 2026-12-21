@@ -9,7 +9,7 @@ export type Annotation = { type:'pen'|'arrow'|'rect'|'text'; x:number; y:number;
 export type ScreenshotHistoryItem = { id:string; time:string; width:number; height:number; copied?:boolean; saved?:boolean; original_preview_data?:string; annotated_preview_data?:string }
 /** Android 设备连接状态 */
 export type AndroidDeviceState = 'disconnected'|'unauthorized'|'connecting'|'device'|'offline'|'error'
-export type AndroidDevice = { serial:string; state:AndroidDeviceState; adb_state?:string; state_message?:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
+export type AndroidDevice = { serial:string; connection_revision?:number; system_version?:string; hardware_serial?:string; state:AndroidDeviceState; adb_state?:string; state_message?:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
 /** 手机监听录屏分段预览元信息 */

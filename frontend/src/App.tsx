@@ -45,6 +45,7 @@ import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submis
 import {AppHeader} from './components/layout/AppHeader'
 import {UpdateRestartButton} from './components/layout/UpdateRestartButton'
 import {AppSidebar} from './components/layout/AppSidebar'
+import {DeviceInfo} from './components/views/DeviceInfo'
 import {DeviceToolsView} from './components/views/DeviceToolsView'
 const loadScreenshotEditor = () => import('./components/screenshot/ScreenshotEditor')
 const loadClipboardView = () => import('./components/views/ClipboardView')
@@ -4138,7 +4139,9 @@ export default function App() {
                   <span className="device-selector-icon"><Smartphone size={18}/><i className={`device-state-dot ${deviceReady?'online':'offline'}`}/></span>
                   <div>
                     <span>当前设备 · {androidDevices.length ? `${androidDevices.length} 台设备` : !deviceDiscoveryReady?'正在检测':'未检测到设备'}</span>
-                    <b>{selectedDevice ? ([selectedDevice.manufacturer,selectedDevice.model].filter(Boolean).join(' ')||selectedDevice.serial) : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'等待设备连接'}</b>
+                    <div className="device-name"><b>{selectedDevice ? ([selectedDevice.manufacturer,selectedDevice.model].filter(Boolean).join(' ')||selectedDevice.serial) : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'等待设备连接'}</b>
+                      {deviceReady&&<DeviceInfo key={JSON.stringify([selectedDevice.serial,selectedDevice.connection_revision])} device={selectedDevice} apps={androidLogApps}/>}
+                    </div>
                   </div>
                 </div>
                 <div ref={deviceSelectRef} className={`device-select${deviceMenuOpen?' open':''}`}>

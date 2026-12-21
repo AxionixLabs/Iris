@@ -105,6 +105,18 @@ namespace Iris.Native
             }
         }
 
+        internal Dictionary<string, object> CopyDeviceIdentifier(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value) || value.Length > 256) return Result(false, "无效设备标识");
+            try
+            {
+                Clipboard.SetText(value);
+                lastSequence = NativeMethods.GetClipboardSequenceNumber();
+                return Result(true, "已复制");
+            }
+            catch (Exception) { return Result(false, "复制失败"); }
+        }
+
         /// <summary>
         /// 将指定历史条目重新写入系统剪贴板。
         /// </summary>

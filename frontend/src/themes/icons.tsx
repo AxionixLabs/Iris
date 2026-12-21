@@ -93,6 +93,7 @@ function themedIcon(role:ThemeIconRole) {
 
 export const ArrowUpRight = themedIcon('arrow-up-right')
 export const Bug = themedIcon('bug')
+export const Info = themedIcon('info')
 export const Camera = themedIcon('camera')
 export const Check = themedIcon('check')
 export const ChevronDown = themedIcon('chevron-down')

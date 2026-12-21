@@ -42,7 +42,7 @@ namespace Iris.Native
         internal static bool SensitiveKey(string key)
         {
             string name = Regex.Replace(key ?? "", "[^a-zA-Z0-9]", "").ToLowerInvariant();
-            return name.Contains("password") || name.Contains("passwd") || name == "pwd" ||
+            return name == "hardwareserial" || name == "imeis" || name.Contains("password") || name.Contains("passwd") || name == "pwd" ||
                 name.Contains("token") || name.Contains("secret") || name.Contains("credential") ||
                 name.Contains("authorization") || name.Contains("cookie") || name.EndsWith("apikey") ||
                 name == "key" || name == "privatekey" || name == "sessionid" || name.EndsWith("signature") ||
@@ -88,7 +88,7 @@ namespace Iris.Native
         internal static object RpcArguments(string method, object[] args)
         {
             object[] values = (object[])(args ?? new object[0]).Clone();
-            if (method == "save_release_token")
+            if (method == "save_release_token" || method == "copy_device_identifier")
                 for (int index = 0; index < values.Length; index++) values[index] = Hidden;
             if (method == "validate_zentao_config" || method == "save_zentao_config")
                 for (int index = 1; index < values.Length; index++) values[index] = Hidden;

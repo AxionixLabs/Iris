@@ -193,6 +193,9 @@ namespace Iris.Native
                 case "get_android_devices": return GetAndroidDevices(StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
                 case "get_window_visibility": return form.GetWindowVisibility();
+                case "get_android_device_info": return devices.GetDeviceInfo(StringArg(args, 0), false);
+                case "get_android_device_imeis": return devices.GetDeviceInfo(StringArg(args, 0), true);
+                case "copy_device_identifier": return clipboard.CopyDeviceIdentifier(StringArg(args, 0));
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
                 case "delete_android_log_records": return DeleteLogRecords(

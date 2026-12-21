@@ -38,7 +38,15 @@ export type ScreenshotNativeApi = {
   /** 选区位置和宽度相对于整个截图窗口的比例，原生端换算为虚拟桌面坐标。 */
   pin_screenshot:(png:string,left:number,top:number,width:number)=>Promise<{ok:boolean;message?:string}>
 }
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
+export type AndroidDeviceInfo = {
+  foreground_app?:{package:string;version:string} | null
+}
+type DeviceInfoApi = {
+  get_android_device_imeis:(serial:string)=>Promise<{ok:true;imeis:string[]}|{ok:false;message:string}>
+  get_android_device_info:(serial:string)=>Promise<({ok:true}&AndroidDeviceInfo)|{ok:false;message:string}>
+  copy_device_identifier:(value:string)=>Promise<{ok:boolean}>
+}
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<DeviceInfoApi & ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
 // 设备提单 RPC 末尾可选布尔参数：传入 false 表示明确忽略默认视频抽帧，原生宿主不得自动补帧兜底。
 export type DeviceSubmissionFrameChoice = boolean
 export type RecordsDialogMode = 'submission-records' | 'device-logs'

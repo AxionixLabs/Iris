@@ -1413,3 +1413,17 @@ html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
   border-style: dashed;
   box-shadow: var(--df-style-capture-screenshot-selection-base-shadow);
 }
+
+.device-name,#device-info header,#device-info dd:has(button){display:flex;align-items:center;gap:var(--df-button-gap)}
+.device-name .device-info-trigger,#device-info button{flex:none;width:24px;height:24px;padding:0}
+.device-info-trigger{anchor-name:--phone-info}
+#device-info{position:fixed;width:min(370px,94%);max-height:65%;overflow:auto;padding:var(--df-style-devices-device-selector-bar-base-padding)}
+@supports (left:anchor(left)){
+  #device-info{position-anchor:--phone-info;inset:auto;margin:0;top:clamp(2%,anchor(bottom),32%);left:clamp(2%,anchor(left),max(2%,96% - 370px))}
+}
+#device-info header{justify-content:space-between}
+#device-info dl{margin:0}
+.device-info-row{display:grid;grid-template-columns:5em minmax(0,1fr);gap:var(--df-button-gap);align-items:baseline;margin-top:var(--df-style-devices-device-selector-bar-base-gap)}
+.device-info-row dt{color:var(--df-ui-muted)}
+.device-info-row dd{margin:0;overflow-wrap:anywhere;min-width:0}
+#device-info dd:has(button){flex-wrap:wrap}

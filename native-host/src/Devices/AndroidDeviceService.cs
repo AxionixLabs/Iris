@@ -14,7 +14,7 @@ namespace Iris.Native
     /// <summary>
     /// Android 设备统一协调服务：聚合 ADB 设备发现、属性抓取、内嵌投屏、外置 scrcpy、日志录制与手机监听调度。
     /// </summary>
-    internal sealed class AndroidDeviceService : IDisposable
+    internal sealed partial class AndroidDeviceService : IDisposable
     {
         private const int ExternalScrcpyRetryLimit = 3;
         private sealed class CommandResult
@@ -27,7 +27,15 @@ namespace Iris.Native
 
         private sealed class DeviceDetails
         {
+            internal long Revision;
+            internal bool Refreshing;
             internal bool StaticLoaded;
+            internal string SystemVersion = "";
+            internal string HardwareSerial = "";
+            internal readonly object ImeiGate = new object();
+            internal string[] Imeis;
+            internal DateTime RetryImeiAt;
+            internal Dictionary<string, CachedAppVersion> Versions = new Dictionary<string, CachedAppVersion>();
             internal string Manufacturer = "";
             internal string Brand = "";
             internal string Model = "";
@@ -95,7 +103,6 @@ namespace Iris.Native
         private string automaticMonitorError = "";
         private bool deviceToolCacheClearing;
         private int disposed;
-        private readonly HashSet<string> deviceDetailsRefreshing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         internal event Action<string, bool, long> ExternalScrcpyExited;
         internal event Action<Dictionary<string, object>> RecordingInterrupted;
@@ -189,14 +196,27 @@ namespace Iris.Native
             return response;
         }
 
+        private DeviceDetails DetailsForConnection(string serial, long revision)
+        {
+            lock (gate)
+            {
+                if (revision == 0 || deviceManager.Current.ConnectionRevisionOf(serial) != revision) return null;
+                DeviceDetails details;
+                if (!deviceDetailsCache.TryGetValue(serial, out details) || details.Revision != revision)
+                    deviceDetailsCache[serial] = details = new DeviceDetails { Revision = revision };
+                return details;
+            }
+        }
+
         private void QueueDeviceDetails(string executable, Dictionary<string, object> device)
         {
             string serial = Value(device, "serial");
+            var cached = DetailsForConnection(serial, Convert.ToInt64(device["connection_revision"]));
+            if (cached == null) return;
             lock (gate)
             {
-                DeviceDetails cached;
-                if (deviceDetailsCache.TryGetValue(serial, out cached) && cached.StaticLoaded && cached.TelemetryAt != DateTime.MinValue) return;
-                if (!deviceDetailsRefreshing.Add(serial)) return;
+                if (cached.Refreshing || (cached.StaticLoaded && cached.TelemetryAt != DateTime.MinValue)) return;
+                cached.Refreshing = true;
             }
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -208,7 +228,7 @@ namespace Iris.Native
                     if (Volatile.Read(ref disposed) == 0 && handler != null) handler(DeviceSnapshotPayload(deviceManager.Current));
                 }
                 catch (Exception exception) { NativeLog.Write("device details refresh failed: " + exception.Message); }
-                finally { lock (gate) deviceDetailsRefreshing.Remove(serial); }
+                finally { lock (gate) cached.Refreshing = false; }
             });
         }
 
@@ -287,7 +307,7 @@ namespace Iris.Native
                 currentLogSerial = logSerial;
                 currentRecordingSerial = recordingSerial;
                 scrcpyRecording = recordingUsesScrcpy;
-                foreach (string serial in deviceDetailsCache.Keys.Where(serial => !deviceManager.Current.IsOnline(serial)).ToArray())
+                foreach (string serial in deviceDetailsCache.Keys.Where(serial => deviceManager.Current.ConnectionRevisionOf(serial) != deviceDetailsCache[serial].Revision).ToArray())
                     deviceDetailsCache.Remove(serial);
             }
             if (mirrorSerial.Length > 0 && !deviceManager.Current.IsOnline(mirrorSerial)) StopMirror(mirrorSerial);
@@ -374,7 +394,7 @@ namespace Iris.Native
                 .Cast<Match>()
                 .Select(match => match.Groups[1].Value.Trim())
                 .Where(packageName => Regex.IsMatch(packageName, @"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$"))
-                .Where(packageName => packageName.IndexOf("neewer", StringComparison.OrdinalIgnoreCase) >= 0)
+                .Where(IsTestPackage)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(packageName => packageName, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -652,6 +672,12 @@ namespace Iris.Native
             if (result.TimedOut) return Result(false, "安装测试包超时");
             if (result.ExitCode != 0 || !Regex.IsMatch(result.Output ?? "", @"(?m)^Success\s*$"))
                 return Result(false, Message(result, "安装测试包失败，请检查设备连接和安装授权"));
+            lock (gate)
+            {
+                DeviceDetails cached;
+                if (deviceDetailsCache.TryGetValue(serial, out cached))
+                    cached.Versions = new Dictionary<string, CachedAppVersion>();
+            }
             return Result(true, "测试包安装成功", apkPath);
         }
 
@@ -1586,24 +1612,13 @@ namespace Iris.Native
             bool forceDetails)
         {
             string serial = Value(device, "serial");
-            DeviceDetails details;
-            lock (gate)
-            {
-                if (!deviceDetailsCache.TryGetValue(serial, out details))
-                {
-                    details = new DeviceDetails();
-                    deviceDetailsCache[serial] = details;
-                }
-            }
+            var details = DetailsForConnection(serial, Convert.ToInt64(device["connection_revision"]));
+            if (details == null) return;
 
             if (forceDetails || !details.StaticLoaded)
             {
                 CommandResult properties = Run(executable, DeviceArgs(serial, "shell getprop"), 6000);
                 Dictionary<string, string> props = ParseProperties(properties.Output);
-                CommandResult resolution = Run(executable, DeviceArgs(serial, "shell wm size"), 5000);
-                Match size = Regex.Match(resolution.Output ?? "", @"Physical size:\s*(\d+x\d+)",
-                    RegexOptions.IgnoreCase);
-                if (!size.Success) size = Regex.Match(resolution.Output ?? "", @"(\d+x\d+)");
                 lock (gate)
                 {
                     details.Manufacturer = Property(props, "ro.product.manufacturer");
@@ -1612,9 +1627,21 @@ namespace Iris.Native
                     details.Product = First(Property(props, "ro.product.name"), Value(device, "product"));
                     details.AndroidVersion = Property(props, "ro.build.version.release");
                     details.Sdk = Property(props, "ro.build.version.sdk");
-                    details.Resolution = size.Success ? size.Groups[1].Value : "-";
+                    details.SystemVersion = First(Property(props, "ro.build.version.opporom"), Property(props, "ro.vivo.os.version"),
+                        Property(props, "ro.build.version.emui"), Property(props, "ro.mi.os.version.incremental"),
+                        Property(props, "ro.build.display.id"), Property(props, "ro.build.version.incremental"));
+                    details.HardwareSerial = First(Property(props, "ro.serialno"), Property(props, "ro.boot.serialno"));
                     details.StaticLoaded = true;
                 }
+                // 基础信息先到达界面，无需等待分辨率、电量和存储查询。
+                var handler = DevicesChanged;
+                if (!forceDetails && handler != null && deviceManager.Current.ConnectionRevisionOf(serial) == details.Revision)
+                    handler(DeviceSnapshotPayload(deviceManager.Current));
+                CommandResult resolution = Run(executable, DeviceArgs(serial, "shell wm size"), 5000);
+                Match size = Regex.Match(resolution.Output ?? "", @"Physical size:\s*(\d+x\d+)",
+                    RegexOptions.IgnoreCase);
+                if (!size.Success) size = Regex.Match(resolution.Output ?? "", @"(\d+x\d+)");
+                lock (gate) details.Resolution = size.Success ? size.Groups[1].Value : "-";
             }
 
             bool refreshTelemetry;
@@ -1651,7 +1678,13 @@ namespace Iris.Native
             DeviceDetails details;
             lock (gate)
             {
-                if (!deviceDetailsCache.TryGetValue(serial, out details)) return;
+                if (!deviceDetailsCache.TryGetValue(serial, out details) ||
+                    details.Revision != Convert.ToInt64(device["connection_revision"])) return;
+                if (details.StaticLoaded)
+                {
+                    device["system_version"] = details.SystemVersion;
+                    device["hardware_serial"] = details.HardwareSerial;
+                }
                 device["manufacturer"] = details.Manufacturer;
                 device["brand"] = details.Brand;
                 device["model"] = First(details.Model, Value(device, "model"), serial);

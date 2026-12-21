@@ -11,12 +11,12 @@ const delay = (milliseconds = 90) => new Promise(resolve => window.setTimeout(re
 const devices:AndroidDevice[] = [
   {
     serial:'MOCK-PIXEL-9-PRO', state:'device', manufacturer:'Google', brand:'google',
-    model:'Pixel 9 Pro', product:'caiman', android_version:'16', sdk:'36',
+    model:'Pixel 9 Pro', product:'caiman', android_version:'16', system_version:'BP2A.250605.031',hardware_serial:'MOCK-PIXEL-9-PRO', sdk:'36',
     resolution:'1344 x 2992', battery:'87%', storage:'92.4 GB / 128 GB', connection:'USB 3.2',
   },
   {
     serial:'192.168.50.28:5555', state:'device', manufacturer:'Xiaomi', brand:'xiaomi',
-    model:'Xiaomi 15', product:'dada', android_version:'15', sdk:'35',
+    model:'Xiaomi 15', product:'dada', android_version:'15', system_version:'OS2.0.105.0',hardware_serial:'MOCK-XIAOMI', sdk:'35',
     resolution:'1200 x 2670', battery:'64%', storage:'176.8 GB / 256 GB', connection:'无线调试',
   },
 ]
@@ -242,6 +242,15 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async copy_clipboard_item() { return {ok:true,message:'演示记录已复制'} },
     async clear_clipboard_history() { return {ok:true,message:'演示记录已清空'} },
     async get_android_devices() { await delay(); return {ok:true,devices:[...devices],output_dir:'D:\\Iris Demo'} },
+    async get_android_device_info(serial:string) {
+      await delay()
+      return {ok:true as const,foreground_app:serial===devices[0].serial?{package:'com.neewer.home',version:'3.2.1'}:null}
+    },
+    async get_android_device_imeis(serial:string) {
+      await delay()
+      return {ok:true as const,imeis:serial===devices[0].serial?['490154203237518','123456789012347']:[]}
+    },
+    async copy_device_identifier(value:string) { await navigator.clipboard.writeText(value); return {ok:true} },
     async get_android_log_apps() { await delay(70); return {ok:true,apps:[...applications]} },
     async get_android_log_records(serial:string) {
       await delay(70)
