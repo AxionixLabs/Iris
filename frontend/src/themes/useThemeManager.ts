@@ -84,7 +84,7 @@ export function useThemeManager<T extends ThemeConfig>(config:T,setConfig:Dispat
     return {id:manifest.id,tone:view.tone,manifest,runtime,...system,scene:sceneThemeValue(manifest.id),Scene:runtime.Scene,entrance,
       variables:{...resolveFontVariables(config),...resolveThemeVariables(manifest,view.tone),
         '--df-native-shell-alpha':'0.6','--df-native-panel-alpha':String(Math.max(0,Math.min(1,Number(config.window_opacity)||0)))}}
-  },[config,view,system])
+  },[config.font_app_title_size,config.font_feature_title_size,config.font_feature_body_size,config.font_description_size,config.window_opacity,view,system])
   useLayoutEffect(()=>{
     const root=document.documentElement
     root.dataset.sceneTheme=resolved.scene;root.dataset.themePackage=resolved.id

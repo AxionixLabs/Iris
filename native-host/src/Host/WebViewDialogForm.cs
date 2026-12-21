@@ -61,7 +61,13 @@ namespace Iris.Native
             else if (IsScreenshotWindow)
                 Bounds = owner.GetScreenshotWindowBounds();
             else
-                ClientSize = SizeFor(type);
+            {
+                Rectangle area = Screen.PrimaryScreen.WorkingArea;
+                Size size = SizeFor(type);
+                ClientSize = new Size(
+                    Math.Min(size.Width, Math.Max(MinimumSize.Width, area.Width - 40)),
+                    Math.Min(size.Height, Math.Max(MinimumSize.Height, area.Height - 40)));
+            }
             // 所有弹窗保持固定的原生合成模式（Opacity = 1.0），通过 DWM Cloaking 隐藏加载过程，避免首帧显露时切换 WS_EX_LAYERED 闪烁。
             Opacity = 1.0;
 
@@ -514,7 +520,7 @@ namespace Iris.Native
         private static Size SizeFor(string type)
         {
             if (type == "submission-records" || type == "device-logs") return new Size(630, 544);
-            if (type == "submission-decision") return new Size(760, 720);
+            if (type == "submission-decision") return new Size(820, 960);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
                 return new Size(520, 168);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))

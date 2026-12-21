@@ -4,7 +4,7 @@
  * 跨页面状态同步、原生宿主事件桥接、WebCodecs 实时投屏解码、全屏截图标注及 AI 缺陷提单流水线编排。
  */
 import {Button} from './components/controls/Button'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowUpRight, Camera, Check, ChevronDown, CircleAlert, FileText, History as HistoryIcon, LoaderCircle, Monitor, Power, Radio, RefreshCw, Smartphone, Sparkles, Terminal, Trash2, X } from './themes/icons'
 import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, loadUpdatePreviewPreference, normalizeAiPromptTemplates, resolveFooterUpdate, saveMainViewState, saveUpdatePreviewPreference, uiFeatureVisibility } from './app/config'
@@ -38,19 +38,25 @@ import {actualResultImageCount,actualResultImageRequiredMessage} from './domain/
 import {submissionActivityTime} from './domain/submissions'
 import {reconcileSubmissionWait,submissionWaitView} from './domain/submissionWait'
 import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submissions/pollSubmission'
-import {ScreenshotEditor} from './components/screenshot/ScreenshotEditor'
 import {AppHeader} from './components/layout/AppHeader'
 import {UpdateRestartButton} from './components/layout/UpdateRestartButton'
 import {AppSidebar} from './components/layout/AppSidebar'
-import {ClipboardView} from './components/views/ClipboardView'
-import {SettingsView} from './components/views/SettingsView'
 import {DeviceToolsView} from './components/views/DeviceToolsView'
-import {PcDesktopView} from './components/views/PcDesktopView'
-import {SystemDialogs} from './components/dialogs/SystemDialogs'
-import {SubmissionDecisionDialog} from './components/dialogs/SubmissionDecisionDialog'
-import {SubmissionRecordsDialog} from './components/dialogs/SubmissionRecordsDialog'
-import {DeviceLogDialogs} from './components/dialogs/DeviceLogDialogs'
-import {MonitorDialog} from './components/dialogs/MonitorDialog'
+const loadScreenshotEditor = () => import('./components/screenshot/ScreenshotEditor')
+const loadClipboardView = () => import('./components/views/ClipboardView')
+const loadSubmissionDecisionDialog = () => import('./components/dialogs/SubmissionDecisionDialog')
+const loadSubmissionRecordsDialog = () => import('./components/dialogs/SubmissionRecordsDialog')
+const loadDeviceLogDialogs = () => import('./components/dialogs/DeviceLogDialogs')
+const loadMonitorDialog = () => import('./components/dialogs/MonitorDialog')
+const ScreenshotEditor = lazy(() => loadScreenshotEditor().then(m => ({default: m.ScreenshotEditor})))
+const ClipboardView = lazy(() => loadClipboardView().then(m => ({default: m.ClipboardView})))
+const SettingsView = lazy(() => import('./components/views/SettingsView').then(m => ({default: m.SettingsView})))
+const PcDesktopView = lazy(() => import('./components/views/PcDesktopView').then(m => ({default: m.PcDesktopView})))
+const SystemDialogs = lazy(() => import('./components/dialogs/SystemDialogs').then(m => ({default: m.SystemDialogs})))
+const SubmissionDecisionDialog = lazy(() => loadSubmissionDecisionDialog().then(m => ({default: m.SubmissionDecisionDialog})))
+const SubmissionRecordsDialog = lazy(() => loadSubmissionRecordsDialog().then(m => ({default: m.SubmissionRecordsDialog})))
+const DeviceLogDialogs = lazy(() => loadDeviceLogDialogs().then(m => ({default: m.DeviceLogDialogs})))
+const MonitorDialog = lazy(() => loadMonitorDialog().then(m => ({default: m.MonitorDialog})))
 import {normalizeThemePackage,sceneThemeValue,themePackages,type SceneTheme} from './themes/themePackages'
 import {useOnlineThemes} from './themes/useOnlineThemes'
 import {useThemeManager} from './themes/useThemeManager'
@@ -297,6 +303,7 @@ export default function App() {
   const toastTimerRef = useRef<number|null>(null)
   const manualUpdateDownloadRef = useRef(false)
   const updateStateRequestRef = useRef(0)
+  const lastScreenshotDimRef = useRef('')
   const updateAnnotations = (next:Annotation[]|((current:Annotation[])=>Annotation[]), record=true) => {
     const current = annotationsRef.current
     const resolved = typeof next === 'function' ? next(current) : next
@@ -840,21 +847,45 @@ export default function App() {
       } catch {}
       if (active) setConfigReady(true)
       if (screenshotDialog) return
-      if (active) await refreshUpdateState(a)
-      try {
-        const history = await a.get_clipboard_history('')
-        if (active && history) setClips(history)
-      } catch {}
-      if (active) {
-        const online = await refreshZentaoSession(a)
-        if (active && online !== null) setZentaoConfigExpanded(!online)
+      if (clipboardDialog) {
+        try {
+          const history = await a.get_clipboard_history('')
+          if (active && history) setClips(history)
+        } catch {}
+        return
       }
+      if (dialogMode) return
+      await Promise.all([
+        refreshUpdateState(a),
+        (async () => {
+          try {
+            const history = await a.get_clipboard_history('')
+            if (active && history) setClips(history)
+          } catch {}
+        })(),
+        (async () => {
+          const online = await refreshZentaoSession(a)
+          if (active && online !== null) setZentaoConfigExpanded(!online)
+        })(),
+      ])
     }
     loadInitialData()
     return () => {
       active = false
     }
   }, [])
+  useEffect(() => {
+    if (dialogMode) return
+    const webview = window.chrome?.webview
+    if (!webview) return
+    const onMessage = (event:MessageEvent) => {
+      const message = event.data as {kind?:string;state?:UpdateState} | undefined
+      if (message?.kind === 'update-state-changed' && message.state?.status)
+        acceptUpdateState(message.state)
+    }
+    webview.addEventListener('message', onMessage)
+    return () => webview.removeEventListener('message', onMessage)
+  }, [dialogMode])
   useEffect(() => {
     if (dialogMode || (tab!=='settings' && tab!=='pc-desktop' && !manualUpdateDownloadRef.current)) return
     let pending = false
@@ -865,7 +896,9 @@ export default function App() {
       finally { pending = false }
     }
     void refresh()
-    const timer = window.setInterval(()=>void refresh(),updateState.status==='downloading'?500:2000)
+    const active = updateState.status==='checking' || updateState.status==='downloading' || updateState.status==='applying' || manualUpdateDownloadRef.current
+    if (!active) return
+    const timer = window.setInterval(()=>void refresh(),updateState.status==='downloading'?500:1500)
     return () => window.clearInterval(timer)
   },[dialogMode,tab,updateState.status])
   useEffect(() => {
@@ -1281,52 +1314,44 @@ export default function App() {
     return false
   }
   useEffect(() => {
-    if (!dialogMode || !configReady || !dialogId) return
-    if (clipboardDialog) {
-      let frame = 0
-      const firstFrame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => {
-          if (document.querySelector('.app-shell.clipboard-popup'))
-            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
-        })
-      })
-      return () => {
-        window.cancelAnimationFrame(firstFrame)
-        window.cancelAnimationFrame(frame)
-      }
-    }
-    if (screenshotDialog) return
-    if (submissionDecisionWindow) {
+    if (!dialogMode || !configReady || !dialogId || screenshotDialog) return
+    let selector = ''
+    if (clipboardDialog) selector = '.app-shell.clipboard-popup .clipboard-view'
+    else if (submissionDecisionWindow) {
       if (!submissionDecisionDialog) return
-      let paintedFrame=0
-      const frame=window.requestAnimationFrame(()=>{
-        paintedFrame=window.requestAnimationFrame(()=>{
-          if(document.querySelector('.submission-decision-window'))
-            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
-        })
-      })
-      return ()=>{window.cancelAnimationFrame(frame);window.cancelAnimationFrame(paintedFrame)}
-    }
-    if (recordsWindow) {
-      if (!(submissionRecordsWindow?submissionRecordsOpen:logRecordsDialog)) return
-      let paintedFrame=0
-      const frame=window.requestAnimationFrame(()=>{
-        paintedFrame=window.requestAnimationFrame(()=>{
-          if(document.querySelector('.records-window-backdrop .device-log-record-panel'))
-            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
-        })
-      })
-      return ()=>{window.cancelAnimationFrame(frame);window.cancelAnimationFrame(paintedFrame)}
-    }
-    if (!monitorDialog || !monitorSession) return
+      selector = '.submission-decision-window'
+    } else if (recordsWindow) {
+      if (!(submissionRecordsWindow ? submissionRecordsOpen : logRecordsDialog)) return
+      selector = '.records-window-backdrop .device-log-record-panel'
+    } else if (monitorDialog && monitorSession) {
+      selector = '.monitor-dialog-window'
+    } else return
+
+    let disposed = false
+    let firstFrame = 0
     let secondFrame = 0
-    const firstFrame = window.requestAnimationFrame(()=>{
-      secondFrame = window.requestAnimationFrame(()=>{
-        if (document.querySelector('.monitor-dialog-window'))
-          window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
+    let observer: MutationObserver | null = null
+    const notifyWhenReady = () => {
+      if (disposed || !document.querySelector(selector)) return false
+      observer?.disconnect()
+      observer = null
+      firstFrame = window.requestAnimationFrame(() => {
+        secondFrame = window.requestAnimationFrame(() => {
+          if (!disposed && document.querySelector(selector))
+            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
+        })
       })
-    })
+      return true
+    }
+    if (!notifyWhenReady()) {
+      observer = new MutationObserver(() => {
+        void notifyWhenReady()
+      })
+      observer.observe(document.body, {childList:true, subtree:true})
+    }
     return () => {
+      disposed = true
+      observer?.disconnect()
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
@@ -3907,6 +3932,14 @@ export default function App() {
   }
   const styleVariables = {...themeManager.variables,'--df-screenshot-history-height':`${clampPanelPercent(config.screenshot_history_height)}%`,'--df-window-scale':String(windowScale)} as React.CSSProperties
   useEffect(() => {
+    if (screenshotDialog) void loadScreenshotEditor()
+    else if (clipboardDialog) void loadClipboardView()
+    else if (submissionRecordsWindow) void loadSubmissionRecordsDialog()
+    else if (deviceLogsWindow) void loadDeviceLogDialogs()
+    else if (submissionDecisionWindow) void loadSubmissionDecisionDialog()
+    else if (dialogMode === 'monitor-confirm' || dialogMode === 'monitor-report') void loadMonitorDialog()
+  }, [dialogMode, screenshotDialog, clipboardDialog, submissionRecordsWindow, deviceLogsWindow, submissionDecisionWindow])
+  useEffect(() => {
     if (!screenshotDialog || !configReady) return
     // 通过浏览器计算包含 CSS 变量在内的主题遮罩底色 RGBA，供原生位图预览使用完全一致的半透明遮罩通道。
     const probe = document.createElement('canvas')
@@ -3922,6 +3955,9 @@ export default function App() {
     }
     const dim = context ? Array.from(context.getImageData(0,0,1,1).data) : [0,0,0,0]
     probe.remove()
+    const dimKey = dim.join(',')
+    if (lastScreenshotDimRef.current === dimKey) return
+    lastScreenshotDimRef.current = dimKey
     window.chrome?.webview?.postMessage({kind:'screenshot-renderer-ready',dialog_id:dialogId,capture_dim:dim})
   }, [screenshotDialog,configReady,themeManager.variables])
   const submissionDialogBug = submissionDecisionDialog?.response.outcome?.action === 'create_bug'
@@ -3972,7 +4008,7 @@ export default function App() {
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
   const footerUpdate = clipboardPopup ? null : resolveFooterUpdate(tab, updatePreview, updateState)
   return <ThemePackageProvider value={activeThemePackage} runtime={themeManager.runtime}>
-    {screenshotActive&&<ScreenshotEditor model={{
+    <Suspense fallback={null}>{screenshotActive&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef, pointerDown, pointerMove, pointerUp,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, screenshotHistoryLoading, screenshotHistoryId,
       openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop, screenshotToolbarRef,
@@ -3980,7 +4016,7 @@ export default function App() {
       updateAnnotations, annotations, annotationUndoRef, annotationRedoRef, undoAnnotations, redoAnnotations, saveShot, copyShot, handleCancelScreenshot,
       requestScreenshotAiSubmission, monitorBusy, annotationMode, textEditorView, textEditorRef, textInput, setTextInput, textInputRef,
       commitTextAnnotation, setTextEditorPoint, textEditorWidth, textEditorFontSize, toast, toastKind
-    }} />}    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
+    }} />}</Suspense>    {(!dialogMode||clipboardDialog)&&<div className={`app-shell theme-${activeTheme}${clipboardPopup ? ' clipboard-popup' : ''}${windowFullscreen&&!clipboardPopup ? ' window-fullscreen' : ''}${config.separate_screen_mode&&!clipboardPopup ? ' separate-screen-mode' : ''}${windowLayoutTransition ? ' window-layout-transition' : ''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
 
     {ThemeScene&&!clipboardPopup&&<ThemeScene key={themeManager.id} tone={activeTheme}
       entrance={themeManager.entrance}
@@ -3995,10 +4031,10 @@ export default function App() {
     <div className="body">
       <AppSidebar model={{tab, setClipboardPopup, setTab, openSettings}} />
       <main className="main">
-        {tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
+        <Suspense fallback={null}>{tab==='clipboard'&&<ClipboardView model={{filteredClips, setClipboardClearDialog, clipSearchRef, clipQuery, setClipQuery, clipQueryRef, scheduleClipSearch, refreshClips, clipGridRef, handleClipWheel, call, showToast}} />}
         {tab==='screenshot'&&<section className="view screenshot-view" data-scene-region="panel" data-scene-key="screenshot-entry" data-scene-decoration="none"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><Button variant="confirm" className="primary" onClick={takeShot}><Camera size={16}/>立即截图</Button></section>}
         {tab==='aether'&&<section className="view aether-page" aria-label="Aether"><div className="aether-viewport" data-scene-region="media" data-scene-key="aether-host"/></section>}
-        {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}
+        {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}</Suspense>
         {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
           screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-scene-region="media" data-scene-key="phone-screen">
@@ -4092,7 +4128,7 @@ export default function App() {
               </section>}
         />}
 
-                    {tab==='settings'&&<SettingsView model={{sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, irisProjects, irisProjectsLoading, irisProjectsError, loadIrisProjects, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}
+                    <Suspense fallback={null}>{tab==='settings'&&<SettingsView model={{sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, irisProjects, irisProjectsLoading, irisProjectsError, loadIrisProjects, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}</Suspense>
 
        </main>
        </div>
@@ -4110,11 +4146,13 @@ export default function App() {
          {uiFeatureVisibility.issueFeedback&&<span className="app-footer-meta"><span className="app-footer-feedback"><Button variant="normal" type="button" className="app-footer-feedback-trigger" aria-label="问题反馈联系人" aria-haspopup="true">问题反馈</Button><span className="app-footer-feedback-popover" role="menu" aria-label="问题反馈联系人"><span className="app-footer-feedback-title">反馈人员</span><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系蒋芊" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=1k5-tu9u101jaj')}>蒋芊</button><button data-control="listItem" type="button" role="menuitem" title="在钉钉中联系陈仕奇" onClick={()=>void call('open_dingtalk_contact','dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=d7eqvo9')}>陈仕奇</button></span></span></span>}</footer>
     </div>}
     {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow||submissionDecisionWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
-    {(!nativeRecordsAvailable||submissionRecordsWindow)&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
-    <DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />
+    <Suspense fallback={null}>
+    {(!nativeRecordsAvailable||submissionRecordsWindow)&&submissionRecordsOpen&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, setSubmissionRecordsOpen, submissionRecordsRestoreRef, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
+    {(logRecordsDialog||!!noTicketDetail)&&<DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
-    <MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />
-    <SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart}} />
+    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<MonitorDialog model={{dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />}
+    {(cacheClearDialog||clipboardClearDialog||environmentDialog||!!updateDialog)&&<SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart}} />}
+    </Suspense>
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><Button variant="icon" type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></Button>
     </div>}

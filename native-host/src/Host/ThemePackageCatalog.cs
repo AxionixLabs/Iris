@@ -12,11 +12,12 @@ namespace Iris.Native
         private readonly string directory;
         internal readonly ThemeBundleStore Bundles;
 
-        internal ThemePackageCatalog(string frontendDirectory, string userDirectory = null)
+        internal ThemePackageCatalog(string frontendDirectory, string userDirectory = null, string initialThemeId = null)
         {
             directory = Path.Combine(frontendDirectory, "themes");
             Bundles = new ThemeBundleStore(frontendDirectory, userDirectory);
-            Bundles.Refresh();
+            if (initialThemeId != null) Bundles.RefreshPriority(initialThemeId);
+            else Bundles.Refresh();
         }
 
         internal string NormalizeSelection(string selection)
@@ -91,6 +92,11 @@ namespace Iris.Native
             if (String.IsNullOrEmpty(id) || !Regex.IsMatch(id, "^[a-z][a-z0-9-]{0,63}$")) return false;
             manifest=Bundles.Theme(id);
             if(manifest!=null)return true;
+            if (!Bundles.FullRefreshCompleted && Bundles.EnsureThemeLoaded(id))
+            {
+                manifest = Bundles.Theme(id);
+                if (manifest != null) return true;
+            }
             string path = Path.Combine(directory, id, "theme.json");
             if (!File.Exists(path)) return false;
             try

@@ -29,10 +29,9 @@ function loadInitialTheme():Promise<InitialTheme>{
     webview?.addEventListener('message',onConfig)
     try{
       const beforeRead=revision
-      const fetched=await api.get_config()
+      const [fetched]=await Promise.all([api.get_config(),refreshThemeCatalog()])
       if(!fetched||typeof fetched!=='object'||Array.isArray(fetched))throw new Error('无法读取应用配置，请重新加载')
       config=beforeRead===revision?fetched:{...fetched,...config}
-      await refreshThemeCatalog()
       const includeScene=!new URLSearchParams(window.location.search).get('dialog')
       for(;;){
         const beforeLoad=revision

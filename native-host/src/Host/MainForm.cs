@@ -86,6 +86,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
         private readonly System.Windows.Forms.Timer updateRestartTimer;
+        private int themeWarmupQueued;
+        private System.Windows.Forms.Timer themeWarmupTimer;
+        private System.Windows.Forms.Timer screenshotPreloadTimer;
         private int activeRpcCalls;
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
         private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
@@ -150,10 +153,16 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             string root = AppDomain.CurrentDomain.BaseDirectory;
             config = new ConfigStore(Path.Combine(root, "config.json"),
                 previewUpdate ? Path.Combine(root, "preview-data") : platform.Paths.UserDataDirectory);
-            themePackages = new ThemePackageCatalog(Path.Combine(root,"frontend","dist"),Path.Combine(config.UserDirectory,"themes"));
-            onlineThemes = new OnlineThemeService(themePackages.Bundles, NotifyThemePackagesChanged);
             config.RemoveKeys("update_endpoint", "update_manifest_url", "auto_check_updates");
             Dictionary<string, object> startupConfig = config.Get();
+            object rawSceneTheme;
+            string startupSceneTheme = JsonUtil.StringValue(
+                startupConfig.TryGetValue("scene_theme", out rawSceneTheme) ? rawSceneTheme : null, "none");
+            themePackages = new ThemePackageCatalog(
+                Path.Combine(root, "frontend", "dist"),
+                Path.Combine(config.UserDirectory, "themes"),
+                startupSceneTheme);
+            onlineThemes = new OnlineThemeService(themePackages.Bundles, NotifyThemePackagesChanged);
             object rawStartTab;
             phoneToolsActivated = previewUpdate || String.Equals(
                 JsonUtil.StringValue(startupConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
@@ -184,6 +193,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 });
             };
             updates = new UpdateService(platform.Paths, ResolveUpdateEndpoint);
+            updates.StateChanged += OnUpdateStateChanged;
             updateRestartTimer = new System.Windows.Forms.Timer { Interval = 30000 };
             updateRestartTimer.Tick += delegate { TryRestartForIdleUpdate(); };
             releases = new ReleaseArtifactService(platform.Paths, devices);
@@ -707,10 +717,14 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
             ready = true;
             Hide();
-            ShowInTaskbar = true;
             Opacity = 1.0;
-            ApplyCurrentBackdrop();
-            ReloadHotkeys();
+            IntPtr handleBeforeTaskbar = Handle;
+            ShowInTaskbar = true;
+            if (Handle == handleBeforeTaskbar)
+            {
+                ApplyCurrentBackdrop();
+                ReloadHotkeys();
+            }
             if (!previewUpdate) SetupTray();
             if (awaitingUpdateStartup)
             {
@@ -756,7 +770,36 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     if (!ApplicationVersion.DebugVersionEditable) updateRestartTimer.Start();
                 }
             }
-            if (!selfTest) BeginInvoke(new Action(PreloadScreenshotWindow));
+            if (!selfTest)
+            {
+                themeWarmupTimer = new System.Windows.Forms.Timer { Interval = 400 };
+                themeWarmupTimer.Tick += delegate
+                {
+                    System.Windows.Forms.Timer timer = themeWarmupTimer;
+                    themeWarmupTimer = null;
+                    if (timer != null)
+                    {
+                        timer.Stop();
+                        timer.Dispose();
+                    }
+                    if (!quitting) QueueBackgroundThemeWarmup();
+                };
+                themeWarmupTimer.Start();
+
+                screenshotPreloadTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+                screenshotPreloadTimer.Tick += delegate
+                {
+                    System.Windows.Forms.Timer timer = screenshotPreloadTimer;
+                    screenshotPreloadTimer = null;
+                    if (timer != null)
+                    {
+                        timer.Stop();
+                        timer.Dispose();
+                    }
+                    if (!quitting && !screenshotActive) PreloadScreenshotWindow();
+                };
+                screenshotPreloadTimer.Start();
+            }
         }
 
         private void QueueInitialDeviceNotification()
@@ -955,6 +998,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     String.Equals(method, "reanalyze_pc_log_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "confirm_pc_log_analysis", StringComparison.Ordinal) ||
                     String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_theme_packages", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_online_themes", StringComparison.Ordinal) ||
+                    String.Equals(method, "install_online_theme", StringComparison.Ordinal) ||
                     String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
                     String.Equals(method, "get_release_latest", StringComparison.Ordinal) ||
                     String.Equals(method, "get_release_history", StringComparison.Ordinal) ||
@@ -986,7 +1032,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 response["result"] = asyncResult == null ? result : await asyncResult;
                 Dictionary<string, object> savedConfig = response["result"] as Dictionary<string, object>;
                 if (String.Equals(method, "save_config", StringComparison.Ordinal) && savedConfig != null)
-                    PostConfigChanged(savedConfig);
+                    PostConfigChanged(savedConfig, HasVisualConfigPatch(callArgs));
                 if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
                     router.ClearMonitorFrames();
             }
@@ -1000,7 +1046,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NativeLog.Event("rpc.complete", new Dictionary<string, object>
             {
                 { "id", requestId }, { "method", method }, { "elapsed_ms", rpcTimer.ElapsedMilliseconds },
-                { "response", LogRedactor.Sanitize(response, method.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0) }
+                { "response", SummarizeRpcResponseForLog(method, response) }
             });
             try { source.PostWebMessageAsJson(serializer.Serialize(response)); }
             catch (Exception exception) { NativeLog.Write("rpc.response.delivery_failed method=" + method + " error=" + exception); }
@@ -2452,7 +2498,38 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private readonly ThemePackageCatalog themePackages;
         private readonly OnlineThemeService onlineThemes;
         internal string ThemeCacheDirectory {get{return themePackages.Bundles.CacheRoot;}}
-        internal object GetThemePackages(){return new Dictionary<string,object>{{"ok",true},{"items",themePackages.Bundles.Refresh()}};}
+        internal object GetThemePackages()
+        {
+            if (!themePackages.Bundles.FullRefreshCompleted)
+            {
+                QueueBackgroundThemeWarmup();
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "items", themePackages.Bundles.GetLoadedSummaries() }
+                };
+            }
+            return new Dictionary<string, object> { { "ok", true }, { "items", themePackages.Bundles.Refresh() } };
+        }
+        private void QueueBackgroundThemeWarmup()
+        {
+            if (Interlocked.Exchange(ref themeWarmupQueued, 1) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (quitting) return;
+                    int beforeCount = themePackages.Bundles.GetLoadedSummaries().Length;
+                    object[] all = themePackages.Bundles.Refresh();
+                    if (!quitting && all.Length != beforeCount)
+                        NotifyThemePackagesChanged(false);
+                }
+                catch (Exception exception)
+                {
+                    NativeLog.Write("background theme warmup failed: " + exception.Message);
+                }
+            });
+        }
         internal object GetOnlineThemes(){return onlineThemes.GetThemes();}
         internal object InstallOnlineTheme(string id){return onlineThemes.InstallTheme(id);}
         internal object ImportThemePackage(Form owner,bool debugMode)
@@ -2472,11 +2549,16 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         }
         internal void NotifyThemePackagesChanged()
         {
+            NotifyThemePackagesChanged(true);
+        }
+        internal void NotifyThemePackagesChanged(bool reapplyBackdrop)
+        {
             if(IsDisposed||!IsHandleCreated)return;
-            if(InvokeRequired){BeginInvoke(new Action(NotifyThemePackagesChanged));return;}
+            if(InvokeRequired){BeginInvoke(new Action(delegate { NotifyThemePackagesChanged(reapplyBackdrop); }));return;}
             const string updated="{\"kind\":\"theme-packages-updated\"}";
             if(browser.CoreWebView2!=null)browser.CoreWebView2.PostWebMessageAsJson(updated);
             foreach(var window in webViewDialogs.Values.ToArray())if(window.CoreWebView!=null)window.CoreWebView.PostWebMessageAsJson(updated);
+            if(!reapplyBackdrop)return;
             ApplyCurrentBackdrop();
             foreach(var window in webViewDialogs.Values.ToArray())window.ApplyNativeWindowChrome();
         }
@@ -2700,6 +2782,16 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
         }
 
+        private void OnUpdateStateChanged(Dictionary<string, object> state)
+        {
+            if (state == null) return;
+            PostScreenMirrorMessage(new Dictionary<string, object>
+            {
+                { "kind", "update-state-changed" },
+                { "state", state }
+            });
+        }
+
         private void PostScreenMirrorMessage(Dictionary<string, object> message)
         {
             if (quitting || IsDisposed || Disposing) return;
@@ -2750,7 +2842,63 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
         }
 
-        private void PostConfigChanged(Dictionary<string, object> configValue)
+        private static bool HasVisualConfigPatch(object[] callArgs)
+        {
+            if (callArgs == null || callArgs.Length == 0) return false;
+            Dictionary<string, object> patch = callArgs[0] as Dictionary<string, object>;
+            if (patch == null) return false;
+            return patch.ContainsKey("theme") || patch.ContainsKey("scene_theme") ||
+                patch.ContainsKey("visual_mode") || patch.ContainsKey("window_opacity");
+        }
+
+        private static object SummarizeRpcResponseForLog(string method, Dictionary<string, object> response)
+        {
+            if (response == null) return null;
+            bool isClipboard = method.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!JsonUtil.BoolValue(Get(response, "ok"), false))
+                return isClipboard ? LogRedactor.Sanitize(response, true) : response;
+            object result = Get(response, "result");
+            Dictionary<string, object> resultMap = result as Dictionary<string, object>;
+            if (resultMap != null && resultMap.ContainsKey("ok") && !JsonUtil.BoolValue(Get(resultMap, "ok"), true))
+                return isClipboard ? LogRedactor.Sanitize(response, true) : response;
+            if (String.Equals(method, "get_clipboard_history", StringComparison.Ordinal) ||
+                String.Equals(method, "get_screenshot_history", StringComparison.Ordinal))
+            {
+                Array items = result as Array;
+                ICollection collection = result as ICollection;
+                int count = items != null ? items.Length : (collection != null ? collection.Count : -1);
+                return new Dictionary<string, object>
+                {
+                    { "kind", "rpc-result" }, { "id", Get(response, "id") }, { "ok", true },
+                    { "summary", count >= 0 ? "items=" + count : "summarized" }
+                };
+            }
+            if (String.Equals(method, "get_theme_packages", StringComparison.Ordinal) ||
+                String.Equals(method, "get_online_themes", StringComparison.Ordinal))
+            {
+                Array items = resultMap != null ? Get(resultMap, "items") as Array : null;
+                return new Dictionary<string, object>
+                {
+                    { "kind", "rpc-result" }, { "id", Get(response, "id") }, { "ok", true },
+                    { "summary", "themes=" + (items != null ? items.Length : 0) }
+                };
+            }
+            if (String.Equals(method, "get_config", StringComparison.Ordinal) ||
+                String.Equals(method, "save_config", StringComparison.Ordinal) ||
+                String.Equals(method, "get_webview_dialog_context", StringComparison.Ordinal) ||
+                String.Equals(method, "get_pending_screenshot", StringComparison.Ordinal) ||
+                String.Equals(method, "get_screenshot_history_item", StringComparison.Ordinal))
+            {
+                return new Dictionary<string, object>
+                {
+                    { "kind", "rpc-result" }, { "id", Get(response, "id") }, { "ok", true },
+                    { "summary", resultMap != null ? "keys=" + resultMap.Count : "summarized" }
+                };
+            }
+            return isClipboard ? LogRedactor.Sanitize(response, true) : response;
+        }
+
+        private void PostConfigChanged(Dictionary<string, object> configValue, bool refreshWindowChrome)
         {
             if (configValue == null || quitting) return;
             string message = serializer.Serialize(new Dictionary<string, object>
@@ -2763,7 +2911,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 try
                 {
-                    dialog.ApplyNativeWindowChrome();
+                    if (refreshWindowChrome) dialog.ApplyNativeWindowChrome();
                     if (dialog.CoreWebView != null)
                         dialog.CoreWebView.PostWebMessageAsJson(message);
                 }
@@ -2820,6 +2968,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (quitting) return;
             quitting = true;
             updateRestartTimer.Dispose();
+            updates.StateChanged -= OnUpdateStateChanged;
             updates.StopBackgroundChecks();
             CancelWindowTransition();
             Stopwatch shutdown = Stopwatch.StartNew();
@@ -2827,6 +2976,18 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             HideScreenshotWindows();
             ReleaseScreenshotCapture();
             clipboardTimer.Stop();
+            if (themeWarmupTimer != null)
+            {
+                themeWarmupTimer.Stop();
+                themeWarmupTimer.Dispose();
+                themeWarmupTimer = null;
+            }
+            if (screenshotPreloadTimer != null)
+            {
+                screenshotPreloadTimer.Stop();
+                screenshotPreloadTimer.Dispose();
+                screenshotPreloadTimer = null;
+            }
             deviceNotificationTimer.Stop();
             deviceNotificationTimer.Dispose();
             aetherDisposeTimer.Stop();

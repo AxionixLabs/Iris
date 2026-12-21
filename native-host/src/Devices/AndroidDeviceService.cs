@@ -41,6 +41,7 @@ namespace Iris.Native
         }
 
         private readonly object gate = new object();
+        private readonly object toolPathGate = new object();
         private readonly object deviceLifecycleGate = new object();
         private readonly string outputDirectory;
         private readonly Dictionary<string, string> applicationLabelCache =
@@ -110,9 +111,9 @@ namespace Iris.Native
             Directory.CreateDirectory(outputDirectory);
             toolProvider = platform.DeviceTools;
             desktop = platform.Desktop;
-            adbPath = toolProvider.FindAdb();
-            aaptPath = toolProvider.FindAapt();
-            scrcpyPath = toolProvider.FindScrcpy();
+            adbPath = "";
+            aaptPath = "";
+            scrcpyPath = "";
             childProcesses = platform.CreateProcessSupervisor();
             phoneMonitor = new PhoneMonitorService(
                 delegate { return EnsureAdb(); },
@@ -427,8 +428,8 @@ namespace Iris.Native
             string label = packageName;
             try
             {
-                if (String.IsNullOrWhiteSpace(aaptPath) || !File.Exists(aaptPath)) aaptPath = toolProvider.FindAapt();
-                if (!String.IsNullOrWhiteSpace(aaptPath))
+                string aapt = EnsureAapt();
+                if (!String.IsNullOrWhiteSpace(aapt))
                 {
                     CommandResult paths = Run(executable,
                         DeviceArgs(serial, "shell pm path " + Quote(packageName)), 5000);
@@ -437,7 +438,7 @@ namespace Iris.Native
                         .Select(match => match.Groups[1].Value.Trim())
                         .FirstOrDefault(path => path.EndsWith("/base.apk", StringComparison.OrdinalIgnoreCase)) ?? "";
                     if (remoteApk.Length > 0 && !Regex.IsMatch(remoteApk, @"\s"))
-                        label = ReadApplicationLabel(executable, serial, remoteApk, packageName);
+                        label = ReadApplicationLabel(executable, aapt, serial, remoteApk, packageName);
                 }
             }
             catch (Exception exception)
@@ -449,7 +450,7 @@ namespace Iris.Native
             return label;
         }
 
-        private string ReadApplicationLabel(string executable, string serial, string remoteApk,
+        private string ReadApplicationLabel(string executable, string aaptExecutable, string serial, string remoteApk,
             string fallback)
         {
             string temporaryDirectory = Path.Combine(Path.GetTempPath(), "Iris", "AppLabels",
@@ -469,7 +470,7 @@ namespace Iris.Native
                     archive.CreateEntryFromFile(manifest, "AndroidManifest.xml", CompressionLevel.NoCompression);
                     archive.CreateEntryFromFile(resources, "resources.arsc", CompressionLevel.NoCompression);
                 }
-                CommandResult badging = Run(aaptPath, "dump badging " + Quote(minimalApk), 10000);
+                CommandResult badging = Run(aaptExecutable, "dump badging " + Quote(minimalApk), 10000);
                 if (badging.TimedOut || badging.ExitCode != 0) return fallback;
                 Match match = Regex.Match(badging.Output ?? "", @"(?m)^application-label:'(.*)'\s*$");
                 if (!match.Success) return fallback;
@@ -587,25 +588,27 @@ namespace Iris.Native
 
         internal Dictionary<string, object> GetEnvironmentStatus()
         {
-            lock (gate)
+            string currentAdb = toolProvider.FindAdb();
+            string currentScrcpy = toolProvider.FindScrcpy();
+            lock (toolPathGate)
             {
-                adbPath = toolProvider.FindAdb();
-                scrcpyPath = toolProvider.FindScrcpy();
-                string ffmpeg = phoneMonitor.FindFfmpeg();
-                return new Dictionary<string, object>
-                {
-                    { "ok", true },
-                    { "winget_available", toolProvider.InstallerAvailable },
-                    { "installer_available", toolProvider.InstallerAvailable },
-                    { "tools", new object[]
-                        {
-                            EnvironmentToolState("adb", "ADB", adbPath),
-                            EnvironmentToolState("scrcpy", "scrcpy", scrcpyPath),
-                            EnvironmentToolState("ffmpeg", "FFmpeg", ffmpeg)
-                        }
-                    }
-                };
+                adbPath = currentAdb;
+                scrcpyPath = currentScrcpy;
             }
+            string ffmpeg = phoneMonitor.FindFfmpeg();
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "winget_available", toolProvider.InstallerAvailable },
+                { "installer_available", toolProvider.InstallerAvailable },
+                { "tools", new object[]
+                    {
+                        EnvironmentToolState("adb", "ADB", currentAdb),
+                        EnvironmentToolState("scrcpy", "scrcpy", currentScrcpy),
+                        EnvironmentToolState("ffmpeg", "FFmpeg", ffmpeg)
+                    }
+                }
+            };
         }
 
         internal Dictionary<string, object> InstallEnvironmentTool(string tool)
@@ -1859,16 +1862,32 @@ namespace Iris.Native
 
         private string EnsureAdb()
         {
-            if (!String.IsNullOrWhiteSpace(adbPath) && File.Exists(adbPath)) return adbPath;
-            adbPath = toolProvider.FindAdb();
-            return adbPath;
+            lock (toolPathGate)
+            {
+                if (!String.IsNullOrWhiteSpace(adbPath) && File.Exists(adbPath)) return adbPath;
+                adbPath = toolProvider.FindAdb();
+                return adbPath;
+            }
+        }
+
+        private string EnsureAapt()
+        {
+            lock (toolPathGate)
+            {
+                if (!String.IsNullOrWhiteSpace(aaptPath) && File.Exists(aaptPath)) return aaptPath;
+                aaptPath = toolProvider.FindAapt();
+                return aaptPath;
+            }
         }
 
         private string EnsureScrcpy()
         {
-            if (!String.IsNullOrWhiteSpace(scrcpyPath) && File.Exists(scrcpyPath)) return scrcpyPath;
-            scrcpyPath = toolProvider.FindScrcpy();
-            return scrcpyPath;
+            lock (toolPathGate)
+            {
+                if (!String.IsNullOrWhiteSpace(scrcpyPath) && File.Exists(scrcpyPath)) return scrcpyPath;
+                scrcpyPath = toolProvider.FindScrcpy();
+                return scrcpyPath;
+            }
         }
 
         private static Process CreateProcess(string executable, string arguments, bool redirect)

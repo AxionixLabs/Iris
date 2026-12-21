@@ -7,15 +7,31 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 
 namespace Iris.Native
 {
     // ZIP 仅作为传输容器而非脚本沙箱；只有随应用打包或开发者模式下显式导入的主题包允许执行场景脚本。
     internal sealed class ThemeBundleStore
     {
+        private sealed class CachedBundleEntry
+        {
+            internal long FileLength;
+            internal long FileLastWriteUtcTicks;
+            internal long SidecarLength;
+            internal long SidecarLastWriteUtcTicks;
+            internal string CacheDirectory;
+            internal Dictionary<string, object> Item;
+        }
+        private static readonly byte[] EmptyBytes = new byte[0];
+        private static readonly Regex JsonTokenPattern = new Regex("\"(?:\\\\.|[^\"\\\\])*\"|[{}\\[\\]]", RegexOptions.Compiled);
+        private readonly object refreshGate = new object();
         private readonly string bundledDirectory, userDirectory;
         internal readonly string CacheRoot;
         private readonly Dictionary<string, Dictionary<string, object>> items = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, CachedBundleEntry> fileCache = new Dictionary<string, CachedBundleEntry>(StringComparer.OrdinalIgnoreCase);
+        private volatile bool fullRefreshCompleted;
+        internal bool FullRefreshCompleted { get { return fullRefreshCompleted; } }
         internal ThemeBundleStore(string frontendDirectory, string userRoot = null)
         {
             bundledDirectory = Path.Combine(frontendDirectory, "themes");
@@ -26,6 +42,12 @@ namespace Iris.Native
         private static Dictionary<string, object> Map(object value) { return value as Dictionary<string, object> ?? new Dictionary<string, object>(); }
         private static string Text(Dictionary<string, object> value, string key) { object result; return value.TryGetValue(key, out result) ? JsonUtil.StringValue(result, "") : ""; }
         private static string Hash(byte[] bytes) { using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
+        private static string HashFile(string path)
+        {
+            using (FileStream stream = File.OpenRead(path))
+            using (SHA256 sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+        }
         private static void Fields(Dictionary<string,object> value,params string[] fields)
         {
             if(value==null||value.Count!=fields.Length||fields.Any(field=>!value.ContainsKey(field)))throw new InvalidDataException("主题包清单字段不兼容");
@@ -38,14 +60,19 @@ namespace Iris.Native
         private static Dictionary<string,object> Parse(byte[] bytes)
         {
             string text=new UTF8Encoding(false,true).GetString(bytes);var stack=new Stack<HashSet<string>>();
-            foreach(Match token in Regex.Matches(text,"\"(?:\\\\.|[^\"\\\\])*\"|[{}\\[\\]]")){
+            JavaScriptSerializer serializer=JsonUtil.CreateSerializer();
+            foreach(Match token in JsonTokenPattern.Matches(text)){
                 if(token.Value=="{")stack.Push(new HashSet<string>(StringComparer.Ordinal));
                 else if(token.Value=="[")stack.Push(null);
                 else if(token.Value=="}"||token.Value=="]"){if(stack.Count>0)stack.Pop();}
                 else{int next=token.Index+token.Length;while(next<text.Length&&Char.IsWhiteSpace(text[next]))next++;
-                    if(next<text.Length&&text[next]==':'&&stack.Count>0&&stack.Peek()!=null&&!stack.Peek().Add(JsonUtil.CreateSerializer().Deserialize<string>(token.Value)))throw new InvalidDataException("主题包 JSON 存在重复字段");}
+                    if(next<text.Length&&text[next]==':'&&stack.Count>0&&stack.Peek()!=null){
+                        string key=token.Value.IndexOf('\\')<0?token.Value.Substring(1,token.Value.Length-2):serializer.Deserialize<string>(token.Value);
+                        if(!stack.Peek().Add(key))throw new InvalidDataException("主题包 JSON 存在重复字段");
+                    }
+                }
             }
-            return JsonUtil.CreateSerializer().Deserialize<Dictionary<string,object>>(text);
+            return serializer.Deserialize<Dictionary<string,object>>(text);
         }
         private static bool Safe(string path)
         {
@@ -102,27 +129,65 @@ namespace Iris.Native
                 if (!preview.ContainsKey(tone)) preview[tone] = Text(background, tone);
             return preview;
         }
-        private Dictionary<string, object> Read(string file,byte[] snapshot=null)
+        private Dictionary<string, object> Read(string file, byte[] snapshot = null, string knownArchiveHash = null)
         {
-            byte[] bytes = snapshot??Bytes(file);
+            byte[] bytes = snapshot ?? Bytes(file);
             if (bytes.Length > 64 * 1024 * 1024) throw new InvalidDataException("主题包超过 64 MB");
-            string archiveHash = Hash(bytes);
+            string archiveHash = !String.IsNullOrEmpty(knownArchiveHash) ? knownArchiveHash : Hash(bytes);
             using (ZipArchive zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
             {
                 if (zip.Entries.Count > 1024) throw new InvalidDataException("主题包文件过多");
                 var entries = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                var entrySizes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var entryHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var buffer = new byte[65536];
                 long total = 0;
-                foreach (ZipArchiveEntry entry in zip.Entries)
+                using (SHA256 entrySha = SHA256.Create())
                 {
-                    if (!Safe(entry.FullName) || entries.ContainsKey(entry.FullName) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000) throw new InvalidDataException("主题包路径不安全或重复：" + entry.FullName);
-                    total += entry.Length;
-                    if (entry.Length > 32 * 1024 * 1024 || total > 128 * 1024 * 1024) throw new InvalidDataException("主题包解压大小超限");
-                    using (Stream input = entry.Open()) using (MemoryStream output = new MemoryStream())
+                    foreach (ZipArchiveEntry entry in zip.Entries)
                     {
-                        var buffer = new byte[8192]; int count;
-                        while ((count = input.Read(buffer, 0, buffer.Length)) > 0) { if (output.Length + count > entry.Length) throw new InvalidDataException("主题包文件长度不匹配"); output.Write(buffer, 0, count); }
-                        if (output.Length != entry.Length) throw new InvalidDataException("主题包文件不完整");
-                        entries.Add(entry.FullName, output.ToArray());
+                        if (!Safe(entry.FullName) || entrySizes.ContainsKey(entry.FullName) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000) throw new InvalidDataException("主题包路径不安全或重复：" + entry.FullName);
+                        total += entry.Length;
+                        if (entry.Length > 32 * 1024 * 1024 || total > 128 * 1024 * 1024) throw new InvalidDataException("主题包解压大小超限");
+                        bool keepBytes = String.Equals(entry.FullName, "manifest.json", StringComparison.OrdinalIgnoreCase) ||
+                            String.Equals(entry.FullName, "compiled/theme.json", StringComparison.OrdinalIgnoreCase) ||
+                            entry.FullName.StartsWith("runtime/", StringComparison.Ordinal);
+                        entrySha.Initialize();
+                        long actualLength = 0;
+                        using (Stream input = entry.Open())
+                        {
+                            if (keepBytes)
+                            {
+                                using (MemoryStream output = new MemoryStream((int)Math.Min(entry.Length, int.MaxValue)))
+                                {
+                                    int count;
+                                    while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                                    {
+                                        if (actualLength + count > entry.Length) throw new InvalidDataException("主题包文件长度不匹配");
+                                        actualLength += count;
+                                        output.Write(buffer, 0, count);
+                                        entrySha.TransformBlock(buffer, 0, count, null, 0);
+                                    }
+                                    if (actualLength != entry.Length) throw new InvalidDataException("主题包文件不完整");
+                                    entrySha.TransformFinalBlock(EmptyBytes, 0, 0);
+                                    entries.Add(entry.FullName, output.ToArray());
+                                }
+                            }
+                            else
+                            {
+                                int count;
+                                while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                                {
+                                    if (actualLength + count > entry.Length) throw new InvalidDataException("主题包文件长度不匹配");
+                                    actualLength += count;
+                                    entrySha.TransformBlock(buffer, 0, count, null, 0);
+                                }
+                                if (actualLength != entry.Length) throw new InvalidDataException("主题包文件不完整");
+                                entrySha.TransformFinalBlock(EmptyBytes, 0, 0);
+                            }
+                        }
+                        entrySizes.Add(entry.FullName, (int)actualLength);
+                        entryHashes.Add(entry.FullName, BitConverter.ToString(entrySha.Hash).Replace("-", "").ToLowerInvariant());
                     }
                 }
                 byte[] raw;
@@ -146,11 +211,13 @@ namespace Iris.Native
                 {
                     var record = Map(item); string path = Text(record, "path"), expected = Text(record, "sha256");
                     Fields(record,"path","size","sha256");
-                    if (!Safe(path) || !names.Add(path) || path == "manifest.json" || !entries.TryGetValue(path, out raw) || !Regex.IsMatch(expected, "^[a-f0-9]{64}$") || !(record["size"] is int) || (int)record["size"] != raw.Length || Hash(raw) != expected) throw new InvalidDataException("主题文件摘要不匹配：" + path);
+                    int actualSize;
+                    string actualEntryHash;
+                    if (!Safe(path) || !names.Add(path) || path == "manifest.json" || !entrySizes.TryGetValue(path, out actualSize) || !entryHashes.TryGetValue(path, out actualEntryHash) || !Regex.IsMatch(expected, "^[a-f0-9]{64}$") || !(record["size"] is int) || (int)record["size"] != actualSize || actualEntryHash != expected) throw new InvalidDataException("主题文件摘要不匹配：" + path);
                     if (!path.StartsWith("runtime/", StringComparison.Ordinal) && !path.StartsWith("source/", StringComparison.Ordinal) && path != "compiled/theme.json") throw new InvalidDataException("主题包包含未声明区域");
-                    records.Add(path, path + "\0" + expected + "\0" + raw.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0");
+                    records.Add(path, path + "\0" + expected + "\0" + actualSize.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0");
                 }
-                if (entries.Count != names.Count + 1 || Hash(Encoding.UTF8.GetBytes(String.Concat(records.Values))) != Text(manifest, "contentSha256")) throw new InvalidDataException("主题包内容摘要不匹配");
+                if (entrySizes.Count != names.Count + 1 || Hash(Encoding.UTF8.GetBytes(String.Concat(records.Values))) != Text(manifest, "contentSha256")) throw new InvalidDataException("主题包内容摘要不匹配");
                 if (!entries.TryGetValue("compiled/theme.json", out raw) || !entries.ContainsKey("runtime/index.js")) throw new InvalidDataException("主题包缺少运行入口");
                 var theme = Parse(raw);
                 if(identity.Any(pair=>!theme.ContainsKey(pair.Key)||!Object.Equals(pair.Value,theme[pair.Key])))throw new InvalidDataException("主题包编译清单身份不匹配");
@@ -166,7 +233,7 @@ namespace Iris.Native
                 {
                     string target = Path.Combine(directory, pair.Key.Replace('/', Path.DirectorySeparatorChar));
                     if(target.Length>=260||Path.GetDirectoryName(target).Length>=248)throw new InvalidDataException("主题运行资源的缓存路径超过 Windows 限制，请缩短资源文件名或用户目录");
-                    if (!File.Exists(target) || Hash(File.ReadAllBytes(target)) != Hash(pair.Value)) { Directory.CreateDirectory(Path.GetDirectoryName(target)); File.WriteAllBytes(target, pair.Value); }
+                    if (!File.Exists(target) || new FileInfo(target).Length != pair.Value.Length || !String.Equals(HashFile(target), entryHashes[pair.Key], StringComparison.OrdinalIgnoreCase)) { Directory.CreateDirectory(Path.GetDirectoryName(target)); File.WriteAllBytes(target, pair.Value); }
                 }
                 string baseUrl = "https://iris-themes.local/" + relative + "/";
                 string logo = theme.TryGetValue("assets", out value) ? Text(Map(value), "logo") : "";
@@ -178,25 +245,145 @@ namespace Iris.Native
                 };
             }
         }
-        internal object[] Refresh()
+        internal object[] GetLoadedSummaries()
         {
             lock (items)
-            {
-                items.Clear();
-                if (Directory.Exists(bundledDirectory)) foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme")) Add(file);
-                LoadVerifiedDirectory(Path.Combine(userDirectory, "online"));
-                LoadVerifiedDirectory(Path.Combine(userDirectory, "approved"));
                 return items.Values.Select(item => (object)Summary(item)).ToArray();
+        }
+        internal void RefreshPriority(string activeThemeId)
+        {
+            string normalized = String.IsNullOrEmpty(activeThemeId) || activeThemeId == "none" ? "classic" : activeThemeId;
+            var priorityNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "classic", normalized };
+            lock (refreshGate)
+            {
+                Dictionary<string, CachedBundleEntry> cacheSnapshot;
+                lock (items) cacheSnapshot = new Dictionary<string, CachedBundleEntry>(fileCache, StringComparer.OrdinalIgnoreCase);
+                var loadedItems = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+                var loadedCache = new Dictionary<string, CachedBundleEntry>(StringComparer.OrdinalIgnoreCase);
+                if (Directory.Exists(bundledDirectory))
+                    foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme"))
+                        if (priorityNames.Contains(Path.GetFileNameWithoutExtension(file)))
+                            AddBundledTo(file, cacheSnapshot, loadedItems, loadedCache, null);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "online"), cacheSnapshot, loadedItems, loadedCache, null, priorityNames);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "approved"), cacheSnapshot, loadedItems, loadedCache, null, priorityNames);
+                lock (items)
+                {
+                    foreach (var pair in loadedItems) items[pair.Key] = pair.Value;
+                    foreach (var pair in loadedCache) fileCache[pair.Key] = pair.Value;
+                }
+                if (!fullRefreshCompleted && !String.Equals(normalized, "classic", StringComparison.Ordinal) && Theme(normalized) == null)
+                    Refresh();
             }
         }
-        private void LoadVerifiedDirectory(string directory)
+        internal bool EnsureThemeLoaded(string id)
+        {
+            if (Theme(id) != null) return true;
+            if (fullRefreshCompleted) return false;
+            RefreshPriority(id);
+            if (Theme(id) != null) return true;
+            Refresh();
+            return Theme(id) != null;
+        }
+        internal object[] Refresh()
+        {
+            lock (refreshGate)
+            {
+                Dictionary<string, CachedBundleEntry> cacheSnapshot;
+                lock (items) cacheSnapshot = new Dictionary<string, CachedBundleEntry>(fileCache, StringComparer.OrdinalIgnoreCase);
+                var newItems = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+                var newCache = new Dictionary<string, CachedBundleEntry>(StringComparer.OrdinalIgnoreCase);
+                var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (Directory.Exists(bundledDirectory))
+                    foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme"))
+                        AddBundledTo(file, cacheSnapshot, newItems, newCache, seenFiles);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "online"), cacheSnapshot, newItems, newCache, seenFiles, null);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "approved"), cacheSnapshot, newItems, newCache, seenFiles, null);
+                lock (items)
+                {
+                    items.Clear();
+                    foreach (var pair in newItems) items[pair.Key] = pair.Value;
+                    fileCache.Clear();
+                    foreach (var pair in newCache) fileCache[pair.Key] = pair.Value;
+                    fullRefreshCompleted = true;
+                    return items.Values.Select(item => (object)Summary(item)).ToArray();
+                }
+            }
+        }
+        private void AddBundledTo(string file, Dictionary<string, CachedBundleEntry> cacheSnapshot, Dictionary<string, Dictionary<string, object>> targetItems, Dictionary<string, CachedBundleEntry> targetCache, HashSet<string> seenFiles)
+        {
+            try
+            {
+                var info = new FileInfo(file);
+                CachedBundleEntry cached;
+                if (cacheSnapshot.TryGetValue(file, out cached) &&
+                    cached.SidecarLength == -1 &&
+                    cached.FileLength == info.Length &&
+                    cached.FileLastWriteUtcTicks == info.LastWriteTimeUtc.Ticks &&
+                    Directory.Exists(cached.CacheDirectory))
+                {
+                    targetItems[Text(cached.Item, "id")] = cached.Item;
+                    targetCache[file] = cached;
+                    if (seenFiles != null) seenFiles.Add(file);
+                    return;
+                }
+                var item = Read(file);
+                string archiveHash = Text(Map(item["bundle"]), "hash");
+                targetItems[Text(item, "id")] = item;
+                targetCache[file] = new CachedBundleEntry
+                {
+                    FileLength = info.Length,
+                    FileLastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
+                    SidecarLength = -1,
+                    SidecarLastWriteUtcTicks = 0,
+                    CacheDirectory = Path.Combine(CacheRoot, archiveHash),
+                    Item = item
+                };
+                if (seenFiles != null) seenFiles.Add(file);
+            }
+            catch (Exception error) { NativeLog.Write("Theme bundle rejected: " + Path.GetFileName(file) + " " + error.Message); }
+        }
+        private void LoadVerifiedDirectoryTo(string directory, Dictionary<string, CachedBundleEntry> cacheSnapshot, Dictionary<string, Dictionary<string, object>> targetItems, Dictionary<string, CachedBundleEntry> targetCache, HashSet<string> seenFiles, HashSet<string> nameFilter)
         {
             if (!Directory.Exists(directory)) return;
             foreach (string file in Directory.GetFiles(directory, "*.iristheme"))
                 try
                 {
+                    if (nameFilter != null && !nameFilter.Contains(Path.GetFileNameWithoutExtension(file))) continue;
                     string sidecar = file + ".sha256";
-                    if (File.Exists(sidecar) && String.Equals(File.ReadAllText(sidecar).Trim(), Hash(Bytes(file)), StringComparison.OrdinalIgnoreCase)) Add(file);
+                    if (!File.Exists(sidecar)) continue;
+                    var info = new FileInfo(file);
+                    var sidecarInfo = new FileInfo(sidecar);
+                    CachedBundleEntry cached;
+                    if (cacheSnapshot.TryGetValue(file, out cached) &&
+                        cached.FileLength == info.Length &&
+                        cached.FileLastWriteUtcTicks == info.LastWriteTimeUtc.Ticks &&
+                        cached.SidecarLength == sidecarInfo.Length &&
+                        cached.SidecarLastWriteUtcTicks == sidecarInfo.LastWriteTimeUtc.Ticks &&
+                        Directory.Exists(cached.CacheDirectory))
+                    {
+                        targetItems[Text(cached.Item, "id")] = cached.Item;
+                        targetCache[file] = cached;
+                        if (seenFiles != null) seenFiles.Add(file);
+                        continue;
+                    }
+                    byte[] snapshot = Bytes(file);
+                    string snapshotHash = Hash(snapshot);
+                    if (String.Equals(File.ReadAllText(sidecar).Trim(), snapshotHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var item = Read(file, snapshot, snapshotHash);
+                        string archiveHash = Text(Map(item["bundle"]), "hash");
+                        targetItems[Text(item, "id")] = item;
+                        targetCache[file] = new CachedBundleEntry
+                        {
+                            FileLength = info.Length,
+                            FileLastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
+                            SidecarLength = sidecarInfo.Length,
+                            SidecarLastWriteUtcTicks = sidecarInfo.LastWriteTimeUtc.Ticks,
+                            CacheDirectory = Path.Combine(CacheRoot, archiveHash),
+                            Item = item
+                        };
+                        if (seenFiles != null) seenFiles.Add(file);
+                    }
                 }
                 catch (Exception error) { NativeLog.Write("Theme approval rejected: " + error.Message); }
         }
@@ -204,7 +391,6 @@ namespace Iris.Native
         {
             return new Dictionary<string, object>(item.Where(pair => pair.Key != "theme" && pair.Key != "bundleFile").ToDictionary(pair => pair.Key, pair => pair.Value));
         }
-        private void Add(string file) { try { var item = Read(file); items[Text(item, "id")] = item; } catch (Exception error) { NativeLog.Write("Theme bundle rejected: " + Path.GetFileName(file) + " " + error.Message); } }
         internal Dictionary<string, object> Theme(string id)
         {
             lock(items) { Dictionary<string,object> item; return items.TryGetValue(id,out item) ? Map(item["theme"]) : null; }
@@ -222,11 +408,11 @@ namespace Iris.Native
             string actualHash = Hash(snapshot);
             if (!String.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("主题包 SHA-256 校验失败");
-            var item = Read(expectedId + ".iristheme", snapshot);
+            var item = Read(expectedId + ".iristheme", snapshot, actualHash);
             if (!String.Equals(Text(item, "id"), expectedId, StringComparison.Ordinal) ||
                 !String.Equals(Text(item, "version"), expectedVersion, StringComparison.Ordinal))
                 throw new InvalidDataException("主题包元数据与线上列表不匹配");
-            lock (items)
+            lock (refreshGate)
             {
                 string root = Path.Combine(userDirectory, "online");
                 Directory.CreateDirectory(root);
@@ -246,26 +432,37 @@ namespace Iris.Native
                 if (File.Exists(approvedBundle)) try { File.Delete(approvedBundle); } catch { }
                 string approvedHash = approvedBundle + ".sha256";
                 if (File.Exists(approvedHash)) try { File.Delete(approvedHash); } catch { }
+                lock (items)
+                {
+                    fileCache.Remove(target);
+                    fileCache.Remove(approvedBundle);
+                }
                 return Refresh();
             }
         }
         internal void Import(string file, bool developerMode)
         {
             if (!developerMode) throw new InvalidOperationException("自定义主题包含可执行脚本，请在调试模式中导入可信来源的主题包");
-            byte[] snapshot=Bytes(file);var item = Read(file,snapshot); string id = Text(item,"id");
+            byte[] snapshot=Bytes(file); string snapshotHash = Hash(snapshot); var item = Read(file, snapshot, snapshotHash); string id = Text(item,"id");
             if (id == "classic") throw new InvalidOperationException("classic 为启动恢复主题，不能被导入包替换");
-            string root = Path.Combine(userDirectory,"approved"); Directory.CreateDirectory(root);
-            string target = Path.Combine(root,id+".iristheme"),temporary=target+".tmp"; File.WriteAllBytes(temporary,snapshot);
-            if (File.Exists(target)) File.Replace(temporary,target,null); else File.Move(temporary,target);
-            File.WriteAllText(target+".sha256",Hash(File.ReadAllBytes(target)));
-            Refresh();
+            lock (refreshGate)
+            {
+                string root = Path.Combine(userDirectory,"approved"); Directory.CreateDirectory(root);
+                string target = Path.Combine(root,id+".iristheme"),temporary=target+".tmp"; File.WriteAllBytes(temporary,snapshot);
+                if (File.Exists(target)) File.Replace(temporary,target,null); else File.Move(temporary,target);
+                File.WriteAllText(target+".sha256", snapshotHash);
+                lock (items) fileCache.Remove(target);
+                Refresh();
+            }
         }
         internal byte[] Export(string id,bool developerMode)
         {
             if(!developerMode)throw new InvalidOperationException("仅调试模式可导出主题包");
-            lock(items){
+            lock(refreshGate){
                 Refresh();Dictionary<string,object> item;
-                if(!items.TryGetValue(id,out item))throw new InvalidOperationException("当前主题包不可用");
+                lock(items){
+                    if(!items.TryGetValue(id,out item))throw new InvalidOperationException("当前主题包不可用");
+                }
                 byte[] bytes=Bytes(Text(item,"bundleFile"));
                 if(Hash(bytes)!=Text(Map(item["bundle"]),"hash"))throw new InvalidDataException("主题包在导出时已变化，请重试");
                 return bytes;

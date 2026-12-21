@@ -174,24 +174,68 @@ namespace Iris.Native
     internal static class DiagnosticLog
     {
         internal const long ArchiveBytes = 10L * 1024L * 1024L;
+        internal const int MaxArchiveFiles = 5;
         private static readonly int ProcessId = Process.GetCurrentProcess().Id;
+        private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+        private static readonly object MutexNameGate = new object();
+        private static readonly Dictionary<string, string> MutexNames =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private static string GetMutexName(string fullPath)
+        {
+            lock (MutexNameGate)
+            {
+                string cached;
+                if (MutexNames.TryGetValue(fullPath, out cached)) return cached;
+                // 按目标路径哈希生成跨进程命名 Mutex，避免多进程（如宿主与更新器）并发追加或归档时发生竞争。
+                using (SHA256 hash = SHA256.Create())
+                {
+                    cached = "Local\\Iris.Log." + BitConverter.ToString(hash.ComputeHash(
+                        Encoding.UTF8.GetBytes(fullPath.ToUpperInvariant()))).Replace("-", "");
+                }
+                MutexNames[fullPath] = cached;
+                return cached;
+            }
+        }
+
+        private static void PruneArchives(string archiveDirectory, string prefix)
+        {
+            try
+            {
+                FileInfo[] archives = new DirectoryInfo(archiveDirectory).GetFiles(prefix + "-*.log");
+                if (archives.Length <= MaxArchiveFiles) return;
+                Array.Sort(archives, delegate(FileInfo left, FileInfo right)
+                {
+                    return right.LastWriteTimeUtc.CompareTo(left.LastWriteTimeUtc);
+                });
+                for (int index = MaxArchiveFiles; index < archives.Length; index++)
+                {
+                    try { archives[index].Delete(); } catch { }
+                }
+            }
+            catch { }
+        }
 
         /// <summary>
-        /// 将脱敏后的日志记录追加到指定文件，达到归档阈值时按时间戳与 GUID 轮转至 Logs 子目录。
+        /// 将脱敏后的日志记录追加到指定文件，达到归档阈值时按时间戳与 GUID 轮转至 Logs 子目录并保留最近归档。
         /// </summary>
         internal static void Write(string path, string message)
         {
-            string safe = LogRedactor.Redact(message);
+            WriteSanitized(path, LogRedactor.Redact(message));
+        }
+
+        /// <summary>
+        /// 直接写入已完成脱敏的日志文本，避免调用方二次序列化解析。
+        /// </summary>
+        internal static void WriteSanitized(string path, string safeMessage)
+        {
+            string safe = safeMessage ?? "";
             string record = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz") + " pid=" + ProcessId +
                 " tid=" + Thread.CurrentThread.ManagedThreadId + " " + safe + Environment.NewLine;
             try
             {
                 string fullPath = Path.GetFullPath(path);
-                // 按目标路径哈希生成跨进程命名 Mutex，避免多进程（如宿主与更新器）并发追加或归档时发生竞争。
-                string mutexName;
-                using (SHA256 hash = SHA256.Create())
-                    mutexName = "Local\\Iris.Log." + BitConverter.ToString(hash.ComputeHash(
-                        Encoding.UTF8.GetBytes(fullPath.ToUpperInvariant()))).Replace("-", "");
+                string mutexName = GetMutexName(fullPath);
                 using (Mutex mutex = new Mutex(false, mutexName))
                 {
                     try { mutex.WaitOne(); } catch (AbandonedMutexException) { }
@@ -202,11 +246,13 @@ namespace Iris.Native
                         if (File.Exists(fullPath) && new FileInfo(fullPath).Length >= ArchiveBytes)
                         {
                             string archives = Path.Combine(directory, "Logs");
+                            string prefix = Path.GetFileNameWithoutExtension(fullPath);
                             Directory.CreateDirectory(archives);
-                            File.Move(fullPath, Path.Combine(archives, Path.GetFileNameWithoutExtension(fullPath) + "-" +
+                            File.Move(fullPath, Path.Combine(archives, prefix + "-" +
                                 DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N") + ".log"));
+                            PruneArchives(archives, prefix);
                         }
-                        File.AppendAllText(fullPath, record, new UTF8Encoding(false));
+                        File.AppendAllText(fullPath, record, Utf8NoBom);
                     }
                     finally { mutex.ReleaseMutex(); }
                 }
@@ -219,7 +265,7 @@ namespace Iris.Native
                     string fallback = Path.Combine(Path.GetTempPath(), "IrisLogs");
                     Directory.CreateDirectory(fallback);
                     File.AppendAllText(Path.Combine(fallback, "diagnostic-" + ProcessId + ".log"),
-                        "log write failed: " + LogRedactor.Redact(exception.Message) + Environment.NewLine + record, new UTF8Encoding(false));
+                        "log write failed: " + LogRedactor.Redact(exception.Message) + Environment.NewLine + record, Utf8NoBom);
                 }
                 catch { Debug.WriteLine("Iris diagnostic log could not be written"); }
             }

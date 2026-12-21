@@ -1196,7 +1196,7 @@ html.native-host .app-shell.theme-light.clipboard-popup{
 .submission-decision-facts>div.submission-decision-field{position:relative;box-sizing:border-box;padding:var(--df-style-submissions-submission-decision-facts-child-div-submission-decision-field-base-padding)}
 .submission-decision-field>span{position:absolute;top:-9px;left:10px;margin:0;padding:var(--df-style-submissions-submission-decision-field-child-span-base-padding);background:var(--df-dialog-control);color:var(--df-ui-strong);font-size:var(--df-description-size);font-weight:var(--df-description-weight);line-height:18px}
 .submission-decision-field p{margin:0;color:var(--df-ui-text);font-size:var(--df-feature-body-size);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
-.submission-decision-field textarea{width:100%;box-sizing:border-box;min-height:86px;padding:0;resize:vertical;font:inherit;font-size:var(--df-feature-body-size);line-height:1.55;outline:0}
+.submission-decision-field textarea{width:100%;box-sizing:border-box;min-height:86px;padding:var(--df-style-submissions-submission-decision-remark-textarea-base-padding,9px 10px);resize:vertical;font:inherit;font-size:var(--df-feature-body-size);line-height:1.55;outline:0}
 .submission-decision-field textarea:where(:not([data-control])){border:0;background:transparent;color:var(--df-ui-text)}
 .submission-decision-field textarea:focus:where(:not([data-control])){border:0;box-shadow:none}
 .submission-decision-field.submission-decision-steps-field{padding-bottom:var(--df-style-submissions-submission-decision-field-submission-decision-steps-field-base-padding-bottom)}.submission-decision-field.submission-decision-edit-field{display:flex;flex-direction:column;align-items:stretch;gap:var(--df-style-submissions-submission-decision-field-submission-decision-edit-field-base-gap);padding:var(--df-style-submissions-submission-decision-field-submission-decision-edit-field-base-padding)!important}.submission-decision-field.submission-decision-edit-field>small{align-self:flex-end;color:var(--df-ui-muted);font-size:var(--df-description-size)}
@@ -1206,7 +1206,7 @@ html.native-host .app-shell.theme-light.clipboard-popup{
 .submission-decision-field textarea{resize:none}
 .submission-decision-remark.submission-decision-field{position:relative;box-sizing:border-box;display:flex;flex-direction:column;align-items:stretch;gap:var(--df-style-submissions-submission-decision-remark-submission-decision-field-base-gap);margin-top:var(--df-style-submissions-submission-decision-remark-submission-decision-field-base-margin-top);padding:var(--df-style-submissions-submission-decision-remark-submission-decision-field-base-padding)}
 .submission-decision-remark.submission-decision-field>span{position:absolute;top:-9px;left:10px;margin:0;padding:var(--df-style-submissions-submission-decision-remark-submission-decision-field-child-span-base-padding);background:var(--df-dialog-control);color:var(--df-ui-strong);font-size:var(--df-feature-body-size);font-weight:var(--df-feature-body-weight);line-height:18px}
-.submission-decision-remark.submission-decision-field textarea{width:100%;box-sizing:border-box;min-height:86px;padding:0;resize:none;font:inherit;font-size:var(--df-feature-body-size);line-height:1.55;outline:0}
+.submission-decision-remark.submission-decision-field textarea{width:100%;box-sizing:border-box;min-height:86px;padding:var(--df-style-submissions-submission-decision-remark-textarea-base-padding,9px 10px);resize:none;font:inherit;font-size:var(--df-feature-body-size);line-height:1.55;outline:0}
 .submission-decision-remark.submission-decision-field textarea:where(:not([data-control])){border:0;background:transparent;color:var(--df-ui-text)}.submission-decision-remark.submission-decision-field textarea:focus:where(:not([data-control])){border:0;box-shadow:none}
 .submission-decision-field textarea::placeholder{font:inherit}
 .submission-decision-field textarea::placeholder{color:var(--df-ui-muted);opacity:1}.themed-dialog-root:is(.theme-light,.theme-dark) .submission-decision-field textarea::placeholder{color:var(--df-ui-muted);opacity:1}
@@ -1278,11 +1278,11 @@ html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
 
 /* Keep each echo field at its semantic line height. Long content scrolls in
    the textarea and never changes the dialog or field geometry. */
-.submission-decision-field textarea{overflow-y:auto;resize:none}
-.submission-decision-field.submission-decision-steps-field .submission-decision-autosize-steps{height:calc(var(--df-feature-body-size)*1.55*4);min-height:calc(var(--df-feature-body-size)*1.55*4);max-height:calc(var(--df-feature-body-size)*1.55*4);flex:0 0 auto}
-.submission-decision-field .submission-decision-autosize-expected,.submission-decision-field.submission-decision-edit-field .submission-decision-autosize-actual{height:calc(var(--df-feature-body-size)*1.55*3);min-height:calc(var(--df-feature-body-size)*1.55*3);max-height:calc(var(--df-feature-body-size)*1.55*3);flex:0 0 auto}
-.submission-decision-field.submission-decision-remark .submission-decision-autosize-remark{height:calc(var(--df-feature-body-size)*1.55*2);min-height:calc(var(--df-feature-body-size)*1.55*2);max-height:calc(var(--df-feature-body-size)*1.55*2);flex:0 0 auto}
-.pc-decision-step-row textarea{height:calc(var(--df-feature-body-size)*1.55*4);min-height:calc(var(--df-feature-body-size)*1.55*4);max-height:calc(var(--df-feature-body-size)*1.55*4);overflow-y:auto;resize:none;flex:0 0 auto}
+.submission-decision-field textarea{field-sizing:content;padding:var(--df-style-submissions-submission-decision-remark-textarea-base-padding,9px 10px);overflow-y:auto;resize:none}
+.submission-decision-field.submission-decision-steps-field .submission-decision-autosize-steps{height:auto;min-height:calc(var(--df-feature-body-size)*1.55*3 + 20px);max-height:calc(var(--df-feature-body-size)*1.55*12 + 20px);flex:0 0 auto}
+.submission-decision-field .submission-decision-autosize-expected,.submission-decision-field.submission-decision-edit-field .submission-decision-autosize-actual{height:auto;min-height:calc(var(--df-feature-body-size)*1.55*2 + 20px);max-height:calc(var(--df-feature-body-size)*1.55*10 + 20px);flex:0 0 auto}
+.submission-decision-field.submission-decision-remark .submission-decision-autosize-remark{height:auto;min-height:calc(var(--df-feature-body-size)*1.55*2 + 20px);max-height:calc(var(--df-feature-body-size)*1.55*8 + 20px);flex:0 0 auto}
+.pc-decision-step-row textarea{height:auto;min-height:calc(var(--df-feature-body-size)*1.55*2 + 20px);max-height:calc(var(--df-feature-body-size)*1.55*8 + 20px);field-sizing:content;overflow-y:auto;resize:none;flex:0 0 auto}
 
 /* Screenshot controls use the captured canvas as their real backdrop. Keep
    the image untouched and apply the liquid material only to the controls. */

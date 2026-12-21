@@ -43,6 +43,16 @@ namespace Iris.Native
         private string automaticRestartEndpoint = "";
         private int retryDelay = FirstRetryDelay;
 
+        internal event Action<Dictionary<string, object>> StateChanged;
+
+        private void NotifyStateChanged(Dictionary<string, object> snapshot)
+        {
+            Action<Dictionary<string, object>> handler = StateChanged;
+            if (handler == null || snapshot == null) return;
+            try { handler(snapshot); }
+            catch { }
+        }
+
         internal UpdateService(IPlatformPaths platformPaths, Func<string> updateEndpointProvider)
         {
             if (platformPaths == null) throw new ArgumentNullException("platformPaths");
@@ -147,6 +157,7 @@ namespace Iris.Native
             {
                 { "check_id", checkId }, { "endpoint", endpoint }, { "current_version", ApplicationVersion.Current }
             });
+            Dictionary<string, object> checkingSnapshot;
             lock (sync)
             {
                 if ((!background && backgroundRunning) || downloadRunning || status == "checking" ||
@@ -160,7 +171,9 @@ namespace Iris.Native
                 bytesReceived = 0;
                 totalBytes = 0;
                 packageUrl = "";
+                checkingSnapshot = Snapshot();
             }
+            NotifyStateChanged(checkingSnapshot);
 
             try
             {
@@ -182,6 +195,7 @@ namespace Iris.Native
                 string nextVersion = OptionalString(payload, "latestVersion");
                 if (!updateAvailable)
                 {
+                    Dictionary<string, object> result;
                     lock (sync)
                     {
                         availableVersion = nextVersion;
@@ -193,8 +207,10 @@ namespace Iris.Native
                         status = "up_to_date";
                         message = "当前已是最新版本";
                         LogCheckResult(checkId, timer);
-                        return Snapshot();
+                        result = Snapshot();
                     }
+                    NotifyStateChanged(result);
+                    return result;
                 }
                 if (String.IsNullOrWhiteSpace(nextVersion))
                     throw new InvalidDataException("更新接口缺少 latestVersion");
@@ -216,6 +232,8 @@ namespace Iris.Native
                         throw new InvalidDataException("该更新包启动验收失败，已保留当前版本");
                 }
 
+                Dictionary<string, object> finalResult;
+                bool notifyFinal = true;
                 lock (sync)
                 {
                     availableVersion = nextVersion;
@@ -230,12 +248,17 @@ namespace Iris.Native
                     if (background && comparison > 0)
                     {
                         if (backgroundTimer == null || !String.Equals(endpoint, UpdateEndpoint(), StringComparison.Ordinal))
+                        {
+                            notifyFinal = false;
                             return Snapshot();
+                        }
                         MarkDownloading();
                     }
                     LogCheckResult(checkId, timer);
-                    return Snapshot();
+                    finalResult = Snapshot();
                 }
+                if (notifyFinal) NotifyStateChanged(finalResult);
+                return finalResult;
             }
             catch (Exception exception)
             {
@@ -261,6 +284,8 @@ namespace Iris.Native
         internal Dictionary<string, object> StartDownload()
         {
             NativeLog.Write("update.download.requested");
+            Dictionary<string, object> snapshot;
+            Dictionary<string, object> failedSnapshot = null;
             lock (sync)
             {
                 if (downloadRunning || backgroundRunning)
@@ -278,11 +303,20 @@ namespace Iris.Native
                 {
                     status = "failed";
                     message = "更新包信息不完整，请重新检查";
-                    NativeLog.Event("update.download.skipped", Snapshot());
-                    return Snapshot();
+                    failedSnapshot = Snapshot();
+                    NativeLog.Event("update.download.skipped", failedSnapshot);
                 }
-                MarkDownloading();
+                else
+                {
+                    MarkDownloading();
+                    snapshot = Snapshot();
+                    goto Started;
+                }
             }
+            NotifyStateChanged(failedSnapshot);
+            return failedSnapshot;
+        Started:
+            NotifyStateChanged(snapshot);
             ThreadPool.QueueUserWorkItem(delegate { DownloadAndStage(); });
             return GetState();
         }
@@ -311,6 +345,7 @@ namespace Iris.Native
             string target;
             string version;
             bool scheduled;
+            Dictionary<string, object> applyingSnapshot;
             lock (sync)
             {
                 if (automatic && !AutomaticRestartReady)
@@ -325,7 +360,9 @@ namespace Iris.Native
                 version = availableVersion;
                 status = "applying";
                 message = "正在重启并应用更新";
+                applyingSnapshot = Snapshot();
             }
+            NotifyStateChanged(applyingSnapshot);
 
             try
             {
@@ -362,12 +399,15 @@ namespace Iris.Native
                 NativeLog.Write("update.apply.failed " + exception);
                 if (scheduled)
                 {
+                    Dictionary<string, object> rollbackSnapshot;
                     lock (sync)
                     {
                         status = "scheduled";
                         message = "更新将在下次启动时生效";
-                        return Result(false, "无法立即重启：" + exception.Message);
+                        rollbackSnapshot = Snapshot();
                     }
+                    NotifyStateChanged(rollbackSnapshot);
+                    return Result(false, "无法立即重启：" + exception.Message);
                 }
                 return Fail("无法应用更新：" + exception.Message);
             }
@@ -377,6 +417,7 @@ namespace Iris.Native
         internal Dictionary<string, object> ScheduleApply()
         {
             NativeLog.Write("update.schedule.requested");
+            Dictionary<string, object> scheduledSnapshot;
             lock (sync)
             {
                 if (status == "scheduled") return Snapshot();
@@ -388,7 +429,7 @@ namespace Iris.Native
                 try
                 {
                     SchedulePreparedVersion();
-                    return Snapshot();
+                    scheduledSnapshot = Snapshot();
                 }
                 catch (Exception exception)
                 {
@@ -396,6 +437,8 @@ namespace Iris.Native
                     return Fail("无法安排更新：" + exception.Message);
                 }
             }
+            NotifyStateChanged(scheduledSnapshot);
+            return scheduledSnapshot;
         }
 
         private void SchedulePreparedVersion()
@@ -438,6 +481,7 @@ namespace Iris.Native
                 if (!String.Equals(actualHash, packageSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("更新包校验失败");
                 string staged = ExtractPackage(partial, target);
+                Dictionary<string, object> stageSnapshot;
                 lock (sync)
                 {
                     readyDirectory = staged;
@@ -457,11 +501,13 @@ namespace Iris.Native
                         status = "idle";
                         message = "后台更新已取消";
                     }
+                    stageSnapshot = Snapshot();
                     NativeLog.Event("update.download.ready", new Dictionary<string, object>
                     {
-                        { "elapsed_ms", timer.ElapsedMilliseconds }, { "directory", staged }, { "state", Snapshot() }
+                        { "elapsed_ms", timer.ElapsedMilliseconds }, { "directory", staged }, { "state", stageSnapshot }
                     });
                 }
+                NotifyStateChanged(stageSnapshot);
             }
             catch (Exception exception)
             {
@@ -656,13 +702,16 @@ namespace Iris.Native
 
         private Dictionary<string, object> Fail(string value)
         {
+            Dictionary<string, object> snapshot;
             lock (sync)
             {
                 status = "failed";
                 message = value;
-                NativeLog.Event("update.state.failed", Snapshot());
-                return Snapshot();
+                snapshot = Snapshot();
+                NativeLog.Event("update.state.failed", snapshot);
             }
+            NotifyStateChanged(snapshot);
+            return snapshot;
         }
 
         private string UpdateEndpoint()

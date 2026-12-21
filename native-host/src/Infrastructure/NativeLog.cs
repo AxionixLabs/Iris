@@ -34,11 +34,12 @@ namespace Iris.Native
         }
 
         /// <summary>
-        /// 记录结构化事件，自动对详情对象进行脱敏并序列化为 JSON。
+        /// 记录结构化事件，自动对详情对象进行脱敏并序列化为 JSON，跳过二次文本正则解析。
         /// </summary>
         internal static void Event(string name, object details)
         {
-            Write(name + " " + LogRedactor.Serialize(details));
+            string safe = LogRedactor.Redact(name) + " " + LogRedactor.Serialize(details);
+            lock (Gate) DiagnosticLog.WriteSanitized(logPath, safe);
         }
     }
 }
