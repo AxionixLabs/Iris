@@ -41,7 +41,24 @@ export type ScreenshotNativeApi = {
 export type AndroidDeviceInfo = {
   foreground_app?:{package:string;version:string} | null
 }
+export type DeviceAsset = {
+  id:string; systemAssetId:string; version:number; category:string; createdAt:string
+  brand?:string;model?:string;osVersion?:string;internalUse?:string
+  userId?:string;borrowType?:string;borrowedAt?:string;dueDate?:string;overdueDays?:number;isOverdue?:boolean
+}
+export type AssetAction =
+  | {action:'lookup';imei:string}
+  | {action:'report';serial:string;imei:string;brand?:string;model?:string;osVersion?:string;internalUse:string}
+  | {action:'return';id:string;version:number}
+export type AssetResponse = {ok:false;message:string;status?:number}
+  | {ok:true;data:DeviceAsset|{count:number;matches:DeviceAsset[]}}
 type DeviceInfoApi = {
+  // 手动操作传入点击时的连接编号，防止重连后执行旧请求。
+  start_android_screen_mirror:(serial:string,manualRevision?:number)=>Promise<import('../domain/types').ScreenMirrorState>
+  start_external_scrcpy:(serial:string,name:string,manualRevision?:number)=>Promise<import('../domain/externalScrcpy').ExternalScrcpyState>
+  start_android_monitor:(serial:string,name:string,packages:string[],manualRevision?:number)=>Promise<{ok:boolean;message?:string}>
+  stop_android_monitor:(serial?:string,manualRevision?:number)=>Promise<{ok:boolean;message?:string;session_id?:string}>
+  device_asset_request:(serial:string,revision:number,action:AssetAction)=>Promise<AssetResponse>
   get_android_device_imeis:(serial:string)=>Promise<{ok:true;imeis:string[]}|{ok:false;message:string}>
   get_android_device_info:(serial:string)=>Promise<({ok:true}&AndroidDeviceInfo)|{ok:false;message:string}>
   copy_device_identifier:(value:string)=>Promise<{ok:boolean}>

@@ -77,7 +77,7 @@ function Details({device,apps}:{device:AndroidDevice;apps:AndroidLogApp[]}) {
   </>
 }
 
-export function DeviceInfo({device,apps}:{device:AndroidDevice;apps:AndroidLogApp[]}) {
+export function DeviceInfo({device,apps,openAssets}:{device:AndroidDevice;apps:AndroidLogApp[];openAssets?:(device:AndroidDevice)=>void}) {
   const [open,setOpen]=useState(false)
   return <>
     <Button variant="iconQuiet" className="device-info-trigger" aria-label="设备信息" title="设备信息"
@@ -89,6 +89,8 @@ export function DeviceInfo({device,apps}:{device:AndroidDevice;apps:AndroidLogAp
         <Button variant="iconQuiet" aria-label="关闭设备信息" popoverTarget="device-info" popoverTargetAction="hide" icon={<X size={16}/>}/>
       </header>
       {open&&<Details device={device} apps={apps}/>}
+      {openAssets&&<Button className="device-assets-open" popoverTarget="device-info" popoverTargetAction="hide"
+        onClick={()=>openAssets(device)}>资产管理</Button>}
     </section>
   </>
 }

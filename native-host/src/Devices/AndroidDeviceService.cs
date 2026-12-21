@@ -97,6 +97,7 @@ namespace Iris.Native
         private int deviceReconciliationQueued;
         private Timer monitorRecoveryTimer;
         private bool automaticMonitorEnabled;
+        private volatile bool assetMode;
         private string preferredMonitorSerial = "";
         private string preferredMonitorName = "";
         private string[] monitorPackages = new string[0];
@@ -153,6 +154,38 @@ namespace Iris.Native
         internal void SetAnalysisEndpoint(string endpoint)
         {
             phoneMonitor.SetSubmissionEndpoint(endpoint);
+        }
+
+        // 资产模式保留 ADB 设备发现。关闭画面和归档已有监听在后台完成，避免阻塞设置窗口。
+        internal void SetAssetMode(bool enabled)
+        {
+            if (assetMode == enabled) return;
+            assetMode = enabled;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    lock (deviceLifecycleGate)
+                    {
+                        if (Volatile.Read(ref disposed) != 0 || assetMode != enabled) return;
+                        if (enabled)
+                        {
+                            StopExternalScrcpyCore();
+                            StopMirror("");
+                            var state = phoneMonitor.GetState();
+                            if (JsonUtil.BoolValue(state["active"], false))
+                            {
+                                var saved = phoneMonitor.StopForDisconnect();
+                                if (!JsonUtil.BoolValue(saved["ok"], false))
+                                    NativeLog.Write("asset mode monitor archive failed: " + Value(saved, "message"));
+                            }
+                        }
+                        else EnsureAutomaticMonitor();
+                    }
+                    QueueTaskStateChanged();
+                }
+                catch (Exception error) { NativeLog.Write("asset mode transition failed: " + error.Message); }
+            });
         }
 
         internal void ConfigureAutomaticMonitor(IEnumerable<string> packages)
@@ -350,7 +383,7 @@ namespace Iris.Native
 
         private void EnsureAutomaticMonitor()
         {
-            if (!automaticMonitorEnabled) return;
+            if (assetMode || !automaticMonitorEnabled) return;
             Dictionary<string, object> monitor = phoneMonitor.GetState();
             if (JsonUtil.BoolValue(monitor["stopping"], false)) return;
             if (JsonUtil.BoolValue(monitor["active"], false))
@@ -690,13 +723,21 @@ namespace Iris.Native
             };
         }
 
-        internal Dictionary<string, object> StartMonitor(string serial, string deviceName, IEnumerable<string> packages)
+        // 自动操作不携带连接编号。资产模式只接受用户点击时对应的同一次连接。
+        private bool CanStartDeviceTool(string serial, long manualRevision)
+        {
+            return manualRevision == 0 ? !assetMode :
+                assetMode && manualRevision > 0 && deviceManager.Current.ConnectionRevisionOf(serial) == manualRevision;
+        }
+
+        internal Dictionary<string, object> StartMonitor(string serial, string deviceName, IEnumerable<string> packages, long manualRevision = 0)
         {
             lock (deviceLifecycleGate)
             {
                 string executable;
                 Dictionary<string, object> validation = ValidateDevice(serial, out executable);
                 if (validation != null) return validation;
+                if (!CanStartDeviceTool(serial, manualRevision)) return Result(false, "设备连接或监听模式已变化");
                 preferredMonitorSerial = serial;
                 preferredMonitorName = deviceName;
                 monitorPackages = (packages ?? new string[0]).ToArray();
@@ -727,10 +768,16 @@ namespace Iris.Native
             return phoneMonitor.Start(serial, deviceName, packages, deviceManager.Current.ConnectionRevisionOf(serial));
         }
 
-        internal Dictionary<string, object> StopMonitor()
+        internal Dictionary<string, object> StopMonitor(string serial = "", long manualRevision = 0)
         {
             lock (deviceLifecycleGate)
             {
+                if (serial.Length > 0)
+                {
+                    if (manualRevision <= 0 || !CanStartDeviceTool(serial, manualRevision) ||
+                        Value(phoneMonitor.GetState(), "device") != serial) return Result(false, "监听设备已变化");
+                    return phoneMonitor.StopForDisconnect();
+                }
                 Dictionary<string, object> stopped = phoneMonitor.Stop();
                 // 返回的会话快照归本次提单报告独占，同时立即为已连接设备重启新一轮后台监听采集。
                 EnsureAutomaticMonitor();
@@ -802,9 +849,13 @@ namespace Iris.Native
         }
 
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
-            Action<ScrcpyStreamState> stateChanged)
+            Action<ScrcpyStreamState> stateChanged, long manualRevision = 0)
         {
-            lock (deviceLifecycleGate) return StartMirrorCore(serial, packetReceived, stateChanged);
+            lock (deviceLifecycleGate)
+            {
+                if (!CanStartDeviceTool(serial, manualRevision)) return Result(false, "设备连接或投屏模式已变化");
+                return StartMirrorCore(serial, packetReceived, stateChanged);
+            }
         }
 
         private Dictionary<string, object> StartMirrorCore(string serial, Action<ScrcpyVideoPacket> packetReceived,
@@ -860,12 +911,20 @@ namespace Iris.Native
             return Result(true, "实时画面已停止");
         }
 
-        internal Dictionary<string, object> StartExternalScrcpy(string serial, string deviceName)
+        internal Dictionary<string, object> StartExternalScrcpy(string serial, string deviceName, long manualRevision = 0)
         {
             try
             {
                 lock (deviceLifecycleGate)
                 {
+                    if (!CanStartDeviceTool(serial, manualRevision)) return Result(false, "设备连接或投屏模式已变化");
+                    if (manualRevision > 0)
+                    {
+                        ResetExternalScrcpyRetry();
+                        requestedExternalScrcpySerial = "";
+                        requestedExternalScrcpyName = "";
+                        return StartExternalScrcpyCore(serial, deviceName);
+                    }
                     if (!String.Equals(requestedExternalScrcpySerial, serial, StringComparison.OrdinalIgnoreCase))
                         ResetExternalScrcpyRetry();
                     requestedExternalScrcpySerial = serial ?? "";
@@ -915,6 +974,7 @@ namespace Iris.Native
                     if (ReferenceEquals(externalScrcpySession, current)) externalScrcpySession = null;
                 }
                 current.Dispose();
+                if (assetMode) return result;
                 ScheduleExternalScrcpyRetry(Value(result, "message"));
                 return GetExternalScrcpyState();
             }
@@ -980,7 +1040,7 @@ namespace Iris.Native
 
         private void EnsureExternalScrcpy()
         {
-            if (requestedExternalScrcpySerial.Length == 0 || externalScrcpyClosedByUser || externalScrcpyRetryExhausted ||
+            if (assetMode || requestedExternalScrcpySerial.Length == 0 || externalScrcpyClosedByUser || externalScrcpyRetryExhausted ||
                 !deviceManager.Current.IsOnline(requestedExternalScrcpySerial)) return;
             if (externalScrcpySession != null && externalScrcpySession.Active)
             {
@@ -1005,7 +1065,7 @@ namespace Iris.Native
 
         private void ScheduleExternalScrcpyRetry(string error)
         {
-            if (Volatile.Read(ref disposed) != 0 || requestedExternalScrcpySerial.Length == 0 ||
+            if (assetMode || Volatile.Read(ref disposed) != 0 || requestedExternalScrcpySerial.Length == 0 ||
                 externalScrcpyClosedByUser) return;
             externalScrcpyError = error ?? "";
             if (externalScrcpyRetryAttempt >= ExternalScrcpyRetryLimit)

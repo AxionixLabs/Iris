@@ -7,7 +7,7 @@ import {themePackages,themePreviewVariables,normalizeThemePackage} from '../../t
 import type {OnlineThemeItem} from '../../themes/types'
 import {ReleaseTokenSetting} from '../ReleaseTokenSetting'
 import {ThemeBundleActions} from '../ThemeBundleActions'
-import {useSyncExternalStore,type CSSProperties} from 'react'
+import {useState,useSyncExternalStore,type CSSProperties} from 'react'
 import {subscribeThemeCatalog,themeCatalogRevision} from '../../themes/themePackageRegistry'
 import { Camera, Check, ChevronDown, ChevronRight, Clipboard, Command, Download, Eye, EyeOff, FolderOpen, Globe2, Moon, PackageSearch, Plus, Power, RefreshCw, Save, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Type, Video } from '../../themes/icons'
 
@@ -17,6 +17,16 @@ type SettingsViewModel = Record<string, any>
 export function SettingsView({model}:{model:SettingsViewModel}) {
   useSyncExternalStore(subscribeThemeCatalog,themeCatalogRevision)
   const {applyingThemeId,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme,appliedScene}=model
+  const [assetSaving,setAssetSaving]=useState(false)
+  const toggleAssets=async(enabled:boolean)=>{
+    setAssetSaving(true)
+    try {
+      const saved=await model.call('save_config',{device_assets_enabled:enabled})
+      if(saved?.device_assets_enabled!==enabled){model.showToast('设备资产设置保存失败','error');return}
+      model.setConfig((current:typeof model.config)=>({...current,device_assets_enabled:enabled}))
+      model.showToast('配置已保存')
+    } finally {setAssetSaving(false)}
+  }
   const selectedTheme=normalizeThemePackage(appliedScene)
   const remoteItems:OnlineThemeItem[] = Array.isArray(onlineThemes?.items) ? onlineThemes.items : []
   const remoteById = new Map<string, OnlineThemeItem>(remoteItems.map(item => [item.id, item]))
@@ -176,13 +186,18 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
               </div>
             </section>
             <section data-control="card" className="settings-group" data-scene-region="panel" data-scene-key="settings-startup" hidden={settingsSection!=='system'} data-scene-decoration="edge"><div data-control-part="icon" className="settings-category"><Clipboard size={16}/><div><b>启动与记录</b><span>{config.debug_version_editable?'后台运行、环境切换与历史容量':'后台运行与历史容量'}</span></div></div><label className="setting-row"><div><b>开机时启动</b><span>登录 Windows 后自动运行</span></div><input type="checkbox" checked={!!config.startup_enabled} onChange={async e=>{const r=await call('set_startup',e.target.checked);if(r?.ok){setConfig({...config,startup_enabled:e.target.checked});showToast(e.target.checked?'已启用开机启动':'已关闭开机启动')}else showToast(r?.message||'设置失败')}}/></label>{config.debug_version_editable&&<div className="setting-row analysis-endpoint-row"><div><b>环境切换</b><span>切换本地调试与线上服务</span></div><div className="analysis-endpoint-control"><div className="theme-switch" role="group" aria-label="运行环境"><button data-control="listItem" type="button" className={config.analysis_endpoint_effective_mode==='local'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'local'})}>本地调试</button><button data-control="listItem" type="button" className={config.analysis_endpoint_effective_mode==='online'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({analysis_endpoint_mode:'online'})}>线上服务</button></div><code title={formatEndpointHost(config.analysis_endpoint)}>{formatEndpointHost(config.analysis_endpoint)}</code></div></div>}{config.debug_version_editable&&<div className="setting-row"><div><b>调试版本号</b><span>修改后用于验证应用更新的版本比较逻辑</span></div><div className="debug-version-control"><input data-control="field" className="text-field" type="text" maxLength={32} value={debugVersionDraft} onChange={event=>setDebugVersionDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Enter')void saveDebugVersion()}}/><Button variant="confirm" type="button" className="primary" disabled={!debugVersionDraft.trim()||debugVersionDraft.trim()===config.current_version} onClick={()=>void saveDebugVersion()}><Check size={15}/>应用</Button></div></div>}{settingsSection==='system'&&config.debug_version_editable&&<ReleaseTokenSetting onSaved={refreshReleasePackages}/>}{settingsSection==='system'&&config.debug_version_editable&&<ThemeBundleActions themeId={selectedTheme}/>}
+              <label className="setting-row">
+                <div><b>设备资产管理</b><span>自动投屏和自动监听改为手动。连接手机时弹窗并使用禅道账号和 IMEI 查询内网资产台账</span></div>
+                <input type="checkbox" role="switch" aria-label="设备资产管理" disabled={assetSaving} checked={!!config.device_assets_enabled}
+                  onChange={event=>void toggleAssets(event.target.checked)}/>
+              </label>
               {config.debug_version_editable&&<label className="setting-row">
                 <div><b>模拟更新样式</b><span>在设置和桌面工具页左下角显示更新预览</span></div>
                 <input type="checkbox" role="switch" aria-label="模拟更新样式" checked={updatePreviewEnabled}
                   onChange={event=>changeUpdatePreview(event.target.checked)}/>
               </label>}
 {config.debug_version_editable&&<div className="setting-row"><div><b>调试模式</b><span>关闭后隐藏调试配置</span></div><Button variant="normal" type="button" className="tool" onClick={()=>void disableDebugMode()}><Power size={15}/>关闭调试模式</Button></div>}<div className="setting-row"><div><b>环境检测</b><span>检测 ADB、scrcpy 与 FFmpeg</span></div><Button variant="normal" type="button" className="tool environment-check-entry" onClick={openEnvironmentDialog}><PackageSearch size={15}/>检测环境</Button></div>{config.debug_version_editable&&<label className="setting-row clipboard-history-limit-setting"><div><b>剪贴板历史上限</b><span>控制本地保留的最大数量</span></div><select data-control="dropdown" value={config.clipboard_history_limit} onChange={e=>saveConfig({clipboard_history_limit:Number(e.target.value)})}><option value={50}>50 条</option><option value={100}>100 条</option><option value={200}>200 条</option><option value={500}>500 条</option></select></label>}<div className="setting-row device-cache-setting"><div><b>设备缓存</b><span>清空 Documents\Iris\DeviceTools 中的日志、录屏及监听数据</span></div><Button variant="delete" type="button" className="tool danger-action" onClick={()=>setCacheClearDialog(true)}><Trash2 size={15}/>清空缓存</Button></div></section>
-            {settingsSection==='system'&&<section data-control="card" className="settings-group pc-start-tool-setting" data-scene-region="panel" data-scene-key="settings-start-tool" data-scene-decoration="edge"><div data-control-part="icon" className="settings-category"><div><b>默认启动工具</b><span>下次启动生效</span></div></div><label className="setting-row"><div><b>启动页面</b><span>桌面工具启动时不监听手机设备，进入手机工具后启用</span></div><select data-control="dropdown" aria-label="默认启动工具" value={config.default_start_tab==='pc-desktop'?'pc-desktop':'device'} onChange={event=>void saveConfig({default_start_tab:event.target.value})}><option value="device">手机工具</option><option value="pc-desktop">桌面工具</option></select></label></section>}
+            {settingsSection==='system'&&<section data-control="card" className="settings-group pc-start-tool-setting" data-scene-region="panel" data-scene-key="settings-start-tool" data-scene-decoration="edge"><div data-control-part="icon" className="settings-category"><div><b>默认启动工具</b><span>下次启动生效</span></div></div><label className="setting-row"><div><b>启动页面</b><span>{config.device_assets_enabled?'设备资产管理已开启，桌面工具启动时也会检测手机连接':'桌面工具启动时不监听手机设备，进入手机工具后启用'}</span></div><select data-control="dropdown" aria-label="默认启动工具" value={config.default_start_tab==='pc-desktop'?'pc-desktop':'device'} onChange={event=>void saveConfig({default_start_tab:event.target.value})}><option value="device">手机工具</option><option value="pc-desktop">桌面工具</option></select></label></section>}
           </div>
           <div data-control="card" className="about-card" data-scene-region="panel" data-scene-key="settings-about" data-scene-decoration="edge"><button type="button" className="brand-mark about-debug-unlock" aria-label="Iris" onClick={()=>{if(config.debug_version_editable)return;const now=Date.now();const clicks=[...debugUnlockClicksRef.current.filter((value:number)=>now-value<3000),now];debugUnlockClicksRef.current=clicks;if(clicks.length<5)return;debugUnlockClicksRef.current=[];void call('enable_debug_mode').then((result:any)=>{if(!result?.ok){showToast(result?.message||'无法开启调试模式');return}setConfig((previous:any)=>({...previous,...result,debug_version_editable:true}));showToast('调试模式已开启')})}}><ThemeBrand/></button><div><b>Iris</b><span className="about-version">版本：{config.current_version}</span>{updateState.status==='downloading'&&<Progress label="更新下载进度" value={updateState.total_bytes>0?updateState.progress:undefined}/>}</div><Button busy={updating} variant="normal" type="button" className="about-update-button tool" title={updateState.status==='downloading'?`${updateState.progress}% · ${formatFileSize(updateState.bytes_received)} / ${formatFileSize(updateState.total_bytes)}`:updateState.message} onClick={()=>void runUpdateAction()} icon={<RefreshCw size={14}/>}><span>{updateButtonLabel}</span></Button></div>
         </section>

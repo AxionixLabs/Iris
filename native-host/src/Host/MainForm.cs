@@ -940,7 +940,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (kind == "app-view")
             {
                 if (!String.IsNullOrWhiteSpace(dialogId)) return;
+                bool wasAssetDialog = activeView == "device-assets";
                 activeView = JsonUtil.StringValue(Get(request, "view"), "settings");
+                if (activeView == "device-assets" && !wasAssetDialog && (!Visible || IsMainWindowIconic()) &&
+                    ConfigBool("device_assets_enabled", false)) ShowMainWindow();
                 if (string.Equals(activeView, "aether", StringComparison.Ordinal))
                     ShowAetherAsync(ReadViewBounds(Get(request, "bounds")),
                         Math.Max(0, (int)Math.Ceiling(JsonUtil.DoubleValue(Get(request, "cornerRadius"), 0))));
@@ -1010,6 +1013,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     String.Equals(method, "install_release", StringComparison.Ordinal) ||
                     String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
                     String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
+                    String.Equals(method, "device_asset_request", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_device_info", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_device_imeis", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
@@ -2194,7 +2198,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (cover != null && !cover.IsDisposed) cover.Close();
         }
 
-        internal Dictionary<string, object> StartAndroidScreenMirror(string serial)
+        internal Dictionary<string, object> StartAndroidScreenMirror(string serial, long manualRevision)
         {
             return devices.StartMirror(serial,
                 delegate(ScrcpyVideoPacket packet)
@@ -2217,7 +2221,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     Dictionary<string, object> message = state.ToDictionary(String.IsNullOrWhiteSpace(state.Error));
                     message["kind"] = "device-screen-state";
                     PostScreenMirrorMessage(message);
-                });
+                }, manualRevision);
         }
 
         internal Dictionary<string, object> StopAndroidScreenMirror(string serial)
@@ -2856,7 +2860,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private static object SummarizeRpcResponseForLog(string method, Dictionary<string, object> response)
         {
             if (response == null) return null;
-            if (method == "get_android_device_info" || method == "get_android_device_imeis") return new { ok = Get(response, "ok") };
+            if (method == "device_asset_request" || method == "get_android_device_info" || method == "get_android_device_imeis") return new { ok = Get(response, "ok") };
             bool isClipboard = method.IndexOf("clipboard", StringComparison.OrdinalIgnoreCase) >= 0;
             if (!JsonUtil.BoolValue(Get(response, "ok"), false))
                 return isClipboard ? LogRedactor.Sanitize(response, true) : response;

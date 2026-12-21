@@ -10,12 +10,12 @@ const delay = (milliseconds = 90) => new Promise(resolve => window.setTimeout(re
 
 const devices:AndroidDevice[] = [
   {
-    serial:'MOCK-PIXEL-9-PRO', state:'device', manufacturer:'Google', brand:'google',
+    serial:'MOCK-PIXEL-9-PRO', connection_revision:1,state:'device', manufacturer:'Google', brand:'google',
     model:'Pixel 9 Pro', product:'caiman', android_version:'16', system_version:'BP2A.250605.031',hardware_serial:'MOCK-PIXEL-9-PRO', sdk:'36',
     resolution:'1344 x 2992', battery:'87%', storage:'92.4 GB / 128 GB', connection:'USB 3.2',
   },
   {
-    serial:'192.168.50.28:5555', state:'device', manufacturer:'Xiaomi', brand:'xiaomi',
+    serial:'192.168.50.28:5555', connection_revision:2,state:'device', manufacturer:'Xiaomi', brand:'xiaomi',
     model:'Xiaomi 15', product:'dada', android_version:'15', system_version:'OS2.0.105.0',hardware_serial:'MOCK-XIAOMI', sdk:'35',
     resolution:'1200 x 2670', battery:'64%', storage:'176.8 GB / 256 GB', connection:'无线调试',
   },
@@ -92,6 +92,8 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   const pcAnalysis = new Map<string, {createdAt:number; response:any}>()
   const monitorStartedAt = Date.now() - 764_000
   let monitorActive = false
+  let monitorSerial=devices[0].serial
+  let externalSerial=""
   let updateDownloadStartedAt = 0
   let releaseDownloadStartedAt = 0
   let releaseTokenConfigured = false
@@ -116,13 +118,14 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
   }
 
   const deviceToolState = ():DeviceToolState & {ok:true} => ({
+    external_scrcpy:{active:!!externalSerial,serial:externalSerial,ok:true},
     ok:true,
     adb_available:true,
     output_dir:'D:\\Iris Demo',
     log:{active:false,device:'',path:'',started_at:''},
     recording:{active:false,device:'',path:'',started_at:'',running:false,awaiting_save:false},
     monitor:{
-      active:monitorActive,pending:false,capture_healthy:true,device:devices[0].serial,
+      active:monitorActive,pending:false,capture_healthy:true,device:monitorSerial,
       device_name:'Google Pixel 9 Pro',path:'D:\\Iris Demo\\monitor-current',
       session_path:'D:\\Iris Demo\\monitor-current',session_id:'mock-session-current',
       started_at:new Date(monitorStartedAt).toISOString(),
@@ -231,6 +234,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       return {...config,ok:true,message:'调试模式已关闭'}
     },
     async save_config(patch:Record<string,unknown>) {
+      if(patch.device_assets_enabled){monitorActive=false;externalSerial=""}
       config = {...config,...patch}
       return {...config,ok:true}
     },
@@ -274,7 +278,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async open_release_download_dir() { return {ok:true,message:'演示下载目录'} },
     async get_device_tool_state() { return deviceToolState() },
     async get_window_visibility() { return {ok:true,visible:document.visibilityState!=='hidden'} },
-    async start_android_monitor() { monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
+    async start_android_monitor(serial:string) { monitorSerial=serial;monitorActive=true; return {...deviceToolState(),message:'演示监听已启动'} },
     async stop_android_monitor() { await delay(900); monitorActive=false; return {...deviceToolState(),session_id:'mock-session-current'} },
     async confirm_android_monitor_bug() { await delay(30); return {ok:true,message:'演示监听记录已确认'} },
     async confirm_android_monitor_analysis(submissionId:string, action:'create_bug'|'reanalyze', _requestId:string, analysisRevision:number, remark='', _analysisEndpoint='', editedSteps:string[]|null=null, editedActualResult:string|null=null, editedExpectedResult:string|null=null) {
@@ -294,9 +298,9 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       return {ok:false,active:false,ready:false,serial,backend:'browser-mock',error:'浏览器演示模式不提供实时手机画面'}
     },
     async stop_android_screen_mirror(serial:string) { return {ok:true,active:false,ready:false,serial} },
-    async start_external_scrcpy(serial:string) { return {ok:true,active:true,serial,pid:0,message:'演示分离画面已打开'} },
+    async start_external_scrcpy(serial:string) { externalSerial=serial;return {ok:true,active:true,serial,pid:0,message:'演示分离画面已打开'} },
     async get_external_scrcpy_state() { return {ok:true,active:false,serial:'',pid:0,message:'演示分离画面'} },
-    async stop_external_scrcpy() { return {ok:true,active:false,message:'演示分离画面已停止'} },
+    async stop_external_scrcpy() { externalSerial="";return {ok:true,active:false,message:'演示分离画面已停止'} },
     async toggle_android_screen_power() { return {ok:true,message:'演示模式：已切换屏幕电源'} },
     async get_screenshot_history() { return [] },
     async open_submission_image() { return {ok:false,message:'请在 Windows 桌面应用中使用系统图片查看器'} },

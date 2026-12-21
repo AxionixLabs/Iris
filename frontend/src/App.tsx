@@ -45,6 +45,7 @@ import {runSubmissionPolling,withSubmissionQueryTimeout} from './features/submis
 import {AppHeader} from './components/layout/AppHeader'
 import {UpdateRestartButton} from './components/layout/UpdateRestartButton'
 import {AppSidebar} from './components/layout/AppSidebar'
+import {useAssetQueue} from './components/dialogs/DeviceAssetDialog'
 import {DeviceInfo} from './components/views/DeviceInfo'
 import {DeviceToolsView} from './components/views/DeviceToolsView'
 const loadScreenshotEditor = () => import('./components/screenshot/ScreenshotEditor')
@@ -183,7 +184,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false, ...initialTheme.config }))
+  const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, device_assets_enabled:false, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false, ...initialTheme.config }))
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updatePreviewEnabled, setUpdatePreviewEnabled] = useState(()=>launchUpdatePreview || loadUpdatePreviewPreference())
   const updatePreview = !dialogMode && updatePreviewEnabled && (launchUpdatePreview || config.debug_version_editable)
@@ -308,7 +309,7 @@ export default function App() {
   const logRecordsRequestRef = useRef(0)
   const deviceRefreshPromiseRef = useRef<Promise<void>|null>(null)
   const deviceSnapshotRevisionRef = useRef(-1)
-  const deviceRefreshPendingRef = useRef<'silent'|'manual'|null>(null)
+  const deviceRefreshPendingRef = useRef<'discovery'|'silent'|'manual'|null>(null)
   const monitorAutoStartAttemptRef = useRef('')
   const monitorOperationRef = useRef<{id:string;path:string}|null>(null)
   const zentaoSessionRequestRef = useRef(0)
@@ -756,6 +757,9 @@ export default function App() {
     document.body.classList.toggle('webview-dialog-window', !!dialogMode)
     return () => document.body.classList.remove('webview-dialog-window')
   }, [dialogMode])
+  const assetsEnabled=!dialogMode&&configReady&&config.device_assets_enabled===true
+  const assets=useAssetQueue(assetsEnabled,androidDevices)
+  const assetDialogOpen=!!assets.dialog&&!screenshotActive
   // 向原生宿主同步当前主视图标签与内容区/Aether 视口边界及圆角，驱动独立 WebView2 裁剪与定位。
   useEffect(() => {
     const publishView = () => {
@@ -764,11 +768,13 @@ export default function App() {
       const cornerRadius=main&&rect&&tab==='aether'?(parseFloat(getComputedStyle(main).borderTopLeftRadius)||0)*rect.width/Math.max(1,main.offsetWidth):0
       window.chrome?.webview?.postMessage({
         kind:'app-view',
-        view:tab,
+        view:assetDialogOpen?'device-assets':tab,
         bounds:rect ? {x:rect.x,y:rect.y,width:rect.width,height:rect.height} : null,
         cornerRadius,
       })
     }
+    // 最小化或托盘状态下 requestAnimationFrame 可能暂停，直接通知宿主。
+    if(assetDialogOpen)publishView()
     const frame = window.requestAnimationFrame(publishView)
     const viewport=document.querySelector('.aether-viewport')
     const observer=viewport?new ResizeObserver(publishView):null
@@ -780,7 +786,7 @@ export default function App() {
       observer?.disconnect()
       window.removeEventListener('resize',publishView)
     }
-  }, [tab,windowFullscreen,windowScale,config.theme,config.scene_theme])
+  }, [tab,windowFullscreen,windowScale,config.theme,config.scene_theme,assetDialogOpen])
   useEffect(() => {
     if (tab !== 'settings' && tab !== 'device' && tab !== 'aether' && tab !== 'pc-desktop') return
     try { saveMainViewState({tab,settingsSection}) } catch {}
@@ -1092,6 +1098,14 @@ export default function App() {
   const selectedDeviceName = selectedDevice?.model?.trim() || selectedDevice?.product?.trim() ||
     selectedDevice?.serial || dialogDeviceName || '当前设备'
   const deviceReady = selectedDevice?.state === 'device'
+  const manualRevision=selectedDevice?.connection_revision??0
+  const [embeddedRequest,setEmbeddedRequest]=useState('')
+  const [manualScreenBusy,setManualScreenBusy]=useState(false)
+  const manualKey=assetsEnabled&&deviceReady&&tab==='device'&&!config.separate_screen_mode
+    ?JSON.stringify([selectedDeviceSerial,manualRevision]):''
+  const embeddedRequested=!!manualKey&&embeddedRequest===manualKey
+  const allowMirror=!assetsEnabled||embeddedRequested
+  useEffect(()=>{if(embeddedRequest!==manualKey)setEmbeddedRequest('')},[manualKey,embeddedRequest])
   const androidLogApps = useMemo<AndroidLogApp[]>(() => {
     const seen = new Set<string>()
     return (Array.isArray(config.android_log_apps) ? config.android_log_apps : []).flatMap(item => {
@@ -2051,15 +2065,17 @@ export default function App() {
     selectedDeviceSerialRef.current = nextSerial
     setSelectedDeviceSerial(nextSerial)
   }
-  const refreshAndroidDevices = async (silent=false) => {
+  const refreshAndroidDevices = async (silent=false,discoveryOnly=false) => {
     if (deviceRefreshPromiseRef.current) {
-      if (!silent || deviceRefreshPendingRef.current !== 'manual') deviceRefreshPendingRef.current = silent ? 'silent' : 'manual'
+      if (!silent) deviceRefreshPendingRef.current='manual'
+      else if (!deviceRefreshPendingRef.current || (!discoveryOnly && deviceRefreshPendingRef.current==='discovery'))
+        deviceRefreshPendingRef.current=discoveryOnly?'discovery':'silent'
       return deviceRefreshPromiseRef.current
     }
     const request = (async () => {
       if (!silent) setDeviceLoading(true)
       const requestedSerial = selectedDeviceSerialRef.current
-      const result = await call('get_android_devices',requestedSerial,!silent)
+      const result = await call('get_android_devices',requestedSerial,!silent,discoveryOnly)
       if (!silent) setDeviceLoading(false)
       if (!result || !Array.isArray(result.devices)) {
         setDeviceError(result?.message || '无法读取 Android 设备')
@@ -2076,7 +2092,7 @@ export default function App() {
       if (deviceRefreshPendingRef.current) {
         const pending = deviceRefreshPendingRef.current
         deviceRefreshPendingRef.current = null
-        void refreshAndroidDevices(pending === 'silent')
+        void refreshAndroidDevices(pending !== 'manual',pending === 'discovery')
       }
     }
   }
@@ -2089,7 +2105,7 @@ export default function App() {
       if (message.kind === 'android-devices-changed') {
         applyAndroidDeviceSnapshot(message)
         // 为新连接或新选中的设备拉取缓存详情；此 RPC 仅读取管理器快照，不会阻塞拉起 adb devices。
-        void refreshAndroidDevices(true)
+        void refreshAndroidDevices(true,true)
       }
       if (message.kind === 'device-tools-changed' && !message.state) {
         if (message.external_scrcpy) applyExternalScrcpyState(message.external_scrcpy)
@@ -2098,6 +2114,9 @@ export default function App() {
     webview.addEventListener('message',onDevicesChanged)
     return () => webview.removeEventListener('message',onDevicesChanged)
   }, [dialogMode])
+  useEffect(()=>{
+    if(assetsEnabled)void refreshAndroidDevices(true,true)
+  },[assetsEnabled])
   const refreshAndroidLogApps = async (serial:string) => {
     const requestId = ++logAppsRequestRef.current
     const result = await call('get_android_log_apps', serial)
@@ -2341,7 +2360,7 @@ export default function App() {
   },[dialogMode,selectedDeviceSerial])
   useEffect(() => {
     if (dialogMode) return
-    const enabled = configReady && tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
+    const enabled = configReady && allowMirror && tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
     let cancelled = false
     if (!enabled) return
 
@@ -2368,13 +2387,13 @@ export default function App() {
     }
     const start = async () => {
       const nativeApi = await waitForApi(1600)
-      if (cancelled || !hasApiMethod(nativeApi, 'start_android_screen_mirror')) return
+      if (cancelled || !nativeApi?.start_android_screen_mirror) return
       try {
         if (!reusedSession) closeScreenDecoder()
         setScreenMirror(current => reusedSession && current.serial === selectedDeviceSerial
           ? {...current,ok:true,active:true,error:''}
           : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:'scrcpy-stream',error:''})
-        updateState(await nativeApi.start_android_screen_mirror(selectedDeviceSerial))
+        updateState(await nativeApi.start_android_screen_mirror(selectedDeviceSerial,embeddedRequested?manualRevision:0))
       } catch (error) {
         updateState({ok:false,active:false,ready:false,error:String(error)})
       }
@@ -2395,12 +2414,12 @@ export default function App() {
         setScreenMirror(current => current.serial === serial
           ? {ok:true,active:false,ready:false,serial,backend:'scrcpy-stream',error:''}
           : current)
-      }, 900)
+      }, embeddedRequested?0:900)
       screenMirrorStopTimersRef.current.set(serial,timer)
     }
-  }, [dialogMode,configReady,tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode])
+  }, [dialogMode,configReady,tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode,embeddedRequested,manualRevision,allowMirror])
   useEffect(() => {
-    if (dialogMode || !phoneToolsActivated) return
+    if (dialogMode || !phoneToolsActivated || assetsEnabled) return
     let cancelled = false
     const syncExternalScrcpy = async () => {
       const nativeApi = await waitForApi(1600)
@@ -2412,7 +2431,7 @@ export default function App() {
         clearExternalScrcpyError()
         return
       }
-      if (!hasApiMethod(nativeApi,'start_external_scrcpy')) return
+      if (!nativeApi.start_external_scrcpy) return
       try {
         const result = await nativeApi.start_external_scrcpy(selectedDeviceSerial,selectedDeviceName)
         if (cancelled) return
@@ -2428,7 +2447,7 @@ export default function App() {
     }
     void syncExternalScrcpy()
     return () => { cancelled=true }
-  },[dialogMode,phoneToolsActivated,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady])
+  },[dialogMode,phoneToolsActivated,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady,assetsEnabled])
   useEffect(() => {
     if (tab !== 'device') return
     const canvas = screenCanvasRef.current
@@ -2450,7 +2469,7 @@ export default function App() {
       window.removeEventListener('resize',updateGeometry)
       window.cancelAnimationFrame(frame)
     }
-  },[tab,selectedDeviceSerial,windowFullscreen,windowScale])
+  },[tab,selectedDeviceSerial,windowFullscreen,windowScale,allowMirror])
   useEffect(() => {
     if (windowLayoutTransition || tab!=='device') return
     const frame=window.requestAnimationFrame(()=>renderCachedScreenFrame())
@@ -2577,8 +2596,36 @@ export default function App() {
       time:now.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:now.getTime()})
     monitorOperationRef.current = {id,path}
   },[dialogMode,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.session_id,monitorState.session_path])
-  const startPhoneMonitor = async (message='', manageBusy=true) => {
-    if (!selectedDevice) return null
+  const manualExternalActive=!!deviceToolState.external_scrcpy?.active&&deviceToolState.external_scrcpy.serial===selectedDeviceSerial
+  const toggleManualScreen=async()=>{
+    if(!deviceReady||!manualRevision||manualScreenBusy)return
+    if(!config.separate_screen_mode){
+      setEmbeddedRequest(embeddedRequested?'':manualKey)
+      return
+    }
+    setManualScreenBusy(true)
+    try {
+      const result=manualExternalActive?await call('stop_external_scrcpy'):
+        await call('start_external_scrcpy',selectedDeviceSerial,selectedDeviceName,manualRevision)
+      if(!result?.ok)showToast(result?.message||'投屏操作失败','error')
+      await refreshDeviceToolState()
+    } finally {setManualScreenBusy(false)}
+  }
+  const toggleManualMonitor=async()=>{
+    if(!deviceReady||!manualRevision||monitorBusy)return
+    if(!monitorState.active){await startPhoneMonitor('',true,manualRevision);return}
+    if(monitorState.device!==selectedDeviceSerial)return
+    setMonitorAction('capture')
+    try {
+      const result=await call('stop_android_monitor',selectedDeviceSerial,manualRevision)
+      if(!result?.ok)showToast(result?.message||'停止监听失败','error')
+      else showToast('监听已停止，记录已保存')
+      await refreshDeviceToolState()
+      await refreshDeviceLogRecords()
+    } finally {setMonitorAction(null)}
+  }
+  const startPhoneMonitor = async (message='', manageBusy=true,revision=0) => {
+    if ((assetsEnabled&&!revision) || !selectedDevice) return null
     // 原生侧启动具有幂等性；保留自动尝试标记 key，以便依赖缺失时等待原生恢复，而不是每次重渲染重复重试。
     if (manageBusy) setMonitorAction('start')
     try {
@@ -2586,7 +2633,7 @@ export default function App() {
         'start_android_monitor',
         selectedDevice.serial,
         [selectedDevice.manufacturer, selectedDevice.model].filter(Boolean).join(' ') || selectedDevice.product || selectedDevice.serial,
-        androidLogApps.map(item => item.package),
+        androidLogApps.map(item => item.package),revision,
       )
       if (!result?.ok) showToast(result?.message || '常驻采集启动失败')
       addDeviceOperation('手机监听', result?.ok
@@ -2599,7 +2646,7 @@ export default function App() {
   }
   useEffect(() => {
     if (dialogMode || !phoneToolsActivated) return
-    if (!selectedDevice || !deviceReady) {
+    if (assetsEnabled || !selectedDevice || !deviceReady) {
       monitorAutoStartAttemptRef.current = ''
       return
     }
@@ -2618,7 +2665,7 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[dialogMode,phoneToolsActivated,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  },[dialogMode,phoneToolsActivated,assetsEnabled,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active])
   const [openingMonitor,requestPhoneMonitorSubmission] = usePendingAction(async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
@@ -4094,7 +4141,7 @@ export default function App() {
     {ThemeScene&&!clipboardPopup&&<ThemeScene key={themeManager.id} tone={activeTheme}
       entrance={themeManager.entrance}
       visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
-      videoActive={tab==='device'&&!config.separate_screen_mode&&screenMirror.active}
+      videoActive={tab==='device'&&allowMirror&&!config.separate_screen_mode&&screenMirror.active}
       layoutKey={`${tab}:${settingsSection}:${config.separate_screen_mode}:${selectedDeviceSerial}:${!!selectedDevice}`}/>}
     {ThemeEntrance&&!clipboardPopup&&<ThemeEntrance key={themeManager.prelude!.id} tone={themeManager.prelude!.tone}
       visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
@@ -4108,9 +4155,9 @@ export default function App() {
         {tab==='screenshot'&&<section className="view screenshot-view" data-scene-region="panel" data-scene-key="screenshot-entry" data-scene-decoration="none"><div className="eyebrow">CAPTURE STUDIO</div><h1>截图</h1><p className="subheading">使用快捷键或按钮进入全屏截图模式。</p><Button variant="confirm" className="primary" onClick={takeShot} busy={captureBusy} icon={<Camera size={16}/>}>立即截图</Button></section>}
         {tab==='aether'&&<section className="view aether-page" aria-label="Aether"><div className="aether-viewport" data-scene-region="media" data-scene-key="aether-host"/></section>}
         {tab==='pc-desktop'&&<PcDesktopView templates={aiPromptTemplates} activeTheme={activeTheme} accent={activeThemeAccent.color} styleVariables={styleVariables} onSubmitPcAnalysis={submitPcLogAnalysis} />}</Suspense>
-        {tab==='device'&&<DeviceToolsView separate={!!config.separate_screen_mode} hasDevice={!!selectedDevice}
+        {tab==='device'&&<DeviceToolsView separate={!allowMirror||!!config.separate_screen_mode} hasDevice={!!selectedDevice}
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
-          screen={!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-scene-region="media" data-scene-key="phone-screen">
+          screen={allowMirror&&!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-scene-region="media" data-scene-key="phone-screen">
               <div className="device-screen-native">
                 <Button busy={screenPowerBusy} variant="icon" className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()} icon={<Power size={14}/>}/>
                 <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
@@ -4140,7 +4187,7 @@ export default function App() {
                   <div>
                     <span>当前设备 · {androidDevices.length ? `${androidDevices.length} 台设备` : !deviceDiscoveryReady?'正在检测':'未检测到设备'}</span>
                     <div className="device-name"><b>{selectedDevice ? ([selectedDevice.manufacturer,selectedDevice.model].filter(Boolean).join(' ')||selectedDevice.serial) : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'等待设备连接'}</b>
-                      {deviceReady&&<DeviceInfo key={JSON.stringify([selectedDevice.serial,selectedDevice.connection_revision])} device={selectedDevice} apps={androidLogApps}/>}
+                      {deviceReady&&<DeviceInfo key={JSON.stringify([selectedDevice.serial,selectedDevice.connection_revision])} device={selectedDevice} apps={androidLogApps} openAssets={assets.open}/>}
                     </div>
                   </div>
                 </div>
@@ -4155,9 +4202,17 @@ export default function App() {
               {!deviceError&&!selectedDevice&&<div className="device-empty" data-scene-region="panel" data-scene-key="phone-empty" data-scene-decoration="edge"><Smartphone size={30}/><b>{deviceDiscoveryReady?'未发现 Android 设备':'正在检测 Android 设备'}</b><span>{deviceDiscoveryReady?'连接手机并开启 USB 调试后刷新':'正在读取已连接的手机，请稍候'}</span></div>}
             </>}
           monitor={selectedDevice&&<section data-control="card" className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`} data-scene-region="panel" data-scene-key="phone-monitor" data-scene-decoration="edge">
-                <div className="device-action-compact">
-                  <div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>
-                  <Button busy={monitorBusy||openingMonitor} variant="confirm" className="primary" type="button" disabled={monitorBusy||!monitorState.active} onClick={requestPhoneMonitorSubmission} icon={<Sparkles size={15}/>}>{monitorBusy?'处理中':'AI 一键提单'}</Button>
+                <div className={assetsEnabled?'device-manual-tools':'device-action-compact'}>
+                  {assetsEnabled?<>
+                  <Button busy={manualScreenBusy} disabled={!deviceReady||!manualRevision} onClick={toggleManualScreen}
+                    icon={<Smartphone size={15}/>}>{(config.separate_screen_mode?manualExternalActive:embeddedRequested)?'停止投屏':'开始投屏'}</Button>
+                  <Button busy={monitorBusy} disabled={!deviceReady||!manualRevision||monitorState.stopping||(monitorState.active&&monitorState.device!==selectedDeviceSerial)}
+                    aria-label={monitorState.active?'停止监听':'开始监听'} onClick={toggleManualMonitor} icon={<Radio size={15}/>}>
+                    {!monitorState.active?'开始监听':monitorState.device!==selectedDeviceSerial?'其他设备监听中':
+                      <>停止监听 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>}
+                  </Button>
+                  </>:<div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>}
+                  {(!assetsEnabled||monitorState.active)&&<Button busy={monitorBusy||openingMonitor} variant="confirm" className="primary" type="button" disabled={monitorBusy||!monitorState.active||(assetsEnabled&&monitorState.device!==selectedDeviceSerial)} onClick={requestPhoneMonitorSubmission} icon={<Sparkles size={15}/>}>{monitorBusy?'处理中':'AI 一键提单'}</Button>}
                 </div>
               </section>}
           records={selectedDevice&&<section data-control="card" className="device-operation-panel" aria-label="操作记录" data-scene-region="panel" data-scene-key="phone-activity" data-scene-decoration="none">
@@ -4210,6 +4265,7 @@ export default function App() {
 
        </main>
        </div>
+       {assetDialogOpen&&assets.dialog}
        <footer className="app-footer" data-scene-region="chrome" data-scene-key="window-footer">
          <div className="footer-status-slot">
            {/* 状态文本保留底栏原有的行盒高度，更新操作覆盖在同一区域。 */}

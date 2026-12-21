@@ -63,6 +63,11 @@ namespace Iris.Native
             }
         }
 
+        internal string ClientAccount()
+        {
+            lock (gate) return Value(Read(), "username").Trim();
+        }
+
         internal string GetAccessToken()
         {
             return LoadStoredSession().Token;

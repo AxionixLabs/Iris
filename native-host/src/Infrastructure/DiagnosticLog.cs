@@ -88,7 +88,7 @@ namespace Iris.Native
         internal static object RpcArguments(string method, object[] args)
         {
             object[] values = (object[])(args ?? new object[0]).Clone();
-            if (method == "save_release_token" || method == "copy_device_identifier")
+            if (method == "device_asset_request" || method == "save_release_token" || method == "copy_device_identifier")
                 for (int index = 0; index < values.Length; index++) values[index] = Hidden;
             if (method == "validate_zentao_config" || method == "save_zentao_config")
                 for (int index = 1; index < values.Length; index++) values[index] = Hidden;

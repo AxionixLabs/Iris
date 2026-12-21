@@ -1415,7 +1415,7 @@ html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
 }
 
 .device-name,#device-info header,#device-info dd:has(button){display:flex;align-items:center;gap:var(--df-button-gap)}
-.device-name .device-info-trigger,#device-info button{flex:none;width:24px;height:24px;padding:0}
+.device-name .device-info-trigger,#device-info button[data-icon-only]{flex:none;width:24px;height:24px;padding:0}
 .device-info-trigger{anchor-name:--phone-info}
 #device-info{position:fixed;width:min(370px,94%);max-height:65%;overflow:auto;padding:var(--df-style-devices-device-selector-bar-base-padding)}
 @supports (left:anchor(left)){
@@ -1427,3 +1427,23 @@ html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
 .device-info-row dt{color:var(--df-ui-muted)}
 .device-info-row dd{margin:0;overflow-wrap:anywhere;min-width:0}
 #device-info dd:has(button){flex-wrap:wrap}
+
+#device-info .device-assets-open{margin-top:var(--df-button-padding-inline);width:100%;height:var(--df-button-size-default)}
+dialog.device-asset-dialog{margin:auto;padding:0;max-width:94%;max-height:92%;color:var(--df-ui-text);pointer-events:auto;background:var(--df-ui-surface);background:rgb(from var(--df-ui-surface) r g b / 1)}
+dialog.device-asset-dialog[open]{display:flex;flex-direction:column}
+dialog.device-asset-dialog::backdrop{background:var(--df-style-application-update-dialog-backdrop-base-background,color-mix(in srgb,var(--df-ui-surface) 55%,transparent))}
+.theme-light dialog.device-asset-dialog::backdrop{background:var(--df-style-application-app-shell-theme-light-update-dialog-backdrop-base-background,color-mix(in srgb,var(--df-ui-surface) 55%,transparent))}
+.device-asset-dialog>header{grid-template-columns:44px minmax(0,1fr) auto}
+.device-asset-dialog>header p,.device-asset-dialog dd,.device-asset-dialog [role="alert"]{overflow-wrap:anywhere}
+.device-asset-dialog .update-dialog-body{min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--df-button-padding-inline)}
+.device-asset-dialog .update-dialog-body>*{flex:none}
+.device-asset-dialog dl{margin:0;display:grid;grid-template-columns:6em minmax(0,1fr);gap:var(--df-button-gap)}
+.device-asset-dialog dt{color:var(--df-ui-muted)}
+.device-asset-dialog dd{margin:0;user-select:text}
+.device-asset-dialog .asset-summary{display:flex;justify-content:space-between;align-items:center;padding-top:var(--df-button-padding-inline);border-top:var(--df-control-dropdown-border-width) solid var(--df-control-dropdown-popup-border)}
+.device-asset-dialog label{display:grid;gap:var(--df-button-gap)}
+.device-asset-dialog .text-field{width:100%;min-width:0}
+.device-asset-dialog>footer{flex-wrap:wrap;flex-shrink:0}
+
+.device-manual-tools{display:flex;gap:var(--df-button-gap);flex-wrap:wrap}
+.device-manual-tools>button{flex:1 1 auto;height:var(--df-button-size-default);justify-content:center}

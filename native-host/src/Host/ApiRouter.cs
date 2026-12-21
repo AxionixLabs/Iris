@@ -38,7 +38,7 @@ namespace Iris.Native
             "window_opacity", "theme", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
-            "submission_recording_radius_seconds", "submission_echo", "default_start_tab",
+            "submission_recording_radius_seconds", "submission_echo", "default_start_tab", "device_assets_enabled",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
             "font_description_size", "font_description_bold"
@@ -84,6 +84,9 @@ namespace Iris.Native
             if (JsonUtil.StringValue(savedConfig.ContainsKey("visual_mode") ? savedConfig["visual_mode"] : null, "normal") != "normal")
                 config.Update(new Dictionary<string, object> { { "visual_mode", "normal" } });
             Dictionary<string, object> currentConfig = config.Get();
+            object rawAssetMode;
+            devices.SetAssetMode(currentConfig.TryGetValue("device_assets_enabled", out rawAssetMode) &&
+                JsonUtil.BoolValue(rawAssetMode, false));
             object rawStartTab;
             // 默认启动页为 PC 桌面时延迟开启手机监听，避免未使用移动端功能时提前拉起 ADB/录屏监控。
             phoneMonitoringEnabled = !String.Equals(
@@ -190,9 +193,14 @@ namespace Iris.Native
                 case "disable_debug_mode": return DisableDebugMode();
                 case "search_items": return launcher.Search(StringArg(args, 0));
                 case "launch_item": return launcher.Launch(StringArg(args, 0));
-                case "get_android_devices": return GetAndroidDevices(StringArg(args, 0), BoolArg(args, 1));
+                case "get_android_devices":
+                    // 资产查询只启动设备发现，不提前开启手机工具的自动录屏和投屏。
+                    if (BoolArg(args, 2)) return devices.GetDevices(StringArg(args, 0));
+                    return GetAndroidDevices(StringArg(args, 0), BoolArg(args, 1));
                 case "get_device_tool_state": return devices.GetState();
                 case "get_window_visibility": return form.GetWindowVisibility();
+                case "device_asset_request":
+                    return DeviceAssetService.Execute(config, devices, zentao, StringArg(args, 0), IntArg(args, 1), DictionaryArg(args, 2));
                 case "get_android_device_info": return devices.GetDeviceInfo(StringArg(args, 0), false);
                 case "get_android_device_imeis": return devices.GetDeviceInfo(StringArg(args, 0), true);
                 case "copy_device_identifier": return clipboard.CopyDeviceIdentifier(StringArg(args, 0));
@@ -202,10 +210,10 @@ namespace Iris.Native
                     StringArg(args, 0), StringListArg(args, 1));
                 case "prepare_android_log_record_analysis": return devices.PrepareLogRecordAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
-                case "start_android_screen_mirror": return form.StartAndroidScreenMirror(StringArg(args, 0));
+                case "start_android_screen_mirror": return form.StartAndroidScreenMirror(StringArg(args, 0), IntArg(args, 1));
                 case "stop_android_screen_mirror": return form.StopAndroidScreenMirror(StringArg(args, 0));
                 case "start_external_scrcpy": return devices.StartExternalScrcpy(
-                    StringArg(args, 0), StringArg(args, 1));
+                    StringArg(args, 0), StringArg(args, 1), IntArg(args, 2));
                 case "get_external_scrcpy_state": return devices.GetExternalScrcpyState();
                 case "stop_external_scrcpy": return devices.StopExternalScrcpy();
                 case "toggle_android_screen_power": return devices.ToggleMirrorPower(StringArg(args, 0));
@@ -214,8 +222,8 @@ namespace Iris.Native
                 case "start_android_recording": return form.StartAndroidRecording(StringArg(args, 0));
                 case "stop_android_recording": return form.StopAndroidRecording();
                 case "start_android_monitor": return devices.StartMonitor(
-                    StringArg(args, 0), StringArg(args, 1), StringListArg(args, 2));
-                case "stop_android_monitor": return devices.StopMonitor();
+                    StringArg(args, 0), StringArg(args, 1), StringListArg(args, 2), IntArg(args, 3));
+                case "stop_android_monitor": return devices.StopMonitor(StringArg(args, 0), IntArg(args, 1));
                 case "discard_android_monitor": return devices.DiscardMonitor(StringArg(args, 0));
                 case "confirm_android_monitor_bug": return devices.ConfirmMonitorBug(StringArg(args, 0));
                 case "keep_android_monitor": return devices.KeepMonitor(StringArg(args, 0));
@@ -318,6 +326,8 @@ namespace Iris.Native
                 if (safe.ContainsKey(key)) safe[key] = JsonUtil.BoolValue(safe[key], false);
             if (safe.ContainsKey("separate_screen_mode"))
                 safe["separate_screen_mode"] = JsonUtil.BoolValue(safe["separate_screen_mode"], true);
+            if (safe.ContainsKey("device_assets_enabled"))
+                safe["device_assets_enabled"] = JsonUtil.BoolValue(safe["device_assets_enabled"], false);
             if (safe.ContainsKey("submission_echo"))
                 safe["submission_echo"] = JsonUtil.BoolValue(safe["submission_echo"], true);
             if (safe.ContainsKey("default_start_tab"))
@@ -363,6 +373,8 @@ namespace Iris.Native
             }
 
             Dictionary<string, object> next = config.Update(safe);
+            if (safe.ContainsKey("device_assets_enabled"))
+                devices.SetAssetMode(JsonUtil.BoolValue(next["device_assets_enabled"], false));
             if (safe.ContainsKey("android_log_apps") && phoneMonitoringEnabled) ConfigureAutomaticMonitor(next);
             if (safe.ContainsKey("visual_mode") || safe.ContainsKey("theme") || safe.ContainsKey("scene_theme"))
                 form.ApplyCurrentBackdrop();
