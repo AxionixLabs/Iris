@@ -56,6 +56,8 @@ const assets=import.meta.glob<string>('./assets/*',{eager:true,import:'default',
 export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]},fonts:{...manifest.fonts,url:manifest.fonts.source?assets[manifest.fonts.source]:undefined}} as ThemeManifest} satisfies ThemePackageDefinition
 ```
 
+截图工具栏的钉图按钮使用公共图标角色 `pin`，默认显示图钉。主题可在包入口的运行时 `icons.pin` 提供自定义图形。v5 的 `icons.json` 保持原有字段集合。
+
 两个 query import 由构建器生成配置/CSS，不是磁盘文件。运行时可选 icons、Brand、loadScene、activate；loadScene 必须延迟导入包内场景。相对代码引用只允许包内文件及 ../types。可选磁盘代码为 styles.css、palette.ts、scene.tsx、renderer.ts、decorations.ts、decoration-atlas.ts；不得随意创建额外代码文件名。
 
 `activate()` 在主题应用到窗口后调用，可返回清理函数；切走、同 ID 更新和窗口卸载时清理观察器、事件与临时样式。不要在入口模块顶层启动 DOM 观察或全局事件，已导入模块会被缓存。墨隐按此约定管理选择纹理。

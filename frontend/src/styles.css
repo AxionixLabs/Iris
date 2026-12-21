@@ -1386,3 +1386,30 @@ html.native-host .app-shell.clipboard-popup{height:calc(100% - 8px)!important}
   left:0;
   font-weight:var(--df-description-weight);
 }
+
+.app-shell.clipboard-popup .clipboard-view > .empty {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-height: 0;
+  padding-block: 0;
+  justify-content: safe center;
+  overflow-y: auto;
+}
+
+.screenshot-overlay .annotation-controls {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  clip-path: inset(-8px);
+}
+.screenshot-overlay .annotation-controls .selection-handle {
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.screenshot-overlay .annotation-outline {
+  position: absolute;
+  border: var(--df-style-capture-screenshot-selection-base-border);
+  border-color: var(--df-accent);
+  border-style: dashed;
+  box-shadow: var(--df-style-capture-screenshot-selection-base-shadow);
+}

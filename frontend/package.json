@@ -1,12 +1,12 @@
 {
   "name": "iris-frontend",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.7",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc -b",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/project-version.mjs && tsc -b && vite build",
     "validate:themes": "node scripts/validate-theme-packages.mjs",
     "preview": "vite preview",
     "theme:new": "node scripts/create-theme.mjs",

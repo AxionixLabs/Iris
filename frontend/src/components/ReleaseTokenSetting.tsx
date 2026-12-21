@@ -1,7 +1,7 @@
 /** 调试模式下的测试包读取令牌（RELEASE_READ_TOKEN）加密配置行组件。 */
 import {Button} from './controls/Button'
 import {useEffect, useRef, useState} from 'react'
-import {Eye, EyeOff, LoaderCircle, Save, Trash2} from '../themes/icons'
+import {Eye, EyeOff, Save, Trash2} from '../themes/icons'
 import {callReleaseApi, type ReleaseTokenSettings} from '../platform/nativeApi'
 import '../styles/release-token-setting.css'
 
@@ -10,7 +10,8 @@ export function ReleaseTokenSetting({onSaved}:{onSaved:()=>void}) {
   const [draft,setDraft] = useState('')
   const [visible,setVisible] = useState(false)
   const [loading,setLoading] = useState(true)
-  const [saving,setSaving] = useState(false)
+  const [action,setAction] = useState<'save'|'clear'|null>(null)
+  const saving = action!==null
   const [message,setMessage] = useState('')
   const [error,setError] = useState(false)
   const mountedRef=useRef(true)
@@ -29,7 +30,7 @@ export function ReleaseTokenSetting({onSaved}:{onSaved:()=>void}) {
   const save=async(clear=false)=>{
     if(savingRef.current||loading||(!clear&&!draft.trim())) return
     savingRef.current=true
-    setSaving(true)
+    setAction(clear?'clear':'save')
     setMessage('')
     setError(false)
     try {
@@ -39,7 +40,7 @@ export function ReleaseTokenSetting({onSaved}:{onSaved:()=>void}) {
       setMessage(result.message||(result.ok?'令牌配置已保存':'令牌配置保存失败'))
       if(result.ok){setSettings(result);setDraft('');setVisible(false);onSaved()}
     } catch {if(mountedRef.current){setError(true);setMessage('令牌配置保存失败，请重试')}}
-    finally {savingRef.current=false;if(mountedRef.current)setSaving(false)}
+    finally {savingRef.current=false;if(mountedRef.current)setAction(null)}
   }
   const status=loading?'正在读取配置':settings?.source==='environment'?'已配置，当前使用环境变量':settings?.configured?'已配置，保存新值可替换':'未配置'
   return <div className="setting-row release-token-setting">
@@ -50,8 +51,8 @@ export function ReleaseTokenSetting({onSaved}:{onSaved:()=>void}) {
         <Button variant="icon" type="button" className="icon-btn" aria-label={visible?'隐藏测试包令牌':'显示测试包令牌'} disabled={loading||saving||!draft} onClick={()=>setVisible(value=>!value)}>{visible?<EyeOff size={15}/>:<Eye size={15}/>}</Button>
       </div>
       <div className="release-token-actions">
-        {settings?.source==='saved'&&<Button variant="delete" type="button" className="tool" disabled={loading||saving} onClick={()=>void save(true)}><Trash2 size={15}/><span>清除配置</span></Button>}
-        <Button busy={!!(saving)} variant="confirm" type="submit" className="primary" disabled={loading||saving||!draft.trim()}>{saving?<LoaderCircle size={15} className="spinning"/>:<Save size={15}/>}<span>保存令牌</span></Button>
+        {settings?.source==='saved'&&<Button variant="delete" type="button" className="tool" disabled={loading||saving} onClick={()=>void save(true)} busy={action==='clear'} icon={<Trash2 size={15}/>}><span>清除配置</span></Button>}
+        <Button busy={action==='save'} variant="confirm" type="submit" className="primary" disabled={loading||saving||!draft.trim()} icon={<Save size={15}/>}><span>保存令牌</span></Button>
       </div>
       <p className={`release-token-message df-description-text${error?' error':''}`} role="status">{message||'保存后立即生效，使用当前 Windows 用户加密存储'}</p>
     </form>

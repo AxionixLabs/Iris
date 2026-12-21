@@ -1,7 +1,7 @@
 ﻿param(
     [switch]$SkipBuild,
     [Alias('Version')]
-    [string]$VersionOverride = '0.2.3-debug',
+    [string]$VersionOverride = '',
     [string]$OutputRoot = ''
 )
 
@@ -10,7 +10,9 @@ $ErrorActionPreference = 'Stop'
 $hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $hostRoot
 $binRoot = Join-Path $hostRoot 'bin'
-$version = $VersionOverride.Trim()
+. (Join-Path $hostRoot 'version-checks.ps1')
+$version = Get-IrisProjectVersion -Root $repoRoot -Requested $VersionOverride -DebugMode
+if ([string]::IsNullOrWhiteSpace($VersionOverride)) { $version += '-debug' }
 $outputBase = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     Join-Path $repoRoot 'output'
 } else {
@@ -43,6 +45,9 @@ if (-not [bool]$builtVersionInfo.debugVersionEditable) {
     throw 'The build output is not marked as a Debug build.'
 }
 
+foreach ($binary in 'Iris.Native.exe', 'Iris.Updater.exe') {
+    Assert-IrisBinaryVersion -Path (Join-Path $binRoot $binary) -Expected ($version -split '-', 2)[0]
+}
 $requiredFiles = @(
     'Iris.Native.exe',
     'Iris.Updater.exe',

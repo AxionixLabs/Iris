@@ -92,7 +92,7 @@ namespace Iris.Native
                 for (int index = 0; index < values.Length; index++) values[index] = Hidden;
             if (method == "validate_zentao_config" || method == "save_zentao_config")
                 for (int index = 1; index < values.Length; index++) values[index] = Hidden;
-            if (method == "get_clipboard_history" || method == "save_screenshot" || method == "copy_screenshot" || method == "stage_submission_image")
+            if (method == "get_clipboard_history" || method == "save_screenshot" || method == "copy_screenshot" || method == "pin_screenshot" || method == "stage_submission_image")
                 for (int index = 0; index < values.Length; index++) values[index] = Hidden;
             return Sanitize(values);
         }

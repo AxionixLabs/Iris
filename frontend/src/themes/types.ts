@@ -10,7 +10,8 @@ import type {ThemeStyleTree} from './themeStyleTokens'
 
 export type ThemeTone = 'dark'|'light'
 export type ThemeSceneRegion = 'panel'|'media'|'chrome'|'toolbar'|'overlay'
-export type ThemeIconRole = keyof typeof icons
+// pin 是截图工具栏的运行时角色，已发布的 v5 包无需增补清单。
+export type ThemeIconRole = keyof typeof icons | 'pin'
 export type ThemeSceneProps = {
   tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string
   entrance?:{key:number;complete:()=>void}
@@ -27,7 +28,7 @@ export type ThemeManifest = {
   tones:Record<ThemeTone,typeof tones.dark>
   typography:typeof typography
   fonts:{family:string;source:string;weight:string;style:'normal'|'italic';url?:string}
-  icons:Record<ThemeIconRole,string>
+  icons:Record<keyof typeof icons,string>
   assets:{logo:string}
   scenePalettes?:Record<ThemeTone,Record<string,string>>
 }

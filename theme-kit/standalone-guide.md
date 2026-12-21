@@ -140,7 +140,7 @@ git diff --check
 
 公开视觉字段 3060 项。按页面和文件组织；配置值为独立模板的默认值。
 
-内置图标名称：`arrow-up-right`、`bug`、`camera`、`check`、`chevron-down`、`chevron-left`、`chevron-right`、`chevron-up`、`time`、`file-search`、`info`、`circle-alert`、`clipboard`、`clipboard-copy`、`clock`、`command`、`copy`、`download`、`eraser`、`eye`、`eye-off`、`file-text`、`folder-open`、`globe`、`hard-drive`、`history`、`image`、`loader-circle`、`maximize`、`restore`、`minus`、`monitor`、`moon`、`network`、`package-open`、`package-search`、`palette`、`pencil-line`、`plus`、`power`、`radio`、`redo`、`refresh-cw`、`rocket`、`rotate-ccw`、`save`、`scan`、`search`、`settings`、`shield-check`、`sliders-horizontal`、`smartphone`、`sparkles`、`square`、`sun`、`terminal`、`delete`、`type`、`undo`、`video`、`waves`、`wrench`、`x`。在 icons.json 中按功能角色选用；自定义图标需本包入口注册。
+内置图标名称：`arrow-up-right`、`bug`、`camera`、`check`、`chevron-down`、`chevron-left`、`chevron-right`、`chevron-up`、`time`、`file-search`、`info`、`circle-alert`、`clipboard`、`clipboard-copy`、`clock`、`command`、`copy`、`download`、`eraser`、`eye`、`eye-off`、`file-text`、`folder-open`、`globe`、`hard-drive`、`history`、`image`、`loader-circle`、`maximize`、`restore`、`minus`、`monitor`、`moon`、`network`、`package-open`、`package-search`、`palette`、`pencil-line`、`pin`、`plus`、`power`、`radio`、`redo`、`refresh-cw`、`rocket`、`rotate-ccw`、`save`、`scan`、`search`、`settings`、`shield-check`、`sliders-horizontal`、`smartphone`、`sparkles`、`square`、`sun`、`terminal`、`delete`、`type`、`undo`、`video`、`waves`、`wrench`、`x`。在 icons.json 中按功能角色选用；自定义图标需本包入口注册。
 
 ### 主窗口
 

@@ -1,7 +1,8 @@
 /** 桌面工具页面：检测本地支持软件的日志目录与应用详情，定位时间窗口片段并发起 PC 端 AI 提单。 */
+import {Skeleton} from '../controls/Loading'
 import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, LoaderCircle, Monitor, RefreshCw, Sparkles } from '../../themes/icons'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Clock3, FileSearch, FileText, Monitor, RefreshCw, Sparkles } from '../../themes/icons'
 import { useThemePackage } from '../../themes/ThemePackageProvider'
 import { themeStyleValue } from '../../themes/themeStyleTokens'
 import { pcSoftwareCatalog } from '../../app/config'
@@ -142,7 +143,7 @@ export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSub
             setLocating(false); setSoftwareId(event.target.value); setStatus(null); setFiles([]); setSelectedId(''); setOccurredAt(''); setKeyword('')
             setDescription(''); setSeconds(30); setError(''); setPreview(null); setAppDetails(null); setAppDetailsExpanded(false); setDialogOpen(false)
           }}>{pcSoftwareCatalog.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-          <Button variant="icon" type="button" className="pc-icon-button" title="刷新应用与日志" aria-label="刷新应用与日志" disabled={loading} onClick={() => void refresh()}><RefreshCw size={17}/></Button>
+          <Button variant="icon" type="button" className="pc-icon-button" title="刷新应用与日志" aria-label="刷新应用与日志" busy={loading} onClick={() => void refresh()} icon={<RefreshCw size={17}/>}/>
         </div>
       </div>
       {status?.ok && <div className="pc-info-section" aria-label="应用信息">
@@ -173,7 +174,7 @@ export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSub
         <div className="pc-section-heading">
           <h2 id="pc-files-title"><span className="device-selector-icon" aria-hidden="true"><FileText size={17}/></span>日志文件</h2><span>{files.length} 份</span>
         </div>
-        {loading ? <div className="pc-empty"><LoaderCircle className="spinning" size={20}/><span>正在读取日志</span></div>
+        {loading ? <div className="pc-empty"><Skeleton label="正在读取日志"/></div>
           : files.length ? <div className="pc-file-list" role="radiogroup" aria-label="选择日志文件">{files.map(file =>
             <button data-control="listItem" type="button" role="radio" aria-checked={selectedId === file.id} className={'pc-file-row' + (selectedId === file.id ? ' is-selected' : '')}
               key={file.id} onClick={() => { locateRequestRef.current += 1; setLocating(false); setSelectedId(file.id); setPreview(null); setDialogOpen(false) }}>
@@ -189,7 +190,7 @@ export function PcDesktopView({templates,activeTheme,accent,styleVariables,onSub
         <label className="pc-field"><span>前后范围</span><select data-control="dropdown" value={seconds} style={fieldSpacing} disabled={!selected || loading} onChange={event => { locateRequestRef.current += 1; setLocating(false); setSeconds(Number(event.target.value)); setPreview(null) }}>{windowOptions.map(value => <option key={value} value={value}>前后 {value} 秒</option>)}</select></label>
         <label className="pc-field pc-field-wide"><span>关键词</span><input data-control="field" type="text" maxLength={120} placeholder="可选" style={fieldSpacing} disabled={!selected || loading} value={keyword} onChange={event => { locateRequestRef.current += 1; setLocating(false); setKeyword(event.target.value); setPreview(null) }}/></label>
         <label className="pc-field pc-field-wide"><span>问题现象</span><textarea data-control="field" rows={3} maxLength={2000} placeholder="描述当时的操作和异常" style={fieldSpacing} disabled={!selected || loading} value={description} onChange={event => setDescription(event.target.value)}/></label>
-        <Button busy={!!(locating)} variant="normal" className="pc-locate-button pc-field-wide" type="submit" disabled={!selected || !occurredAt || locating || loading}>{locating ? <LoaderCircle className="spinning" size={16}/> : <FileSearch size={16}/>}定位日志</Button>
+        <Button busy={!!(locating)} variant="normal" className="pc-locate-button pc-field-wide" type="submit" disabled={!selected || !occurredAt || locating || loading} icon={<FileSearch size={16}/>}>定位日志</Button>
         </div>
       </form>
     </div>

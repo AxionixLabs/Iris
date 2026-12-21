@@ -59,7 +59,13 @@ native-host\bin\Iris.Native.exe
 
 ## 打包
 
-仅在需要发布时运行：
+正式版本以根目录 `version.json` 为准。升版时在仓库根目录执行以下命令，示例版本号请替换为目标版本。脚本同步前端包和锁文件中的项目版本，保留依赖版本。
+
+```powershell
+.\set-version.ps1 -Version 0.2.6
+```
+
+仅在需要发布时运行以下命令，同版本重新构建可跳过升版步骤。
 
 ```powershell
 .\native-host\package.ps1 -ReleaseNotes "本次更新内容"
@@ -79,8 +85,8 @@ native-host\bin\Iris.Native.exe
 .\native-host\start-debug.ps1
 ```
 
-本地调试构建可在“设置 → 启动与记录”修改运行时版本号。`package.ps1` 始终重新构建
-线上版本并默认隐藏该入口；需要在正式安装中验证更新时，可在设置页连续点击版本号旁的
+本地调试构建默认使用项目版本，可在“设置 → 启动与记录”修改运行时版本号。正式打包默认重新构建并隐藏该入口。
+需要在正式安装中验证更新时，可在设置页连续点击版本号旁的
 Iris 图标 5 次开启调试模式。
 
 ## 默认快捷键

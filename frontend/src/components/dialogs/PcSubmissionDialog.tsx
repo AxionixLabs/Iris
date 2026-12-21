@@ -2,7 +2,7 @@
 import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { FileText, LoaderCircle, Plus, Sparkles, X } from '../../themes/icons'
+import { FileText, Plus, Sparkles, X } from '../../themes/icons'
 import { defaultPcAiPromptTemplate, includePcAiPromptTemplate } from '../../app/config'
 import { normalizeSupplementalImage } from '../../domain/submissions'
 import type { AiPromptTemplate, PcLogFile, PcLogPreview, PcSoftware, PcSubmissionOptions, SupplementalImage } from '../../domain/types'
@@ -49,7 +49,8 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
   const imageBusyRef = useRef(false)
   const submitBusyRef = useRef(false)
   const disposedRef = useRef(false)
-  const [imageBusy, setImageBusy] = useState(false)
+  const [imageRole,setImageRole] = useState<ImageRole|null>(null)
+  const imageBusy = imageRole!==null
   const [imageError, setImageError] = useState('')
   const [submitBusy, setSubmitBusy] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -72,7 +73,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
   const addImages = async (files:File[], role:ImageRole) => {
     if (imageBusyRef.current || submitBusyRef.current) return
     imageBusyRef.current = true
-    setImageBusy(true)
+    setImageRole(role)
     setImageError('')
     const next = [...imagesRef.current]
     let error = ''
@@ -103,7 +104,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
     } finally {
       if (!disposedRef.current) setImageError(error)
       imageBusyRef.current = false
-      if (!disposedRef.current) setImageBusy(false)
+      if (!disposedRef.current) setImageRole(null)
     }
   }
   const pasteImages = (event:ClipboardEvent<HTMLElement>, role:ImageRole) => {
@@ -201,7 +202,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
         disabled={imageBusy || submitBusy} onClick={() => removeImage(item.id)}><X size={12}/></Button>
     </div>)}
       {images.length < maxImages && <Button variant="icon" type="button" className="pc-image-add" title={'添加' + label + '图片'}
-        aria-label={'添加' + label + '图片'} disabled={imageBusy || submitBusy} onClick={() => (role === 'expected_screenshot' ? expectedInputRef : actualInputRef).current?.click()}><Plus size={18}/></Button>}
+        aria-label={'添加' + label + '图片'} disabled={imageBusy || submitBusy} onClick={() => (role === 'expected_screenshot' ? expectedInputRef : actualInputRef).current?.click()} busy={imageRole===role} icon={<Plus size={18}/>}/>}
     </div>
     <input ref={role === 'expected_screenshot' ? expectedInputRef : actualInputRef} type="file" multiple
       accept=".png,.jpg,.jpeg,image/png,image/jpeg" className="pc-image-input" aria-label={'选择' + label + '图片'}
@@ -240,9 +241,8 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
             <img src={expandedImage.staged.preview_data} alt={expandedImage.file.name}/></div>}
         </div>
       </div>
-      <footer><Button variant="cancel" type="button" onClick={onClose} disabled={imageBusy || submitBusy}>取消</Button><Button busy={!!(loading || imageBusy || submitBusy)} variant="confirm" type="button"
-        disabled={loading || imageBusy || submitBusy || !projectName || !systemPrompt.trim()} onClick={() => void submit()}>
-        {loading || imageBusy || submitBusy ? <LoaderCircle className="spinning" size={15}/> : <Sparkles size={15}/>}提交 AI 分析</Button></footer>
+      <footer><Button variant="cancel" type="button" onClick={onClose} disabled={imageBusy || submitBusy}>取消</Button><Button busy={submitBusy} variant="confirm" type="button"
+        disabled={loading || imageBusy || submitBusy || !projectName || !systemPrompt.trim()} onClick={() => void submit()} icon={<Sparkles size={15}/>}>提交 AI 分析</Button></footer>
     </section>
   </div>, document.body)
 }

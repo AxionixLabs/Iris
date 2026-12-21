@@ -155,7 +155,7 @@ git diff --check
 
 ```powershell
 cd native-host
-.\build.ps1 -SkipFrontend -Version 0.2.2
+.\build.ps1 -SkipFrontend
 ```
 
 从源码完整构建时使用 `.\build.ps1`；发布包才使用 `.\package.ps1 -ReleaseNotes "..."`。前端构建失败时不要继续用旧的 `dist` 判断界面已经生效。

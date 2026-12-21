@@ -1,5 +1,5 @@
 import {useId, useState} from 'react'
-import {ArrowUpRight, LoaderCircle} from '../../themes/icons'
+import {ArrowUpRight} from '../../themes/icons'
 import {Button} from '../controls/Button'
 import './updateRestartButton.css'
 
@@ -47,7 +47,6 @@ export function UpdateRestartButton({version, simulated, restarting, onRestart}:
       <span className="df-description-text">{readyText}</span>
       <Button className="footer-update-restart df-feature-body-text" variant="iconQuiet" iconOnly={false}
         busy={restarting} onClick={onRestart}>
-        {restarting&&<LoaderCircle className="spinning" size={14} aria-hidden="true"/>}
         {actionText}
       </Button>
     </div>

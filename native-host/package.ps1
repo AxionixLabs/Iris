@@ -31,9 +31,9 @@ $setupScript = Join-Path $hostRoot 'Iris.Setup.iss'
 $icon = Join-Path $hostRoot 'Iris.ico'
 $payload = Join-Path ([IO.Path]::GetTempPath()) ('Iris.Payload.' + [Guid]::NewGuid().ToString('N') + '.zip')
 $payloadStage = Join-Path ([IO.Path]::GetTempPath()) ('Iris.PayloadStage.' + [Guid]::NewGuid().ToString('N'))
-$versionFile = Join-Path $repoRoot 'version.json'
-$versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
-$version = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { [string]$versionInfo.version } else { $VersionOverride.Trim() }
+. (Join-Path $PSScriptRoot 'version-checks.ps1')
+$version = Get-IrisProjectVersion -Root $repoRoot -Requested $VersionOverride -DebugMode:$DebugPackage
+if ($DebugPackage -and [string]::IsNullOrWhiteSpace($VersionOverride)) { $version += '-debug' }
 $versionPattern = if ($DebugPackage) { '^[0-9A-Za-z][0-9A-Za-z._+-]*-debug$' } else { '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$' }
 if ($version -notmatch $versionPattern) { throw "Invalid package version for the selected channel: $version" }
 $normalizedReleaseNotes = @($ReleaseNotes | ForEach-Object {
@@ -104,7 +104,7 @@ foreach ($required in @('Iris.Native.exe', 'Iris.Updater.exe', 'config.json', 'v
 }
 $builtVersionInfo = Get-Content -LiteralPath (Join-Path $binRoot 'version.json') -Raw | ConvertFrom-Json
 $builtVersion = [string]$builtVersionInfo.version
-if ($builtVersion -ne $version) {
+if ($builtVersion -cne $version) {
     throw "Built runtime version $builtVersion does not match package version $version"
 }
 $builtDebug = [bool]$builtVersionInfo.debugVersionEditable
@@ -138,6 +138,9 @@ try {
     )
     foreach ($inputItem in $packageInputs) {
         Copy-Item -LiteralPath $inputItem -Destination $payloadStage -Recurse -Force
+    }
+    foreach ($binary in 'Iris.Native.exe', 'Iris.Updater.exe') {
+        Assert-IrisBinaryVersion -Path (Join-Path $payloadStage $binary) -Expected $assemblyVersion
     }
     Compress-Archive -Path (Join-Path $payloadStage '*') -DestinationPath $payload -CompressionLevel Optimal
     if (-not $DebugPackage) {
@@ -177,6 +180,7 @@ try {
         "$launcherBuildSource"
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed with exit code $LASTEXITCODE" }
 
+    Assert-IrisBinaryVersion -Path $launcherBinary -Expected $assemblyVersion
     New-Item -ItemType Directory -Path $setupOutputDir -Force | Out-Null
     & $iscc `
         /Qp `
@@ -194,6 +198,7 @@ try {
         throw "Inno Setup did not produce expected installer: $installerBinary"
     }
 
+    Assert-IrisBinaryVersion -Path $installerBinary -Expected $assemblyVersion -Installer
     $installerHash = (Get-FileHash -LiteralPath $installerBinary -Algorithm SHA256).Hash.ToLowerInvariant()
     $installerHashSuffix = $installerHash.Substring($installerHash.Length - 6)
     $packageName = "Iris-{0}-{1}" -f $version, $installerHashSuffix
@@ -252,6 +257,7 @@ try {
     $latest = Join-Path $releaseRoot 'latest.json'
     $pending = Join-Path $releaseRoot 'latest.json.tmp'
     [IO.File]::WriteAllText($pending, ($pointer | ConvertTo-Json -Depth 3), $utf8)
+    Assert-IrisReleaseVersion -Root $repoRoot -Version $version -Manifest $updateResponse -Pointer $pending -Zip $releasePackage
     [IO.File]::Move($pending, $latest)
     Write-Host "Intranet release (local only): $releaseRoot"
     Write-Host "Copy $version to Z:\iris\releases first, then replace latest.json."

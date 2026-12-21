@@ -3,12 +3,22 @@
 从仓库根目录生成 Windows x64 正式制品：
 
 ```powershell
-.\native-host\package.ps1 -Version 0.2.6 -ReleaseNotes "填写本次正式更新说明"
+# 仅在升版时执行，0.2.6 为示例
+.\set-version.ps1 -Version 0.2.6
+.\native-host\package.ps1 -ReleaseNotes "填写本次正式更新说明"
 ```
 
 打包生成安装器、全量更新 ZIP 和无 BOM 的 UTF-8 `Version.json`。正式清单沿用七个字段 `updateAvailable`、`latestVersion`、`downloadUrl`、`sha256`、`size`、`mandatory`、`releaseNotes`。其中 `downloadUrl` 是同目录的 ZIP 文件名，`size` 和 `sha256` 使用实际 ZIP 的字节数和 SHA-256。
 
 准备内网分发时，先将制品及校验清单复制到制品站的版本目录，核对线上文件，再更新制品站的 `latest.json`。有相同版本的公开目录时，使用新版本号发布变更后的制品。Horizon 读取内网制品站的版本指针，校验清单和 ZIP，再通过现有 `/deskflow/Version?currentVersion=...` 向客户端推荐更新。
+
+## 版本一致性
+
+根目录 version.json 是正式版本源。升版脚本同步 frontend/package.json 和 frontend/package-lock.json 的顶层版本及根包版本。版本号使用三段十进制整数，每段为 0 到 65534，单独的 0 以外不带前导零。
+
+正式构建和打包默认读取项目版本，显式传入 -Version 时必须与项目一致。-SkipBuild 仍会检查前端版本、运行时配置、宿主及更新器。启动器和安装器编译后也要通过版本检查。Windows 数字版本末尾的第四段 0 与三段项目版本等价。写入 latest.json 前会再次读取项目版本，核对清单和 ZIP。
+
+调试构建允许显式指定测试版本。调试打包默认在项目版本后追加 -debug，调试覆盖不会写回项目版本。构建及打包需要 Node.js 执行版本检查，包括使用 -SkipBuild 时。
 
 ## 客户端更新
 

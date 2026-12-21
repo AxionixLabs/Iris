@@ -1,7 +1,8 @@
 /** 设备日志记录弹窗及“未自动提单原因”详情弹窗（支持主窗口内嵌与独立宿主页窗口两种模式）。 */
+import {Skeleton} from '../controls/Loading'
 import {Button} from '../controls/Button'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, Bug, Check, FileText, LoaderCircle, Sparkles, Trash2, Video, X, ChevronRight } from '../../themes/icons'
+import { ArrowUpRight, Bug, Check, FileText, Sparkles, Trash2, Video, X, ChevronRight } from '../../themes/icons'
 import { requiresSubmissionConfirmation, submissionStatusLabel } from '../../domain/submissions'
 import {submissionWaitView} from '../../domain/submissionWait'
 import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
@@ -17,11 +18,11 @@ export function DeviceLogDialogs({model}:{model:DeviceLogDialogsModel}) {
         <div className={`device-log-record-heading${standalone?' dialog-drag-region':''}`} onMouseDown={event=>{if(standalone&&event.button===0&&!((event.target as HTMLElement).closest('button,input,label')))beginDialogDrag()}}>
           <label className="device-log-select-all" title="选择全部可操作记录"><input type="checkbox" aria-label="选择全部日志" checked={allLogRecordsSelected} disabled={!selectableLogRecords.length||!!logRecordsBusy} onChange={event=>toggleAllLogRecords(event.target.checked)}/><span aria-hidden="true"><Check size={11}/></span></label>
           <span><FileText size={17}/><b id="device-log-dialog-title">日志记录</b><small>{selectedDevice?.model||selectedDeviceSerial} · {deviceLogRecords.length} 条</small></span>
-          <Button iconOnly busy={!!(logRecordsBusy==='delete')} variant="delete" type="button" className="device-log-delete" title="删除已选择的日志" aria-label="删除已选择的日志" disabled={!selectedLogRecordIds.length||!!logRecordsBusy} onClick={()=>void deleteSelectedLogRecords()}>{logRecordsBusy==='delete'?<LoaderCircle className="spinning" size={15}/>:<Trash2 size={15}/>}</Button>
+          <Button iconOnly busy={logRecordsBusy==='delete'} variant="delete" type="button" className="device-log-delete" title="删除已选择的日志" aria-label="删除已选择的日志" disabled={!selectedLogRecordIds.length||!!logRecordsBusy} onClick={()=>void deleteSelectedLogRecords()} icon={<Trash2 size={15}/>}/>
           {standalone?<RecordsWindowActions close={closeRecordsWindow} minimize={minimizeRecordsWindow} disabled={!!logRecordsBusy}/>:<Button variant="icon" type="button" className="device-log-close" title="关闭" aria-label="关闭日志记录" disabled={!!logRecordsBusy} onClick={()=>setLogRecordsDialog(false)}><X size={16}/></Button>}
         </div>
         <div className="device-log-record-list">
-          {logRecordsLoading?<div className="device-operation-empty"><LoaderCircle className="spinning" size={18}/>正在读取日志记录</div>:deviceLogRecords.length?deviceLogRecords.map((record:any)=>{
+          {logRecordsLoading?<div className="device-operation-empty"><Skeleton label="正在读取日志记录"/></div>:deviceLogRecords.length?deviceLogRecords.map((record:any)=>{
             const application = record.application&&record.application!=='all'
               ? androidLogApps.find((item:any)=>item.package===record.application)?.name||record.application
               : '全部日志'
@@ -40,7 +41,7 @@ export function DeviceLogDialogs({model}:{model:DeviceLogDialogsModel}) {
                 <small title={record.path}>{record.started_at} · {formatElapsed(record.duration_seconds)} · {formatFileSize(record.size_bytes)}</small>
                 {submission&&<small className={`device-log-analysis-result ${submission.status}`}>{waitNotice?waitNotice.message:bugOutcome?<Button variant="normal" type="button" title={bugOutcome.bugUrl} onClick={()=>void call('open_url',bugOutcome.bugUrl)}>BUG #{bugOutcome.bugId} · {bugOutcome.title}<ArrowUpRight size={11}/></Button>:awaitingConfirmation?<Button variant="normal" type="button" title="查看分析结果并确认提单" onClick={()=>openSubmissionDecision(record,submission)}>查看分析结果并确认提单<ArrowUpRight size={11}/></Button>:submission.outcome?.action==='notify_dingtalk'?submission.outcome.reason:submission.status==='failed'?(submission.failure?.message||submission.error||submission.message||'分析失败'):submission.status==='expired'?'禅道分析数据已过期，请重新发起提单':submission.status==='creating_bug'?'分析完成，正在创建禅道 BUG':submission.status==='analyzing'||submission.status==='reanalyzing'?'AI 正在分析日志':'等待分析服务处理'}</small>}
               </div>
-              {wait?<SubmissionRefreshButton submissionId={submission.submissionId} busy={model.submissionRefreshBusy.has(submission.submissionId)} onRefresh={model.refreshSubmissionTask}/>:<Button busy={!!(logRecordsBusy==='prepare')} variant="confirm" type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)}>{logRecordsBusy==='prepare'?<LoaderCircle className="spinning" size={13}/>:<Sparkles size={13}/>}<span>AI 一键提单</span></Button>}
+              {wait?<SubmissionRefreshButton submissionId={submission.submissionId} busy={model.submissionRefreshBusy.has(submission.submissionId)} onRefresh={model.refreshSubmissionTask}/>:<Button busy={logRecordsBusy?.recordId===record.id} variant="confirm" type="button" className="device-log-analyze" disabled={record.active||!!logRecordsBusy} onClick={()=>void analyzeDeviceLogRecord(record)} icon={<Sparkles size={13}/>}><span>AI 一键提单</span></Button>}
             </div>
           }):<div className="device-operation-empty">当前设备还没有日志记录</div>}
         </div>

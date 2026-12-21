@@ -37,7 +37,7 @@
 .release-package-status p svg{flex:0 0 auto}
 .release-package-status.success{color:var(--df-ui-success-icon)}
 .release-package-status.error{color:var(--df-ui-danger-icon)}
-.release-package-status progress{display:block;width:100%;height:6px;margin:var(--df-style-releases-release-package-status-progress-base-margin);accent-color:var(--df-accent)}
+.release-package-status progress{margin:var(--df-style-releases-release-package-status-progress-base-margin)}
 .release-package-folder{display:flex;align-items:center;gap:var(--df-style-releases-release-package-folder-base-gap);margin-top:var(--df-style-releases-release-package-folder-base-margin-top);padding:var(--df-style-releases-release-package-folder-base-padding);text-align:left}
 .release-package-folder svg{color:var(--df-ui-accent-icon)}
 .release-package-history-toggle{width:100%;display:flex;align-items:center;gap:var(--df-style-releases-release-package-history-toggle-base-gap);margin-top:var(--df-style-releases-release-package-history-toggle-base-margin-top);padding:var(--df-style-releases-release-package-history-toggle-base-padding);text-align:left}

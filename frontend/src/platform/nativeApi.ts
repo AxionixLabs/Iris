@@ -34,7 +34,11 @@ export type WindowTransitionNativeApi = {
 export type IrisProjectsApi = {
   get_iris_projects:()=>Promise<{ok:boolean;items?:string[];demo?:boolean;message?:string}>
 }
-export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
+export type ScreenshotNativeApi = {
+  /** 选区位置和宽度相对于整个截图窗口的比例，原生端换算为虚拟桌面坐标。 */
+  pin_screenshot:(png:string,left:number,top:number,width:number)=>Promise<{ok:boolean;message?:string}>
+}
+export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
 // 设备提单 RPC 末尾可选布尔参数：传入 false 表示明确忽略默认视频抽帧，原生宿主不得自动补帧兜底。
 export type DeviceSubmissionFrameChoice = boolean
 export type RecordsDialogMode = 'submission-records' | 'device-logs'

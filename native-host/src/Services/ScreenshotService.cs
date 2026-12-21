@@ -303,7 +303,7 @@ namespace Iris.Native
             }
         }
 
-        private static Bitmap BitmapFromDataUrl(string dataUrl)
+        internal static Bitmap BitmapFromDataUrl(string dataUrl)
         {
             if (String.IsNullOrWhiteSpace(dataUrl) || !dataUrl.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("无效的截图数据");

@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 $hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $hostRoot
 $frontendRoot = Join-Path $repoRoot 'frontend'
+. (Join-Path $hostRoot 'version-checks.ps1')
+$buildVersion = Get-IrisProjectVersion -Root $repoRoot -Requested $VersionOverride -DebugMode:$DebugBuild
 $webviewPackage = & (Join-Path $hostRoot 'resolve-webview2.ps1')
 $webviewLib = $webviewPackage.ManagedPath
 $webviewLoader = $webviewPackage.LoaderPath
@@ -45,15 +47,9 @@ if (-not (Test-Path -LiteralPath $updaterSource)) {
     throw "Updater source not found: $updaterSource"
 }
 $versionInfo = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
-$sourceVersion = [string]$versionInfo.version
-$buildVersion = if ([string]::IsNullOrWhiteSpace($VersionOverride)) { $sourceVersion } else { $VersionOverride.Trim() }
 $versionCore = ($buildVersion -split '-', 2)[0]
 $assemblyVersion = ([version]$versionCore).ToString()
 $debugVersionFlag = ([bool]$DebugBuild).ToString().ToLowerInvariant()
-$frontendPackage = Get-Content -LiteralPath (Join-Path $frontendRoot 'package.json') -Raw | ConvertFrom-Json
-if ([string]$frontendPackage.version -ne $sourceVersion) {
-    throw "Frontend version $($frontendPackage.version) does not match version.json $sourceVersion"
-}
 
 if (-not $SkipFrontend) {
     Push-Location $frontendRoot
@@ -138,6 +134,9 @@ finally {
 }
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'config.json') -Destination (Join-Path $output 'config.json') -Force
+foreach ($binary in 'Iris.Native.exe', 'Iris.Updater.exe') {
+    Assert-IrisBinaryVersion -Path (Join-Path $output $binary) -Expected $assemblyVersion
+}
 $runtimeVersionInfo = [ordered]@{
     version = $buildVersion
     channel = if ($versionInfo.channel) { [string]$versionInfo.channel } else { 'stable' }

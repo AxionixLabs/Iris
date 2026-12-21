@@ -24,7 +24,7 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
   const [error,setError] = useState('')
   const [refreshKey,setRefreshKey] = useState(0)
   const [downloadState,setDownloadState] = useState<ReleaseDownloadState>(idleState)
-  const [starting,setStarting] = useState(false)
+  const [starting,setStarting] = useState<'download'|'install'|null>(null)
   const [pollKey,setPollKey] = useState(0)
   const scopeRef = useRef(0)
   const detailRequestRef = useRef(0)
@@ -141,7 +141,7 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
     if(!selected||actionRef.current||active||loading||detailLoading) return
     actionRef.current=true
     operationGenerationRef.current++
-    setStarting(true)
+    setStarting(operation)
     setError('')
     try {
       const result=operation==='install'
@@ -152,7 +152,7 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
       acceptState(result,true)
       setPollKey(value=>value+1)
     } catch(error) {if(mountedRef.current)setError(messageOf(error))}
-    finally {actionRef.current=false;if(mountedRef.current)setStarting(false)}
+    finally {actionRef.current=false;if(mountedRef.current)setStarting(null)}
   }
   const openDownloadDirectory=async()=>{
     try {const result=await callReleaseApi('open_release_download_dir');if(!result.ok)setError(result.message||'无法打开下载目录')}
@@ -160,6 +160,6 @@ export function useReleasePackages(enabled:boolean, onResult:(feature:string,mes
   }
 
   return {project,channel,latest,selected,history,historyOpen,loading,historyLoading,detailLoading,error,downloadState,
-    busy:active||starting,setProject,setChannel,setHistoryOpen,refresh:()=>setRefreshKey(value=>value+1),
+    busy:active||!!starting,operation:starting||(active?downloadState.operation:null),setProject,setChannel,setHistoryOpen,refresh:()=>setRefreshKey(value=>value+1),
     loadHistory,selectArtifact,download:()=>start('download'),install:(serial:string)=>start('install',serial),openDownloadDirectory}
 }

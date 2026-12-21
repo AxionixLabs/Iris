@@ -253,6 +253,15 @@ namespace Iris.Native
                 case "close_screenshot": return form.CloseScreenshot(BoolArg(args, 0));
                 case "save_screenshot": return screenshot.SaveImageData(StringArg(args, 0));
                 case "copy_screenshot": return CopyScreenshot(args);
+                case "pin_screenshot":
+                    try
+                    {
+                        PinnedScreenshotForm.ShowImage(StringArg(args, 0), form.GetScreenshotWindowBounds(),
+                            DoubleArg(args, 1), DoubleArg(args, 2), DoubleArg(args, 3),
+                            delegate { return form.ThemeWindowColor; });
+                        return Result(true, "");
+                    }
+                    catch (Exception exception) { return Result(false, "无法钉到屏幕：" + exception.Message); }
                 case "set_startup": return SetStartup(BoolArg(args, 0));
                 case "open_url": return OpenUrl(StringArg(args, 0));
                 case "notify_submission_feedback": return form.NotifySubmissionFeedback(

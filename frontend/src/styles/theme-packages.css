@@ -168,6 +168,40 @@ html .app-shell .settings-page .scene-theme-option:is(.active,[aria-pressed="tru
   color:var(--df-ui-muted);
 }
 
+.df-progress {
+  display: block;
+  width: 100%;
+  height: var(--df-button-gap);
+  accent-color: var(--df-accent);
+}
+.df-loading,
+.df-skeleton,
+.df-skeleton-lines {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--df-button-gap);
+}
+.df-skeleton,
+.df-skeleton-lines {
+  flex-direction: column;
+  max-width: 100%;
+}
+.df-skeleton-lines {
+  width: 100%;
+  align-items: flex-start;
+}
+.df-skeleton-lines > i {
+  width: 100%;
+  height: var(--df-button-gap);
+  border-radius: var(--df-button-radius);
+  background: var(--df-ui-accent-border);
+}
+.df-skeleton-lines > i:nth-child(2) {width: 75%}
+.df-skeleton-lines > i:last-child {width: 50%}
+@media (forced-colors: active) {
+  .df-skeleton-lines {display:none}
+}
+
 @keyframes iris-spin {
   from {transform:rotate(0deg)}
   to {transform:rotate(360deg)}
@@ -185,5 +219,7 @@ html .app-shell .settings-page .scene-theme-option:is(.active,[aria-pressed="tru
   .scene-theme-option,
   .scene-theme-swatch.is-remote-preview::after {transition:none}
   .scene-theme-option:hover:not(:disabled) {transform:none}
+}
+@media (prefers-reduced-motion:reduce), (forced-colors:active) {
   .spinning {animation:none}
 }
