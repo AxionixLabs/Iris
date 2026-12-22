@@ -82,6 +82,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private readonly AndroidDeviceService devices;
         private readonly UpdateService updates;
         private readonly ReleaseArtifactService releases;
+        private readonly PcLogService pcLogs;
         private readonly ApiRouter router;
         private readonly IPlatformServices platform;
         private readonly System.Windows.Forms.Timer clipboardTimer;
@@ -90,6 +91,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private System.Windows.Forms.Timer themeWarmupTimer;
         private System.Windows.Forms.Timer screenshotPreloadTimer;
         private int activeRpcCalls;
+        private DateTime processRecoveryWindowStart = DateTime.MinValue;
+        private int processRecoveryCount;
         private readonly System.Windows.Forms.Timer deviceNotificationTimer;
         private readonly WindowsAcrylicBackdrop backdrop = new WindowsAcrylicBackdrop();
         private readonly System.Windows.Forms.Timer aetherDisposeTimer;
@@ -133,6 +136,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
         internal string DialogDeviceOutputDirectory { get { return devices.OutputDirectory; } }
         internal string DialogClipboardImageDirectory { get { return clipboard.ImageDirectory; } }
+        internal string DialogScreenshotOutputDirectory { get { return screenshot.OutputDirectory; } }
 
         private Func<bool> confirmUpdateStartup;
         private bool awaitingUpdateStartup;
@@ -196,10 +200,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             updateRestartTimer = new System.Windows.Forms.Timer { Interval = 30000 };
             updateRestartTimer.Tick += delegate { TryRestartForIdleUpdate(); };
             releases = new ReleaseArtifactService(platform.Paths, devices);
+            pcLogs = new PcLogService(new WindowsInstalledAppLocator(),
+                Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
+                Path.Combine(config.UserDirectory, "submission_images"));
             router = new ApiRouter(this, config, clipboard, screenshot, launcher, devices, updates,
-                releases, platform.Desktop, new PcLogService(new WindowsInstalledAppLocator(),
-                    Path.Combine(platform.Paths.LocalDataDirectory, "PcLogSnapshots"),
-                    Path.Combine(config.UserDirectory, "submission_images")));
+                releases, platform.Desktop, pcLogs);
 
             Text = previewUpdate ? "Iris - 更新预览" : "Iris";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
@@ -225,8 +230,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             deviceNotificationTimer = new System.Windows.Forms.Timer { Interval = 250 };
             deviceNotificationTimer.Tick += delegate
             {
-                NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
                 if (deviceConnectionNotifications != null) deviceConnectionNotifications.Tick();
+                SyncDeviceNotificationTimer();
             };
 
             aetherDisposeTimer = new System.Windows.Forms.Timer();
@@ -250,7 +255,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         protected override void OnPaintBackground(PaintEventArgs args)
         {
-            if (nativeBackdropActive && !screenshotActive)
+            if (nativeBackdropActive)
             {
                 args.Graphics.Clear(Color.Transparent);
                 return;
@@ -259,6 +264,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         }
 
         internal bool PackagedApplication { get { return packagedApplication; } }
+        internal bool ScreenshotActive { get { return screenshotActive; } }
+        private IntPtr mainWindowHandle;
+        internal IntPtr MainWindowHandle { get { return mainWindowHandle; } }
 
         internal Dictionary<string, object> GetWindowVisibility()
         {
@@ -337,8 +345,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             backdrop.Reset();
             base.OnHandleCreated(e);
+            mainWindowHandle = Handle;
             try { clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle); }
             catch { clipboardListenerRegistered = false; }
+            SyncClipboardTimer();
             // 原生窗口创建后立即注册全局热键；WebView2 初始化耗时较长，避免冷启动加载期间丢失首次快捷键唤醒。
             ReloadHotkeys();
             ApplyCurrentBackdrop();
@@ -361,6 +371,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             nativeBackdropActive = false;
             nativeWindowMoveActive = false;
             mainResizeEdge = 0;
+            mainWindowHandle = IntPtr.Zero;
             base.OnHandleDestroyed(e);
         }
 
@@ -665,6 +676,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 browser.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
                 await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BridgeScript);
                 browser.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
+                browser.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
 
                 string page = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "frontend", "dist", "index.html");
                 if (!File.Exists(page)) throw new FileNotFoundException("未找到前端构建文件", page);
@@ -683,6 +695,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "iris-clipboard.local",
                     clipboard.ImageDirectory,
+                    CoreWebView2HostResourceAccessKind.Allow
+                );
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "iris-screenshot.local",
+                    screenshot.OutputDirectory,
                     CoreWebView2HostResourceAccessKind.Allow
                 );
                 browser.Source = new Uri(previewUpdate ? "https://iris.local/index.html?previewUpdate=1" : "https://iris.local/index.html");
@@ -704,6 +721,35 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 "msedgewebview2.exe"
             );
             return File.Exists(candidate) ? Path.GetDirectoryName(candidate) : null;
+        }
+
+        private void OnWebViewProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs args)
+        {
+            NativeLog.Write("main WebView2 process failed kind=" + args.ProcessFailedKind +
+                " reason=" + args.Reason + " exitCode=" + args.ExitCode);
+            if (quitting || IsDisposed) return;
+            if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive ||
+                args.ProcessFailedKind == CoreWebView2ProcessFailedKind.FrameRenderProcessExited)
+            {
+                DateTime now = DateTime.UtcNow;
+                if ((now - processRecoveryWindowStart).TotalSeconds > 60)
+                {
+                    processRecoveryWindowStart = now;
+                    processRecoveryCount = 0;
+                }
+                processRecoveryCount++;
+                if (processRecoveryCount <= 3)
+                {
+                    NativeLog.Write("main WebView2 reloading after process failure attempt=" + processRecoveryCount);
+                    try { browser.CoreWebView2.Reload(); }
+                    catch (Exception exception) { NativeLog.Write("main WebView2 reload failed: " + exception.Message); }
+                }
+                else
+                {
+                    NativeLog.Write("main WebView2 auto-reload suppressed after repeated failures");
+                }
+            }
         }
 
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs args)
@@ -749,9 +795,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (phoneToolsActivated != 0)
             {
                 QueueInitialDeviceNotification();
-                deviceNotificationTimer.Start();
             }
-            if (!previewUpdate) clipboardTimer.Start();
+            SyncClipboardTimer();
             NativeLog.Write("navigation completed; native API ready");
             if (selfTest)
             {
@@ -827,7 +872,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 if (quitting) return;
                 QueueInitialDeviceNotification();
-                deviceNotificationTimer.Start();
             }));
         }
 
@@ -983,6 +1027,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 response["ok"] = true;
                 bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "save_zentao_config", StringComparison.Ordinal) ||
+                    String.Equals(method, "install_environment_tool", StringComparison.Ordinal) ||
+                    String.Equals(method, "stage_submission_image", StringComparison.Ordinal) ||
+                    String.Equals(method, "discard_staged_submission_image", StringComparison.Ordinal) ||
+                    String.Equals(method, "save_screenshot", StringComparison.Ordinal) ||
+                    String.Equals(method, "copy_screenshot", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_devices", StringComparison.Ordinal) ||
                     String.Equals(method, "get_device_tool_state", StringComparison.Ordinal) ||
                     String.Equals(method, "get_environment_status", StringComparison.Ordinal) ||
@@ -1043,6 +1093,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     PostConfigChanged(savedConfig, HasVisualConfigPatch(callArgs));
                 if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
                     router.ClearMonitorFrames();
+                if (String.Equals(method, "clear_clipboard_history", StringComparison.Ordinal) && ResponseSucceeded(response["result"]))
+                    PostClipboardChangedMessage();
             }
             catch (Exception exception)
             {
@@ -1251,6 +1303,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             try { dialog.CloseFromHost(); } catch { }
         }
 
+        internal bool HasOpenDialogOfType(string type)
+        {
+            return webViewDialogs.Values.Any(item =>
+                item.CanReuse && String.Equals(item.DialogType, type, StringComparison.OrdinalIgnoreCase));
+        }
+
         internal void OnWebViewDialogClosed(WebViewDialogForm dialog)
         {
             if (dialog == null) return;
@@ -1266,6 +1324,19 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (dialog.DialogType == "screenshot" && pendingScreenshotCapture != null &&
                 pendingScreenshotCapture.Id == dialog.ScreenshotCaptureId)
                 CloseScreenshot(true);
+            if (String.Equals(dialog.DialogType, "clipboard-clear", StringComparison.OrdinalIgnoreCase) && !quitting)
+            {
+                WebViewDialogForm clipboardBar = webViewDialogs.Values.FirstOrDefault(item =>
+                    item.CanReuse && item.Visible && String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase));
+                if (clipboardBar != null && IsHandleCreated)
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (!quitting && clipboardBar.CanReuse && clipboardBar.Visible)
+                            clipboardBar.ShowAndActivate();
+                    }));
+                }
+            }
         }
 
         private void PostWebViewDialogResult(WebViewDialogForm dialog, Dictionary<string, object> result, bool completed = true)
@@ -1440,6 +1511,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 });
             }
             deviceConnectionNotifications.Update(snapshot);
+            SyncDeviceNotificationTimer();
         }
 
         private void OnDeviceRecordingStarted(string serial, string name, long connectionRevision)
@@ -1454,6 +1526,50 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NotifyDeviceConnectionState(devices.CurrentDeviceSnapshot);
             if (deviceConnectionNotifications != null)
                 deviceConnectionNotifications.RecordingStarted(serial, name, connectionRevision);
+            SyncDeviceNotificationTimer();
+        }
+
+        private void SyncDeviceNotificationTimer()
+        {
+            if (quitting || IsDisposed || deviceConnectionNotifications == null || !deviceConnectionNotifications.HasPendingDeadlines)
+            {
+                if (deviceNotificationTimer.Enabled) deviceNotificationTimer.Stop();
+                return;
+            }
+            if (!deviceNotificationTimer.Enabled) deviceNotificationTimer.Start();
+        }
+
+        private void SyncClipboardTimer()
+        {
+            if (quitting || IsDisposed || previewUpdate || !ready || clipboardListenerRegistered)
+            {
+                if (clipboardTimer.Enabled) clipboardTimer.Stop();
+                return;
+            }
+            if (!clipboardTimer.Enabled) clipboardTimer.Start();
+        }
+
+        internal void RefreshScreenshotVirtualHostMapping()
+        {
+            if (quitting || IsDisposed) return;
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(new Action(RefreshScreenshotVirtualHostMapping)); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            string directory = screenshot.OutputDirectory;
+            if (browser.CoreWebView2 != null && !String.IsNullOrWhiteSpace(directory))
+            {
+                try
+                {
+                    browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        "iris-screenshot.local", directory, CoreWebView2HostResourceAccessKind.Allow);
+                }
+                catch { }
+            }
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
+                dialog.UpdateScreenshotOutputMapping(directory);
         }
 
         private void OnRecordingInterrupted(Dictionary<string, object> state)
@@ -1660,14 +1776,16 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (!ready || screenshotActive) return;
             NativeLog.Write("show clipboard window");
-            StopAndroidScreenMirror("");
-            // 剪贴板历史使用独立 WebView2 窗口；打开时隐藏主窗口但不改动主窗口 Bounds，确保主窗口热键可独立还原位置。
-            if (Visible) Hide();
+            // 剪贴板历史使用独立置顶 WebView2 窗口，直接浮在当前页面上方，不隐藏主窗口或中断投屏。
             OpenWebViewDialog("clipboard", new Dictionary<string, object>());
         }
 
         private void HideClipboardWindows()
         {
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values
+                .Where(item => String.Equals(item.DialogType, "clipboard-clear", StringComparison.OrdinalIgnoreCase))
+                .ToArray())
+                CloseWebViewDialog(dialog.DialogId, new Dictionary<string, object> { { "action", "closed" } });
             foreach (WebViewDialogForm dialog in webViewDialogs.Values
                 .Where(item => String.Equals(item.DialogType, "clipboard", StringComparison.OrdinalIgnoreCase))
                 .ToArray())
@@ -1702,17 +1820,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 screenshotStartupTimer = Stopwatch.StartNew();
                 NativeLog.Write("capture screenshot");
                 screenshotActive = true;
-                bool waitForHide = Visible || webViewDialogs.Values.Any(item =>
-                    item.Visible && item.DialogType == "clipboard");
-                HideClipboardWindows();
-                Hide();
-                // 托盘截图时没有待移除的窗口，无需额外等一帧。
-                if (waitForHide) NativeMethods.DwmFlush();
-                System.Threading.ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try { devices.StopMirror(""); }
-                    catch (Exception exception) { NativeLog.Write("screenshot mirror stop failed: " + exception.Message); }
-                });
                 pendingScreenshotCapture = screenshot.CaptureDesktop();
                 pendingScreenshot = pendingScreenshotCapture.Metadata();
                 NativeLog.Write("screenshot captured elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
@@ -1729,7 +1836,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 pendingScreenshot = null;
                 HideScreenshotWindows();
                 ReleaseScreenshotCapture();
-                Hide();
                 if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
                 return new Dictionary<string, object> { { "ok", false }, { "message", exception.Message } };
             }
@@ -1789,15 +1895,22 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Point point = new Point(
                 Math.Max(screen.Left, Math.Min(screen.Right - 1, screen.Left + imageX)),
                 Math.Max(screen.Top, Math.Min(screen.Bottom - 1, screen.Top + imageY)));
-            int currentProcessId = Process.GetCurrentProcess().Id;
+            HashSet<IntPtr> excludedHandles = new HashSet<IntPtr>();
+            foreach (WebViewDialogForm item in webViewDialogs.Values)
+            {
+                if (item.IsHandleCreated && String.Equals(item.DialogType, "screenshot", StringComparison.OrdinalIgnoreCase))
+                    excludedHandles.Add(item.Handle);
+            }
+            if (windowTransition != null && windowTransition.IsHandleCreated)
+                excludedHandles.Add(windowTransition.Handle);
+            if (IsHandleCreated && (!Visible || Opacity <= 0.01))
+                excludedHandles.Add(Handle);
             IntPtr target = IntPtr.Zero;
             NativeMethods.EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam)
             {
                 if (hwnd == IntPtr.Zero || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
                     return true;
-                uint processId;
-                NativeMethods.GetWindowThreadProcessId(hwnd, out processId);
-                if (processId == (uint)currentProcessId)
+                if (excludedHandles.Contains(hwnd))
                     return true;
                 if ((NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE) &
                     NativeMethods.WS_EX_TOOLWINDOW) != 0)
@@ -1856,7 +1969,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (!screenshotActive) return new Dictionary<string, object> { { "ok", true } };
             HideScreenshotWindows();
-            Hide();
             screenshotActive = false;
             pendingScreenshot = null;
             ReleaseScreenshotCapture();
@@ -1936,6 +2048,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NotifyDeviceConnectionState(snapshot);
             if (deviceConnectionNotifications != null)
                 deviceConnectionNotifications.ExternalScreenClosed(serial, connectionRevision, recording);
+            SyncDeviceNotificationTimer();
         }
 
         internal Dictionary<string, object> SetSeparateScreenMode(bool enabled)
@@ -2466,7 +2579,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         internal void ApplyCurrentBackdrop()
         {
-            if (!IsHandleCreated || screenshotActive) return;
+            if (!IsHandleCreated) return;
             ApplyCurrentBackdropCore();
             RefreshBackdropSurface();
         }
@@ -2479,7 +2592,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         private void ApplyCurrentBackdropCore()
         {
-            if (!IsHandleCreated || screenshotActive) return;
+            if (!IsHandleCreated) return;
             ApplyThemeMode(Handle,ThemeDarkMode);
             if(SystemInformation.HighContrast){nativeBackdropActive=false;backdrop.Disable(Handle);BackColor=SystemColors.Window;return;}
             if (UsesOpaqueTheme)
@@ -2819,8 +2932,15 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (screenshotActive || quitting) return;
             try
             {
-                if (clipboard.Poll()) PostClipboardChangedMessage();
+                if (clipboard.Poll(NotifyClipboardUpdatedAsync)) PostClipboardChangedMessage();
             }
+            catch { }
+        }
+
+        private void NotifyClipboardUpdatedAsync()
+        {
+            if (quitting || IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(PostClipboardChangedMessage)); }
             catch { }
         }
 
@@ -2977,7 +3097,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             HideScreenshotWindows();
             ReleaseScreenshotCapture();
             screenshot.WaitForHistory();
+            clipboard.WaitForPendingWork(1500);
             clipboardTimer.Stop();
+            clipboardTimer.Dispose();
             if (themeWarmupTimer != null)
             {
                 themeWarmupTimer.Stop();
@@ -2993,10 +3115,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             deviceNotificationTimer.Stop();
             deviceNotificationTimer.Dispose();
             aetherDisposeTimer.Stop();
+            aetherDisposeTimer.Dispose();
             ShowInTaskbar = false;
             Hide();
             try { if (onlineThemes != null) onlineThemes.Dispose(); } catch { }
             try { releases.Dispose(); } catch { }
+            try { clipboard.Dispose(); } catch { }
+            try { pcLogs.Dispose(); } catch { }
             foreach (int id in new[] { HotkeyMain, HotkeyScreenshot, HotkeyClipboard, HotkeyAiSubmission })
                 platform.Hotkeys.Unregister(Handle, id);
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;

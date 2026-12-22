@@ -7,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
@@ -15,7 +16,7 @@ namespace Iris.Native
     /// <summary>
     /// 剪贴板历史监控、检索、持久化与回写服务，支持文本与图片条目。
     /// </summary>
-    internal sealed class ClipboardService
+    internal sealed class ClipboardService : IDisposable
     {
         private readonly object gate = new object();
         private readonly ConfigStore config;
@@ -23,10 +24,14 @@ namespace Iris.Native
         private readonly string storePath;
         private readonly string imageDirectory;
         private readonly object saveGate = new object();
+        private readonly object imageQueueGate = new object();
+        private readonly ManualResetEventSlim saveIdle = new ManualResetEventSlim(true);
         private List<Dictionary<string, object>> items;
         private uint lastSequence;
         private bool savePending;
         private bool saveRunning;
+        private Task imageWrite = Task.FromResult(true);
+        private long clearGeneration;
 
         internal ClipboardService(ConfigStore configStore)
         {
@@ -60,7 +65,7 @@ namespace Iris.Native
         /// <summary>
         /// 轮询系统剪贴板变化；仅当序列号变更时才读取内容，避免重复采集。
         /// </summary>
-        internal bool Poll()
+        internal bool Poll(Action onAsyncImageAdded = null)
         {
             uint sequence = NativeMethods.GetClipboardSequenceNumber();
             if (sequence == 0 || sequence == lastSequence) return false;
@@ -71,7 +76,9 @@ namespace Iris.Native
                 {
                     using (Image clipboardImage = Clipboard.GetImage())
                     {
-                        return clipboardImage != null && AddImage(new Bitmap(clipboardImage));
+                        if (clipboardImage == null) return false;
+                        QueueAddImage(new Bitmap(clipboardImage), onAsyncImageAdded);
+                        return false;
                     }
                 }
                 else if (Clipboard.ContainsText())
@@ -132,7 +139,8 @@ namespace Iris.Native
                 if (Value(item, "type", "text") == "image")
                 {
                     using (Image image = Image.FromFile(Value(item, "image_path", "")))
-                        Clipboard.SetImage(new Bitmap(image));
+                    using (Bitmap copy = new Bitmap(image))
+                        Clipboard.SetImage(copy);
                     // 同步最新序列号，防止自身回写被下一次 Poll() 再次识别为外部新复制内容。
                     lastSequence = NativeMethods.GetClipboardSequenceNumber();
                     return Result(true, "图片已复制到剪贴板");
@@ -154,6 +162,7 @@ namespace Iris.Native
         {
             lock (gate)
             {
+                clearGeneration++;
                 foreach (Dictionary<string, object> item in items)
                     DeleteImageFiles(item);
                 items.Clear();
@@ -183,24 +192,53 @@ namespace Iris.Native
             return true;
         }
 
-        /// <summary>
-        /// 保存剪贴板图片及缩略预览，基于内容签名去重并在结束时释放传入位图。
-        /// </summary>
-        private bool AddImage(Bitmap image)
+        private void QueueAddImage(Bitmap image, Action onAsyncImageAdded)
         {
-            bool added = false;
+            long generation;
+            lock (gate) generation = clearGeneration;
+            lock (imageQueueGate)
+            {
+                imageWrite = imageWrite.ContinueWith(delegate
+                {
+                    bool added = AddImageCore(image, generation);
+                    if (added && onAsyncImageAdded != null)
+                    {
+                        try { onAsyncImageAdded(); } catch { }
+                    }
+                }, TaskScheduler.Default);
+            }
+        }
+
+        /// <summary>
+        /// 在后台线程完成单次 PNG 编码、签名计算、落盘与缩略预览生成，基于内容签名去重并在结束时释放传入位图。
+        /// </summary>
+        private bool AddImageCore(Bitmap image, long generation)
+        {
+            string imagePath = "";
+            string previewPath = "";
+            bool committed = false;
             try
             {
-                string signature = ImageSignature(image);
+                byte[] pngBytes;
+                using (MemoryStream stream = new MemoryStream())
+                {
+                    image.Save(stream, ImageFormat.Png);
+                    pngBytes = stream.ToArray();
+                }
+                string signature;
+                using (SHA1 sha = SHA1.Create())
+                    signature = BitConverter.ToString(sha.ComputeHash(pngBytes)).Replace("-", "").ToLowerInvariant();
                 string id = Guid.NewGuid().ToString("N");
-                string imagePath = Path.Combine(imageDirectory, id + ".png");
-                string previewPath = Path.Combine(imageDirectory, id + "_preview.png");
-                image.Save(imagePath, ImageFormat.Png);
+                imagePath = Path.Combine(imageDirectory, id + ".png");
+                previewPath = Path.Combine(imageDirectory, id + "_preview.png");
+                File.WriteAllBytes(imagePath, pngBytes);
                 using (Bitmap preview = MakePreview(image, 420, 220))
                     preview.Save(previewPath, ImageFormat.Png);
 
                 lock (gate)
                 {
+                    if (generation != clearGeneration)
+                        return false;
                     List<Dictionary<string, object>> duplicates = items
                         .Where(item => Value(item, "image_signature", "") == signature).ToList();
                     foreach (Dictionary<string, object> duplicate in duplicates)
@@ -216,14 +254,23 @@ namespace Iris.Native
                         { "height", image.Height }, { "time", DateTime.Now.ToString("HH:mm:ss") }
                     });
                     TrimAndSave();
-                    added = true;
+                    committed = true;
                 }
+                return true;
+            }
+            catch
+            {
+                return false;
             }
             finally
             {
+                if (!committed)
+                {
+                    try { if (imagePath.Length > 0 && File.Exists(imagePath)) File.Delete(imagePath); } catch { }
+                    try { if (previewPath.Length > 0 && File.Exists(previewPath)) File.Delete(previewPath); } catch { }
+                }
                 image.Dispose();
             }
-            return added;
         }
 
         /// <summary>
@@ -277,6 +324,7 @@ namespace Iris.Native
                 savePending = true;
                 if (saveRunning) return;
                 saveRunning = true;
+                saveIdle.Reset();
             }
             ThreadPool.QueueUserWorkItem(delegate { SaveLoop(); });
         }
@@ -292,6 +340,7 @@ namespace Iris.Native
                         if (!savePending)
                         {
                             saveRunning = false;
+                            saveIdle.Set();
                             return;
                         }
                         savePending = false;
@@ -324,8 +373,26 @@ namespace Iris.Native
             }
             catch
             {
-                lock (saveGate) saveRunning = false;
+                lock (saveGate)
+                {
+                    saveRunning = false;
+                    saveIdle.Set();
+                }
             }
+        }
+
+        internal void WaitForPendingWork(int timeoutMs = 1500)
+        {
+            Task pendingImage;
+            lock (imageQueueGate) pendingImage = imageWrite;
+            try { pendingImage.Wait(timeoutMs); } catch { }
+            try { saveIdle.Wait(timeoutMs); } catch { }
+        }
+
+        public void Dispose()
+        {
+            WaitForPendingWork(1500);
+            try { saveIdle.Dispose(); } catch { }
         }
 
         private static string Value(Dictionary<string, object> item, string key, string fallback)
@@ -341,16 +408,6 @@ namespace Iris.Native
                 string path = Value(item, key, "");
                 try { if (path.Length > 0 && File.Exists(path)) File.Delete(path); }
                 catch { }
-            }
-        }
-
-        private static string ImageSignature(Image image)
-        {
-            using (MemoryStream stream = new MemoryStream())
-            using (SHA1 sha = SHA1.Create())
-            {
-                image.Save(stream, ImageFormat.Png);
-                return BitConverter.ToString(sha.ComputeHash(stream.ToArray())).Replace("-", "").ToLowerInvariant();
             }
         }
 

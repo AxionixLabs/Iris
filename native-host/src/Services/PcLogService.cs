@@ -18,7 +18,7 @@ namespace Iris.Native
     /// <summary>
     /// PC 桌面软件日志扫描、时间窗口定位、敏感信息脱敏快照生成及 AI 分析提单服务。
     /// </summary>
-    internal sealed class PcLogService
+    internal sealed class PcLogService : IDisposable
     {
         private const string NccId = "neewer-control-center";
         private const string NccName = "NEEWER Control Center";
@@ -56,6 +56,7 @@ namespace Iris.Native
         private readonly IInstalledAppLocator locator;
         private readonly string snapshotDirectory;
         private readonly string imageDirectory;
+        private readonly HttpClient httpClient;
 
         internal PcLogService(IInstalledAppLocator appLocator, string cacheDirectory, string stagedImageDirectory)
         {
@@ -65,6 +66,15 @@ namespace Iris.Native
             locator = appLocator;
             snapshotDirectory = Path.GetFullPath(cacheDirectory);
             imageDirectory = Path.GetFullPath(stagedImageDirectory);
+            httpClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }, true);
+            httpClient.Timeout = TimeSpan.FromSeconds(30);
+            httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Iris/1.0");
+        }
+
+        public void Dispose()
+        {
+            try { httpClient.Dispose(); } catch { }
         }
 
         /// <summary>检查目标桌面软件安装状态及日志目录安全性（拒绝符号链接/重解析点）。</summary>
@@ -441,21 +451,14 @@ namespace Iris.Native
         {
             try
             {
-                using (HttpClientHandler handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
-                using (HttpClient client = new HttpClient(handler))
                 using (MultipartFormDataContent form = CreateAnalysisForm(snapshotPath, submissionId, projectName, token, prompt, images))
+                using (HttpResponseMessage response = httpClient.PostAsync(endpoint, form).GetAwaiter().GetResult())
                 {
-                    client.Timeout = TimeSpan.FromSeconds(30);
-                    client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    client.DefaultRequestHeaders.UserAgent.ParseAdd("Iris/1.0");
-                    using (HttpResponseMessage response = client.PostAsync(endpoint, form).GetAwaiter().GetResult())
-                    {
-                        Dictionary<string, object> result = SubmissionResponse(response.StatusCode, response.Content.ReadAsStringAsync().GetAwaiter().GetResult(), submissionId);
-                        result["analysis_endpoint"] = endpoint;
-                        result["submission_source"] = "pc_log";
-                        result["submissionSource"] = "pc_log";
-                        return result;
-                    }
+                    Dictionary<string, object> result = SubmissionResponse(response.StatusCode, response.Content.ReadAsStringAsync().GetAwaiter().GetResult(), submissionId);
+                    result["analysis_endpoint"] = endpoint;
+                    result["submission_source"] = "pc_log";
+                    result["submissionSource"] = "pc_log";
+                    return result;
                 }
             }
             catch (TaskCanceledException) { return Result(false, "日志分析接口请求超时"); }

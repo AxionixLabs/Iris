@@ -14,8 +14,9 @@ import './styles/pc-desktop.css'
 import './styles/theme-packages.css'
 import './styles/controls.css'
 import App from './App'
+import {AppErrorBoundary} from './components/AppErrorBoundary'
 import {ThemeBootstrap} from './themes/ThemeBootstrap'
 // 无障碍对比度与减少动画覆写需置于基础样式之后生效
 import './styles/theme-accessibility.css'
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><ThemeBootstrap><App /></ThemeBootstrap></React.StrictMode>)
+createRoot(document.getElementById('root')!).render(<React.StrictMode><AppErrorBoundary><ThemeBootstrap><App /></ThemeBootstrap></AppErrorBoundary></React.StrictMode>)

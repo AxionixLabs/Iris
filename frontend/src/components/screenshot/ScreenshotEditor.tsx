@@ -41,7 +41,7 @@ export function ScreenshotEditor({model}:{model:ScreenshotEditorModel}) {
                 role="button" tabIndex={0} title="打开原图并重新标注" aria-busy={current} aria-disabled={blocked}
                 onClick={()=>void openScreenshotHistory(item)}
                 onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();void openScreenshotHistory(item)}}}>
-                <div className="screenshot-history-thumb">{opening?<Loading size="panel"/>:preview?<img src={preview} alt="截图历史预览"/>:<ImageIcon size={22}/>}</div>
+                <div className="screenshot-history-thumb">{opening?<Loading size="panel"/>:preview?<img src={preview} loading="lazy" decoding="async" alt="截图历史预览"/>:<ImageIcon size={22}/>}</div>
                 <div className="screenshot-history-copy"><b>{item.time}</b><span>{current?(opening?'正在读取原图':'正在删除'):`${item.width} × ${item.height}`}</span></div>
                 <Button iconOnly variant="delete" className="screenshot-history-delete" title="删除截图历史" aria-label="删除截图历史"
                   icon={<X size={13}/>} busy={current&&!opening} disabled={!!historyAction||!!screenshotActionBusy}

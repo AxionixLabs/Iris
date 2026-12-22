@@ -30,6 +30,7 @@ namespace Iris.Native
         private bool screenshotPageReady;
         private bool screenshotRequested;
         private string screenshotRequestId = "";
+        private int processRecoveryCount;
 
         internal WebViewDialogForm(MainForm ownerForm, CoreWebView2Environment webViewEnvironment,
             string frontendRoot, string script, string id, string type)
@@ -47,26 +48,41 @@ namespace Iris.Native
             Text = WindowTitleFor(DialogType);
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
+                String.Equals(DialogType, "clipboard-clear", StringComparison.Ordinal) ||
                 String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
                 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
             // 工作流独立窗口共享主进程的 Windows 应用身份，使资源管理器将其聚合在 Iris 预览下；同时保持无 Owner，以支持独立焦点与最小化。
             ShowInTaskbar = IsWorkflowWindow;
             if (IsWorkflowWindow) Icon = owner.Icon;
-            TopMost = IsClipboardWindow;
+            TopMost = IsClipboardWindow || IsClipboardClearWindow;
             KeyPreview = true;
             BackColor = Color.FromArgb(16, 19, 30);
-            MinimumSize = MinimumSizeFor(type);
             if (IsClipboardWindow)
+            {
+                MinimumSize = Size.Empty;
                 Bounds = owner.GetClipboardWindowBounds();
+            }
             else if (IsScreenshotWindow)
+            {
+                MinimumSize = Size.Empty;
                 Bounds = owner.GetScreenshotWindowBounds();
+            }
             else
             {
-                Rectangle area = Screen.PrimaryScreen.WorkingArea;
-                Size size = SizeFor(type);
+                float dpiScale = CurrentDpiScale();
+                Rectangle area = (IsClipboardClearWindow ? Screen.FromPoint(Cursor.Position) : Screen.PrimaryScreen).WorkingArea;
+                int maxWidth = Math.Max(320, area.Width - 40);
+                int maxHeight = Math.Max(200, area.Height - 40);
+                Size minimum = ScaleLogicalSize(MinimumSizeFor(type), dpiScale);
+                MinimumSize = new Size(Math.Min(minimum.Width, maxWidth), Math.Min(minimum.Height, maxHeight));
+                Size size = ScaleLogicalSize(SizeFor(type), dpiScale);
                 ClientSize = new Size(
-                    Math.Min(size.Width, Math.Max(MinimumSize.Width, area.Width - 40)),
-                    Math.Min(size.Height, Math.Max(MinimumSize.Height, area.Height - 40)));
+                    Math.Min(size.Width, Math.Max(MinimumSize.Width, maxWidth)),
+                    Math.Min(size.Height, Math.Max(MinimumSize.Height, maxHeight)));
+                if (IsClipboardClearWindow)
+                    Location = new Point(
+                        area.Left + (area.Width - Width) / 2,
+                        area.Top + (area.Height - Height) / 2);
             }
             // 所有弹窗保持固定的原生合成模式（Opacity = 1.0），通过 DWM Cloaking 隐藏加载过程，避免首帧显露时切换 WS_EX_LAYERED 闪烁。
             Opacity = 1.0;
@@ -98,7 +114,7 @@ namespace Iris.Native
                 {
                     BeginInvoke(new Action(delegate
                     {
-                        if (!closing && !IsDisposed && Form.ActiveForm != this) Hide();
+                        if (!closing && !IsDisposed && Form.ActiveForm != this && !owner.HasOpenDialogOfType("clipboard-clear") && !owner.ScreenshotActive) Hide();
                     }));
                 }
                 catch { }
@@ -113,10 +129,11 @@ namespace Iris.Native
         internal CoreWebView2 CoreWebView { get { return browser.CoreWebView2; } }
         internal bool CanReuse { get { return !closing && !backgroundWork && !IsDisposed; } }
         private bool IsClipboardWindow { get { return String.Equals(DialogType, "clipboard", StringComparison.Ordinal); } }
+        private bool IsClipboardClearWindow { get { return String.Equals(DialogType, "clipboard-clear", StringComparison.Ordinal); } }
         private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
         private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report" ||
             DialogType == "submission-records" || DialogType == "device-logs" || DialogType == "submission-decision"; } }
-        private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow; } }
+        private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow || IsClipboardClearWindow; } }
 
         protected override void OnPaintBackground(PaintEventArgs args)
         {
@@ -126,6 +143,15 @@ namespace Iris.Native
                 return;
             }
             base.OnPaintBackground(args);
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == NativeMethods.WM_ENTERSIZEMOVE && UsesNativeBackdrop && IsHandleCreated)
+                backdrop.SetMoving(Handle, true);
+            else if (message.Msg == NativeMethods.WM_EXITSIZEMOVE && UsesNativeBackdrop && IsHandleCreated)
+                backdrop.SetMoving(Handle, false);
+            base.WndProc(ref message);
         }
 
         protected override CreateParams CreateParams
@@ -290,6 +316,17 @@ namespace Iris.Native
             HideSurface();
         }
 
+        internal void UpdateScreenshotOutputMapping(string directory)
+        {
+            if (closing || IsDisposed || browser.CoreWebView2 == null || String.IsNullOrWhiteSpace(directory)) return;
+            try
+            {
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "iris-screenshot.local", directory, CoreWebView2HostResourceAccessKind.Allow);
+            }
+            catch { }
+        }
+
         internal void HideForUserSwitch()
         {
             if (closing || IsDisposed) return;
@@ -320,7 +357,7 @@ namespace Iris.Native
             if (closing || IsDisposed || backgroundWork) return;
             // 保证工作流窗口在正常 Z 序中独立存在；单独调用 Show() 不会清除此前 Show(owner) 遗留的宿主归属关系，需显式置空 Owner。
             Owner = null;
-            TopMost = IsClipboardWindow || IsScreenshotWindow;
+            TopMost = IsClipboardWindow || IsClipboardClearWindow || IsScreenshotWindow;
             if (IsClipboardWindow) Bounds = owner.GetClipboardWindowBounds();
             else if (IsScreenshotWindow) Bounds = owner.GetScreenshotWindowBounds();
             if (!Visible) Show();
@@ -454,6 +491,22 @@ namespace Iris.Native
             catch { }
         }
 
+        private void OnWebViewProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs args)
+        {
+            NativeLog.Write("dialog WebView2 process failed type=" + DialogType + " id=" + DialogId +
+                " kind=" + args.ProcessFailedKind + " reason=" + args.Reason + " exitCode=" + args.ExitCode);
+            if (closing || IsDisposed) return;
+            if ((args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive ||
+                args.ProcessFailedKind == CoreWebView2ProcessFailedKind.FrameRenderProcessExited) &&
+                processRecoveryCount < 2)
+            {
+                processRecoveryCount++;
+                try { browser.CoreWebView2.Reload(); }
+                catch (Exception exception) { NativeLog.Write("dialog WebView2 reload failed: " + exception.Message); }
+            }
+        }
+
         private async Task InitializeAsync()
         {
             if (initialized || closing || IsDisposed) return;
@@ -466,6 +519,7 @@ namespace Iris.Native
                 browser.CoreWebView2.Settings.IsZoomControlEnabled = false;
                 browser.CoreWebView2.Settings.AreDevToolsEnabled = owner.DialogDevToolsEnabled;
                 browser.CoreWebView2.WebMessageReceived += owner.OnDialogWebMessageReceived;
+                browser.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
                 if (!String.IsNullOrWhiteSpace(bridgeScript))
                     await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(bridgeScript);
                 if (closing || IsDisposed) return;
@@ -477,6 +531,9 @@ namespace Iris.Native
                     CoreWebView2HostResourceAccessKind.Allow);
                 browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "iris-clipboard.local", owner.DialogClipboardImageDirectory,
+                    CoreWebView2HostResourceAccessKind.Allow);
+                browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "iris-screenshot.local", owner.DialogScreenshotOutputDirectory,
                     CoreWebView2HostResourceAccessKind.Allow);
                 browser.Source = new Uri("https://iris.local/index.html?dialog=" +
                     Uri.EscapeDataString(DialogType) + "&dialogId=" + Uri.EscapeDataString(DialogId));
@@ -527,28 +584,51 @@ namespace Iris.Native
             if (type == "submission-records") return "Iris - 提单记录";
             if (type == "device-logs") return "Iris - 日志记录";
             if (type == "submission-decision") return "Iris - 禅道回显";
+            if (type == "clipboard-clear") return "Iris - 清空剪贴板历史";
             return "Iris";
+        }
+
+        private static float CurrentDpiScale()
+        {
+            try
+            {
+                using (Graphics graphics = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    float dpi = Math.Max(graphics.DpiX, graphics.DpiY);
+                    return dpi > 0f ? Math.Max(1.0f, dpi / 96.0f) : 1.0f;
+                }
+            }
+            catch { return 1.0f; }
+        }
+
+        private static Size ScaleLogicalSize(Size logical, float scale)
+        {
+            return new Size(
+                (int)Math.Round(logical.Width * scale),
+                (int)Math.Round(logical.Height * scale));
         }
 
         private static Size SizeFor(string type)
         {
             if (type == "submission-records" || type == "device-logs") return new Size(630, 544);
-            if (type == "submission-decision") return new Size(820, 960);
+            if (type == "submission-decision") return new Size(680, 760);
+            if (type == "clipboard-clear") return new Size(520, 320);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
-                return new Size(520, 168);
+                return new Size(520, 180);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
-                return new Size(1180, 900);
+                return new Size(1040, 800);
             return new Size(760, 560);
         }
 
         private static Size MinimumSizeFor(string type)
         {
-            if (type == "submission-records" || type == "device-logs") return new Size(620, 420);
-            if (type == "submission-decision") return new Size(620, 500);
+            if (type == "submission-records" || type == "device-logs") return new Size(560, 420);
+            if (type == "submission-decision") return new Size(560, 480);
+            if (type == "clipboard-clear") return new Size(440, 280);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
-                return new Size(420, 147);
+                return new Size(420, 156);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
-                return new Size(760, 620);
+                return new Size(680, 560);
             return new Size(520, 360);
         }
     }

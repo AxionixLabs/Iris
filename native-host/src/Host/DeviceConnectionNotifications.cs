@@ -113,6 +113,11 @@ namespace Iris.Native
                 device.Presented = "recording";
         }
 
+        internal bool HasPendingDeadlines
+        {
+            get { return states.Values.Any(item => item.DueAt < DateTime.MaxValue); }
+        }
+
         internal void Tick()
         {
             foreach (DeviceState device in states.Values)

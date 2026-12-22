@@ -351,7 +351,10 @@ namespace Iris.Native
             if (safe.ContainsKey("window_opacity"))
                 safe["window_opacity"] = form.SetWindowOpacity(safe["window_opacity"], false);
             if (safe.ContainsKey("screenshot_output_dir"))
+            {
                 safe["screenshot_output_dir"] = screenshot.SetOutputDirectory(JsonUtil.StringValue(safe["screenshot_output_dir"], ""));
+                form.RefreshScreenshotVirtualHostMapping();
+            }
             if (safe.ContainsKey("ai_prompt_templates"))
                 safe["ai_prompt_templates"] = NormalizeAiPromptTemplates(safe["ai_prompt_templates"]).ToArray();
             if (safe.ContainsKey("ai_last_prompt_template_id"))
@@ -632,7 +635,7 @@ namespace Iris.Native
 
         private Dictionary<string, object> CopyScreenshot(object[] args)
         {
-            return screenshot.CopyImage(form.Handle, form.CurrentScreenshot, StringArg(args, 4), StringArg(args, 0),
+            return screenshot.CopyImage(form.MainWindowHandle, form.CurrentScreenshot, StringArg(args, 4), StringArg(args, 0),
                 StringArg(args, 1), Arg(args, 2), Arg(args, 3));
         }
 

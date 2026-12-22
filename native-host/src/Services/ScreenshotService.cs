@@ -7,6 +7,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
@@ -332,8 +333,25 @@ namespace Iris.Native
 
         private void SaveHistory()
         {
-            try { File.WriteAllText(historyPath, serializer.Serialize(history)); }
-            catch { }
+            string temporary = historyPath + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, serializer.Serialize(history), Encoding.UTF8);
+                if (File.Exists(historyPath))
+                {
+                    try { File.Replace(temporary, historyPath, null); }
+                    catch
+                    {
+                        File.Copy(temporary, historyPath, true);
+                        File.Delete(temporary);
+                    }
+                }
+                else File.Move(temporary, historyPath);
+            }
+            catch
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+            }
         }
 
         private void TrimHistory()
@@ -376,10 +394,22 @@ namespace Iris.Native
             return "";
         }
 
-        private static string PreviewData(Dictionary<string, object> item, string previewKey, string sourceKey)
+        private string PreviewData(Dictionary<string, object> item, string previewKey, string sourceKey)
         {
             string previewPath = FirstExistingPath(item, previewKey);
-            if (previewPath.Length > 0) return DataUrlFromPath(previewPath);
+            if (previewPath.Length > 0)
+            {
+                try
+                {
+                    string directory = Path.GetFullPath(Path.GetDirectoryName(previewPath) ?? "");
+                    string current = Path.GetFullPath(outputDirectory);
+                    if (String.Equals(directory.TrimEnd(Path.DirectorySeparatorChar), current.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                        return "https://iris-screenshot.local/" + Uri.EscapeDataString(Path.GetFileName(previewPath)) +
+                            "?v=" + File.GetLastWriteTimeUtc(previewPath).Ticks;
+                }
+                catch { }
+                return DataUrlFromPath(previewPath);
+            }
             string sourcePath = FirstExistingPath(item, sourceKey);
             if (sourcePath.Length == 0) return "";
             try

@@ -1350,7 +1350,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       observer.disconnect()
       sidebarHost.removeEventListener('scroll',sync)
     }
-  },[sidebarHost,visible,highContrast])
+  },[sidebarHost,highContrast])
 
   const chooseSeason=(next:SiameseSeason)=>{
     setSeason(next)
@@ -1482,7 +1482,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
   },[visible,videoActive,reducedMotion,highContrast,tabHidden,windowFocused])
 
   return <>
-    {sidebarHost&&visible&&!highContrast&&createPortal(
+    {sidebarHost&&!highContrast&&createPortal(
       <section className="siamese-season-picker" role="group" aria-label="季节" data-scene-region="chrome" data-scene-key="siamese-seasons" data-scene-decoration="none">
         <div className="siamese-season-options">
           {SIAMESE_SEASONS.map(id=><button key={id} type="button" data-control="listItem" data-season={id} className="siamese-season-option" aria-pressed={id===season} onClick={()=>chooseSeason(id)}>
