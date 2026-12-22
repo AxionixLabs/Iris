@@ -3,6 +3,7 @@
  * 负责主窗口与各类独立宿主页弹窗（剪贴板、全屏截图、监听提单、记录/审核窗口）的路由分流、
  * 跨页面状态同步、原生宿主事件桥接、WebCodecs 实时投屏解码、全屏截图标注及 AI 缺陷提单流水线编排。
  */
+import {paintScreenshot, type PaintedFrame} from './components/screenshot/paintScreenshot'
 import {useAnnotationEditing} from './components/screenshot/useAnnotationEditing'
 import {drawAnnotation,handlePositions} from './components/screenshot/annotationGeometry'
 import {Loading,usePendingAction} from './components/controls/Loading'
@@ -26,7 +27,7 @@ import {
   requiresSubmissionConfirmation, submissionConfirmationErrors, submissionTaskStorageKey, submissionDraftStorageKey,
   preparePcConfirmationReview,
 } from './domain/submissions'
-import { api, hasApiMethod, waitForApi, type NativeApi, type DeviceSubmissionFrameChoice, type RecordsDialogMode, type WorkflowEvent } from './platform/nativeApi'
+import { api, hasApiMethod, listenForScreenshotFrames, waitForApi, type NativeApi, type DeviceSubmissionFrameChoice, type RecordsDialogMode, type WorkflowEvent } from './platform/nativeApi'
 import { clampPanelPercent, decodeBase64, formatElapsed, formatFileSize, formatPreciseElapsed, joinBytes, rangeProgressStyle } from './shared/format'
 import {captureFrameSnapshot,encodeFrameSnapshot,releaseFrameSnapshot} from './features/monitor/frameSnapshot'
 import {useMonitorFramePreview} from './features/monitor/useMonitorFramePreview'
@@ -221,7 +222,7 @@ export default function App() {
   const [shot, setShot] = useState('')
   const [screenshotActive, setScreenshotActive] = useState(false)
   const [screenshotCaptureId, setScreenshotCaptureId] = useState('')
-  const [screenshotPaintedCaptureId, setScreenshotPaintedCaptureId] = useState('')
+  const screenshotPaintedId = useRef('')
   const screenshotStartupSelectionRef = useRef('')
   const screenshotRequestSerialRef = useRef(0)
   const [imageSize, setImageSize] = useState({width:0,height:0})
@@ -263,6 +264,7 @@ export default function App() {
     setCanvasReady(!!canvas)
   },[])
   const imageRef = useRef<HTMLImageElement|null>(null)
+  const paintedFrame = useRef<PaintedFrame|null>(null)
   const imageSourceRef = useRef('')
   const annotationsRef = useRef<Annotation[]>([])
   const annotationUndoRef = useRef<Annotation[][]>([])
@@ -696,23 +698,11 @@ export default function App() {
     if (clipSearchTimerRef.current !== null) window.clearTimeout(clipSearchTimerRef.current)
   }, [])
   useEffect(() => {
-    if (!screenshotDialog || !screenshotActive || !screenshotCaptureId ||
-        screenshotPaintedCaptureId !== screenshotCaptureId) return
-    let secondFrame = 0
-    const firstFrame = window.requestAnimationFrame(() => {
-      secondFrame = window.requestAnimationFrame(() => {
-        window.chrome?.webview?.postMessage({
-          kind:'screenshot-frame-ready',dialog_id:dialogId,capture_id:screenshotCaptureId,
-        })
-        // 加载历史记录需要序列化大量缩略图；先让当前截图首帧可见再异步拉取历史。
-        void refreshScreenshotHistory()
-      })
-    })
-    return () => {
-      window.cancelAnimationFrame(firstFrame)
-      window.cancelAnimationFrame(secondFrame)
-    }
-  }, [screenshotDialog,screenshotActive,screenshotCaptureId,screenshotPaintedCaptureId])
+    if (screenshotDialog) return listenForScreenshotFrames()
+  }, [screenshotDialog])
+  useEffect(() => () => {
+    if (shot.startsWith('blob:')) URL.revokeObjectURL(shot)
+  }, [shot])
   useEffect(() => {
     window.applyScreenshotStartupSelection = (captureId, rectangle) => {
       if (captureId !== screenshotCaptureId || !screenshotActive) return
@@ -812,7 +802,7 @@ export default function App() {
       setClipboardPopup(false)
       setTab(previousMainTabRef.current)
     }
-    window.openScreenshot = (url='', path='') => {
+    window.openScreenshot = (url='', path='', frame) => {
       resetHistoryAction()
       const requestSerial = ++screenshotRequestSerialRef.current
       // 在异步抓取截图返回前先隐藏上一页画面，避免闪烁。
@@ -827,7 +817,7 @@ export default function App() {
         }
         setClipboardPopup(false)
         setScreenshotCaptureId(String(capture?.capture_id || ''))
-        setScreenshotPaintedCaptureId('')
+        screenshotPaintedId.current = ''
         screenshotStartupSelectionRef.current = ''
         if (capture?.width && capture?.height)
           setImageSize({width:capture.width,height:capture.height})
@@ -843,7 +833,7 @@ export default function App() {
         setTab('screenshot')
         if (!screenshotDialog) void refreshScreenshotHistory()
       }
-      if (url) activate({data:url, history_id:path})
+      if (url) activate({...frame, data:url, history_id:path})
       else void (async () => {
         const a = await waitForApi(3000)
         if (requestSerial !== screenshotRequestSerialRef.current) return
@@ -1036,31 +1026,32 @@ export default function App() {
   }, [textInput, textFontSize])
   useLayoutEffect(() => {
     const canvas = canvasRef.current
-    if (!canvasReady || !canvas || !shot) return
+    if (!canvasReady || !canvas) return
+    if (!shot) {
+      paintedFrame.current = null
+      // 独立窗口预先挂载编辑器，关闭后丢弃画布像素，不保留上一张桌面。
+      if (screenshotDialog) {
+        canvas.width = canvas.height = 1
+        canvas.getContext('2d', {alpha:false})
+      }
+      return
+    }
     const render = () => {
       const image = imageRef.current
       const ctx = canvas.getContext('2d', {alpha:false})
       if (!image || !ctx) return
-      // 修改可见 Canvas 尺寸会清空其后台像素缓冲；指针移动仅触发重绘，只有新截图才需要重置画布尺寸。
-      if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth
-      if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight
-      ctx.drawImage(image, 0, 0)
-      ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--df-capture-dim').trim() || 'transparent'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      const activeSelection = selectionDraft || selection
-      if (activeSelection) {
-        ctx.save()
-        ctx.beginPath()
-        ctx.rect(activeSelection.x, activeSelection.y, activeSelection.w, activeSelection.h)
-        ctx.clip()
-        ctx.drawImage(image, 0, 0)
-        edit.visible.forEach(annotation => drawAnnotation(ctx, annotation, activeSelection.x + activeSelection.w - annotation.x))
-        if (draft) drawAnnotation(ctx, draft)
-        ctx.restore()
+      paintedFrame.current = paintScreenshot(ctx, image, selectionDraft || selection, edit.visible, draft, paintedFrame.current)
+      if (screenshotDialog && screenshotActive && screenshotCaptureId && screenshotPaintedId.current !== screenshotCaptureId) {
+        // 直接从首次绘制安排交接，避免为通知宿主再渲染一次整个应用。
+        screenshotPaintedId.current = screenshotCaptureId
+        window.requestAnimationFrame(() => window.setTimeout(() => {
+          if (screenshotPaintedId.current !== screenshotCaptureId || imageSourceRef.current !== shot) return
+          window.chrome?.webview?.postMessage({
+            kind:'screenshot-frame-ready',dialog_id:dialogId,capture_id:screenshotCaptureId,
+          })
+          void refreshScreenshotHistory()
+        }))
       }
-      if (!activeSelection && draft) drawAnnotation(ctx, draft)
-      if (screenshotActive && screenshotCaptureId)
-        setScreenshotPaintedCaptureId(screenshotCaptureId)
       if (screenshotStartupSelectionRef.current === screenshotCaptureId && screenshotCaptureId) {
         screenshotStartupSelectionRef.current = ''
         const captureId = screenshotCaptureId
@@ -1076,13 +1067,18 @@ export default function App() {
       image.onload = () => {
         if (imageSourceRef.current === shot) {
           imageRef.current = image
-          setImageSize({width:image.naturalWidth,height:image.naturalHeight})
+          if (image.naturalWidth !== imageSize.width || image.naturalHeight !== imageSize.height)
+            setImageSize({width:image.naturalWidth,height:image.naturalHeight})
           render()
           window.requestAnimationFrame(updateCanvasFrame)
         }
       }
       image.onerror = () => {
         if (imageSourceRef.current !== shot) return
+        if (shot.startsWith('blob:')) {
+          window.openScreenshot?.()
+          return
+        }
         window.chrome?.webview?.postMessage({
           kind:'screenshot-frame-failed',dialog_id:dialogId,capture_id:screenshotCaptureId,
         })
@@ -3585,6 +3581,11 @@ export default function App() {
     try { await call('close_screenshot', force) } finally {
       // 在原生全屏窗口隐藏前保持已捕获画布挂载；若提前卸载会让隐藏的主窗口壳在切出时闪露一帧。
       setScreenshotActive(false)
+      setShot('')
+      screenshotPaintedId.current = ''
+      imageSourceRef.current = ''
+      imageRef.current = null
+      paintedFrame.current = null
       setSelection(null)
       setSelectionDraft(null)
       setHoverSelection(null)
@@ -3649,16 +3650,18 @@ export default function App() {
   const copyShot = async () => {
     if (screenshotActionBusy||historyAction) return
     const currentAnnotations=editorAnnotations()
-    const data=renderOutput(currentAnnotations)
-    if(!data){showToast('请先框选截图区域');return}
+    // 整像素、无标注的新截图可直接从冻结位图裁剪；小数选区沿用 Canvas 的采样规则。
+    const nativeCrop = screenshotCaptureId && !screenshotHistoryId && !currentAnnotations.length &&
+      selection && [selection.x,selection.y,selection.w,selection.h].every(Number.isInteger)
+    const data=nativeCrop ? '' : renderOutput(currentAnnotations)
+    if(!nativeCrop&&!data){showToast('请先框选截图区域');return}
     setScreenshotActionBusy('copy')
     try {
       commitTextAnnotation()
-      const result=await call('copy_screenshot',data,screenshotHistoryId,currentAnnotations,selection)
+      const result=await call('copy_screenshot',data,screenshotHistoryId,currentAnnotations,selection,screenshotCaptureId)
       showToast(result?.message||'复制失败')
       if(result?.ok){
         if(result.history_id)setScreenshotHistoryId(result.history_id)
-        void refreshScreenshotHistory()
         await finishScreenshot(true)
       }
     } finally { setScreenshotActionBusy(null) }
@@ -4044,13 +4047,12 @@ export default function App() {
   }
   const styleVariables = {...themeManager.variables,'--df-screenshot-history-height':`${clampPanelPercent(config.screenshot_history_height)}%`,'--df-window-scale':String(windowScale)} as React.CSSProperties
   useEffect(() => {
-    if (screenshotDialog) void loadScreenshotEditor()
-    else if (clipboardDialog) void loadClipboardView()
+    if (clipboardDialog) void loadClipboardView()
     else if (submissionRecordsWindow) void loadSubmissionRecordsDialog()
     else if (deviceLogsWindow) void loadDeviceLogDialogs()
     else if (submissionDecisionWindow) void loadSubmissionDecisionDialog()
     else if (dialogMode === 'monitor-confirm' || dialogMode === 'monitor-report') void loadMonitorDialog()
-  }, [dialogMode, screenshotDialog, clipboardDialog, submissionRecordsWindow, deviceLogsWindow, submissionDecisionWindow])
+  }, [dialogMode, clipboardDialog, submissionRecordsWindow, deviceLogsWindow, submissionDecisionWindow])
   useEffect(() => {
     if (!screenshotDialog || !configReady) return
     // 通过浏览器计算包含 CSS 变量在内的主题遮罩底色 RGBA，供原生位图预览使用完全一致的半透明遮罩通道。
@@ -4122,8 +4124,8 @@ export default function App() {
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
   const footerUpdate = clipboardPopup ? null : resolveFooterUpdate(tab, updatePreview, updateState)
   return <ThemePackageProvider value={activeThemePackage} runtime={themeManager.runtime}>
-    <Suspense fallback={null}>{screenshotActive&&<ScreenshotEditor model={{
-      activeTheme, activeThemeAccent, styleVariables, screenshotActive, canvasRef:attachCanvas, pointerDown, pointerMove, pointerUp, cancelPointer, editText,
+    <Suspense fallback={null}>{(screenshotDialog||screenshotActive)&&<ScreenshotEditor model={{
+      activeTheme, activeThemeAccent, styleVariables, screenshotActive:screenshotDialog||screenshotActive, canvasRef:attachCanvas, pointerDown, pointerMove, pointerUp, cancelPointer, editText,
       overlay:edit.overlay, canvasFrame, imageSize, sliderProps:edit.sliderProps, deleteSelected:edit.remove,
       screenshotHistoryCollapsed, setScreenshotHistoryCollapsed, screenshotHistory, historyStatus, refreshScreenshotHistory, screenshotHistoryId,
       historyAction, openScreenshotHistory, deleteScreenshotHistory, selection, selectionView, activeSelection, handlePositions, toolbarLeft, toolbarTop, screenshotToolbarRef,

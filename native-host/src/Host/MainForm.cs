@@ -109,7 +109,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private bool screenshotActive;
         private Dictionary<string, object> pendingScreenshot;
         private ScreenshotCapture pendingScreenshotCapture;
-        private Task<Dictionary<string, object>> pendingScreenshotEncoding;
         private Stopwatch screenshotStartupTimer;
         private string activeView = "settings";
         private bool mainWindowShown;
@@ -989,6 +988,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     String.Equals(method, "get_environment_status", StringComparison.Ordinal) ||
                     String.Equals(method, "start_external_scrcpy", StringComparison.Ordinal) ||
                     String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_screenshot_history", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_screenshot_history_item", StringComparison.Ordinal) ||
+                    String.Equals(method, "delete_screenshot_history", StringComparison.Ordinal) ||
                     String.Equals(method, "get_pc_app_status", StringComparison.Ordinal) ||
                     String.Equals(method, "get_pc_app_details", StringComparison.Ordinal) ||
                     String.Equals(method, "get_pc_log_files", StringComparison.Ordinal) ||
@@ -1700,10 +1702,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 screenshotStartupTimer = Stopwatch.StartNew();
                 NativeLog.Write("capture screenshot");
                 screenshotActive = true;
+                bool waitForHide = Visible || webViewDialogs.Values.Any(item =>
+                    item.Visible && item.DialogType == "clipboard");
                 HideClipboardWindows();
                 Hide();
-                // 等待桌面合成器移除隐藏窗口表面后再截屏，无需固定 sleep 或改动主窗口透明度。
-                NativeMethods.DwmFlush();
+                // 托盘截图时没有待移除的窗口，无需额外等一帧。
+                if (waitForHide) NativeMethods.DwmFlush();
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
                     try { devices.StopMirror(""); }
@@ -1716,10 +1720,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     "screenshot", new Dictionary<string, object>());
                 if (!JsonUtil.BoolValue(Get(dialog, "ok"), false))
                     throw new InvalidOperationException(JsonUtil.StringValue(Get(dialog, "message"), "无法打开截图窗口"));
-                // 原生位图此时已绘制并可见；现在再启动后台 PNG 编码，由截图渲染器异步等待而完全不阻塞首帧显示。
-                pendingScreenshotEncoding = pendingScreenshotCapture.EncodePngAsync();
-                NativeLog.Write("screenshot PNG encoding started elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
-                // 截图 WebView 仅拉取一次原图数据，避免向主 WebView 重复发送数 MB 载荷。
                 return new Dictionary<string, object> { { "ok", true }, { "dialog_id", Get(dialog, "dialog_id") } };
             }
             catch (Exception exception)
@@ -1735,19 +1735,15 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
         }
 
-        internal Dictionary<string, object> GetPendingScreenshot()
-        {
-            return pendingScreenshot;
-        }
+        internal ScreenshotCapture CurrentScreenshot { get { return pendingScreenshotCapture; } }
 
         internal async Task<Dictionary<string, object>> GetPendingScreenshotAsync()
         {
             ScreenshotCapture capture = pendingScreenshotCapture;
-            Task<Dictionary<string, object>> encoding = pendingScreenshotEncoding;
-            if (capture == null || encoding == null) throw new InvalidOperationException("没有待编辑的截图");
+            if (capture == null) throw new InvalidOperationException("没有待编辑的截图");
             try
             {
-                Dictionary<string, object> result = await encoding;
+                Dictionary<string, object> result = await capture.EncodePngAsync();
                 if (!screenshotActive || capture != pendingScreenshotCapture)
                     throw new OperationCanceledException("截图已关闭");
                 pendingScreenshot = result;
@@ -1769,7 +1765,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             ScreenshotCapture capture = pendingScreenshotCapture;
             pendingScreenshotCapture = null;
-            pendingScreenshotEncoding = null;
             if (capture != null) capture.Dispose();
         }
 
@@ -1785,7 +1780,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 !screenshotStartupTimer.IsRunning ||
                 JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), "") != captureId) return;
             screenshotStartupTimer.Stop();
-            if (pendingScreenshotCapture != null) pendingScreenshotCapture.ReleaseBitmap();
             NativeLog.Write("screenshot shown elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
         }
 
@@ -2982,6 +2976,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NativeLog.Write("shutdown requested");
             HideScreenshotWindows();
             ReleaseScreenshotCapture();
+            screenshot.WaitForHistory();
             clipboardTimer.Stop();
             if (themeWarmupTimer != null)
             {

@@ -632,26 +632,8 @@ namespace Iris.Native
 
         private Dictionary<string, object> CopyScreenshot(object[] args)
         {
-            string source = StringArg(args, 0);
-            string historyId = StringArg(args, 1);
-            Dictionary<string, object> result = screenshot.CopyImage(source);
-            object succeeded;
-            if (!result.TryGetValue("ok", out succeeded) || !JsonUtil.BoolValue(succeeded, false)) return result;
-
-            // 若前端尚未持有历史记录 ID，先为当前待处理截图补建历史条目再记录复制状态。
-            if (String.IsNullOrWhiteSpace(historyId))
-            {
-                Dictionary<string, object> pending = form.GetPendingScreenshot();
-                object original;
-                if (pending != null && pending.TryGetValue("data", out original))
-                    historyId = screenshot.EnsureHistory(null, JsonUtil.StringValue(original, ""));
-            }
-            if (!String.IsNullOrWhiteSpace(historyId))
-            {
-                screenshot.MarkCopied(historyId, source, Arg(args, 2), Arg(args, 3));
-                result["history_id"] = historyId;
-            }
-            return result;
+            return screenshot.CopyImage(form.Handle, form.CurrentScreenshot, StringArg(args, 4), StringArg(args, 0),
+                StringArg(args, 1), Arg(args, 2), Arg(args, 3));
         }
 
         private Dictionary<string, object> SetStartup(bool enabled)

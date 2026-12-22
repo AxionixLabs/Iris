@@ -3,7 +3,7 @@
  * 生产环境通过 window.irisNative.api 与 WinForms/WebView2 通信，开发模式回退到 browserMock。
  */
 import { createBrowserMockApi } from './browserMock'
-import type { MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
+import type { Annotation, Selection, MainTab, SubmissionTask, ReleaseArtifact, ReleaseChannel, ReleaseDownloadState, ReleaseProject } from '../domain/types'
 
 type ReleaseFailure = {ok:false;message:string}
 export type ThemeBundleApi={
@@ -35,6 +35,8 @@ export type IrisProjectsApi = {
   get_iris_projects:()=>Promise<{ok:boolean;items?:string[];demo?:boolean;message?:string}>
 }
 export type ScreenshotNativeApi = {
+  /** png 为空时由宿主核对本次截图 ID，并直接裁剪原图。 */
+  copy_screenshot:(png:string,historyId:string,annotations:Annotation[],selection:Selection,captureId:string)=>Promise<{ok:boolean;message?:string;history_id?:string}>
   /** 选区位置和宽度相对于整个截图窗口的比例，原生端换算为虚拟桌面坐标。 */
   pin_screenshot:(png:string,left:number,top:number,width:number)=>Promise<{ok:boolean;message?:string}>
 }
@@ -75,15 +77,41 @@ export type WorkflowEvent =
 export type HostVisibilityState = {visible:boolean;revision?:number}
 export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 
+type ScreenshotBufferEvent = {
+  getBuffer:()=>ArrayBuffer
+  additionalData:{capture_id:string;width:number;height:number}
+}
+
+export function listenForScreenshotFrames() {
+  const webview = window.chrome?.webview
+  if (!webview) return
+  const receive = (event:ScreenshotBufferEvent) => {
+    const pixels = event.getBuffer()
+    try {
+      const frame = event.additionalData
+      if (!frame?.capture_id || !window.openScreenshot) return
+      const url = URL.createObjectURL(new Blob([pixels], {type:'image/bmp'}))
+      window.openScreenshot(url, '', frame)
+    } finally {
+      webview.releaseBuffer(pixels)
+    }
+  }
+  webview.addEventListener('sharedbufferreceived', receive)
+  return () => webview.removeEventListener('sharedbufferreceived', receive)
+}
+
 declare global {
   interface Window {
     irisNative?: { api:NativeApi }
     chrome?: { webview?: {
       postMessage:(message:unknown)=>void
-      addEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
-      removeEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void
+      addEventListener(type:'message',listener:(event:MessageEvent)=>void):void
+      removeEventListener(type:'message',listener:(event:MessageEvent)=>void):void
+      addEventListener(type:'sharedbufferreceived',listener:(event:ScreenshotBufferEvent)=>void):void
+      removeEventListener(type:'sharedbufferreceived',listener:(event:ScreenshotBufferEvent)=>void):void
+      releaseBuffer:(buffer:ArrayBuffer)=>void
     } }
-    openScreenshot?:(url?:string,path?:string)=>void
+    openScreenshot?:(url?:string,path?:string,frame?:ScreenshotBufferEvent["additionalData"])=>void
     applyScreenshotStartupSelection?:(captureId:string,selection:{x:number;y:number;w:number;h:number})=>void
     openAiSubmission?:()=>void
     openSubmissionFeedback?:(submissionId:string,analysisEndpoint?:string)=>void

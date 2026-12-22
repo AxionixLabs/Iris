@@ -6,6 +6,8 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
@@ -23,6 +25,9 @@ namespace Iris.Native
         private readonly string defaultOutputDirectory;
         private List<Dictionary<string, object>> history;
         private string outputDirectory;
+        private volatile Task historyWrite = Task.FromResult(true);
+
+        internal void WaitForHistory() { historyWrite.GetAwaiter().GetResult(); }
 
         internal ScreenshotService(ConfigStore configStore, string defaultDirectory)
         {
@@ -51,24 +56,76 @@ namespace Iris.Native
         /// <summary>截取当前跨屏虚拟桌面图像及屏幕边界信息。</summary>
         internal ScreenshotCapture CaptureDesktop()
         {
+            try { return CaptureDesktopFrame(); }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                if (error.NativeErrorCode != 6) throw;
+                // 远程桌面重连或显示模式切换时，首个屏幕 DC 可能已经失效。
+                NativeMethods.DwmFlush();
+                return CaptureDesktopFrame();
+            }
+        }
+
+        private static ScreenshotCapture CaptureDesktopFrame()
+        {
             Rectangle bounds = SystemInformation.VirtualScreen;
-            Bitmap image = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+            Bitmap image = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
             try
             {
-                using (Graphics graphics = Graphics.FromImage(image))
-                    graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+                if (!TryCapturePixels(image, bounds))
+                {
+                    using (Graphics graphics = Graphics.FromImage(image))
+                        graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+                }
                 return new ScreenshotCapture(image, bounds, Screen.AllScreens.Length);
             }
             catch { image.Dispose(); throw; }
         }
 
+        private static bool TryCapturePixels(Bitmap image, Rectangle bounds)
+        {
+            var header = new NativeMethods.BitmapInfoHeader {
+                Size = 40, Width = bounds.Width, Height = -bounds.Height, Planes = 1, BitCount = 32
+            };
+            IntPtr screen = NativeMethods.GetDC(IntPtr.Zero);
+            IntPtr memory = IntPtr.Zero, surface = IntPtr.Zero, previous = IntPtr.Zero, pixels;
+            try
+            {
+                if (screen == IntPtr.Zero ||
+                    (memory = NativeMethods.CreateCompatibleDC(screen)) == IntPtr.Zero ||
+                    (surface = NativeMethods.CreateDIBSection(screen, ref header, 0, out pixels, IntPtr.Zero, 0)) == IntPtr.Zero ||
+                    (previous = NativeMethods.SelectObject(memory, surface)) == IntPtr.Zero ||
+                    !NativeMethods.BitBlt(memory, 0, 0, bounds.Width, bounds.Height, screen, bounds.Left, bounds.Top,
+                        (int)CopyPixelOperation.SourceCopy) || !NativeMethods.GdiFlush())
+                    return false;
+                // GDI 位图只负责采集。复制到独立位图后才交给预览、异步历史写入。
+                var data = image.LockBits(new Rectangle(Point.Empty, bounds.Size), ImageLockMode.WriteOnly, image.PixelFormat);
+                try
+                {
+                    if (data.Stride != checked(bounds.Width * 4)) return false;
+                    NativeMethods.CopyMemory(data.Scan0, pixels, (UIntPtr)checked(data.Stride * bounds.Height));
+                }
+                finally { image.UnlockBits(data); }
+                return true;
+            }
+            finally
+            {
+                if (previous != IntPtr.Zero) NativeMethods.SelectObject(memory, previous);
+                if (memory != IntPtr.Zero) NativeMethods.DeleteDC(memory);
+                if (surface != IntPtr.Zero) NativeMethods.DeleteObject(surface);
+                if (screen != IntPtr.Zero) NativeMethods.ReleaseDC(IntPtr.Zero, screen);
+            }
+        }
+
         internal object GetHistory()
         {
+            WaitForHistory();
             lock (gate) return history.Where(HasUsableImage).Select(PublicItem).ToArray();
         }
 
         internal Dictionary<string, object> GetHistoryItem(string itemId)
         {
+            WaitForHistory();
             lock (gate)
             {
                 Dictionary<string, object> item = Find(itemId);
@@ -92,6 +149,7 @@ namespace Iris.Native
 
         internal Dictionary<string, object> DeleteHistory(string itemId)
         {
+            WaitForHistory();
             lock (gate)
             {
                 Dictionary<string, object> item = Find(itemId);
@@ -103,60 +161,52 @@ namespace Iris.Native
             return Result(true, "截图历史已删除");
         }
 
-        /// <summary>为新截屏生成原图与缩略图并写入历史记录（幂等确保每条仅建一次）。</summary>
-        internal string EnsureHistory(string itemId, string originalDataUrl)
+        // 复制成功后交接两张位图的所有权。按复制顺序落盘，完整记录一次性加入历史。
+        private void QueueHistory(Bitmap original, Bitmap image, string id, object annotations, object selection)
         {
-            lock (gate)
-                if (!String.IsNullOrWhiteSpace(itemId) && Find(itemId) != null) return itemId;
-            if (String.IsNullOrWhiteSpace(originalDataUrl)) return itemId ?? "";
-
-            using (Bitmap image = BitmapFromDataUrl(originalDataUrl))
+            string directory = outputDirectory;
+            DateTime time = DateTime.Now;
+            historyWrite = historyWrite.ContinueWith(delegate(Task previous)
             {
-                string id = Guid.NewGuid().ToString("N");
-                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_ffffff");
-                string original = Path.Combine(outputDirectory, "screenshot_" + stamp + "_" + id.Substring(0, 8) + "_original.png");
-                string preview = Path.Combine(outputDirectory, "screenshot_" + stamp + "_" + id.Substring(0, 8) + "_original_preview.png");
-                image.Save(original, ImageFormat.Png);
-                WritePreview(image, preview);
-                Dictionary<string, object> item = new Dictionary<string, object>
+                using (original)
+                using (image)
+                try
                 {
-                    { "id", id }, { "time", DateTime.Now.ToString("HH:mm:ss") },
-                    { "created_at", DateTime.Now.ToString("s") },
-                    { "width", image.Width }, { "height", image.Height },
-                    { "original_path", original }, { "original_preview_path", preview }
-                };
-                lock (gate)
-                {
-                    history.Insert(0, item);
-                    TrimHistory();
-                    SaveHistory();
+                    string prefix = null;
+                    if (original != null)
+                    {
+                        prefix = Path.Combine(directory, "screenshot_" + time.ToString("yyyyMMdd_HHmmss_ffffff") + "_" + id.Substring(0, 8));
+                        original.Save(prefix + "_original.png", ImageFormat.Png);
+                        WritePreview(original, prefix + "_original_preview.png");
+                    }
+                    lock (gate)
+                    {
+                        Dictionary<string, object> item = Find(id);
+                        if (original != null)
+                        {
+                            item = new Dictionary<string, object> {
+                                { "id", id }, { "time", time.ToString("HH:mm:ss") }, { "created_at", time.ToString("s") },
+                                { "width", original.Width }, { "height", original.Height },
+                                { "original_path", prefix + "_original.png" },
+                                { "original_preview_path", prefix + "_original_preview.png" }
+                            };
+                        }
+                        if (item == null) return;
+                        string path = Path.Combine(directory, "screenshot_" + id.Substring(0, Math.Min(12, id.Length)));
+                        image.Save(path + "_annotated.png", ImageFormat.Png);
+                        WritePreview(image, path + "_annotated_preview.png");
+                        item["annotated_path"] = path + "_annotated.png";
+                        item["annotated_preview_path"] = path + "_annotated_preview.png";
+                        item["annotations"] = CloneJson(annotations, new object[0]);
+                        item["selection"] = CloneJson(selection, null);
+                        item["copied_at"] = time.ToString("s");
+                        if (original != null) history.Insert(0, item);
+                        TrimHistory();
+                        SaveHistory();
+                    }
                 }
-                return id;
-            }
-        }
-
-        /// <summary>在历史条目上记录已标注图片路径、矢量标注数据及框选区域。</summary>
-        internal void MarkCopied(string itemId, string annotatedDataUrl, object annotations, object selection)
-        {
-            if (String.IsNullOrWhiteSpace(itemId)) return;
-            using (Bitmap image = BitmapFromDataUrl(annotatedDataUrl))
-            {
-                lock (gate)
-                {
-                    Dictionary<string, object> item = Find(itemId);
-                    if (item == null) return;
-                    string annotated = Path.Combine(outputDirectory, "screenshot_" + itemId.Substring(0, Math.Min(12, itemId.Length)) + "_annotated.png");
-                    string preview = Path.Combine(outputDirectory, "screenshot_" + itemId.Substring(0, Math.Min(12, itemId.Length)) + "_annotated_preview.png");
-                    image.Save(annotated, ImageFormat.Png);
-                    WritePreview(image, preview);
-                    item["annotated_path"] = annotated;
-                    item["annotated_preview_path"] = preview;
-                    item["annotations"] = CloneJson(annotations, new object[0]);
-                    item["selection"] = CloneJson(selection, null);
-                    item["copied_at"] = DateTime.Now.ToString("s");
-                    SaveHistory();
-                }
-            }
+                catch (Exception error) { NativeLog.Write("screenshot history failed: " + error.Message); }
+            }, TaskScheduler.Default);
         }
 
         internal Dictionary<string, object> SaveImageData(string dataUrl)
@@ -176,16 +226,81 @@ namespace Iris.Native
             catch (Exception exception) { return Result(false, exception.Message); }
         }
 
-        internal Dictionary<string, object> CopyImage(string source)
+        // CF_DIB 使用从底向上的 BGR 行，每行按四字节对齐。填充字节由 GlobalAlloc 清零。
+        private static void WriteDib(Bitmap image, IntPtr address, int stride, int length)
         {
+            int width = image.Width, height = image.Height;
+            var header = new NativeMethods.BitmapInfoHeader {
+                Size = 40, Width = width, Height = height,
+                Planes = 1, BitCount = 24, SizeImage = (uint)length
+            };
+            Marshal.StructureToPtr(header, address, false);
+            var bits = image.LockBits(new Rectangle(Point.Empty, image.Size),
+                ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
             try
             {
-                using (Bitmap image = source != null && source.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)
-                    ? BitmapFromDataUrl(source) : new Bitmap(source))
-                    Clipboard.SetImage(new Bitmap(image));
-                return Result(true, "图片已复制");
+                for (int y = 0; y < height; y++)
+                    NativeMethods.CopyMemory(IntPtr.Add(address, 40 + (height - 1 - y) * stride),
+                        IntPtr.Add(bits.Scan0, y * bits.Stride), (UIntPtr)(width * 3));
+            }
+            finally { image.UnlockBits(bits); }
+        }
+
+        // 直接交给系统管理 CF_DIB，避免 OLE 延迟渲染及二次打开剪贴板。
+        private static void PutImage(IntPtr owner, Bitmap image)
+        {
+            const uint movableZeroed = 0x42, dib = 8;
+            int stride = checked((image.Width * 3 + 3) & ~3);
+            int length = checked(stride * image.Height);
+            IntPtr handle = NativeMethods.GlobalAlloc(movableZeroed, (UIntPtr)checked(40 + length));
+            if (handle == IntPtr.Zero) throw new OutOfMemoryException();
+            try
+            {
+                IntPtr address = NativeMethods.GlobalLock(handle);
+                if (address == IntPtr.Zero) throw new OutOfMemoryException();
+                try
+                {
+                    WriteDib(image, address, stride, length);
+                }
+                finally { NativeMethods.GlobalUnlock(handle); }
+                for (int attempt = 0; !NativeMethods.OpenClipboard(owner); attempt++)
+                {
+                    if (attempt >= 10) throw new InvalidOperationException("剪贴板正忙，请重试");
+                    System.Threading.Thread.Sleep(10);
+                }
+                try
+                {
+                    if (!NativeMethods.EmptyClipboard() || NativeMethods.SetClipboardData(dib, handle) == IntPtr.Zero)
+                        throw new InvalidOperationException("无法写入剪贴板");
+                    handle = IntPtr.Zero;
+                }
+                finally { NativeMethods.CloseClipboard(); }
+            }
+            finally { if (handle != IntPtr.Zero) NativeMethods.GlobalFree(handle); }
+        }
+
+        internal Dictionary<string, object> CopyImage(IntPtr owner, ScreenshotCapture capture, string captureId, string source,
+            string historyId, object annotations, object selection)
+        {
+            Bitmap image = null;
+            try
+            {
+                bool fresh = String.IsNullOrEmpty(historyId);
+                if (fresh && (capture == null || capture.Id != captureId)) return Result(false, "截图已关闭");
+                if (fresh && String.IsNullOrEmpty(source))
+                {
+                    Dictionary<string, object> box = JsonUtil.AsDictionary(selection);
+                    image = capture.Crop(new Rectangle(Number(box, "x"), Number(box, "y"), Number(box, "w"), Number(box, "h")));
+                }
+                else image = BitmapFromDataUrl(source);
+                PutImage(owner, image);
+                if (fresh) historyId = Guid.NewGuid().ToString("N");
+                QueueHistory(fresh ? capture.TakeBitmap() : null, image, historyId, annotations, selection);
+                image = null;
+                return new Dictionary<string, object> { { "ok", true }, { "message", "图片已复制" }, { "history_id", historyId } };
             }
             catch (Exception exception) { return Result(false, exception.Message); }
+            finally { if (image != null) image.Dispose(); }
         }
 
         private string NormalizeOutputDirectory(string value)

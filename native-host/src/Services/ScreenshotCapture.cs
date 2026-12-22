@@ -50,7 +50,7 @@ namespace Iris.Native
             lock (gate)
             {
                 if (bitmap == null) return;
-                // 调用方仅在离屏预览位图上合成一次，可见窗口表面只接收最终完成的图像。
+                // 在控件的双缓冲区内合成，避免再分配一张全屏位图。
                 graphics.DrawImageUnscaled(bitmap, 0, 0);
                 using (Brush brush = new SolidBrush(dim))
                     graphics.FillRectangle(brush, new Rectangle(Point.Empty, bitmap.Size));
@@ -65,6 +65,64 @@ namespace Iris.Native
             lock (gate)
                 if (bitmap != null && !selection.IsEmpty)
                     graphics.DrawImage(bitmap, selection, selection, GraphicsUnit.Pixel);
+        }
+
+        // BMP 的 32 位像素无需压缩；WebView2 按只读方式映射这一帧。
+        internal int BitmapByteCount { get { return checked(54 + Bounds.Width * Bounds.Height * 4); } }
+
+        internal void WriteBitmap(IntPtr target, ulong capacity)
+        {
+            lock (gate)
+            {
+                if (bitmap == null) throw new ObjectDisposedException("ScreenshotCapture");
+                // 负高度的 BI_RGB 直接复用桌面从上到下的行顺序。
+                int bytes = checked(bitmap.Width * bitmap.Height * 4);
+                if (target == IntPtr.Zero || capacity < (ulong)bytes + 54)
+                    throw new ArgumentException("截图共享缓冲区容量不足");
+                var header = new byte[54];
+                using (var writer = new BinaryWriter(new MemoryStream(header)))
+                {
+                    writer.Write((ushort)0x4D42);
+                    writer.Write(checked(bytes + header.Length));
+                    writer.Write(0);
+                    writer.Write(header.Length);
+                    writer.Write(40);
+                    writer.Write(bitmap.Width);
+                    writer.Write(-bitmap.Height);
+                    writer.Write((ushort)1);
+                    writer.Write((ushort)32);
+                }
+                System.Runtime.InteropServices.Marshal.Copy(header, 0, target, header.Length);
+                BitmapData data = bitmap.LockBits(new Rectangle(Point.Empty, bitmap.Size), ImageLockMode.ReadOnly,
+                    PixelFormat.Format32bppRgb);
+                try
+                {
+                    if (data.Stride != bitmap.Width * 4) throw new InvalidOperationException("截图行跨度不可用");
+                    NativeMethods.CopyMemory(IntPtr.Add(target, header.Length), data.Scan0, (UIntPtr)bytes);
+                }
+                finally { bitmap.UnlockBits(data); }
+            }
+        }
+
+        internal Bitmap Crop(Rectangle area)
+        {
+            lock (gate)
+            {
+                if (bitmap == null || area.Width <= 0 || area.Height <= 0 ||
+                    area.X < 0 || area.Y < 0 || area.Width > bitmap.Width - area.X ||
+                    area.Height > bitmap.Height - area.Y) throw new ArgumentException("截图选区无效");
+                return bitmap.Clone(area, PixelFormat.Format32bppArgb);
+            }
+        }
+
+        internal Bitmap TakeBitmap()
+        {
+            lock (gate)
+            {
+                Bitmap original = bitmap;
+                bitmap = null;
+                return original;
+            }
         }
 
         /// <summary>

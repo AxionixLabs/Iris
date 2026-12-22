@@ -9,6 +9,57 @@ namespace Iris.Native
     /// </summary>
     internal static class NativeMethods
     {
+        [DllImport("user32.dll")]
+        internal static extern IntPtr GetDC(IntPtr window);
+        [DllImport("user32.dll")]
+        internal static extern int ReleaseDC(IntPtr window, IntPtr dc);
+        [DllImport("gdi32.dll")]
+        internal static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")]
+        internal static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfoHeader header, uint usage,
+            out IntPtr pixels, IntPtr section, uint offset);
+        [DllImport("gdi32.dll")]
+        internal static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+        [DllImport("gdi32.dll")]
+        internal static extern bool BitBlt(IntPtr dest, int x, int y, int width, int height,
+            IntPtr source, int sourceX, int sourceY, int operation);
+        [DllImport("gdi32.dll")]
+        internal static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")]
+        internal static extern bool DeleteDC(IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        internal static extern bool GdiFlush();
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct BitmapInfoHeader
+        {
+            internal uint Size;
+            internal int Width, Height;
+            internal ushort Planes, BitCount;
+            internal uint Compression, SizeImage;
+            internal int XPelsPerMeter, YPelsPerMeter;
+            internal uint ColorsUsed, ColorsImportant;
+        }
+        [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
+        internal static extern void CopyMemory(IntPtr target, IntPtr source, UIntPtr length);
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool OpenClipboard(IntPtr owner);
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool EmptyClipboard();
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern IntPtr SetClipboardData(uint format, IntPtr data);
+        [DllImport("user32.dll")]
+        internal static extern bool CloseClipboard();
+
+        [DllImport("kernel32.dll")]
+        internal static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+        [DllImport("kernel32.dll")]
+        internal static extern IntPtr GlobalLock(IntPtr handle);
+        [DllImport("kernel32.dll")]
+        internal static extern bool GlobalUnlock(IntPtr handle);
+        [DllImport("kernel32.dll")]
+        internal static extern IntPtr GlobalFree(IntPtr handle);
+
         // 窗口消息、非客户区拖拽命中测试及窗口显隐/扩展样式常量
         internal const int WM_HOTKEY = 0x0312;
         internal const int WM_CLOSE = 0x0010;

@@ -4,11 +4,10 @@ using System.Windows.Forms;
 
 namespace Iris.Native
 {
-    // 原生子控件表层用于在底层 WebView2 解码截图 PNG 期间持续展示冻结的桌面画面，避免父窗口再次闪烁重现。
+    // 原生子控件表层用于在底层 WebView2 准备截图画面期间持续展示冻结的桌面画面，避免父窗口再次闪烁重现。
     internal sealed class ScreenshotPreviewControl : Control
     {
         private ScreenshotCapture capture;
-        private Bitmap surface;
         private Color dim;
         private Point anchor;
         internal Rectangle Selection { get; private set; }
@@ -20,7 +19,6 @@ namespace Iris.Native
             {
                 if (dim.ToArgb() == value.ToArgb()) return;
                 dim = value;
-                BuildSurface();
                 Invalidate();
             }
         }
@@ -39,10 +37,10 @@ namespace Iris.Native
         internal void Attach(ScreenshotCapture value)
         {
             capture = value;
-            BuildSurface();
             Selection = Rectangle.Empty;
             Dragging = false;
             Enabled = true;
+            Invalidate();
             Visible = true;
             BringToFront();
         }
@@ -53,28 +51,12 @@ namespace Iris.Native
             Capture = false;
             Visible = false;
             capture = null;
-            if (surface != null) { surface.Dispose(); surface = null; }
-        }
-
-        private void BuildSurface()
-        {
-            if (capture == null) return;
-            Bitmap next = new Bitmap(capture.Bounds.Width, capture.Bounds.Height);
-            try
-            {
-                using (Graphics graphics = Graphics.FromImage(next))
-                    capture.DrawPreview(graphics, dim);
-            }
-            catch { next.Dispose(); throw; }
-            Bitmap previous = surface;
-            surface = next;
-            if (previous != null) previous.Dispose();
         }
 
         protected override void OnPaintBackground(PaintEventArgs args) { }
         protected override void OnPaint(PaintEventArgs args)
         {
-            if (surface != null) args.Graphics.DrawImageUnscaled(surface, 0, 0);
+            if (capture != null) capture.DrawPreview(args.Graphics, dim);
             if (capture != null) capture.DrawSelection(args.Graphics, Selection);
         }
 
@@ -128,10 +110,5 @@ namespace Iris.Native
             if (SelectionFinished != null) SelectionFinished();
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && surface != null) { surface.Dispose(); surface = null; }
-            base.Dispose(disposing);
-        }
     }
 }

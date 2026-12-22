@@ -173,23 +173,22 @@ namespace Iris.Native
             contentReady = false;
             screenshotSelectionPending = false;
             SetContentCloaked(true);
-            // 首帧原生绘制前先隐藏底层浏览器控件，待预览位图呈现后再在其下方恢复挂载。
+            // 原生预览遮住上一帧，同时让 WebView2 在下层准备本次截图。
             browser.Visible = false;
             screenshotPreview.Attach(capture);
+            RequestScreenshotFrame();
             ShowAndActivate();
             RemoveScreenshotNoActivateStyle();
             screenshotPreview.BringToFront();
-            screenshotPreview.Refresh();
-            try { NativeMethods.DwmFlush(); } catch { }
+            // 只提交尚未绘制的区域，避免 Show 已完成首帧时再次全屏重绘。
+            screenshotPreview.Update();
             SetContentCloaked(false);
-            try { NativeMethods.DwmFlush(); } catch { }
             browser.Visible = true;
             screenshotPreview.BringToFront();
             Activate();
             BringToFront();
             screenshotPreview.Focus();
             owner.OnScreenshotPreviewShown(requestId);
-            RequestScreenshotFrame();
         }
 
         internal void NotifyScreenshotPageReady(object[] dim = null)
@@ -210,6 +209,25 @@ namespace Iris.Native
         {
             if (!screenshotPageReady || !screenshotRequested || closing || IsDisposed) return;
             screenshotRequested = false;
+            ScreenshotCapture capture = owner.CurrentScreenshot;
+            if (capture == null || capture.Id != screenshotRequestId) return;
+            if (browser.Source == null || browser.Source.GetLeftPart(UriPartial.Authority) != "https://iris.local") return;
+            try
+            {
+                ulong size = (ulong)capture.BitmapByteCount;
+                using (var buffer = environment.CreateSharedBuffer(size))
+                {
+                    capture.WriteBitmap(buffer.Buffer, buffer.Size);
+                    browser.CoreWebView2.PostSharedBufferToScript(buffer, CoreWebView2SharedBufferAccess.ReadOnly,
+                        JsonUtil.CreateSerializer().Serialize(capture.Metadata()));
+                }
+                return;
+            }
+            catch (Exception ex)
+            {
+                // 不支持共享内存的运行时保留原有 PNG RPC。
+                NativeLog.Write("screenshot shared buffer unavailable: " + ex.Message);
+            }
             ExecuteScript("window.openScreenshot&&window.openScreenshot();");
         }
 
@@ -249,13 +267,8 @@ namespace Iris.Native
                         return;
                     }
                 }
-                // 在窗口仍处于 DWM 遮罩隐藏状态时完成会影响合成层的样式修改；若先显露再调用 ShowAndActivate 会重刷原生边框导致全屏闪烁。
-                RemoveScreenshotNoActivateStyle();
-                try { NativeMethods.DwmFlush(); } catch { }
-                SetContentCloaked(false);
+                // 页面绘制就绪后只移除原生预览，避免重复显示顶层窗口引起闪烁。
                 screenshotPreview.Detach();
-                Activate();
-                BringToFront();
                 browser.Focus();
             }
             else
