@@ -40,7 +40,7 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
           {!submissionHistory.length&&<div className="submission-records-empty"><b>还没有提单记录</b><span>完成一次 AI 一键提单后，记录会显示在这里。</span></div>}
           {sortedSubmissionHistory.map((task:any)=>{
             const response=task.response
-            const canOpen=response.echo!==false
+            const canOpen=response.echo!==false&&!(response.status==='failed'&&!response.analysis)
             const source=response.submissionSource==='pc_log'?'桌面':task.sessionPath?'设备':'截图'
             const title=response.analysis?.title||task.feature||'AI 一键提单'
             const time=formatSubmissionRecordTime(task)

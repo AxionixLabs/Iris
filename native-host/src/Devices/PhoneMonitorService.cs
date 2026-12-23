@@ -40,8 +40,9 @@ namespace Iris.Native
         private const long MaxAttachmentBytes = 50L * 1024L * 1024L;
         private const long MaxTotalAttachmentBytes = 64L * 1024L * 1024L;
         private const int SubmissionTimeoutMilliseconds = 60000;
-        private const int ReferenceScreenshotWidth = 240;
-        private const int ReferenceScreenshotHeight = 533;
+        private const int ReferenceScreenshotMaxLongEdge = 1600;
+        private const long MaxReferenceScreenshotBytes = 2L * 1024L * 1024L;
+        private const string ReferenceScreenshotFileName = "actual_reference.jpg";
         internal const string LocalSubmissionEndpoint = "http://127.0.0.1:8011/submissions";
         internal const string OnlineSubmissionEndpoint = "http://192.168.2.82/submissions";
         private const int HttpPreviewCharacters = 256;
@@ -576,10 +577,11 @@ namespace Iris.Native
             }
             try { MarkBugConfirmed(sessionPath); }
             catch (Exception exception) { return Result(false, "确认监听记录失败：" + exception.Message); }
-            string safeSessionId = Regex.Replace(requestedSessionId ?? "", @"[^A-Za-z0-9._-]", "-");
+            // 每次新提交独立建档，避免同一监听会话切换本地模板后复用旧快照。
+            string requestId = Guid.NewGuid().ToString("N");
             string submissionSource = ResolveSubmissionSource(additionalContext);
             string submissionPrefix = submissionSource == "manual_review" ? "iris-manual-" : "iris-ai-";
-            return SubmitAnalysisCore(submissionPrefix + safeSessionId, requestedSessionId, sessionPath,
+            return SubmitAnalysisCore(submissionPrefix + requestId, requestedSessionId, sessionPath,
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, sessionDeviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
@@ -621,7 +623,7 @@ namespace Iris.Native
             if (path.Length == 0 || !File.Exists(path)) return Result(false, "截图不存在，请重新框选后再试");
 
             promptTitle = (promptTitle ?? "").Trim();
-            if (promptTitle.Length == 0) return Result(false, "产品名称不能为空");
+            if (promptTitle.Length == 0) return Result(false, "提示词模板名称不能为空");
             if (promptTitle.Length > 80) return Result(false, "提示词模板标题过长");
             systemPrompt = (systemPrompt ?? "").Trim();
             if (systemPrompt.Length == 0) return Result(false, "系统提示词不能为空");
@@ -667,17 +669,15 @@ namespace Iris.Native
 
             try
             {
-                const string referenceFileName = "actual_reference_240x533.jpg";
                 string referenceScreenshotPath = WriteReferenceScreenshot(path,
-                    Path.Combine(outputRoot, "ScreenshotSubmissions", submissionId, referenceFileName),
-                    preserveAspectRatio: true);
+                    Path.Combine(outputRoot, "ScreenshotSubmissions", submissionId, ReferenceScreenshotFileName));
                 if (referenceScreenshotPath.Length == 0)
-                    return Result(false, "未能生成 240 × 533 参考截图，请重试");
+                    return Result(false, "未能生成 AI 分析参考截图，请重试");
 
                 attachments.Add(new SubmissionAttachment
                 {
                     Path = referenceScreenshotPath,
-                    FileName = referenceFileName,
+                    FileName = ReferenceScreenshotFileName,
                     Category = "screenshot",
                     Role = "reference_image",
                     ContentType = "image/jpeg"
@@ -685,7 +685,7 @@ namespace Iris.Native
                 string attachmentError = ValidateScreenshotSubmissionAttachments(attachments);
                 if (attachmentError.Length > 0) return Result(false, attachmentError);
 
-                string prompt = BuildAiPrompt(DateTime.Now, "截图提单", "Desktop", promptTitle,
+                string prompt = BuildAiPrompt(DateTime.Now, "截图提单", "Desktop",
                     systemPrompt, additionalContext);
                 NativeLog.Write("submitting screenshot attachment id=" + submissionId + " source=" +
                     submissionSource + " files=" + String.Join(",", attachments.Select(item =>
@@ -735,12 +735,17 @@ namespace Iris.Native
                 !Regex.IsMatch(previousSubmissionId, @"^[A-Za-z0-9._:-]{1,128}$"))
                 return Result(false, "上一次 AI 提交标识无效");
             if (submissionSource != "manual_review") previousSubmissionId = "";
+            bool linkedReview = previousSubmissionId.Length > 0;
+            if (linkedReview)
+            {
+                promptTitle = systemPrompt = "";
+            }
             promptTitle = (promptTitle ?? "").Trim();
-            if (promptTitle.Length == 0) return Result(false, "产品名称不能为空");
+            if (!linkedReview && promptTitle.Length == 0) return Result(false, "提示词模板名称不能为空");
             if (promptTitle.Length > 80) return Result(false, "提示词模板标题过长");
             systemPrompt = (systemPrompt ?? "").Trim();
             additionalContext = (additionalContext ?? "").Trim();
-            if (systemPrompt.Length == 0) return Result(false, "系统提示词不能为空");
+            if (!linkedReview && systemPrompt.Length == 0) return Result(false, "系统提示词不能为空");
             if (systemPrompt.Length > 12000) return Result(false, "系统提示词过长");
             if (additionalContext.Length > 4000) return Result(false, "补充说明不能超过 4000 个字符");
             zentaoToken = (zentaoToken ?? "").Trim();
@@ -755,7 +760,7 @@ namespace Iris.Native
             try
             {
                 DateTime defectTime = sessionStart.AddSeconds(defectSecond);
-                string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android", promptTitle,
+                string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android",
                     systemPrompt, additionalContext);
                 List<SubmissionAttachment> supplementalAttachments = new List<SubmissionAttachment>();
                 string supplementalError = AddSupplementalImages(supplementalAttachments, supplementalImages);
@@ -774,9 +779,9 @@ namespace Iris.Native
                 if (screenshotPath.Length == 0)
                     return Result(false, "请添加至少一张实际结果图片", sessionPath);
                 string referenceScreenshotPath = WriteReferenceScreenshot(screenshotPath,
-                    Path.Combine(sessionPath, "submissions", SafePart(submissionId), "actual_reference_240x533.jpg"));
+                    Path.Combine(sessionPath, "submissions", SafePart(submissionId), ReferenceScreenshotFileName));
                 if (screenshotPath.Length > 0 && referenceScreenshotPath.Length == 0)
-                    return Result(false, "未能生成 240 × 533 参考截图，请重试", sessionPath);
+                    return Result(false, "未能生成 AI 分析参考截图，请重试", sessionPath);
                 string videoPath = "";
                 if (sourceVideos != null && sourceVideos.Count > 0)
                 {
@@ -1623,55 +1628,80 @@ namespace Iris.Native
             return "";
         }
 
-        private static string WriteReferenceScreenshot(string sourcePath, string destination,
-            bool preserveAspectRatio = false)
+        private static string WriteReferenceScreenshot(string sourcePath, string destination)
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(destination));
                 TryDeleteFile(destination);
+                int sourceWidth;
+                int sourceHeight;
+                int width;
+                int height;
+                long byteLength;
                 using (Image source = Image.FromFile(sourcePath))
-                using (Bitmap output = new Bitmap(ReferenceScreenshotWidth, ReferenceScreenshotHeight,
-                    PixelFormat.Format24bppRgb))
                 {
-                    output.SetResolution(96, 96);
-                    using (Graphics graphics = Graphics.FromImage(output))
+                    sourceWidth = source.Width;
+                    sourceHeight = source.Height;
+                    int maxEdge = Math.Max(sourceWidth, sourceHeight);
+                    double scale = maxEdge > ReferenceScreenshotMaxLongEdge
+                        ? (double)ReferenceScreenshotMaxLongEdge / maxEdge
+                        : 1.0;
+                    width = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+                    height = Math.Max(1, (int)Math.Round(sourceHeight * scale));
+                    using (Bitmap output = new Bitmap(width, height, PixelFormat.Format24bppRgb))
                     {
-                        graphics.Clear(Color.Black);
-                        graphics.CompositingMode = CompositingMode.SourceCopy;
-                        graphics.CompositingQuality = CompositingQuality.HighQuality;
-                        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        graphics.SmoothingMode = SmoothingMode.HighQuality;
-                        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        Rectangle bounds = new Rectangle(0, 0, ReferenceScreenshotWidth, ReferenceScreenshotHeight);
-                        if (preserveAspectRatio)
+                        output.SetResolution(96, 96);
+                        using (Graphics graphics = Graphics.FromImage(output))
                         {
-                            double scale = Math.Min((double)bounds.Width / source.Width,
-                                (double)bounds.Height / source.Height);
-                            int width = Math.Max(1, (int)Math.Round(source.Width * scale));
-                            int height = Math.Max(1, (int)Math.Round(source.Height * scale));
-                            bounds = new Rectangle((bounds.Width - width) / 2, (bounds.Height - height) / 2,
-                                width, height);
+                            graphics.Clear(Color.White);
+                            graphics.CompositingMode = CompositingMode.SourceOver;
+                            graphics.CompositingQuality = CompositingQuality.HighQuality;
+                            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            graphics.SmoothingMode = SmoothingMode.HighQuality;
+                            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            graphics.DrawImage(source, new Rectangle(0, 0, width, height),
+                                0, 0, sourceWidth, sourceHeight, GraphicsUnit.Pixel);
                         }
-                        graphics.DrawImage(source, bounds,
-                            0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
-                    }
 
-                    ImageCodecInfo jpeg = ImageCodecInfo.GetImageEncoders()
-                        .FirstOrDefault(item => item.MimeType == "image/jpeg");
-                    if (jpeg == null) output.Save(destination, ImageFormat.Jpeg);
-                    else using (EncoderParameters parameters = new EncoderParameters(1))
-                    {
-                        parameters.Param[0] = new EncoderParameter(
-                            System.Drawing.Imaging.Encoder.Quality, 92L);
-                        output.Save(destination, jpeg, parameters);
+                        ImageCodecInfo jpeg = ImageCodecInfo.GetImageEncoders()
+                            .FirstOrDefault(item => item.MimeType == "image/jpeg");
+                        if (jpeg == null)
+                        {
+                            output.Save(destination, ImageFormat.Jpeg);
+                            byteLength = new FileInfo(destination).Length;
+                        }
+                        else
+                        {
+                            using (EncoderParameters parameters = new EncoderParameters(1))
+                            {
+                                parameters.Param[0] = new EncoderParameter(
+                                    System.Drawing.Imaging.Encoder.Quality, 90L);
+                                output.Save(destination, jpeg, parameters);
+                            }
+                            byteLength = new FileInfo(destination).Length;
+                            if (byteLength > MaxReferenceScreenshotBytes)
+                            {
+                                using (EncoderParameters parameters = new EncoderParameters(1))
+                                {
+                                    parameters.Param[0] = new EncoderParameter(
+                                        System.Drawing.Imaging.Encoder.Quality, 82L);
+                                    output.Save(destination, jpeg, parameters);
+                                }
+                                byteLength = new FileInfo(destination).Length;
+                            }
+                        }
                     }
                 }
                 using (Image check = Image.FromFile(destination))
                 {
-                    if (check.Width != ReferenceScreenshotWidth || check.Height != ReferenceScreenshotHeight)
+                    if (check.Width != width || check.Height != height ||
+                        check.Width <= 0 || check.Height <= 0 ||
+                        Math.Max(check.Width, check.Height) > ReferenceScreenshotMaxLongEdge)
                         throw new InvalidOperationException("参考截图尺寸不正确");
                 }
+                NativeLog.Write("reference screenshot written " + sourceWidth + "x" + sourceHeight +
+                    " -> " + width + "x" + height + " bytes=" + byteLength);
                 return destination;
             }
             catch (Exception exception)
@@ -2268,7 +2298,7 @@ namespace Iris.Native
         }
 
         private static string BuildAiPrompt(DateTime defectTime, string sourceDeviceName, string platform,
-            string productName, string systemPrompt, string additionalContext)
+            string systemPrompt, string additionalContext)
         {
             string device = String.IsNullOrWhiteSpace(sourceDeviceName) ? "未知设备" : sourceDeviceName.Trim();
             string devicePlatform = String.IsNullOrWhiteSpace(platform) ? "未知" : platform.Trim();
@@ -2276,9 +2306,8 @@ namespace Iris.Native
             prompt.Append("缺陷发生时间：").Append(defectTime.ToString("yyyy-MM-dd HH:mm:ss"));
             prompt.AppendLine().Append("设备名称：").Append(device);
             prompt.AppendLine().Append("平台：").Append(devicePlatform);
-            prompt.AppendLine().Append("产品名称：").Append((productName ?? "").Trim());
             prompt.AppendLine().Append("影响版本：trunk");
-            prompt.AppendLine().Append((systemPrompt ?? "").Trim());
+            if (!String.IsNullOrWhiteSpace(systemPrompt)) prompt.AppendLine().Append(systemPrompt.Trim());
             if (!String.IsNullOrWhiteSpace(additionalContext))
                 prompt.AppendLine().Append("补充说明：").Append(additionalContext.Trim());
             return prompt.ToString();
@@ -2286,7 +2315,7 @@ namespace Iris.Native
 
         private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
             string submissionId, string submissionSource, string previousSubmissionId,
-            string zentaoToken, string prompt, bool echo = true, string projectName = "")
+            string zentaoToken, string prompt, bool echo = true, string templateName = "")
         {
             string endpoint = SubmissionEndpoint;
             try
@@ -2305,10 +2334,7 @@ namespace Iris.Native
                     form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
                     form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
                     form.Add(new StringContent(echo ? "true" : "false", Encoding.UTF8), "echo");
-                    if (!String.IsNullOrWhiteSpace(projectName))
-                        form.Add(new StringContent(projectName.Trim(), Encoding.UTF8), "projectName");
-                    if (!String.IsNullOrWhiteSpace(previousSubmissionId))
-                        form.Add(new StringContent(previousSubmissionId, Encoding.UTF8), "previousSubmissionId");
+                    SubmissionTemplate.AddSelection(form, templateName, previousSubmissionId);
                     form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");
                     form.Add(new StringContent(prompt ?? "", Encoding.UTF8), "prompt");
 

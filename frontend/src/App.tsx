@@ -200,10 +200,6 @@ export default function App() {
   const [aiTemplateAction,setAiTemplateAction] = useState<'add'|'save'|'delete'|null>(null)
   const aiTemplateBusy = aiTemplateAction!==null
   const [applyingThemeId,setApplyingThemeId] = useState('')
-  const [irisProjects, setIrisProjects] = useState<string[]>([])
-  const [irisProjectsLoading, setIrisProjectsLoading] = useState(false)
-  const [irisProjectsError, setIrisProjectsError] = useState('')
-  const irisProjectsRequestRef = useRef(0)
   const [zentaoConfig, setZentaoConfig] = useState({address:'', username:'', password:''})
   const [zentaoPasswordVisible, setZentaoPasswordVisible] = useState(false)
   const [zentaoLoading, setZentaoLoading] = useState(false)
@@ -1117,6 +1113,7 @@ export default function App() {
     ()=>normalizeAiPromptTemplates(config.ai_prompt_templates),
     [config.ai_prompt_templates],
   )
+  const linkedReview = !!monitorPreviousSubmissionId && !!monitorAiSupplement.trim()
   const monitorAiTemplate = aiPromptTemplates.find(item=>item.id===monitorAiTemplateId) || aiPromptTemplates[0]
   useEffect(() => {
     if (monitorDialog!=='ai-report') return
@@ -1668,12 +1665,26 @@ export default function App() {
   }
   const submitPcLogAnalysis = async (options:PcSubmissionOptions) => {
     const result = await callSubmission('submit_pc_log_analysis',options)
-    if (!result?.ok) throw new Error(result?.message || '提交 AI 分析失败')
-    const submissionId = String(result.submissionId || result.submission_id || '')
-    if (!submissionId) throw new Error('AI 分析接口未返回任务标识')
     const sessionPath = `pc-log:${String(options.snapshot_id || '')}`
     const feature = 'PC 日志 AI 提单'
     const operationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
+    if (!result?.ok) {
+      const message = String(result?.message || '提交 AI 分析失败')
+      if (result?.submissionId || result?.submission_id || result?.http_status) {
+        const failedSubmissionId = String(result?.submissionId || result?.submission_id || operationId)
+        updateSubmissionTask({
+          ...(result && typeof result === 'object' ? result : {}),
+          submissionId:failedSubmissionId,submission_id:failedSubmissionId,
+          submission_source:'pc_log',submissionSource:'pc_log',
+          status:'failed',analysis_status:'failed',
+          error:String(result?.error || message),message,
+          requestedProduct:{name:options.project_name},
+        },feature,sessionPath,undefined,{operationId})
+      }
+      throw new Error(message)
+    }
+    const submissionId = String(result.submissionId || result.submission_id || '')
+    if (!submissionId) throw new Error('AI 分析接口未返回任务标识')
     const response = updateSubmissionTask({...result,submissionId,submission_source:'pc_log',submissionSource:'pc_log',
       requestedProduct:{name:options.project_name}},feature,sessionPath,undefined,{operationId})
     if (requiresSubmissionConfirmation(response)) {
@@ -3071,17 +3082,17 @@ export default function App() {
       showToast(actualResultImageRequiredMessage,'error')
       return
     }
-    if (!monitorAiTemplate) {
+    if (!linkedReview && !monitorAiTemplate) {
       setSubmissionNotice('请选择提示词模板')
       return
     }
-    const systemPrompt = monitorSystemPromptDraft.trim()
-    if (!systemPrompt) {
+    const systemPrompt = !linkedReview ? monitorSystemPromptDraft.trim() : ''
+    if (!linkedReview && !systemPrompt) {
       setSubmissionNotice('系统提示词不能为空')
       return
     }
     const supplementalPrompt = monitorAiSupplement.trim()
-    rememberLastAiTemplate(monitorAiTemplate.id)
+    if (!linkedReview) rememberLastAiTemplate(monitorAiTemplate.id)
     const analysisFeature = supplementalPrompt ? '人工提交' : 'AI 一键提单'
     const session = monitorSession
     const screenshotOnly = !!session.screenshot_only
@@ -3089,7 +3100,7 @@ export default function App() {
       ? (monitorActualImages.find(item=>item.path===session.screenshot_path)||monitorActualImages[0])?.path||''
       : ''
     const analysisRecordId = monitorAnalysisRecordId
-    const previousSubmissionId = monitorPreviousSubmissionId
+    const previousSubmissionId = linkedReview ? monitorPreviousSubmissionId : ''
     const supplementalImages = monitorSupplementalImages.map(item=>({path:item.path,role:item.role}))
     const snapshot=currentMonitorDefectFrame
     if(!screenshotOnly&&monitorTimelineInteracting){
@@ -3113,7 +3124,7 @@ export default function App() {
     const recordingRadius = normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds)
     const pendingOperationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
     const sessionPath = session.session_path || session.path || ''
-    if(!screenshotOnly) rememberSubmissionDraft(analysisRecordId,sessionPath,systemPrompt,supplementalPrompt,
+    if(!screenshotOnly) rememberSubmissionDraft(analysisRecordId,sessionPath,monitorSystemPromptDraft.trim(),supplementalPrompt,
       monitorSupplementalImages)
     if (!await hideNativeDialog({operation_id:pendingOperationId,feature:analysisFeature,
       session_path:sessionPath,message:screenshotOnly?'正在提交截图':'正在提交日志与附件'})) {
@@ -3129,21 +3140,22 @@ export default function App() {
     if (!analysisRecordId&&!screenshotOnly) {
       await startPhoneMonitor(`${selectedDeviceName} 提单数据已冻结，已从当前时间继续常驻采集`,false)
     }
+    const promptTitle = !linkedReview ? monitorAiTemplate.name : ''
     const result = screenshotOnly
       ? await callSubmission(
           'submit_screenshot_ai_analysis', screenshotPath,
-          monitorAiTemplate.name, systemPrompt, supplementalPrompt,
+          promptTitle, systemPrompt, supplementalPrompt,
           supplementalImages.filter(item=>item.path!==screenshotPath),
         )
       : analysisRecordId
       ? await callSubmission(
           'submit_android_log_record_ai_analysis', selectedDeviceSerial, analysisRecordId,
-          defectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
+          defectSecond, recordingRadius, promptTitle, systemPrompt,
           supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame,
         )
       : await callSubmission(
           'submit_android_monitor_ai_analysis', session.session_id,
-          defectSecond, recordingRadius, monitorAiTemplate.name, systemPrompt,
+          defectSecond, recordingRadius, promptTitle, systemPrompt,
           supplementalPrompt, previousSubmissionId, supplementalImages, defectFrameData, monitorIncludeDefectFrame,
         )
     if (!result?.ok && !analysisRecordId && !screenshotOnly) {
@@ -3156,11 +3168,19 @@ export default function App() {
     const screenshotOnly = !!monitorSession?.screenshot_only
     if (!result?.ok) {
       const message = result?.message || '日志提交失败'
+      const failedSubmissionId = String(result?.submissionId || result?.submission_id || pendingOperationId || `submission-failed:${Date.now()}`)
+      const failedSessionPath = String(result?.session_path || result?.path || monitorSession?.session_path || monitorSession?.path || '')
+      const failedPayload = {
+        ...(result && typeof result === 'object' ? result : {}),
+        submissionId:failedSubmissionId,
+        submission_id:failedSubmissionId,
+        status:'failed',
+        analysis_status:'failed',
+        error:String(result?.error || message),
+        message,
+      }
       setSubmissionNotice(message)
-      upsertDeviceOperation({
-        id:pendingOperationId,feature:analysisFeature,message,status:'error',
-        time:new Date().toLocaleTimeString('zh-CN',{hour12:false}),
-      })
+      updateSubmissionTask(failedPayload,analysisFeature,failedSessionPath,undefined,{operationId:pendingOperationId})
       setMonitorSession(null)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
@@ -3172,9 +3192,11 @@ export default function App() {
       if (dialogMode) await closeNativeDialog({
         action:'error',
         operation_id:pendingOperationId,
+        submission_id:failedSubmissionId,
+        submission:failedPayload,
         message,
         feature:analysisFeature,
-        session_path:String(result?.session_path || result?.path || monitorSession?.session_path || monitorSession?.path || ''),
+        session_path:failedSessionPath,
       })
       return
     }
@@ -3881,53 +3903,13 @@ export default function App() {
     showToast(message)
     return saved
   }
-  const loadIrisProjects = async (notifyOnError = false):Promise<string[]> => {
-    const ticket = ++irisProjectsRequestRef.current
-    setIrisProjectsLoading(true)
-    setIrisProjectsError('')
-    try {
-      const result = await call('get_iris_projects')
-      if (ticket !== irisProjectsRequestRef.current) return []
-      if (!result?.ok || !Array.isArray(result.items)) {
-        const message = String(result?.message || '无法获取项目列表')
-        setIrisProjectsError(message)
-        if (notifyOnError) showToast(message, 'error')
-        return []
-      }
-      const items = result.items
-        .filter((item:unknown): item is string => typeof item === 'string' && !!item.trim())
-        .map((item:string) => item.trim())
-      setIrisProjects(items)
-      if (!items.length) {
-        setIrisProjectsError('当前没有可用项目')
-        if (notifyOnError) showToast('当前没有可用项目', 'error')
-      }
-      return items
-    } catch (error) {
-      const message = error instanceof Error ? error.message : '无法获取项目列表'
-      if (ticket === irisProjectsRequestRef.current) setIrisProjectsError(message)
-      if (notifyOnError) showToast(message, 'error')
-      return []
-    } finally {
-      if (ticket === irisProjectsRequestRef.current) setIrisProjectsLoading(false)
-    }
-  }
-  useEffect(() => {
-    if (dialogMode || tab !== 'settings' || settingsSection !== 'zentao') return
-    void loadIrisProjects()
-  }, [dialogMode, tab, settingsSection, zentaoConnection.status, config.analysis_endpoint])
   const addAiPromptTemplate = async () => {
-    if (aiPromptTemplates.length >= 20 || aiTemplateBusy || irisProjectsLoading) return
-    const projects = irisProjects.length ? irisProjects : await loadIrisProjects(true)
-    if (!projects.length) return
-    const available = projects.find(name => !aiPromptTemplates.some(item => item.name === name))
-    if (!available) {
-      showToast('所有项目均已创建提示词模板')
-      return
-    }
+    if (aiPromptTemplates.length >= 20 || aiTemplateBusy) return
+    let index = 1
+    while (aiPromptTemplates.some(item => item.name === `自定义模板 ${index}`)) index++
     const template:AiPromptTemplate = {
       id:`prompt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`,
-      name:available,
+      name:`自定义模板 ${index}`,
       prompt:defaultAiPromptTemplate.prompt,
     }
     const saved = await persistAiPromptTemplates([...aiPromptTemplates,template],'提示词模板已新增','add')
@@ -3938,15 +3920,11 @@ export default function App() {
     const name = aiTemplateDraftName.trim()
     const prompt = aiTemplateDraftPrompt.trim()
     if (!name || !prompt) {
-      showToast('请选择项目并填写系统提示词')
+      showToast('请填写模板名称和系统提示词')
       return
     }
     if (aiPromptTemplates.some(item=>item.id!==aiTemplateEditorId && item.name===name)) {
-      showToast('该项目已存在提示词模板')
-      return
-    }
-    if (irisProjects.length > 0 && !irisProjects.includes(name)) {
-      showToast('请从项目列表中选择有效的项目')
+      showToast('已存在同名提示词模板')
       return
     }
     const next = aiPromptTemplates.map(item=>item.id===aiTemplateEditorId
@@ -4305,7 +4283,7 @@ export default function App() {
               </section>}
         />}
 
-                    <Suspense fallback={<PageLoading/>}>{tab==='settings'&&<SettingsView model={{applyingThemeId,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, irisProjects, irisProjectsLoading, irisProjectsError, loadIrisProjects, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}</Suspense>
+                    <Suspense fallback={<PageLoading/>}>{tab==='settings'&&<SettingsView model={{applyingThemeId,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}</Suspense>
 
        </main>
        </div>
@@ -4328,7 +4306,7 @@ export default function App() {
     {(!nativeRecordsAvailable||submissionRecordsWindow)&&submissionRecordsOpen&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, closeEmbeddedRecords, feedbackPending, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {(logRecordsDialog||!!noTicketDetail)&&<DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
-    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<MonitorDialog model={{monitorAction,monitorImageRole,dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />}
+    {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<MonitorDialog model={{monitorAction,monitorImageRole,dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, linkedReview, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />}
     {(cacheClearDialog||clipboardClearDialog||clipboardClearWindow||environmentDialog||!!updateDialog)&&<SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog:clipboardClearDialog||clipboardClearWindow, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, clipboardClearStandalone:clipboardClearWindow, beginDialogDrag, closeClipboardClear, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart}} />}
     </Suspense>
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">

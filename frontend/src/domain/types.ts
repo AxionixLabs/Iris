@@ -23,7 +23,7 @@ export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; ser
 export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
 /** 禅道会话连接状态 */
 export type ZentaoConnection = { visible:boolean; status:'online'|'expired'|'reconnecting'; username:string; message:string }
-export type AiPromptTemplate = { id:string; name:string; prompt:string }
+export type AiPromptTemplate = { id:string; name:string; prompt:string; project_name?:string }
 export type SupplementalImageRole = 'defect_screenshot'|'expected_screenshot'
 export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
 export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
@@ -99,7 +99,7 @@ export type PcZentaoUser = {account:string; name:string}
 export type PcLogFile = {id:string; name:string; date:string; size_bytes:number; modified_at:string}
 export type PcLogPreviewLine = {time:string; level:string; message:string}
 export type PcLogPreview = {ok:boolean; message:string; snapshot_id:string; from:string; to:string; source_bytes:number; excerpt_bytes:number; record_count:number; collapsed_count:number; lines:PcLogPreviewLine[]}
-export type PcSubmissionOptions = {app_id:string; file_id:string; snapshot_id:string; project_name:string; system_prompt:string; additional_context:string; supplemental_images:Array<{path:string;role:SupplementalImageRole}>}
+export type PcSubmissionOptions = {app_id:string; file_id:string; snapshot_id:string; template_name:string; project_name:string; system_prompt:string; additional_context:string; supplemental_images:Array<{path:string;role:SupplementalImageRole}>}
 /** 主窗口一级导航与设置分区 */
 export type MainTab = 'settings'|'device'|'aether'|'pc-desktop'
 export type AppTab = MainTab|'clipboard'|'screenshot'

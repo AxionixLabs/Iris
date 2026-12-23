@@ -198,7 +198,7 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
           {time:time.slice(11),level:'Debug',message:options.keyword ? '匹配关键词：'+options.keyword : '连续事件已按时间窗口整理'},
         ]}
     },
-    async submit_pc_log_analysis(options:{app_id:string;file_id:string;snapshot_id:string;project_name:string;system_prompt:string;additional_context:string;supplemental_images:Array<{path:string;role:string}>}) {
+    async submit_pc_log_analysis(options:{app_id:string;file_id:string;snapshot_id:string;template_name:string;project_name:string;system_prompt:string;additional_context:string;supplemental_images:Array<{path:string;role:string}>}) {
       await delay(180)
       if (!options.snapshot_id) return {ok:false,message:'日志快照不存在'}
       if (options.supplemental_images.length > 5) return {ok:false,message:'补充图片不能超过 5 张'}

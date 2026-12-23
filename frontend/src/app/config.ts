@@ -105,7 +105,7 @@ export const defaultPcTeleprompterAiPromptTemplate:AiPromptTemplate = {
 export const includePcAiPromptTemplate = (templates:AiPromptTemplate[]):AiPromptTemplate[] =>
   [defaultPcAiPromptTemplate,defaultPcTeleprompterAiPromptTemplate].reduce((current,template) =>
     current.length>=20 || current.some(item => item.id === template.id ||
-      item.name.toLowerCase() === template.name.toLowerCase())
+      item.name === template.name)
       ? current : [...current,template],templates)
 
 /**
@@ -116,17 +116,17 @@ export const normalizeAiPromptTemplates = (raw:unknown):AiPromptTemplate[] => {
   const seen = new Set<string>()
   const templates = (Array.isArray(raw) ? raw : []).flatMap((item:any) => {
     const id = String(item?.id || '').trim()
-    let name = String(item?.name || '').trim()
+    const name = String(item?.name || '').trim()
     const prompt = String(item?.prompt || '').trim()
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(id) || seen.has(id) || !name || !prompt) return []
     seen.add(id)
     if (id===defaultAiPromptTemplate.id && name==='通用移动端缺陷' && prompt===legacyDefaultAiPrompt)
       return [{...defaultAiPromptTemplate}]
-    if (id===defaultPcAiPromptTemplate.id && name==='NEEWER Control Center')
-      name = defaultPcAiPromptTemplate.name
-    if (id===defaultPcTeleprompterAiPromptTemplate.id && name==='NEEWER Teleprompter')
-      name = defaultPcTeleprompterAiPromptTemplate.name
-    return [{id,name:name.slice(0,80),prompt:prompt.slice(0,12000)}]
+    // 保留旧配置字段以兼容旧版本，模板匹配和提交均不使用它。
+    const hasProjectName = !!item && Object.prototype.hasOwnProperty.call(item, 'project_name') && typeof item.project_name === 'string'
+    const normalized:AiPromptTemplate = {id,name:name.slice(0,80),prompt:prompt.slice(0,12000)}
+    if (hasProjectName) normalized.project_name = item.project_name.trim().slice(0,80)
+    return [normalized]
   }).slice(0,20)
   return templates.length ? templates : [{...defaultAiPromptTemplate}]
 }

@@ -7,6 +7,7 @@ import { MonitorSnapshotCanvas } from '../../features/monitor/MonitorSnapshotCan
 type MonitorDialogModel = Record<string, any>
 
 export function MonitorDialog({model}:{model:MonitorDialogModel}) {
+
   const { dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis } = model as any
   return <>
     {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<div className={`monitor-dialog-backdrop workflow-dialog-root theme-${activeTheme}${dialogMode?' monitor-dialog-window-backdrop':' embedded-dialog-root'}`} role="presentation">
@@ -48,10 +49,24 @@ export function MonitorDialog({model}:{model:MonitorDialogModel}) {
             </div>
             <div className="monitor-report-fields monitor-submission-fields monitor-ai-fields">
               <div className="monitor-form-field"><span>提示词模板</span><div ref={monitorTemplateSelectRef} className={`monitor-template-select${monitorTemplateMenuOpen?' open':''}`}>
-                <button data-control="dropdown" type="button" className="monitor-template-trigger" aria-haspopup="listbox" aria-expanded={monitorTemplateMenuOpen} aria-controls="monitor-template-menu" onClick={()=>setMonitorTemplateMenuOpen((open:boolean)=>!open)} onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();setMonitorTemplateMenuOpen(true)}else if(event.key==='Escape'){event.preventDefault();setMonitorTemplateMenuOpen(false)}}}><span>{monitorAiTemplate?.name||'请选择提示词模板'}</span><ChevronDown size={15}/></button>
-                {monitorTemplateMenuOpen&&<div data-control="dropdownPopup" id="monitor-template-menu" className="monitor-template-menu" role="listbox" aria-label="提示词模板">{aiPromptTemplates.map((template:any)=><button data-control="dropdownOption" type="button" role="option" aria-selected={template.id===monitorAiTemplate?.id} className={template.id===monitorAiTemplate?.id?'selected':''} key={template.id} onClick={()=>{setMonitorAiTemplateId(template.id);setMonitorSystemPromptDraft(template.prompt);monitorRestoredSystemPromptRef.current=null;rememberLastAiTemplate(template.id);setMonitorTemplateMenuOpen(false)}}><span>{template.name}</span>{template.id===monitorAiTemplate?.id&&<Check size={14}/>}</button>)}</div>}
+                <button data-control="dropdown" type="button" className="monitor-template-trigger" disabled={monitorBusy||model.linkedReview} aria-haspopup="listbox" aria-expanded={monitorTemplateMenuOpen} aria-controls="monitor-template-menu" onClick={()=>setMonitorTemplateMenuOpen((open:boolean)=>!open)} onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();setMonitorTemplateMenuOpen(true)}else if(event.key==='Escape'){event.preventDefault();setMonitorTemplateMenuOpen(false)}}}><span>{model.linkedReview ? '沿用原单模板' : monitorAiTemplate?.name || '请选择模板'}</span><ChevronDown size={15}/></button>
+                {!model.linkedReview&&monitorTemplateMenuOpen&&<div data-control="dropdownPopup" id="monitor-template-menu" className="monitor-template-menu" role="listbox" aria-label="提示词模板">
+                  {aiPromptTemplates.map((template:any)=>{
+                    const selected = template.id===monitorAiTemplate?.id
+                    return <button data-control="dropdownOption" type="button" role="option" aria-selected={selected}
+                      className={selected?'selected':''} key={'local:'+template.id} onClick={()=>{
+                        if (!selected) {
+                          setMonitorAiTemplateId(template.id)
+                          setMonitorSystemPromptDraft(template.prompt)
+                          monitorRestoredSystemPromptRef.current=null
+                          rememberLastAiTemplate(template.id)
+                        }
+                        setMonitorTemplateMenuOpen(false)
+                      }}><span>{template.name}</span>{selected&&<Check size={14}/>}</button>
+                  })}
+                </div>}
               </div></div>
-              <div className="monitor-form-field monitor-system-prompt-field"><div className="monitor-form-field-heading"><span>系统提示词</span><Button busy={aiTemplateBusy} variant="normal" type="button" className="monitor-prompt-save" disabled={monitorBusy||aiTemplateBusy||!monitorSystemPromptDraft.trim()||monitorSystemPromptDraft.trim()===(monitorAiTemplate?.prompt||'').trim()} onClick={()=>void saveMonitorSystemPrompt()} icon={<Save size={13}/>}><span>保存</span></Button></div><textarea data-control="field" className="monitor-ai-prompt" value={monitorSystemPromptDraft} onChange={event=>setMonitorSystemPromptDraft(event.target.value)} maxLength={12000} rows={5}/></div>
+              {!model.linkedReview&&<div className="monitor-form-field monitor-system-prompt-field"><div className="monitor-form-field-heading"><span>系统提示词</span><Button busy={aiTemplateBusy} variant="normal" type="button" className="monitor-prompt-save" disabled={monitorBusy||aiTemplateBusy||!monitorSystemPromptDraft.trim()||monitorSystemPromptDraft.trim()===(monitorAiTemplate?.prompt||'').trim()} onClick={()=>void saveMonitorSystemPrompt()} icon={<Save size={13}/>}><span>保存</span></Button></div><textarea data-control="field" className="monitor-ai-prompt" value={monitorSystemPromptDraft} onChange={event=>setMonitorSystemPromptDraft(event.target.value)} maxLength={12000} rows={5}/></div>}
               <div className="monitor-composer">
                 <label className="monitor-composer-input"><span>补充说明</span><textarea data-control="field" className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} onPaste={event=>void pasteMonitorSupplementalImages(event)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
                 <div className="monitor-composer-media">
@@ -90,7 +105,7 @@ export function MonitorDialog({model}:{model:MonitorDialogModel}) {
               </div>}
             </div>
           </div>
-          <div className="monitor-dialog-actions"><Button variant="cancel" type="button" className="tool" busy={model.monitorAction==='cancel'} disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</Button><Button variant="confirm" type="button" className="primary" busy={model.monitorAction==='submit'} disabled={monitorImagePasting||monitorBusy||monitorPreparingReport||!monitorAiTemplate||!monitorSystemPromptDraft.trim()||monitorActualImagesMissing} title={monitorActualImagesMissing?'请添加至少一张实际结果图片':undefined} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorPreparingReport?'正在整理':model.monitorAction==='submit'?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</Button></div>
+          <div className="monitor-dialog-actions"><Button variant="cancel" type="button" className="tool" busy={model.monitorAction==='cancel'} disabled={monitorBusy} onClick={()=>void cancelPhoneMonitorAiReport()}>{monitorAnalysisRecordId?'关闭':'取消'}</Button><Button variant="confirm" type="button" className="primary" busy={model.monitorAction==='submit'} disabled={monitorImagePasting||monitorBusy||monitorPreparingReport||(!model.linkedReview&&(!monitorAiTemplate||!monitorSystemPromptDraft.trim()))||monitorActualImagesMissing} title={monitorActualImagesMissing?'请添加至少一张实际结果图片':undefined} onClick={()=>void submitPhoneMonitorAiAnalysis()}>{monitorPreparingReport?'正在整理':model.monitorAction==='submit'?'正在提交':monitorAiSupplement.trim()?'人工提交':'AI 一键提单'}</Button></div>
         </>}
       </section>
     </div>}

@@ -3,7 +3,7 @@ import {Button} from '../controls/Button'
 import { useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { FileText, Plus, Sparkles, X } from '../../themes/icons'
-import { defaultPcAiPromptTemplate, includePcAiPromptTemplate } from '../../app/config'
+import { includePcAiPromptTemplate } from '../../app/config'
 import { normalizeSupplementalImage } from '../../domain/submissions'
 import type { AiPromptTemplate, PcLogFile, PcLogPreview, PcSoftware, PcSubmissionOptions, SupplementalImage } from '../../domain/types'
 import { hasApiMethod, waitForApi } from '../../platform/nativeApi'
@@ -33,9 +33,8 @@ const discardStagedImage = async (path:string) => {
 export function PcSubmissionDialog({software,file,preview,templates,description,activeTheme,accent,styleVariables,onClose,onSubmit}:Props) {
   const dialogRef = useRef<HTMLElement>(null)
   const pcTemplates = includePcAiPromptTemplate(templates)
-  const initialTemplate = pcTemplates.find(item => item.name.toLowerCase() === software.target_name.toLowerCase())
-    || pcTemplates.find(item => item.name.toLowerCase() === software.name.toLowerCase())
-    || pcTemplates.find(item => item.id === defaultPcAiPromptTemplate.id) || pcTemplates[0]
+  const initialTemplate = pcTemplates.find(item => item.name === software.target_name)
+    || pcTemplates.find(item => item.name === software.name)
   const [targets, setTargets] = useState<string[]>([])
   const [projectName, setProjectName] = useState('')
   const [loading, setLoading] = useState(true)
@@ -155,14 +154,16 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
   }, [software.id,software.target_name])
 
   const submit = async () => {
-    if (submitBusyRef.current || imageBusyRef.current || loading || !projectName || !systemPrompt.trim()) return
+    if (submitBusyRef.current || imageBusyRef.current || loading || !projectName || !templateId || !systemPrompt.trim()) return
     submitBusyRef.current = true
     setSubmitBusy(true); setSubmitError('')
     try {
+      const template = pcTemplates.find(item => item.id === templateId)
+      if (!template) throw new Error('请选择本地提示词模板')
       if (!targets.includes(projectName)) throw new Error('请选择有效的项目')
       const supplementalImages:PcSubmissionOptions['supplemental_images'] = imagesRef.current.map(({staged}) => ({path:staged.path,role:staged.role}))
       await onSubmit({app_id:software.id,file_id:file.id,snapshot_id:preview.snapshot_id,
-        project_name:projectName,system_prompt:systemPrompt.trim(),
+        project_name:projectName,template_name:template.name,system_prompt:systemPrompt.trim(),
         additional_context:supplement.trim(),supplemental_images:supplementalImages})
       await Promise.all(imagesRef.current.map(item => discardStagedImage(item.staged.path)))
       imagesRef.current = []
@@ -242,7 +243,7 @@ export function PcSubmissionDialog({software,file,preview,templates,description,
         </div>
       </div>
       <footer><Button variant="cancel" type="button" onClick={onClose} disabled={imageBusy || submitBusy}>取消</Button><Button busy={submitBusy} variant="confirm" type="button"
-        disabled={loading || imageBusy || submitBusy || !projectName || !systemPrompt.trim()} onClick={() => void submit()} icon={<Sparkles size={15}/>}>提交 AI 分析</Button></footer>
+        disabled={loading || imageBusy || submitBusy || !projectName || !templateId || !systemPrompt.trim()} onClick={() => void submit()} icon={<Sparkles size={15}/>}>提交 AI 分析</Button></footer>
     </section>
   </div>, document.body)
 }

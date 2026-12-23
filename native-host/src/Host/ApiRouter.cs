@@ -128,7 +128,8 @@ namespace Iris.Native
                         JsonUtil.StringValue(submitOptions.ContainsKey("system_prompt") ? submitOptions["system_prompt"] : null, ""),
                         JsonUtil.StringValue(submitOptions.ContainsKey("additional_context") ? submitOptions["additional_context"] : null, ""),
                         DictionaryListArg(new[] { submitOptions.ContainsKey("supplemental_images") ? submitOptions["supplemental_images"] : null }, 0),
-                        zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(config.Get()));
+                        zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(config.Get()),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("template_name") ? submitOptions["template_name"] : null, ""));
                 case "get_pc_log_analysis": return pcLogs.GetAnalysisStatus(StringArg(args, 0), StringArg(args, 1));
                 case "get_iris_projects": return zentao.GetIrisProjects(form.AnalysisEndpoint);
                 case "get_pc_zentao_products": return zentao.GetProducts();
@@ -602,22 +603,20 @@ namespace Iris.Native
                         name = DefaultAiPromptTemplateName;
                         prompt = DefaultAiPrompt;
                     }
-                    else if (String.Equals(id, "default-pc-ncc", StringComparison.OrdinalIgnoreCase) &&
-                        String.Equals(name, "NEEWER Control Center", StringComparison.Ordinal))
-                    {
-                        name = "Neewer Control Center";
-                    }
-                    else if (String.Equals(id, "default-pc-teleprompter", StringComparison.OrdinalIgnoreCase) &&
-                        String.Equals(name, "NEEWER Teleprompter", StringComparison.Ordinal))
-                    {
-                        name = "Neewer Teleprompter";
-                    }
                     if (name.Length > 80) name = name.Substring(0, 80);
                     if (prompt.Length > 12000) prompt = prompt.Substring(0, 12000);
-                    templates.Add(new Dictionary<string, object>
+                    Dictionary<string, object> normalizedTemplate = new Dictionary<string, object>
                     {
                         { "id", id }, { "name", name }, { "prompt", prompt }
-                    });
+                    };
+                    object projectNameRaw;
+                    if (value.TryGetValue("project_name", out projectNameRaw) && projectNameRaw != null)
+                    {
+                        string projectName = JsonUtil.StringValue(projectNameRaw, "").Trim();
+                        if (projectName.Length > 80) projectName = projectName.Substring(0, 80);
+                        normalizedTemplate["project_name"] = projectName;
+                    }
+                    templates.Add(normalizedTemplate);
                     if (templates.Count >= 20) break;
                 }
             }
