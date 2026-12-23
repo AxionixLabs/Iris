@@ -2,7 +2,7 @@
  * 应用全局前端配置模块：维护主视图导航持久化、PC 桌面软件目录，
  * 以及移动端与桌面端默认 AI 缺陷分析提示词模板的规范化逻辑。
  */
-import type { AiPromptTemplate, AppTab, MainTab, MainViewState, PcSoftware, SettingsSection, UpdateState } from '../domain/types'
+import type { AiPromptTemplate, MainTab, MainViewState, PcSoftware, SettingsSection, UpdateState } from '../domain/types'
 
 const mainViewStorageKey = 'iris.main-view.v1'
 const updatePreviewStorageKey = 'iris.debug.update-preview'
@@ -19,13 +19,13 @@ export const saveUpdatePreviewPreference = (enabled:boolean) => {
   } catch {}
 }
 
-export function resolveFooterUpdate(tab:AppTab, previewEnabled:boolean,
+export function resolveFooterUpdate(previewEnabled:boolean,
   update:Pick<UpdateState,'status'|'available_version'>) {
-  if (tab==='pc-desktop' && update.available_version &&
+  if (update.available_version &&
     (update.status==='ready' || update.status==='scheduled' || update.status==='applying')) {
     return {version:update.available_version, simulated:false}
   }
-  if (previewEnabled && (tab==='settings' || tab==='pc-desktop')) {
+  if (previewEnabled) {
     return {version:'0.2.7', simulated:true}
   }
   return null

@@ -956,7 +956,7 @@ export default function App() {
     return () => webview.removeEventListener('message', onMessage)
   }, [dialogMode])
   useEffect(() => {
-    if (dialogMode || (tab!=='settings' && tab!=='pc-desktop' && !manualUpdateDownloadRef.current)) return
+    if (dialogMode) return
     let pending = false
     const refresh = async () => {
       if (pending) return
@@ -4527,7 +4527,7 @@ export default function App() {
   const textEditorFontSize = imageSize.width ? Math.max(12, textFontSize * canvasFrame.width / imageSize.width) : textFontSize
   const textEditorWidth = textEditorView && imageSize.width && activeSelection ? Math.max(40, Math.min((activeSelection.x + activeSelection.w - textEditorPoint!.x) * canvasFrame.width / imageSize.width, viewport.width - textEditorView.left - 14)) : 180
   const handleCancelScreenshot = (event:React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); void finishScreenshot(true) }
-  const footerUpdate = clipboardPopup ? null : resolveFooterUpdate(tab, updatePreview, updateState)
+  const footerUpdate = clipboardPopup ? null : resolveFooterUpdate(updatePreview, updateState)
   return <ThemePackageProvider value={activeThemePackage} runtime={themeManager.runtime}>
     <Suspense fallback={null}>{(screenshotDialog||screenshotActive)&&<ScreenshotEditor model={{
       activeTheme, activeThemeAccent, styleVariables, screenshotActive:screenshotDialog||screenshotActive, canvasRef:attachCanvas, pointerDown, pointerMove, pointerUp, cancelPointer, editText,
