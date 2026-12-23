@@ -66,6 +66,8 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 场景的 `ThemeSceneProps` 可收到一次性的 `entrance?: {key, complete}` 入场请求。仅当前窗口主动切换到另一主题包且目标有场景时提供；启动恢复、外部配置同步、亮暗切换和普通切页不创建请求。包内决定是否播放、如何播放以及时长；完成或跳过后调用 `complete()`，过期请求不会清除新请求。入场不得阻塞控件交互，卸载须清理定时器和绘制，减少动画、隐藏窗口与高对比度时应直接显示最终状态。该运行时参数没有新增 manifest 或发布清单字段。海岛示例与验收见 [海岛入场动画](coastal-entrance.md)。
 
+此外，`ThemeSceneProps` 还会收到可选的 `appFocused?: boolean`，由原生宿主基于整个 Iris 进程的激活状态（`WM_ACTIVATEAPP` 与前台窗口 PID）通过 `get_window_visibility` / `host-visibility-changed` 通道统一透传。带动画场景做失焦降帧、休眠或切回迎候判断时，应优先使用 `appFocused`（未传入时再回退至 `window.focus`/`blur` 与 `document.hasFocus()`），避免切换到其他 Iris 独立弹窗时误降帧；`window.blur` 仅用于清理当前窗口的悬停指针等局部交互状态。该字段同样不新增 manifest 或发布清单字段。
+
 需要在原主题上播放前奏时，可给场景组件附加可选的 `Scene.Entrance` 组件，接收 `ThemeEntranceProps` 的 `tone`（目标亮暗模式）、`visible` 与 `complete(skipReveal?)`。资源准备好后，管理器将其挂在仍使用原主题的主窗口中；调用 `complete()` 后才应用目标主题。隐藏、减少动画或高对比度时调用 `complete(true)`，同时跳过后续场景显现。前奏必须使用自己声明的色板，不能依赖当前文档已经应用目标主题；独立窗口不加载或播放前奏。没有该静态组件的主题沿用直接应用流程。
 
 需要连续绘制时，`Scene.Entrance` 可以引用场景组件本身，组件通过 props 区分前奏和常态阶段。管理器按主题包 ID 保留 React key，并在目标主题提交时才结束前奏；两阶段使用同一组件时，Canvas、动画时钟与本地状态可继续使用，避免卸载重建产生断帧。
@@ -74,7 +76,7 @@ export default {manifest:{...manifest,assets:{logo:assets[manifest.assets.logo]}
 
 资源扩展名允许 ico、svg、png、jpg、jpeg、webp、avif、gif、woff、woff2、ttf、otf。logo 声明 ./assets/<文件名>，缺失会拒绝；浏览器加载失败时使用 icons.brand。公共图标名称见完整指南中的图标表，新增 SVG 在本包入口注册。
 
-设置页首分类为「外观与布局」（四类字号的「字体」分组仅在开启调试模式时显示）；「界面风格」列表使用 `data-control="card"` 卡片呈现（上方 16:10 封面图 + 底部仅含主题名称的标题栏，使用 `var(--df-color-surface)`、`var(--df-accent)`、`var(--df-ui-accent-icon)` 与 `var(--df-text-feature-body)`）。主题包在 `assets/` 下放置 `preview-dark.(webp|png|jpg|jpeg|avif|svg)` 与 `preview-light.*`（或共用 `preview.*`）即可在构建目录、`.iristheme` 开发服务及原生宿主的 `ThemeBundleStore` 中自动识别为封面图，无需扩展清单字段；未提供封面图时按亮暗模式回退为居中 `mark.svg` / `logo` 叠加强调色径向光晕。`pages/settings/appearance.json` 中的 `sceneThemeOption.base.padding` 与 `sceneThemeSwatch.*` 作为契约兼容字段保留，卡片几何与状态仍由 `controls/card.json` 控制。
+设置页首分类为「外观与布局」（四类字号的「字体」分组与「界面缩放」选项仅在开启调试模式时显示）；「界面风格」列表使用 `data-control="card"` 卡片呈现（上方 16:10 封面图 + 底部仅含主题名称的标题栏，使用 `var(--df-color-surface)`、`var(--df-accent)`、`var(--df-ui-accent-icon)` 与 `var(--df-text-feature-body)`）。主题包在 `assets/` 下放置 `preview-dark.(webp|png|jpg|jpeg|avif|svg)` 与 `preview-light.*`（或共用 `preview.*`）即可在构建目录、`.iristheme` 开发服务及原生宿主的 `ThemeBundleStore` 中自动识别为封面图，无需扩展清单字段；未提供封面图时按亮暗模式回退为居中 `mark.svg` / `logo` 叠加强调色径向光晕。`pages/settings/appearance.json` 中的 `sceneThemeOption.base.padding` 与 `sceneThemeSwatch.*` 作为契约兼容字段保留，卡片几何与状态仍由 `controls/card.json` 控制。
 
 ## 编译、加载与兼容
 

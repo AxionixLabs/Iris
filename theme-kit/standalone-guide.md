@@ -110,9 +110,11 @@ theme-kit/reference/fields-pages-records-history.md
 
 自定义字体放入 `assets/`，在 `fonts.json` 中填写 `family`、`source`、`weight` 和 `style`。主题场景可以使用 `scene.json` 的私有色板，并在允许的包内代码文件中实现；纯 JSON 不会自动创建新的布局或绘制算法。
 
+带动画的自定义场景若需在失焦时降帧、休眠或切回时播放迎候动作，应优先消费 `ThemeSceneProps` 的可选属性 `appFocused?: boolean`（未传入时再回退至 `window.focus`/`blur` 与 `document.hasFocus()`），避免焦点切换到其他 Iris 独立弹窗时误触发降帧。`window.blur` 仅应用于清理当前窗口的指针悬停等局部交互状态。
+
 ### 主题封面预览与设置页「外观与布局」
 
-- 设置页首分类已改为 **外观与布局**（原「外观与字体」），四类字号设置的「字体」分组仅在系统设置开启调试模式后才在「外观」卡片下方显示。
+- 设置页首分类已改为 **外观与布局**（原「外观与字体」），四类字号设置的「字体」分组与「界面缩放」选项仅在系统设置开启调试模式后才显示。
 - 「界面风格」列表已改为 `data-control="card"` 卡片网格：上方为 `16:10` 满幅圆角封面图（`.scene-theme-swatch`），底部标题条仅显示主题名称（底色使用 `var(--df-color-surface)`，文字保持 `var(--df-text-feature-body)`，选中项边框与勾选图标分别消费 `var(--df-accent)` 与 `var(--df-ui-accent-icon)`）。
 - 在包内 `assets/` 放入 `preview-dark.(webp|png|jpg|jpeg|avif|svg)` 与 `preview-light.*`（或共用 `preview.*`）即可自动按亮暗模式作为封面预览，无需改动 `theme.json`；未提供时自动回退为居中图标（`mark.svg` 或 `logo`）叠加强调色径向光晕。
 - 卡片圆角、边框、悬停与焦点态由 `controls/card.json` 控制；`pages/settings/appearance.json` 中的 `sceneThemeOption.base.padding` 与 `sceneThemeSwatch.*` 为 v5 契约兼容保留字段，仍须提供合法值。

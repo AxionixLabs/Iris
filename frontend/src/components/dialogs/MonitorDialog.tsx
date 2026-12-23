@@ -67,8 +67,11 @@ export function MonitorDialog({model}:{model:MonitorDialogModel}) {
                 </div>}
               </div></div>
               {!model.linkedReview&&<div className="monitor-form-field monitor-system-prompt-field"><div className="monitor-form-field-heading"><span>系统提示词</span><Button busy={aiTemplateBusy} variant="normal" type="button" className="monitor-prompt-save" disabled={monitorBusy||aiTemplateBusy||!monitorSystemPromptDraft.trim()||monitorSystemPromptDraft.trim()===(monitorAiTemplate?.prompt||'').trim()} onClick={()=>void saveMonitorSystemPrompt()} icon={<Save size={13}/>}><span>保存</span></Button></div><textarea data-control="field" className="monitor-ai-prompt" value={monitorSystemPromptDraft} onChange={event=>setMonitorSystemPromptDraft(event.target.value)} maxLength={12000} rows={5}/></div>}
+              <div className="monitor-form-field monitor-supplement-field">
+                <label htmlFor="monitor-ai-supplement-input">补充说明</label>
+                <textarea id="monitor-ai-supplement-input" data-control="field" className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} onPaste={event=>void pasteMonitorSupplementalImages(event)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/>
+              </div>
               <div className="monitor-composer">
-                <label className="monitor-composer-input"><span>补充说明</span><textarea data-control="field" className="monitor-ai-supplement" value={monitorAiSupplement} onChange={event=>setMonitorAiSupplement(event.target.value)} onPaste={event=>void pasteMonitorSupplementalImages(event)} maxLength={4000} rows={5} placeholder="试试说，优先级调整为P2"/></label>
                 <div className="monitor-composer-media">
                   <div className="monitor-composer-image-group" role="group" aria-label="预期结果，可粘贴图片" tabIndex={monitorBusy?-1:0} onPaste={event=>void pasteMonitorSupplementalImages(event,'expected_screenshot')}>
                     <div className="monitor-composer-image-heading"><span>预期结果</span><small>{monitorExpectedImages.length} 张</small></div>

@@ -15,7 +15,7 @@ export function resolveThemeSelection<T extends {id:string}>(config:ThemeConfig,
 /** 根据当前配置与全局字体设置生成四类标准字号与字重 CSS 变量。 */
 export function resolveFontVariables(config:ThemeConfig):Record<string,string>{
   const result:Record<string,string>={}
-  for(const [role,fallback,weight] of [['app_title',14,'700'],['feature_title',25,'700'],['feature_body',12,'400'],['description',10,'400']] as const){
+  for(const [role,fallback,weight] of [['app_title',15,'700'],['feature_title',28,'700'],['feature_body',13,'400'],['description',11,'400']] as const){
     const size=Number(config['font_'+role+'_size'])
     const variable=role.replace(/_/g,'-')
     result['--df-'+variable+'-size']=Math.max(8,Math.min(48,Number.isFinite(size)&&size>0?size:fallback))+'px'

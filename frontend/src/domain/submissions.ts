@@ -293,9 +293,34 @@ export const submissionStatusLabel = (response:SubmissionResponse) => {
   return response.outcome?.action==='create_bug' ? '已提单' : response.outcome?.action==='notify_dingtalk' ? '已通知' : '已完成'
 }
 
-/** 持久化提单任务映射表到 localStorage。 */
-export const persistSubmissionTasks = (value:Record<string,SubmissionTask>) =>
-  window.localStorage.setItem(submissionTaskStorageKey,JSON.stringify(value))
+/** 判断提单任务是否允许从提单记录列表重新提交。 */
+export const canRetrySubmissionTask = (task:SubmissionTask|undefined):boolean => {
+  if (!task?.response?.submissionId) return false
+  if (task.response.status!=='failed' && task.response.status!=='expired') return false
+  if (task.retryPayload) return true
+  return task.response.submissionSource!=='pc_log' &&
+    (!!task.response.screenshot_path || !!task.sessionPath)
+}
+
+/** 持久化提单任务映射表到 localStorage；空间不足时自动裁剪重试快照中的内联缩略图。 */
+export const persistSubmissionTasks = (value:Record<string,SubmissionTask>) => {
+  try {
+    window.localStorage.setItem(submissionTaskStorageKey,JSON.stringify(value))
+  } catch {
+    const compact = Object.fromEntries(Object.entries(value).map(([id,task])=>{
+      const payload = task?.retryPayload
+      if (!payload || payload.kind==='pc_log' || !payload.supplementalImages.length) return [id,task]
+      return [id,{
+        ...task,
+        retryPayload:{
+          ...payload,
+          supplementalImages:payload.supplementalImages.map(image=>({...image,preview_data:''})),
+        },
+      }]
+    }))
+    window.localStorage.setItem(submissionTaskStorageKey,JSON.stringify(compact))
+  }
+}
 
 /** 持久化提单草稿映射表到 localStorage。 */
 export const persistSubmissionDrafts = (value:Record<string,SubmissionDraft>) =>

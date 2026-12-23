@@ -1,8 +1,8 @@
 /** 提单历史记录列表弹窗：按时间倒序展示设备/桌面/截图提单进度、刷新按钮及禅道 Bug 跳转。 */
 import {Button} from '../controls/Button'
 import { createPortal } from 'react-dom'
-import { ArrowUpRight, FileText, X } from '../../themes/icons'
-import { submissionFailureMessage, submissionStatusLabel } from '../../domain/submissions'
+import { ArrowUpRight, FileText, RotateCcw, X } from '../../themes/icons'
+import { canRetrySubmissionTask, submissionFailureMessage, submissionStatusLabel } from '../../domain/submissions'
 import {submissionWaitView} from '../../domain/submissionWait'
 import {SubmissionRefreshButton} from '../submissions/SubmissionRefreshButton'
 import {RecordsWindowActions} from './RecordsWindowActions'
@@ -26,7 +26,7 @@ const formatSubmissionRecordTime = (task:any) => {
 }
 
 export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogModel}) {
-  const { submissionRecordsOpen, submissionHistory, closeEmbeddedRecords, feedbackPending, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone, beginDialogDrag, closeRecordsWindow, minimizeRecordsWindow } = model as any
+  const { submissionRecordsOpen, submissionHistory, closeEmbeddedRecords, feedbackPending, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, retrySubmissionTask, submissionRetryBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone, beginDialogDrag, closeRecordsWindow, minimizeRecordsWindow } = model as any
   if (!submissionRecordsOpen) return null
   const sortedSubmissionHistory=[...submissionHistory].sort((left:any,right:any)=>submissionRecordTimestamp(right)-submissionRecordTimestamp(left))
   return createPortal(
@@ -53,11 +53,13 @@ export function SubmissionRecordsDialog({model}:{model:SubmissionRecordsDialogMo
                 : response.failure?.message||response.error||response.message : '')
             const bugOutcome=response.outcome?.action==='create_bug'?response.outcome:null
             const opening=!!response.submissionId&&feedbackPending===response.submissionId
+            const canRetry=canRetrySubmissionTask(task)
+            const retrying=!!response.submissionId&&!!submissionRetryBusy?.has(response.submissionId)
             const open=()=>{if(canOpen&&!opening)void openSubmissionFeedback(response.submissionId,response.analysis_endpoint)}
-            return <article aria-busy={opening} data-control="card" className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(event.target===event.currentTarget&&canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
+            return <article aria-busy={opening||retrying} data-control="card" className={`submission-record-item${canOpen?' clickable':''}`} key={response.submissionId||task.operationId} role={canOpen?'button':undefined} tabIndex={canOpen?0:-1} onClick={open} onKeyDown={event=>{if(event.target===event.currentTarget&&canOpen&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}}}>
               <i className={`submission-record-status-mark status-${statusClass}`} aria-hidden="true" />
               <div className="submission-record-copy"><div className="submission-record-title-row"><em className="submission-record-source">{source}</em><b title={title}>{title}</b></div><div className="submission-record-meta"><em className={`submission-record-status status-${statusClass}`}>{opening?'正在读取禅道回显':outcome}</em><small title={`${time} · ${response.submissionId}`}>{time}</small>{detail&&<span className={`submission-record-detail status-${statusClass}`} title={detail}>{detail}</span>}</div></div>
-              <div className="submission-record-actions">{wait&&<SubmissionRefreshButton submissionId={response.submissionId} busy={submissionRefreshBusy.has(response.submissionId)} onRefresh={refreshSubmissionTask}/>}{bugOutcome&&<Button variant="icon" type="button" className="submission-record-link" title="打开禅道 Bug" aria-label="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></Button>}</div>
+              <div className="submission-record-actions">{canRetry&&<Button variant="normal" type="button" className="submission-record-retry tool" busy={retrying} disabled={retrying} title="重新提交" aria-label="重新提交" icon={<RotateCcw size={13}/>} onClick={event=>{event.stopPropagation();void retrySubmissionTask(response.submissionId)}}>重新提交</Button>}{wait&&<SubmissionRefreshButton submissionId={response.submissionId} busy={submissionRefreshBusy.has(response.submissionId)} onRefresh={refreshSubmissionTask}/>}{bugOutcome&&<Button variant="icon" type="button" className="submission-record-link" title="打开禅道 Bug" aria-label="打开禅道 Bug" onClick={event=>{event.stopPropagation();void call('open_url',bugOutcome.bugUrl)}}><ArrowUpRight size={14}/></Button>}</div>
             </article>
           })}
         </div>

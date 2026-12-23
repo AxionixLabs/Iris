@@ -32,8 +32,8 @@ namespace Iris.Native
             {
                 NativeLog.Write("Unhandled exception: " + eventArgs.ExceptionObject);
             };
-            try { NativeMethods.SetProcessDPIAware(); }
-            catch { }
+            string dpiMode = DisplayScale.EnablePerMonitorDpiAwareness();
+            NativeLog.Write("dpi awareness mode=" + dpiMode);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool selfTest = args.Any(value => String.Equals(value, "--self-test", StringComparison.OrdinalIgnoreCase));

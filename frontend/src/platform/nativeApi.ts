@@ -70,11 +70,13 @@ export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partia
 export type DeviceSubmissionFrameChoice = boolean
 export type RecordsDialogMode = 'submission-records' | 'device-logs'
 export type WorkflowEvent =
-  | {kind:'submission-task-changed';task:SubmissionTask}
+  | {kind:'submission-task-changed';task:SubmissionTask;replace_submission_id?:string}
   | {kind:'submission-refresh-requested';submission_id:string}
   | {kind:'submission-refresh-state';submission_ids:string[]}
+  | {kind:'submission-retry-requested';submission_id:string}
+  | {kind:'submission-retry-state';submission_ids:string[]}
   | {kind:'device-log-records-changed';device_serial:string}
-export type HostVisibilityState = {visible:boolean;revision?:number}
+export type HostVisibilityState = {visible:boolean;app_focused?:boolean;revision?:number}
 export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 
 type ScreenshotBufferEvent = {

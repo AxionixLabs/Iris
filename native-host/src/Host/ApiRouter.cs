@@ -35,7 +35,7 @@ namespace Iris.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "theme", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "ui_scale", "theme", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds", "submission_echo", "default_start_tab", "device_assets_enabled",
@@ -351,6 +351,9 @@ namespace Iris.Native
             }
             if (safe.ContainsKey("window_opacity"))
                 safe["window_opacity"] = form.SetWindowOpacity(safe["window_opacity"], false);
+            if (safe.ContainsKey("ui_scale"))
+                safe["ui_scale"] = DisplayScale.NormalizeUiScaleSetting(
+                    JsonUtil.StringValue(safe["ui_scale"], DisplayScale.DefaultUiScale));
             if (safe.ContainsKey("screenshot_output_dir"))
             {
                 safe["screenshot_output_dir"] = screenshot.SetOutputDirectory(JsonUtil.StringValue(safe["screenshot_output_dir"], ""));
@@ -386,6 +389,7 @@ namespace Iris.Native
                 safe.ContainsKey("screenshot_hotkey") || safe.ContainsKey("clipboard_hotkey"))
                 form.ReloadHotkeys();
             if (safe.ContainsKey("analysis_endpoint_mode")) form.ReloadAnalysisEndpoint();
+            if (safe.ContainsKey("ui_scale")) form.ReloadUiScale();
             return DecorateConfig(next);
         }
 
@@ -420,6 +424,8 @@ namespace Iris.Native
             value["analysis_endpoint"] = form.AnalysisEndpoint;
             value["packaged_application"] = form.PackagedApplication;
             value["current_version"] = ApplicationVersion.Current;
+            value["ui_scale"] = form.UiScaleSetting;
+            value["effective_ui_scale"] = Math.Round(form.EffectiveUiScale, 2);
             value.Remove("debug_mode_unlocked");
             value["debug_version_editable"] = sessionDebugMode;
             object rawSeparateScreen;

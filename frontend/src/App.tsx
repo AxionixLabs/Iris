@@ -17,11 +17,11 @@ import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
   DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
   MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
-  Selection, SettingsSection, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionTask,
+  Selection, SettingsSection, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionRetryPayload, SubmissionTask,
   SupplementalImage, SupplementalImageRole, PcSubmissionOptions, UpdateState, ZentaoConnection,
 } from './domain/types'
 import {
-  loadSubmissionDrafts, loadSubmissionTasks, normalizeSubmissionResponse, normalizeSupplementalImage,
+  canRetrySubmissionTask, loadSubmissionDrafts, loadSubmissionTasks, normalizeSubmissionResponse, normalizeSupplementalImage,
   normalizedFilePath, pendingSubmissionStatuses, persistSubmissionDrafts, persistSubmissionTasks,
   submissionDraftKey, submissionStatusLabel, submissionFailureMessage, submissionFeedbackKey, reconcileSubmissionResponse,
   requiresSubmissionConfirmation, submissionConfirmationErrors, submissionTaskStorageKey, submissionDraftStorageKey,
@@ -146,6 +146,9 @@ export default function App() {
   const [deviceOperations, setDeviceOperations] = useState<DeviceOperation[]>([])
   const [submissionTasks, setSubmissionTasks] = useState<Record<string,SubmissionTask>>(loadSubmissionTasks)
   const [submissionRefreshBusy,setSubmissionRefreshBusy] = useState<Set<string>>(()=>new Set())
+  const [submissionRetryBusy,setSubmissionRetryBusy] = useState<Set<string>>(()=>new Set())
+  const submissionRetryBusyRef = useRef<Set<string>>(new Set())
+  const monitorRetrySourceSubmissionIdRef = useRef('')
   const [submissionRecordsOpen, setSubmissionRecordsOpen] = useState(false)
   const [submissionDrafts, setSubmissionDrafts] = useState<Record<string,SubmissionDraft>>(loadSubmissionDrafts)
   const [deviceLogRecords, setDeviceLogRecords] = useState<DeviceLogRecord[]>([])
@@ -187,7 +190,7 @@ export default function App() {
   const [screenMirror, setScreenMirror] = useState<ScreenMirrorState>({ok:true,active:false,ready:false,serial:'',backend:'scrcpy-stream',error:''})
   const [screenRevealState, setScreenRevealState] = useState<'waiting'|'revealing'|'revealed'>('waiting')
   const [screenViewportFrame, setScreenViewportFrame] = useState<ScreenRenderFrame|null>(null)
-  const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, device_assets_enabled:false, font_app_title_size: 14, font_app_title_bold: true, font_feature_title_size: 25, font_feature_title_bold: true, font_feature_body_size: 12, font_feature_body_bold: false, font_description_size: 10, font_description_bold: false, ...initialTheme.config }))
+  const [config, setConfig] = useState(()=>({ hotkey: 'ctrl+shift+space', ai_submission_hotkey: 'ctrl+shift+b', screenshot_hotkey: 'ctrl+`', clipboard_hotkey: 'ctrl+shift+v', startup_enabled: false, default_start_tab: 'device' as MainTab, clipboard_history_limit: 100, clipboard_history_width: 100, screenshot_history_height: 100, window_opacity: 0, ui_scale: 'auto', effective_ui_scale: 1, theme: 'dark', scene_theme: 'none', screenshot_output_dir: '', separate_screen_mode: true, analysis_endpoint_mode: 'auto', analysis_endpoint_effective_mode: 'local', analysis_endpoint: 'http://127.0.0.1:8011/submissions', packaged_application: false, current_version: '0.0.0', debug_version_editable: false, android_log_apps: [] as AndroidLogApp[], ai_prompt_templates: [{...defaultAiPromptTemplate}] as AiPromptTemplate[], ai_last_prompt_template_id: defaultAiPromptTemplate.id, submission_recording_radius_seconds: 15, submission_echo: true, device_assets_enabled:false, font_app_title_size: 15, font_app_title_bold: true, font_feature_title_size: 28, font_feature_title_bold: true, font_feature_body_size: 13, font_feature_body_bold: false, font_description_size: 11, font_description_bold: false, ...initialTheme.config }))
   const [debugVersionDraft, setDebugVersionDraft] = useState('0.0.0')
   const [updatePreviewEnabled, setUpdatePreviewEnabled] = useState(()=>launchUpdatePreview || loadUpdatePreviewPreference())
   const updatePreview = !dialogMode && updatePreviewEnabled && (launchUpdatePreview || config.debug_version_editable)
@@ -613,22 +616,30 @@ export default function App() {
       analysisEndpoint:response.analysis_endpoint,
       time:time.toLocaleTimeString('zh-CN',{hour12:false}),timestamp:task.updatedAt})
   }
-  const commitSubmissionTask = (task:SubmissionTask) => {
+  const commitSubmissionTask = (task:SubmissionTask, replaceSubmissionId?:string) => {
+    const replacing = replaceSubmissionId && replaceSubmissionId!==task.response.submissionId ? replaceSubmissionId : ''
     // 主 WebView 是共享任务存储的唯一写入方；子窗口将更新发回主页面，防止后台轮询与用户确认写入发生竞态冲突。
     if (dialogMode&&hasApiMethod(api(),'publish_workflow_event')) {
-      submissionTasksRef.current={...submissionTasksRef.current,[task.response.submissionId]:task}
+      const next = {...submissionTasksRef.current,[task.response.submissionId]:task}
+      if (replacing) delete next[replacing]
+      submissionTasksRef.current=next
       setSubmissionTasks(submissionTasksRef.current)
-      void call('publish_workflow_event',{kind:'submission-task-changed',task} satisfies WorkflowEvent)
+      void call('publish_workflow_event',{kind:'submission-task-changed',task,replace_submission_id:replacing||undefined} satisfies WorkflowEvent)
       return
     }
-    const entries=Object.entries({...submissionTasksRef.current,...loadSubmissionTasks(),[task.response.submissionId]:task})
+    const merged:Record<string,SubmissionTask>={...submissionTasksRef.current,...loadSubmissionTasks(),[task.response.submissionId]:task}
+    if (replacing) {
+      delete merged[replacing]
+      submissionPollsRef.current.delete(replacing)
+    }
+    const entries=Object.entries(merged)
       .sort((left,right)=>right[1].updatedAt-left[1].updatedAt)
     submissionTasksRef.current=Object.fromEntries(entries)
     setSubmissionTasks(submissionTasksRef.current)
     try {persistSubmissionTasks(submissionTasksRef.current)} catch {}
   }
   const updateSubmissionTask = (raw:any, feature:string, sessionPath:string,
-    pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string;operationId?:string}) => {
+    pendingDecision?:PendingSubmissionDecision|null, observation?:{checked?:boolean;serverNow?:string;operationId?:string;retryPayload?:SubmissionRetryPayload;replaceSubmissionId?:string}) => {
     const submissionId = normalizeSubmissionResponse(raw).submissionId
     if (!submissionId) return normalizeSubmissionResponse(raw)
     const previous = loadSubmissionTasks()[submissionId] || submissionTasksRef.current[submissionId]
@@ -646,6 +657,7 @@ export default function App() {
     const task:SubmissionTask = {
       response,feature,sessionPath:sessionPath||previous?.sessionPath||'',operationId,updatedAt,
       pendingDecision:reconciled.pendingDecision,
+      retryPayload:observation?.retryPayload ?? previous?.retryPayload,
     }
     const serverPhase = normalizeSubmissionResponse(raw).status
     const serverDeadlineAt = serverPhase==='queued' ? raw?.queueDeadlineAt
@@ -655,7 +667,7 @@ export default function App() {
     presentSubmissionTask(task)
     if (observation?.operationId && observation.operationId!==operationId)
       setDeviceOperations(current=>current.filter(item=>item.id!==observation.operationId))
-    commitSubmissionTask(task)
+    commitSubmissionTask(task,observation?.replaceSubmissionId)
     return response
   }
   useEffect(() => {
@@ -1355,6 +1367,8 @@ export default function App() {
           setMonitorAnalysisRecordId(String(context.analysis_record_id || ''))
         if (context.previous_submission_id !== undefined)
           setMonitorPreviousSubmissionId(String(context.previous_submission_id || ''))
+        if (context.retry_source_submission_id !== undefined)
+          monitorRetrySourceSubmissionIdRef.current = String(context.retry_source_submission_id || '')
         if (context.template_id) setMonitorAiTemplateId(String(context.template_id))
         if (context.system_prompt) monitorRestoredSystemPromptRef.current = String(context.system_prompt)
         if (context.additional_context !== undefined) setMonitorAiSupplement(String(context.additional_context || ''))
@@ -1419,7 +1433,11 @@ export default function App() {
           const feature = String(result.feature || 'AI 一键提单')
           const sessionPath = String(result.session_path || submission?.session_path || submission?.path || '')
           const response = updateSubmissionTask(submission || result, feature, sessionPath,undefined,
-            {operationId:String(result.operation_id||'')})
+            {
+              operationId:String(result.operation_id||''),
+              retryPayload:result.retry_payload as SubmissionRetryPayload|undefined,
+              replaceSubmissionId:String(result.retry_source_submission_id||'')||undefined,
+            })
           if (response.status === 'failed')
             setSubmissionNotice(submissionPresentation(response, sessionPath).message)
           if (pendingSubmissionStatuses.has(response.status))
@@ -1663,30 +1681,29 @@ export default function App() {
     setSubmissionDecisionDraft(dialog.response)
     setSubmissionDecisionDialog(dialog)
   }
-  const submitPcLogAnalysis = async (options:PcSubmissionOptions) => {
+  const submitPcLogAnalysis = async (options:PcSubmissionOptions, replaceSubmissionId?:string) => {
     const result = await callSubmission('submit_pc_log_analysis',options)
     const sessionPath = `pc-log:${String(options.snapshot_id || '')}`
     const feature = 'PC 日志 AI 提单'
     const operationId = `submission-request:${Date.now()}-${Math.random().toString(16).slice(2)}`
+    const retryPayload:SubmissionRetryPayload = {kind:'pc_log',options}
     if (!result?.ok) {
       const message = String(result?.message || '提交 AI 分析失败')
-      if (result?.submissionId || result?.submission_id || result?.http_status) {
-        const failedSubmissionId = String(result?.submissionId || result?.submission_id || operationId)
-        updateSubmissionTask({
-          ...(result && typeof result === 'object' ? result : {}),
-          submissionId:failedSubmissionId,submission_id:failedSubmissionId,
-          submission_source:'pc_log',submissionSource:'pc_log',
-          status:'failed',analysis_status:'failed',
-          error:String(result?.error || message),message,
-          requestedProduct:{name:options.project_name},
-        },feature,sessionPath,undefined,{operationId})
-      }
+      const failedSubmissionId = String(result?.submissionId || result?.submission_id || operationId)
+      updateSubmissionTask({
+        ...(result && typeof result === 'object' ? result : {}),
+        submissionId:failedSubmissionId,submission_id:failedSubmissionId,
+        submission_source:'pc_log',submissionSource:'pc_log',
+        status:'failed',analysis_status:'failed',
+        error:String(result?.error || message),message,
+        requestedProduct:{name:options.project_name},
+      },feature,sessionPath,undefined,{operationId,retryPayload,replaceSubmissionId})
       throw new Error(message)
     }
     const submissionId = String(result.submissionId || result.submission_id || '')
     if (!submissionId) throw new Error('AI 分析接口未返回任务标识')
     const response = updateSubmissionTask({...result,submissionId,submission_source:'pc_log',submissionSource:'pc_log',
-      requestedProduct:{name:options.project_name}},feature,sessionPath,undefined,{operationId})
+      requestedProduct:{name:options.project_name}},feature,sessionPath,undefined,{operationId,retryPayload,replaceSubmissionId})
     if (requiresSubmissionConfirmation(response)) {
       await openSubmissionFeedback(submissionId,response.analysis_endpoint||'', 'pc-desktop', 'get_pc_log_analysis')
       return
@@ -1999,7 +2016,7 @@ export default function App() {
     if (Array.isArray(r)) setScreenshotHistory(r)
     setHistoryStatus(Array.isArray(r)?'ready':'error')
   }
-  const {refresh:refreshDeviceToolState,visible:devicePageVisible}=useDeviceToolStateSync({
+  const {refresh:refreshDeviceToolState,visible:devicePageVisible,appFocused:irisAppFocused}=useDeviceToolStateSync({
     enabled:!dialogMode&&configReady&&tab==='device',
     read:async()=>{
       if(!dialogMode)void refreshAndroidDevices(true)
@@ -3044,6 +3061,7 @@ export default function App() {
       setMonitorSession(null)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
+      monitorRetrySourceSubmissionIdRef.current=''
       if (dialogMode) await closeNativeDialog({action:'cancel'})
       return
     }
@@ -3054,6 +3072,7 @@ export default function App() {
         setMonitorDialog(null)
         setMonitorSession(null)
         setMonitorSupplementalImages([])
+        monitorRetrySourceSubmissionIdRef.current=''
         if (dialogMode) await closeNativeDialog({action:'cancel'})
       } finally { setMonitorAction(null) }
       return
@@ -3141,6 +3160,34 @@ export default function App() {
       await startPhoneMonitor(`${selectedDeviceName} 提单数据已冻结，已从当前时间继续常驻采集`,false)
     }
     const promptTitle = !linkedReview ? monitorAiTemplate.name : ''
+    const retrySourceSubmissionId = monitorRetrySourceSubmissionIdRef.current
+    const retryPayload:SubmissionRetryPayload = screenshotOnly
+      ? {
+          kind:'screenshot',
+          screenshotPath,
+          templateId:monitorAiTemplate?.id||'',
+          promptTitle,
+          systemPrompt,
+          additionalContext:supplementalPrompt,
+          supplementalImages:monitorSupplementalImages.map(item=>({...item})),
+        }
+      : {
+          kind:'device_log',
+          deviceSerial:selectedDeviceSerial,
+          deviceName:selectedDeviceName,
+          recordId:analysisRecordId,
+          sessionId:session.session_id||'',
+          sessionPath,
+          defectSecond,
+          recordingRadius,
+          templateId:monitorAiTemplate?.id||'',
+          promptTitle,
+          systemPrompt,
+          additionalContext:supplementalPrompt,
+          previousSubmissionId,
+          supplementalImages:monitorSupplementalImages.map(item=>({...item})),
+          includeDefectFrame:monitorIncludeDefectFrame,
+        }
     const result = screenshotOnly
       ? await callSubmission(
           'submit_screenshot_ai_analysis', screenshotPath,
@@ -3162,9 +3209,10 @@ export default function App() {
       await call('keep_android_monitor',session.session_id)
     }
     setMonitorAction(null)
-    await handlePhoneMonitorSubmission(result, analysisFeature, pendingOperationId)
+    await handlePhoneMonitorSubmission(result, analysisFeature, pendingOperationId, retryPayload, retrySourceSubmissionId)
   }
-  const handlePhoneMonitorSubmission = async (result:any, analysisFeature:string, pendingOperationId:string) => {
+  const handlePhoneMonitorSubmission = async (result:any, analysisFeature:string, pendingOperationId:string,
+    retryPayload?:SubmissionRetryPayload, retrySourceSubmissionId='') => {
     const screenshotOnly = !!monitorSession?.screenshot_only
     if (!result?.ok) {
       const message = result?.message || '日志提交失败'
@@ -3180,7 +3228,12 @@ export default function App() {
         message,
       }
       setSubmissionNotice(message)
-      updateSubmissionTask(failedPayload,analysisFeature,failedSessionPath,undefined,{operationId:pendingOperationId})
+      updateSubmissionTask(failedPayload,analysisFeature,failedSessionPath,undefined,{
+        operationId:pendingOperationId,
+        retryPayload,
+        replaceSubmissionId:retrySourceSubmissionId||undefined,
+      })
+      monitorRetrySourceSubmissionIdRef.current=''
       setMonitorSession(null)
       setMonitorAnalysisRecordId('')
       setMonitorPreviousSubmissionId('')
@@ -3194,6 +3247,8 @@ export default function App() {
         operation_id:pendingOperationId,
         submission_id:failedSubmissionId,
         submission:failedPayload,
+        retry_payload:retryPayload,
+        retry_source_submission_id:retrySourceSubmissionId||undefined,
         message,
         feature:analysisFeature,
         session_path:failedSessionPath,
@@ -3204,6 +3259,7 @@ export default function App() {
     const sessionPath = String(result.session_path || result.path || monitorSession?.session_path || monitorSession?.path || '')
     const screenshotPath = String(result.screenshot_path || '')
     const videoPath = String(result.video_path || '')
+    monitorRetrySourceSubmissionIdRef.current=''
     setMonitorDialog(null)
     setMonitorSession(null)
     setMonitorAnalysisRecordId('')
@@ -3217,7 +3273,11 @@ export default function App() {
     } else if (!screenshotOnly) {
       addDeviceOperation(analysisFeature, '缺陷节点没有可上传的录屏片段', 'info', sessionPath)
     }
-    const response = updateSubmissionTask(result,analysisFeature,sessionPath,undefined,{operationId:pendingOperationId})
+    const response = updateSubmissionTask(result,analysisFeature,sessionPath,undefined,{
+      operationId:pendingOperationId,
+      retryPayload,
+      replaceSubmissionId:retrySourceSubmissionId||undefined,
+    })
     if (response.status==='failed') setSubmissionNotice(submissionPresentation(response,sessionPath).message)
     // 原生独立弹窗将完整响应回传给主页面；关闭弹窗后统一由主页面接管状态轮询，保证仅存在一条操作记录与一个轮询器。
     if (pendingSubmissionStatuses.has(response.status) && !dialogMode) {
@@ -3231,6 +3291,8 @@ export default function App() {
       submission_id:submissionId,
       status:response.status,
       submission:result,
+      retry_payload:retryPayload,
+      retry_source_submission_id:retrySourceSubmissionId||undefined,
       feature:analysisFeature,
       session_path:sessionPath,
     })
@@ -3307,6 +3369,160 @@ export default function App() {
     submissionPollsRef.current.delete(submissionId)
     void pollPhoneMonitorAnalysis(submissionId,task.sessionPath,task.feature,task.response.analysis_endpoint)
   }
+  const setRetryBusyState = (submissionId:string, busy:boolean) => {
+    const next = new Set(submissionRetryBusyRef.current)
+    if (busy) next.add(submissionId)
+    else next.delete(submissionId)
+    submissionRetryBusyRef.current = next
+    setSubmissionRetryBusy(next)
+    if (!dialogMode && hasApiMethod(api(),'publish_workflow_event'))
+      void call('publish_workflow_event',{kind:'submission-retry-state',submission_ids:[...next]} satisfies WorkflowEvent)
+  }
+  const retrySubmissionTask = async (submissionId:string) => {
+    if (!submissionId) return
+    if (dialogMode) {
+      const published = await call('publish_workflow_event',{kind:'submission-retry-requested',submission_id:submissionId} satisfies WorkflowEvent)
+      if (published && published.ok===false) showToast(published.message||'无法发起重新提交','error')
+      return
+    }
+    const task = submissionTasksRef.current[submissionId] || loadSubmissionTasks()[submissionId]
+    if (!task || !canRetrySubmissionTask(task) || submissionRetryBusyRef.current.has(submissionId)) return
+    setRetryBusyState(submissionId,true)
+    try {
+      const payload = task.retryPayload
+      if (payload?.kind==='pc_log') {
+        try {
+          await submitPcLogAnalysis(payload.options, submissionId)
+          showToast('已重新提交 AI 分析')
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : '重新提交失败','error')
+        }
+        return
+      }
+      const isScreenshot = payload?.kind==='screenshot' ||
+        (!payload && !task.sessionPath && task.response.submissionSource!=='pc_log' && !!task.response.screenshot_path)
+      if (isScreenshot) {
+        const screenshotPayload = payload?.kind==='screenshot' ? payload : undefined
+        const screenshotPath = screenshotPayload?.screenshotPath || task.response.screenshot_path || ''
+        if (!screenshotPath) {
+          showToast('找不到原截图文件，无法重新提交','error')
+          return
+        }
+        const images = (screenshotPayload?.supplementalImages || [])
+          .map(item=>normalizeSupplementalImage(item))
+          .filter((item):item is SupplementalImage=>item!==null)
+          .slice(0,5)
+        if (!images.some(item=>normalizedFilePath(item.path)===normalizedFilePath(screenshotPath))) {
+          images.unshift({
+            path:screenshotPath,name:'截图提单.png',size:0,width:0,height:0,preview_data:'',role:'defect_screenshot',
+          })
+        }
+        const template = (screenshotPayload?.templateId && aiPromptTemplates.find(item=>item.id===screenshotPayload.templateId)) ||
+          (screenshotPayload?.promptTitle && aiPromptTemplates.find(item=>item.name===screenshotPayload.promptTitle)) ||
+          monitorAiTemplate || aiPromptTemplates[0]
+        const templateId = template?.id || defaultAiPromptTemplate.id
+        const systemPrompt = screenshotPayload?.systemPrompt || template?.prompt || defaultAiPromptTemplate.prompt
+        const additionalContext = screenshotPayload?.additionalContext || ''
+        const snapshot:MonitorTask = {
+          active:false,pending:false,screenshot_only:true,screenshot_path:screenshotPath,
+          device:'',device_name:'截图提单',path:'',session_path:'',
+          session_id:`screenshot-${Date.now()}`,started_at:new Date().toISOString(),
+          duration_seconds:0,segment_seconds:0,segment_count:0,
+        }
+        const opened = await call('open_webview_dialog','monitor-report',{
+          session:snapshot,selected_device:undefined,selected_device_serial:'',device_name:'截图提单',
+          android_log_apps:[],defect_second:0,
+          recording_radius:normalizeSubmissionRecordingRadius(config.submission_recording_radius_seconds),
+          template_id:templateId,system_prompt:systemPrompt,additional_context:additionalContext,
+          supplemental_images:images,retry_source_submission_id:submissionId,
+        })
+        if (opened?.ok) return
+        monitorRetrySourceSubmissionIdRef.current = submissionId
+        setMonitorSession(snapshot)
+        setMonitorAnalysisRecordId('')
+        setMonitorPreviousSubmissionId('')
+        setMonitorTimelinePosition(0)
+        setMonitorDeleteUnusedLogs(false)
+        setMonitorAiSupplement(additionalContext)
+        setMonitorSupplementalImages(images)
+        setMonitorAiTemplateId(templateId)
+        monitorRestoredSystemPromptRef.current = systemPrompt
+        setMonitorDialog('ai-report')
+        showToast(opened?.message || '无法打开一键提单窗口','error')
+        return
+      }
+      const devicePayload = payload?.kind==='device_log' ? payload : undefined
+      const serial = devicePayload?.deviceSerial || selectedDeviceSerialRef.current || androidDevices[0]?.serial || ''
+      const targetPath = normalizedFilePath(devicePayload?.sessionPath || task.sessionPath)
+      const matchRecord = (records:DeviceLogRecord[]) => records.find(item=>
+        (devicePayload?.recordId && item.id===devicePayload.recordId) ||
+        (!!targetPath && [item.session_path,item.path].filter(Boolean).some(value=>{
+          const currentPath = normalizedFilePath(value!)
+          return currentPath===targetPath || currentPath.startsWith(`${targetPath}\\`) || targetPath.startsWith(`${currentPath}\\`)
+        })))
+      let record = matchRecord(deviceLogRecords)
+      if (!record && serial) {
+        const fetched = await call('get_android_log_records',serial)
+        const list:DeviceLogRecord[] = Array.isArray(fetched?.records) ? fetched.records : []
+        if (list.length) record = matchRecord(list)
+      }
+      if (!record || !serial) {
+        showToast('该提单对应的本地日志记录已不存在，无法重新提交','error')
+        return
+      }
+      const prepared = await call('prepare_android_log_record_analysis',serial,record.id)
+      if (!prepared?.ok) {
+        showToast(prepared?.message || '无法读取日志记录','error')
+        return
+      }
+      const snapshot = prepared as MonitorTask
+      const savedDraft = findSubmissionDraft(record)
+      const duration = monitorPreviewDuration(snapshot)
+      const defectSecond = normalizeMonitorSecond(Math.max(0,Math.min(duration,
+        Number(devicePayload?.defectSecond ?? savedDraft?.defectSecond ?? duration) || 0)))
+      const recordingRadius = normalizeSubmissionRecordingRadius(
+        devicePayload?.recordingRadius ?? savedDraft?.radius ?? config.submission_recording_radius_seconds)
+      const templateId = (devicePayload?.templateId && aiPromptTemplates.some(item=>item.id===devicePayload.templateId)
+        ? devicePayload.templateId
+        : (devicePayload?.promptTitle && aiPromptTemplates.find(item=>item.name===devicePayload.promptTitle)?.id) ||
+          (savedDraft && aiPromptTemplates.some(item=>item.id===savedDraft.templateId) ? savedDraft.templateId : aiPromptTemplates[0].id))
+      const systemPrompt = devicePayload?.systemPrompt || savedDraft?.systemPrompt || ''
+      const additionalContext = devicePayload?.additionalContext ?? savedDraft?.additionalContext ?? ''
+      const previousSubmissionId = devicePayload?.previousSubmissionId || ''
+      const restoredImages = (devicePayload?.supplementalImages || savedDraft?.supplementalImages || [])
+        .map(item=>normalizeSupplementalImage(item))
+        .filter((item):item is SupplementalImage=>item!==null)
+        .slice(0,5)
+      const includeDefectFrame = devicePayload ? devicePayload.includeDefectFrame : savedDraft?.includeDefectFrame!==false
+      const device = androidDevices.find(item=>item.serial===serial)
+      const deviceName = devicePayload?.deviceName || (device ? `${device.brand||device.manufacturer||''} ${device.model||''}`.trim() : '') || selectedDeviceName
+      const opened = await call('open_webview_dialog','monitor-report',{
+        session:snapshot,selected_device:device,selected_device_serial:serial,device_name:deviceName,
+        android_log_apps:androidLogApps,analysis_record_id:record.id,previous_submission_id:previousSubmissionId,
+        defect_second:defectSecond,recording_radius:recordingRadius,template_id:templateId,
+        system_prompt:systemPrompt,additional_context:additionalContext,supplemental_images:restoredImages,
+        include_defect_frame:includeDefectFrame,retry_source_submission_id:submissionId,
+      })
+      if (opened?.ok) return
+      monitorRetrySourceSubmissionIdRef.current = submissionId
+      monitorRestoredSystemPromptRef.current = systemPrompt || null
+      setMonitorSession(snapshot)
+      setMonitorIncludeDefectFrame(includeDefectFrame)
+      setMonitorAnalysisRecordId(record.id)
+      setMonitorPreviousSubmissionId(previousSubmissionId)
+      setMonitorTimelinePosition(defectSecond)
+      setMonitorDeleteUnusedLogs(false)
+      setMonitorAiSupplement(additionalContext)
+      setMonitorSupplementalImages(restoredImages)
+      setMonitorAiTemplateId(templateId)
+      setMonitorDialog('ai-report')
+      showToast(opened?.message || '无法打开一键提单窗口','error')
+    } finally {
+      setRetryBusyState(submissionId,false)
+    }
+  }
+  const retrySubmissionTaskRef = useRef(retrySubmissionTask)
+  retrySubmissionTaskRef.current = retrySubmissionTask
   useEffect(()=>{
     let recordsRefreshTimer=0
     const receiveTasks=()=>{
@@ -3333,7 +3549,7 @@ export default function App() {
         const task=message.task,id=task.response.submissionId
         submissionPollsRef.current.delete(id)
         const response=updateSubmissionTask(task.response,task.feature,task.sessionPath,task.pendingDecision||null,
-          {operationId:task.operationId})
+          {operationId:task.operationId,retryPayload:task.retryPayload,replaceSubmissionId:message.replace_submission_id})
         if(pendingSubmissionStatuses.has(response.status))
           void pollPhoneMonitorAnalysis(id,task.sessionPath,task.feature,response.analysis_endpoint)
       }
@@ -3342,6 +3558,10 @@ export default function App() {
         void call('publish_workflow_event',{kind:'submission-refresh-state',submission_ids:[...submissionQueryCountsRef.current.keys()]} satisfies WorkflowEvent)
       }
       if (message.kind==='submission-refresh-state'&&recordsWindow) setSubmissionRefreshBusy(new Set(message.submission_ids))
+      if (message.kind==='submission-retry-requested'&&!dialogMode) {
+        void retrySubmissionTaskRef.current(message.submission_id)
+      }
+      if (message.kind==='submission-retry-state'&&recordsWindow) setSubmissionRetryBusy(new Set(message.submission_ids))
       if (message.kind==='device-log-records-changed'&&(deviceLogsWindow||!dialogMode) &&
           selectedDeviceSerialRef.current&&(!message.device_serial||message.device_serial===selectedDeviceSerialRef.current))
         {
@@ -4163,6 +4383,7 @@ export default function App() {
     {ThemeScene&&!clipboardPopup&&<ThemeScene key={themeManager.id} tone={activeTheme}
       entrance={themeManager.entrance}
       visible={devicePageVisible&&!screenshotActive&&!windowLayoutTransition&&!themeManager.contrast}
+      appFocused={irisAppFocused}
       videoActive={tab==='device'&&allowMirror&&!config.separate_screen_mode&&screenMirror.active}
       layoutKey={`${tab}:${settingsSection}:${config.separate_screen_mode}:${selectedDeviceSerial}:${!!selectedDevice}`}/>}
     {ThemeEntrance&&!clipboardPopup&&<ThemeEntrance key={themeManager.prelude!.id} tone={themeManager.prelude!.tone}
@@ -4303,7 +4524,7 @@ export default function App() {
     </div>}
     {!clipboardDialog&&!screenshotDialog&&<div className={`app-shell dialog-shell theme-${activeTheme}${dialogMode?' dialog-window':''}${dialogMode==='monitor-confirm'||dialogMode==='monitor-report'?' monitor-workflow-window':''}${recordsWindow||submissionDecisionWindow?' records-workflow-window':''}`} data-theme-accent={activeThemeAccent.color} style={styleVariables}>
     <Suspense fallback={null}>
-    {(!nativeRecordsAvailable||submissionRecordsWindow)&&submissionRecordsOpen&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, closeEmbeddedRecords, feedbackPending, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
+    {(!nativeRecordsAvailable||submissionRecordsWindow)&&submissionRecordsOpen&&<SubmissionRecordsDialog model={{submissionRecordsOpen, submissionHistory, closeEmbeddedRecords, feedbackPending, openSubmissionFeedback, refreshSubmissionTask, submissionRefreshBusy, retrySubmissionTask, submissionRetryBusy, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionRecordsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {(logRecordsDialog||!!noTicketDetail)&&<DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<MonitorDialog model={{monitorAction,monitorImageRole,dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, linkedReview, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis}} />}

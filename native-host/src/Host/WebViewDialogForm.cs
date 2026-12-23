@@ -46,11 +46,9 @@ namespace Iris.Native
             DialogType = type ?? "";
 
             Text = WindowTitleFor(DialogType);
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
-            StartPosition = (String.Equals(DialogType, "clipboard", StringComparison.Ordinal) ||
-                String.Equals(DialogType, "clipboard-clear", StringComparison.Ordinal) ||
-                String.Equals(DialogType, "screenshot", StringComparison.Ordinal))
-                ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
+            StartPosition = FormStartPosition.Manual;
             // 工作流独立窗口共享主进程的 Windows 应用身份，使资源管理器将其聚合在 Iris 预览下；同时保持无 Owner，以支持独立焦点与最小化。
             ShowInTaskbar = IsWorkflowWindow;
             if (IsWorkflowWindow) Icon = owner.Icon;
@@ -69,20 +67,24 @@ namespace Iris.Native
             }
             else
             {
-                float dpiScale = CurrentDpiScale();
-                Rectangle area = (IsClipboardClearWindow ? Screen.FromPoint(Cursor.Position) : Screen.PrimaryScreen).WorkingArea;
+                Screen screen = IsClipboardClearWindow
+                    ? Screen.FromPoint(Cursor.Position)
+                    : (owner.IsHandleCreated ? Screen.FromControl(owner) : Screen.PrimaryScreen);
+                double dpiScale = DisplayScale.GetDpiScaleForScreen(screen);
+                double zoomFactor = owner.ResolveUiZoomForScreen(screen, dpiScale);
+                double totalScale = DisplayScale.TotalScale(dpiScale, zoomFactor);
+                Rectangle area = screen.WorkingArea;
                 int maxWidth = Math.Max(320, area.Width - 40);
                 int maxHeight = Math.Max(200, area.Height - 40);
-                Size minimum = ScaleLogicalSize(MinimumSizeFor(type), dpiScale);
+                Size minimum = DisplayScale.ScaleLogicalSize(MinimumSizeFor(type), totalScale);
                 MinimumSize = new Size(Math.Min(minimum.Width, maxWidth), Math.Min(minimum.Height, maxHeight));
-                Size size = ScaleLogicalSize(SizeFor(type), dpiScale);
+                Size size = DisplayScale.ScaleLogicalSize(SizeFor(type), totalScale);
                 ClientSize = new Size(
                     Math.Min(size.Width, Math.Max(MinimumSize.Width, maxWidth)),
                     Math.Min(size.Height, Math.Max(MinimumSize.Height, maxHeight)));
-                if (IsClipboardClearWindow)
-                    Location = new Point(
-                        area.Left + (area.Width - Width) / 2,
-                        area.Top + (area.Height - Height) / 2);
+                Location = new Point(
+                    area.Left + (area.Width - Width) / 2,
+                    area.Top + (area.Height - Height) / 2);
             }
             // 所有弹窗保持固定的原生合成模式（Opacity = 1.0），通过 DWM Cloaking 隐藏加载过程，避免首帧显露时切换 WS_EX_LAYERED 闪烁。
             Opacity = 1.0;
@@ -95,6 +97,7 @@ namespace Iris.Native
             browser.NavigationCompleted += delegate
             {
                 if (closing || IsDisposed) return;
+                ApplyUiZoom();
                 navigationCompleted = true;
                 RevealContent();
             };
@@ -147,6 +150,46 @@ namespace Iris.Native
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == NativeMethods.WM_DPICHANGED && IsHandleCreated && !closing && !IsDisposed && !IsScreenshotWindow)
+            {
+                int newDpi = message.WParam.ToInt32() & 0xFFFF;
+                double newDpiScale = newDpi > 0
+                    ? Math.Max(1.0, newDpi / 96.0)
+                    : DisplayScale.GetDpiScaleForWindow(Handle);
+                NativeMethods.NativeRect suggested = (NativeMethods.NativeRect)System.Runtime.InteropServices.Marshal.PtrToStructure(
+                    message.LParam, typeof(NativeMethods.NativeRect));
+                Rectangle suggestedRect = Rectangle.FromLTRB(
+                    suggested.Left, suggested.Top, suggested.Right, suggested.Bottom);
+                Screen screen = Screen.FromRectangle(suggestedRect);
+                double newZoom = owner.ResolveUiZoomForScreen(screen, newDpiScale);
+                double newTotalScale = DisplayScale.TotalScale(newDpiScale, newZoom);
+                ApplyUiZoom(newZoom);
+                if (!IsClipboardWindow)
+                {
+                    Rectangle area = screen.WorkingArea;
+                    int maxWidth = Math.Max(320, area.Width - 40);
+                    int maxHeight = Math.Max(200, area.Height - 40);
+                    Size minimum = DisplayScale.ScaleLogicalSize(MinimumSizeFor(DialogType), newTotalScale);
+                    Size scaled = DisplayScale.ScaleLogicalSize(SizeFor(DialogType), newTotalScale);
+                    MinimumSize = new Size(Math.Min(minimum.Width, maxWidth), Math.Min(minimum.Height, maxHeight));
+                    Size targetSize = new Size(
+                        Math.Min(scaled.Width, Math.Max(MinimumSize.Width, maxWidth)),
+                        Math.Min(scaled.Height, Math.Max(MinimumSize.Height, maxHeight)));
+                    Point center = new Point(
+                        suggestedRect.Left + suggestedRect.Width / 2,
+                        suggestedRect.Top + suggestedRect.Height / 2);
+                    Bounds = new Rectangle(
+                        Math.Max(area.Left, Math.Min(center.X - targetSize.Width / 2, area.Right - targetSize.Width)),
+                        Math.Max(area.Top, Math.Min(center.Y - targetSize.Height / 2, area.Bottom - targetSize.Height)),
+                        targetSize.Width, targetSize.Height);
+                    browser.Bounds = ClientRectangle;
+                }
+                ApplyNativeWindowChrome();
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == NativeMethods.WM_ACTIVATEAPP && !closing && !IsDisposed)
+                owner.NotifyAppActivationChanged(message.WParam != IntPtr.Zero);
             if (message.Msg == NativeMethods.WM_ENTERSIZEMOVE && UsesNativeBackdrop && IsHandleCreated)
                 backdrop.SetMoving(Handle, true);
             else if (message.Msg == NativeMethods.WM_EXITSIZEMOVE && UsesNativeBackdrop && IsHandleCreated)
@@ -403,25 +446,86 @@ namespace Iris.Native
             catch { }
         }
 
+        internal void ApplyUiZoom()
+        {
+            if (closing || IsDisposed || browser == null || browser.IsDisposed || browser.CoreWebView2 == null) return;
+            if (IsScreenshotWindow)
+            {
+                ApplyUiZoom(1.0);
+                return;
+            }
+            Screen screen = IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen;
+            double dpi = IsHandleCreated
+                ? DisplayScale.GetDpiScaleForWindow(Handle)
+                : DisplayScale.GetDpiScaleForScreen(screen);
+            ApplyUiZoom(owner.ResolveUiZoomForScreen(screen, dpi));
+        }
+
+        private void ApplyUiZoom(double zoom)
+        {
+            double target = Math.Max(0.5, zoom);
+            if (closing || IsDisposed || browser == null || browser.IsDisposed || browser.CoreWebView2 == null) return;
+            if (Math.Abs(browser.ZoomFactor - target) > 0.001)
+            {
+                try { browser.ZoomFactor = target; }
+                catch { }
+            }
+        }
+
+        internal void ReloadUiScale()
+        {
+            if (closing || IsDisposed) return;
+            if (IsScreenshotWindow)
+            {
+                ApplyUiZoom(1.0);
+                return;
+            }
+            ApplyUiZoom();
+            if (IsClipboardWindow)
+            {
+                if (Visible)
+                {
+                    Bounds = owner.GetClipboardWindowBounds();
+                    browser.Bounds = ClientRectangle;
+                }
+                return;
+            }
+            ResizeForType(DialogType);
+        }
+
         internal void ResizeForType(string type)
         {
             if (IsDisposed || String.IsNullOrWhiteSpace(type)) return;
+            DialogType = type;
             Text = WindowTitleFor(type);
             Point center = new Point(Left + Width / 2, Top + Height / 2);
-            Screen screen = Screen.FromControl(this);
+            Screen screen = IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen;
+            double dpi = IsHandleCreated
+                ? DisplayScale.GetDpiScaleForWindow(Handle)
+                : DisplayScale.GetDpiScaleForScreen(screen);
+            double zoom = owner.ResolveUiZoomForScreen(screen, dpi);
+            double totalScale = DisplayScale.TotalScale(dpi, zoom);
             Rectangle area = screen.WorkingArea;
-            Size size = SizeFor(type);
+            int maxWidth = Math.Max(320, area.Width - 40);
+            int maxHeight = Math.Max(200, area.Height - 40);
+            Size scaledMinimum = DisplayScale.ScaleLogicalSize(MinimumSizeFor(type), totalScale);
+            Size scaledSize = DisplayScale.ScaleLogicalSize(SizeFor(type), totalScale);
+            Size minimum = new Size(Math.Min(scaledMinimum.Width, maxWidth), Math.Min(scaledMinimum.Height, maxHeight));
+            Size size = new Size(
+                Math.Min(scaledSize.Width, Math.Max(minimum.Width, maxWidth)),
+                Math.Min(scaledSize.Height, Math.Max(minimum.Height, maxHeight)));
             SuspendLayout();
             try
             {
-                MinimumSize = MinimumSizeFor(type);
+                MinimumSize = minimum;
                 Bounds = new Rectangle(
                     Math.Max(area.Left, Math.Min(center.X - size.Width / 2, area.Right - size.Width)),
                     Math.Max(area.Top, Math.Min(center.Y - size.Height / 2, area.Bottom - size.Height)), size.Width, size.Height);
                 browser.Bounds = ClientRectangle;
             }
             finally { ResumeLayout(true); }
-            NativeLog.Write("WebView dialog resized type=" + type + " size=" + Width + "x" + Height);
+            ApplyUiZoom(zoom);
+            NativeLog.Write("WebView dialog resized type=" + type + " size=" + Width + "x" + Height + " scale=" + totalScale.ToString("0.##"));
         }
 
         internal void CloseFromHost()
@@ -514,6 +618,7 @@ namespace Iris.Native
             {
                 await browser.EnsureCoreWebView2Async(environment);
                 if (closing || IsDisposed) return;
+                ApplyUiZoom();
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 browser.CoreWebView2.Settings.IsZoomControlEnabled = false;
@@ -586,26 +691,6 @@ namespace Iris.Native
             if (type == "submission-decision") return "Iris - 禅道回显";
             if (type == "clipboard-clear") return "Iris - 清空剪贴板历史";
             return "Iris";
-        }
-
-        private static float CurrentDpiScale()
-        {
-            try
-            {
-                using (Graphics graphics = Graphics.FromHwnd(IntPtr.Zero))
-                {
-                    float dpi = Math.Max(graphics.DpiX, graphics.DpiY);
-                    return dpi > 0f ? Math.Max(1.0f, dpi / 96.0f) : 1.0f;
-                }
-            }
-            catch { return 1.0f; }
-        }
-
-        private static Size ScaleLogicalSize(Size logical, float scale)
-        {
-            return new Size(
-                (int)Math.Round(logical.Width * scale),
-                (int)Math.Round(logical.Height * scale));
         }
 
         private static Size SizeFor(string type)

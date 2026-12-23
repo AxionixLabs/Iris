@@ -71,7 +71,7 @@ const teleprompterLogFiles = [
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, theme:'dark', scene_theme:'none', screenshot_output_dir:'D:\\Iris Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, ui_scale:'auto', effective_ui_scale:1, theme:'dark', scene_theme:'none', screenshot_output_dir:'D:\\Iris Demo\\Screenshots',
   default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
@@ -81,9 +81,9 @@ const initialConfig = {
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,
   submission_recording_radius_seconds:15,
   submission_echo:true,
-  font_app_title_size:14, font_app_title_bold:true, font_feature_title_size:25,
-  font_feature_title_bold:true, font_feature_body_size:12, font_feature_body_bold:false,
-  font_description_size:10, font_description_bold:false,
+  font_app_title_size:15, font_app_title_bold:true, font_feature_title_size:28,
+  font_feature_title_bold:true, font_feature_body_size:13, font_feature_body_bold:false,
+  font_description_size:11, font_description_bold:false,
 }
 
 /** 创建模拟 `window.irisNative.api` 的异步方法集合。 */
@@ -236,6 +236,10 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async save_config(patch:Record<string,unknown>) {
       if(patch.device_assets_enabled){monitorActive=false;externalSerial=""}
       config = {...config,...patch}
+      if ('ui_scale' in patch) {
+        const raw = String(patch.ui_scale ?? 'auto').trim().toLowerCase()
+        config.effective_ui_scale = raw === 'auto' ? 1 : (Number(raw) || 1)
+      }
       return {...config,ok:true}
     },
     async get_clipboard_history(query='') {

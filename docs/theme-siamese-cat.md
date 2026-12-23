@@ -37,7 +37,7 @@
 | `decoration-atlas.ts` | 2272 行 | 参数化双猫绘制图集：7 种姿态（坐/趴/翻肚/拎起/伸懒腰/散步/奔跑）+ 3 层微动视觉通道 + **3 个装扮部位与 6 款装扮** |
 | `decorations.ts` | 1895 行 | 2D 平面窗光投影背景（白天日光/夜晚月光与树影）、随机道具（纸箱/蝴蝶/萤火虫/毛线球/落叶/激光/小鱼干）、太空箱猫笼前后层、侧边栏树枝挂铃铛 `drawSummonBell`、控件右上角 11 种挂件 `drawControlItem` |
 | `renderer.ts` | 6603 行 | 场景引擎核心：双猫 `CatAgent` 状态机、三层独立时钟、护食升级、太空箱关押与越狱、单/双猫召唤退场、控件角挂件生成与拖拽投喂/换装、切页双重门控、时间切片步进 |
-| `scene.tsx` | 1048 行 | React 场景宿主：DOM 布局/遮挡/控件角锚点测量、捕获阶段防误触、3s 悬停叼控件、按压/长按/拖拽事件、切页 160ms 延迟、输入/滚动/拖选静默、失焦降帧时间切片、`prefers-reduced-motion` 呼吸循环、`localStorage` 持久化 |
+| `scene.tsx` | 1048 行 | React 场景宿主：DOM 布局/遮挡/控件角锚点测量、捕获阶段防误触、3s 悬停叼控件、按压/长按/拖拽事件、切页 160ms 延迟、输入/滚动/拖选静默、按 `appFocused` 进程级失焦降帧时间切片、`prefers-reduced-motion` 呼吸循环、`localStorage` 持久化 |
 
 ---
 
@@ -66,7 +66,7 @@
   - 拖拽落地按 **120ms 压扁至 0.92 → 180ms 过冲回弹至 1.04 → 稳定**，落于窗口左右边缘时前爪会扒一下边缘（`edgeClingTimer`）。
 - **克制与性能**：
   - 用户打字（`keydown`/`input`）、滚动（`scroll`）、拖选文本（`selectionchange`）期间通过 `setUserBusy()` 静默不乱动；
-  - 窗口聚焦 28ms/帧（~36 FPS），失焦 120ms/帧（~8 FPS），通过 `MAX_SLICE = 0.05s`、`MAX_CATCH_UP = 0.25s` 切片调 `renderer.step(sliceDt, isLast)`，**省电且绝不变慢动作**；
+  - 优先按 `ThemeSceneProps.appFocused`（进程级激活状态，未传入时回退 `windowFocused`）控制帧率：Iris 应用聚焦（含切换到其他 Iris 独立弹窗）保持 28ms/帧（~36 FPS），仅切换到非 Iris 应用导致整个进程失焦时降帧至 120ms/帧（~8 FPS），并通过 `MAX_SLICE = 0.05s`、`MAX_CATCH_UP = 0.25s` 切片调 `renderer.step(sliceDt, isLast, effectiveFocused)`，**省电且绝不变慢动作**；`window.blur` 仅保留用于清理悬停指针；
   - 拖动窗口检测 `screenX/screenY >= 1px` 跳过重绘，停拖 160ms 后恢复；
   - `prefers-reduced-motion` 下通过 `stepBreathOnly(dt)` 仅保留 3.2s 轻呼吸；
   - 切页延迟 160ms 后调用 `onPageSwitch()`：**仅当前位置被 `occluders`/`mediaRects` 压住**且**中下部存在干净候选点**时才通过弹簧 `damp(..., 12, dt)` 或小跑换位，绝不无故弹开或挤进右上角窗光斑。
@@ -113,7 +113,7 @@
    - 最新 `frontend/dist` 已同步到 `native-host/bin/frontend/dist`，暹罗猫主题包两边 SHA-256 一致。
    - 正式 `native-host/build.ps1 -SkipFrontend -Version 0.2.2` 当前因运行中的 `native-host/bin/Iris.Native.exe` 锁定输出文件而未覆盖宿主 EXE；不关闭用户实例的前提下，已完成隔离目录的宿主源码编译验证。
    - 待关闭现有宿主实例后，再执行正式宿主构建，并在 WebView2 真实窗口中重点复核：
-     - 窗口失焦 30s 后切回，确认时间切片无慢动作、无瞬跳；
+     - 切换到 Iris 独立弹窗保持 ~36 FPS 不掉帧、不误触发迎候；切换到非 Iris 应用失焦 30s 后切回，确认时间切片无慢动作、无瞬跳；
      - 设置页 / 桌面工具页 / 手机工具页来回切页（含窄窗口与全屏媒体页），确认猫不乱弹、不压按钮；
      - 暗色/亮色对比度、树枝挂铃铛、控件角挂件抓取（含 6 款装扮拖拽穿戴/替换/卸下）与独立弹窗主题继承。
 2. **可选 Phase 2：系统状态翻译成情绪（尚未实施）**

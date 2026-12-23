@@ -529,7 +529,7 @@ function SiameseCatEntrance({tone,visible,complete}:ThemeEntranceProps){
   </div>
 }
 
-export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,visible,videoActive,layoutKey,entrance}:ThemeSceneProps){
+export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,visible,videoActive,layoutKey,appFocused,entrance}:ThemeSceneProps){
   const hostRef=useRef<HTMLDivElement>(null)
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const fgCanvasRef=useRef<HTMLCanvasElement>(null)
@@ -542,6 +542,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
   const [highContrast,setHighContrast]=useState(()=>window.matchMedia('(prefers-contrast: more)').matches||window.matchMedia('(forced-colors: active)').matches)
   const [tabHidden,setTabHidden]=useState(()=>document.visibilityState==='hidden')
   const [windowFocused,setWindowFocused]=useState(()=>document.hasFocus())
+  const effectiveFocused=appFocused!==undefined?appFocused:windowFocused
+  const blurredAtRef=useRef<number|null>(effectiveFocused?null:performance.now())
+  const prevEffectiveFocusedRef=useRef(effectiveFocused)
   const [revealKey,setRevealKey]=useState<number|undefined>(()=>entrance?.key)
   const [season,setSeason]=useState(readSavedSeason)
   const [sidebarHost,setSidebarHost]=useState<HTMLElement|null>(null)
@@ -568,20 +571,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       setHighContrast(contrast.matches||forced.matches)
       setTabHidden(document.visibilityState==='hidden')
     }
-    let blurredAt:number|null=null
-    const onFocus=()=>{
-      setWindowFocused(true)
-      const away=blurredAt===null?0:performance.now()-blurredAt
-      blurredAt=null
-      const state=latest.current
-      if(away>=12000&&state.visible&&!state.videoActive&&!state.reducedMotion&&!state.highContrast&&document.visibilityState==='visible'){
-        rendererRef.current?.greetOnFocus()
-      }
-    }
-    const onBlur=()=>{
-      blurredAt=performance.now()
-      setWindowFocused(false)
-    }
+    const onFocus=()=>setWindowFocused(true)
+    const onBlur=()=>setWindowFocused(false)
     syncPrefs()
     for(const q of [reduce,contrast,forced])q.addEventListener('change',syncPrefs)
     document.addEventListener('visibilitychange',syncPrefs)
@@ -594,6 +585,22 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       window.removeEventListener('blur',onBlur)
     }
   },[])
+
+  useEffect(()=>{
+    const prev=prevEffectiveFocusedRef.current
+    prevEffectiveFocusedRef.current=effectiveFocused
+    if(prev===effectiveFocused)return
+    if(!effectiveFocused){
+      blurredAtRef.current=performance.now()
+      return
+    }
+    const away=blurredAtRef.current===null?0:performance.now()-blurredAtRef.current
+    blurredAtRef.current=null
+    const state=latest.current
+    if(away>=12000&&state.visible&&!state.videoActive&&!state.reducedMotion&&!state.highContrast&&document.visibilityState==='visible'){
+      rendererRef.current?.greetOnFocus()
+    }
+  },[effectiveFocused])
 
   useLayoutEffect(()=>{
     const canvas=canvasRef.current
@@ -1446,8 +1453,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let lastDraw=performance.now()
     let lastScreenX=window.screenX
     let lastScreenY=window.screenY
-    // 窗口失焦时降帧至 ~8 FPS（120ms），聚焦时约 36 FPS（28ms）；通过时间切片保证模拟速率恒定不变慢
-    const minFrameMs=windowFocused?28:120
+    // 仅在整个应用失焦时降帧至 ~8 FPS（120ms），聚焦时约 36 FPS（28ms）；通过时间切片保证模拟速率恒定不变慢
+    const minFrameMs=effectiveFocused?28:120
     const MAX_SLICE=0.05
     const MAX_CATCH_UP=0.25
     const tick=(now:number)=>{
@@ -1474,12 +1481,12 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         remaining-=sliceDt
         const isLast=remaining<=0.0001
         if(isLast)remaining=0
-        renderer.step(sliceDt,isLast,windowFocused)
+        renderer.step(sliceDt,isLast,effectiveFocused)
       }
     }
     raf=requestAnimationFrame(tick)
     return()=>cancelAnimationFrame(raf)
-  },[visible,videoActive,reducedMotion,highContrast,tabHidden,windowFocused])
+  },[visible,videoActive,reducedMotion,highContrast,tabHidden,effectiveFocused])
 
   return <>
     {sidebarHost&&!highContrast&&createPortal(

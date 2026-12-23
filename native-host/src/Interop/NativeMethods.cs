@@ -63,9 +63,17 @@ namespace Iris.Native
         // 窗口消息、非客户区拖拽命中测试及窗口显隐/扩展样式常量
         internal const int WM_HOTKEY = 0x0312;
         internal const int WM_CLOSE = 0x0010;
+        internal const int WM_ACTIVATEAPP = 0x001C;
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
         internal const int WM_ENTERSIZEMOVE = 0x0231;
         internal const int WM_EXITSIZEMOVE = 0x0232;
+        internal const int WM_DPICHANGED = 0x02E0;
+        internal const int LOGPIXELSX = 88;
+        internal const int LOGPIXELSY = 90;
+        internal const uint MONITOR_DEFAULTTONEAREST = 2;
+        internal const int MDT_EFFECTIVE_DPI = 0;
+        internal const int PROCESS_PER_MONITOR_DPI_AWARE = 2;
+        internal static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
         internal const int HTCAPTION = 2;
         internal const int SW_HIDE = 0;
         internal const int SW_RESTORE = 9;
@@ -168,6 +176,27 @@ namespace Iris.Native
         [DllImport("user32.dll")]
         internal static extern bool SetProcessDPIAware();
 
+        [DllImport("user32.dll")]
+        internal static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("shcore.dll")]
+        internal static extern int SetProcessDpiAwareness(int awareness);
+
+        [DllImport("user32.dll")]
+        internal static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        internal static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+        [DllImport("user32.dll")]
+        internal static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
+
+        [DllImport("shcore.dll")]
+        internal static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("gdi32.dll")]
+        internal static extern int GetDeviceCaps(IntPtr hdc, int index);
+
         // DWM 窗口边框扩展与合成同步
         [DllImport("dwmapi.dll")]
         internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
@@ -239,6 +268,13 @@ namespace Iris.Native
         /// <summary>
         /// Win32 RECT 结构体，表示窗口在屏幕坐标系中的边界。
         /// </summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NativePoint
+        {
+            internal int X;
+            internal int Y;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct NativeRect
         {

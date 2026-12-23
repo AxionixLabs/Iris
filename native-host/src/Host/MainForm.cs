@@ -105,7 +105,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private bool notificationServiceUnavailable;
         private DeviceConnectionNotifications deviceConnectionNotifications;
         private bool ready;
+        private static readonly uint CurrentProcessId = (uint)Process.GetCurrentProcess().Id;
         private bool? reportedWindowVisibility;
+        private bool? reportedAppFocused;
         private long windowVisibilityRevision;
         private bool quitting;
         private bool clipboardListenerRegistered;
@@ -123,6 +125,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private bool startupActivationRequested;
         private bool deviceToolsActivationRequested;
         private double fullScreenScale = 1.0;
+        private double currentAppliedTotalScale = 1.0;
+        private double currentUiZoomFactor = 1.0;
         private Rectangle windowedBounds;
         private Rectangle fullScreenBounds;
         private Rectangle minimizedMainBounds;
@@ -171,6 +175,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 JsonUtil.StringValue(startupConfig.TryGetValue("default_start_tab", out rawStartTab) ? rawStartTab : null, "device"),
                 "pc-desktop", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
             MigrateMainWindowSize();
+            MigrateDefaultFontSizes();
             clipboard = new ClipboardService(config);
             screenshot = new ScreenshotService(config, platform.Paths.DefaultScreenshotDirectory);
             launcher = new LauncherService(platform);
@@ -209,11 +214,18 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Text = previewUpdate ? "Iris - 更新预览" : "Iris";
             try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch { }
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            // 在创建句柄前以外部 Size 作为几何尺寸基准；自定义非客户区计算会使其与 ClientSize 保持一致。
-            Size = new Size(DefaultMainWindowWidth, DefaultMainWindowHeight);
-            MinimumSize = MainWindowGeometry.MinimumFor(Screen.PrimaryScreen.WorkingArea);
+            // 按主屏 DPI 与当前界面缩放档位将逻辑窗口尺寸换算为物理像素。
+            Screen initialScreen = Screen.PrimaryScreen;
+            double initialDpi = DisplayScale.GetDpiScaleForScreen(initialScreen);
+            double initialZoom = ResolveUiZoomForScreen(initialScreen, initialDpi);
+            double initialTotalScale = DisplayScale.TotalScale(initialDpi, initialZoom);
+            currentAppliedTotalScale = initialTotalScale;
+            currentUiZoomFactor = initialZoom;
+            Size = MainWindowGeometry.FitLogicalSize(DefaultMainWindowWidth, initialScreen.WorkingArea, initialTotalScale);
+            MinimumSize = MainWindowGeometry.MinimumFor(initialScreen.WorkingArea, initialTotalScale);
             BackColor = Color.FromArgb(20, 23, 34);
             Opacity = 0;
             ShowInTaskbar = false;
@@ -268,28 +280,57 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private IntPtr mainWindowHandle;
         internal IntPtr MainWindowHandle { get { return mainWindowHandle; } }
 
+        internal bool IsIrisAppForeground()
+        {
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            if (foreground == IntPtr.Zero) return false;
+            if (IsHandleCreated && foreground == Handle) return true;
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(foreground, out pid);
+            return pid == CurrentProcessId;
+        }
+
         internal Dictionary<string, object> GetWindowVisibility()
         {
+            return GetWindowVisibility(null);
+        }
+
+        private Dictionary<string, object> GetWindowVisibility(bool? appFocusedOverride)
+        {
             bool visible = Visible && WindowState != FormWindowState.Minimized;
-            if (reportedWindowVisibility != visible)
+            bool appFocused = appFocusedOverride.HasValue ? appFocusedOverride.Value : IsIrisAppForeground();
+            if (reportedWindowVisibility != visible || reportedAppFocused != appFocused)
             {
                 reportedWindowVisibility = visible;
+                reportedAppFocused = appFocused;
                 windowVisibilityRevision++;
             }
             return new Dictionary<string, object>
             {
-                { "ok", true }, { "visible", visible }, { "revision", windowVisibilityRevision }
+                { "ok", true }, { "visible", visible }, { "app_focused", appFocused }, { "revision", windowVisibilityRevision }
             };
         }
 
-        private void NotifyWindowVisibility()
+        private void NotifyWindowVisibility(bool? appFocusedOverride = null)
         {
             if (!IsHandleCreated || quitting) return;
             long previous = windowVisibilityRevision;
-            Dictionary<string, object> state = GetWindowVisibility();
+            Dictionary<string, object> state = GetWindowVisibility(appFocusedOverride);
             if (previous == windowVisibilityRevision) return;
             state["kind"] = "host-visibility-changed";
             PostScreenMirrorMessage(state);
+        }
+
+        internal void NotifyAppActivationChanged(bool active)
+        {
+            if (quitting || IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { NotifyWindowVisibility(active); })); }
+                catch { }
+                return;
+            }
+            NotifyWindowVisibility(active);
         }
 
         internal string AnalysisEndpointSelection
@@ -327,6 +368,109 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             return AnalysisEndpointEffectiveMode == "online"
                 ? PhoneMonitorService.OnlineSubmissionEndpoint
                 : PhoneMonitorService.LocalSubmissionEndpoint;
+        }
+
+        internal string UiScaleSetting
+        {
+            get
+            {
+                return DisplayScale.NormalizeUiScaleSetting(
+                    JsonUtil.StringValue(ConfigValue("ui_scale"), DisplayScale.DefaultUiScale));
+            }
+        }
+
+        internal double ResolveUiZoomForScreen(Screen screen, double dpiScale)
+        {
+            Screen target = screen ?? Screen.PrimaryScreen;
+            return DisplayScale.ResolveZoomFactor(UiScaleSetting, target.WorkingArea, dpiScale);
+        }
+
+        internal double ResolveUiZoomForWindow(IntPtr hwnd, Screen fallbackScreen)
+        {
+            Screen target = fallbackScreen ?? Screen.PrimaryScreen;
+            double dpi = hwnd != IntPtr.Zero
+                ? DisplayScale.GetDpiScaleForWindow(hwnd)
+                : DisplayScale.GetDpiScaleForScreen(target);
+            return ResolveUiZoomForScreen(target, dpi);
+        }
+
+        internal double EffectiveUiScale
+        {
+            get
+            {
+                return ResolveUiZoomForWindow(
+                    IsHandleCreated ? Handle : IntPtr.Zero,
+                    IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen);
+            }
+        }
+
+        private double ResolveTotalScaleForScreen(Screen screen)
+        {
+            Screen target = screen ?? Screen.PrimaryScreen;
+            double dpi = DisplayScale.GetDpiScaleForScreen(target);
+            double zoom = ResolveUiZoomForScreen(target, dpi);
+            return DisplayScale.TotalScale(dpi, zoom);
+        }
+
+        private double CurrentViewToPhysicalScale()
+        {
+            double dpi = IsHandleCreated
+                ? DisplayScale.GetDpiScaleForWindow(Handle)
+                : DisplayScale.GetDpiScaleForScreen(Screen.PrimaryScreen);
+            double zoom = currentUiZoomFactor > 0 ? currentUiZoomFactor : 1.0;
+            if (browser != null && !browser.IsDisposed && browser.CoreWebView2 != null && browser.ZoomFactor > 0)
+                zoom = browser.ZoomFactor;
+            return DisplayScale.TotalScale(dpi, zoom);
+        }
+
+        private void ApplyMainUiZoom(double zoom)
+        {
+            currentUiZoomFactor = Math.Max(0.5, zoom);
+            if (browser != null && !browser.IsDisposed && browser.CoreWebView2 != null &&
+                Math.Abs(browser.ZoomFactor - currentUiZoomFactor) > 0.001)
+            {
+                try { browser.ZoomFactor = currentUiZoomFactor; }
+                catch { }
+            }
+        }
+
+        internal void ReloadUiScale()
+        {
+            if (quitting || IsDisposed) return;
+            Screen screen = IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen;
+            double dpi = IsHandleCreated
+                ? DisplayScale.GetDpiScaleForWindow(Handle)
+                : DisplayScale.GetDpiScaleForScreen(screen);
+            double nextZoom = ResolveUiZoomForScreen(screen, dpi);
+            double nextTotalScale = DisplayScale.TotalScale(dpi, nextZoom);
+            ApplyMainUiZoom(nextZoom);
+            if (!fullScreen && !IsMainWindowIconic() && WindowState == FormWindowState.Normal && IsHandleCreated)
+            {
+                int logicalWidth = JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth);
+                Size nextSize = MainWindowGeometry.FitLogicalSize(logicalWidth, screen.WorkingArea, nextTotalScale);
+                Point center = new Point(Left + Width / 2, Top + Height / 2);
+                Rectangle area = screen.WorkingArea;
+                Rectangle nextBounds = new Rectangle(
+                    Math.Max(area.Left, Math.Min(center.X - nextSize.Width / 2, area.Right - nextSize.Width)),
+                    Math.Max(area.Top, Math.Min(center.Y - nextSize.Height / 2, area.Bottom - nextSize.Height)),
+                    nextSize.Width, nextSize.Height);
+                currentAppliedTotalScale = nextTotalScale;
+                MinimumSize = MainWindowGeometry.MinimumFor(area, nextTotalScale);
+                Bounds = nextBounds;
+                if (CanRecordWindowedBounds(Bounds)) windowedBounds = Bounds;
+                SyncBrowserBounds();
+            }
+            else
+            {
+                currentAppliedTotalScale = nextTotalScale;
+            }
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
+            {
+                try { dialog.ReloadUiScale(); }
+                catch { }
+            }
+            NativeLog.Write("ui scale applied setting=" + UiScaleSetting +
+                " dpi=" + dpi.ToString("0.##") + " zoom=" + nextZoom.ToString("0.##"));
         }
 
         private string ResolveUpdateEndpoint()
@@ -405,6 +549,45 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == NativeMethods.WM_DPICHANGED && IsHandleCreated && !quitting)
+            {
+                int newDpi = message.WParam.ToInt32() & 0xFFFF;
+                double newDpiScale = newDpi > 0
+                    ? Math.Max(1.0, newDpi / 96.0)
+                    : DisplayScale.GetDpiScaleForWindow(Handle);
+                NativeMethods.NativeRect suggested = (NativeMethods.NativeRect)Marshal.PtrToStructure(
+                    message.LParam, typeof(NativeMethods.NativeRect));
+                Rectangle suggestedRect = Rectangle.FromLTRB(
+                    suggested.Left, suggested.Top, suggested.Right, suggested.Bottom);
+                Screen screen = Screen.FromRectangle(suggestedRect);
+                double newZoom = ResolveUiZoomForScreen(screen, newDpiScale);
+                double newTotalScale = DisplayScale.TotalScale(newDpiScale, newZoom);
+                double previousTotalScale = currentAppliedTotalScale > 0 ? currentAppliedTotalScale : newTotalScale;
+                ApplyMainUiZoom(newZoom);
+                currentAppliedTotalScale = newTotalScale;
+                if (!fullScreen && !IsMainWindowIconic() && WindowState == FormWindowState.Normal)
+                {
+                    int logicalWidth = MainWindowGeometry.UnscaleWidth(Width, previousTotalScale);
+                    Rectangle area = screen.WorkingArea;
+                    Size targetSize = MainWindowGeometry.FitLogicalSize(logicalWidth, area, newTotalScale);
+                    Point center = new Point(
+                        suggestedRect.Left + suggestedRect.Width / 2,
+                        suggestedRect.Top + suggestedRect.Height / 2);
+                    Rectangle targetBounds = new Rectangle(
+                        Math.Max(area.Left, Math.Min(center.X - targetSize.Width / 2, area.Right - targetSize.Width)),
+                        Math.Max(area.Top, Math.Min(center.Y - targetSize.Height / 2, area.Bottom - targetSize.Height)),
+                        targetSize.Width, targetSize.Height);
+                    MinimumSize = MainWindowGeometry.MinimumFor(area, newTotalScale);
+                    Bounds = targetBounds;
+                    if (CanRecordWindowedBounds(Bounds)) windowedBounds = Bounds;
+                    SyncBrowserBounds();
+                    ApplyCurrentBackdrop();
+                }
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == NativeMethods.WM_ACTIVATEAPP && IsHandleCreated && !quitting)
+                NotifyAppActivationChanged(message.WParam != IntPtr.Zero);
             if(message.Msg==0x001A && ready && !quitting) // WM_SETTINGCHANGE：监听系统无障碍/对比度偏好变化
             {
                 BeginInvoke(new Action(delegate {
@@ -447,8 +630,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     Rectangle proposed = MainWindowGeometry.Drag(mainResizeStartBounds, mainResizeEdge,
                         current.X - mainResizeStartPoint.X, current.Y - mainResizeStartPoint.Y);
                     Rectangle area = Screen.FromRectangle(proposed).WorkingArea;
-                    MinimumSize = MainWindowGeometry.MinimumFor(area);
-                    Bounds = MainWindowGeometry.Resize(proposed, mainResizeEdge, area);
+                    double totalScale = ResolveTotalScaleForScreen(Screen.FromRectangle(proposed));
+                    MinimumSize = MainWindowGeometry.MinimumFor(area, totalScale);
+                    Bounds = MainWindowGeometry.Resize(proposed, mainResizeEdge, area, totalScale);
                     message.Result = IntPtr.Zero;
                     return;
                 }
@@ -486,8 +670,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 NativeMethods.NativeRect proposed = (NativeMethods.NativeRect)Marshal.PtrToStructure(message.LParam, typeof(NativeMethods.NativeRect));
                 Rectangle bounds = Rectangle.FromLTRB(proposed.Left, proposed.Top, proposed.Right, proposed.Bottom);
                 Rectangle area = Screen.FromRectangle(bounds).WorkingArea;
-                MinimumSize = MainWindowGeometry.MinimumFor(area);
-                bounds = MainWindowGeometry.Resize(bounds, message.WParam.ToInt32(), area);
+                double totalScale = ResolveTotalScaleForScreen(Screen.FromRectangle(bounds));
+                MinimumSize = MainWindowGeometry.MinimumFor(area, totalScale);
+                bounds = MainWindowGeometry.Resize(bounds, message.WParam.ToInt32(), area, totalScale);
                 proposed.Left = bounds.Left; proposed.Top = bounds.Top;
                 proposed.Right = bounds.Right; proposed.Bottom = bounds.Bottom;
                 Marshal.StructureToPtr(proposed, message.LParam, false);
@@ -568,7 +753,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (fullScreen || IsMainWindowIconic() || bounds.Width <= 0 || bounds.Height <= 0) return false;
             Rectangle area = Screen.FromRectangle(bounds).WorkingArea;
-            Size minimum = MainWindowGeometry.MinimumFor(area);
+            double totalScale = ResolveTotalScaleForScreen(Screen.FromRectangle(bounds));
+            Size minimum = MainWindowGeometry.MinimumFor(area, totalScale);
             return bounds.Width >= minimum.Width && bounds.Height >= minimum.Height;
         }
 
@@ -579,7 +765,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 bool heightOnly = (specified & BoundsSpecified.Width) == 0 || (width == Width && height != Height);
                 int requestedWidth = heightOnly ? (int)Math.Round(height * 8.0 / 5.0) : width;
                 Rectangle area = Screen.FromRectangle(new Rectangle(x, y, Math.Max(1, width), Math.Max(1, height))).WorkingArea;
-                Size size = MainWindowGeometry.FitSize(requestedWidth, area);
+                double totalScale = currentAppliedTotalScale > 0
+                    ? currentAppliedTotalScale
+                    : ResolveTotalScaleForScreen(Screen.FromRectangle(area));
+                Size size = MainWindowGeometry.FitPhysicalSize(requestedWidth, area, totalScale);
                 width = size.Width; height = size.Height;
                 specified |= BoundsSpecified.Size;
             }
@@ -596,7 +785,14 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (!ready || !Visible || !CanRecordWindowedBounds(Bounds)) return;
             windowedBounds = Bounds;
             if (previousSize.IsEmpty || Width != previousSize.Width || Height != previousSize.Height)
-                config.Update(new Dictionary<string, object> { { "window_width", Width }, { "window_height", Height } });
+            {
+                double totalScale = currentAppliedTotalScale > 0
+                    ? currentAppliedTotalScale
+                    : ResolveTotalScaleForScreen(Screen.FromControl(this));
+                int logicalWidth = MainWindowGeometry.UnscaleWidth(Width, totalScale);
+                int logicalHeight = MainWindowGeometry.HeightForWidth(logicalWidth);
+                config.Update(new Dictionary<string, object> { { "window_width", logicalWidth }, { "window_height", logicalHeight } });
+            }
         }
 
         private void RestoreMainWindowState()
@@ -668,6 +864,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     environmentOptions
                 );
                 await browser.EnsureCoreWebView2Async(webViewEnvironment);
+                ApplyMainUiZoom(EffectiveUiScale);
                 browser.DefaultBackgroundColor = Color.Transparent;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -761,6 +958,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 return;
             }
             ready = true;
+            ApplyMainUiZoom(EffectiveUiScale);
             Hide();
             Opacity = 1.0;
             IntPtr handleBeforeTaskbar = Handle;
@@ -989,7 +1187,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     ConfigBool("device_assets_enabled", false)) ShowMainWindow();
                 if (string.Equals(activeView, "aether", StringComparison.Ordinal))
                     ShowAetherAsync(ReadViewBounds(Get(request, "bounds")),
-                        Math.Max(0, (int)Math.Ceiling(JsonUtil.DoubleValue(Get(request, "cornerRadius"), 0))));
+                        Math.Max(0, (int)Math.Ceiling(JsonUtil.DoubleValue(Get(request, "cornerRadius"), 0) * CurrentViewToPhysicalScale())));
                 else HideAether();
                 return;
             }
@@ -1213,10 +1411,18 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             string kind = JsonUtil.StringValue(Get(value, "kind"), "");
             Dictionary<string, object> message = new Dictionary<string, object> { { "kind", kind } };
             if (kind == "submission-task-changed")
+            {
                 message["task"] = Get(value, "task");
+                string replaceId = JsonUtil.StringValue(Get(value, "replace_submission_id"), "");
+                if (replaceId.Length > 0) message["replace_submission_id"] = replaceId;
+            }
             else if (kind == "submission-refresh-requested")
                 message["submission_id"] = JsonUtil.StringValue(Get(value, "submission_id"), "");
             else if (kind == "submission-refresh-state")
+                message["submission_ids"] = Get(value, "submission_ids") ?? new string[0];
+            else if (kind == "submission-retry-requested")
+                message["submission_id"] = JsonUtil.StringValue(Get(value, "submission_id"), "");
+            else if (kind == "submission-retry-state")
                 message["submission_ids"] = Get(value, "submission_ids") ?? new string[0];
             else if (kind == "device-log-records-changed")
                 message["device_serial"] = JsonUtil.StringValue(Get(value, "device_serial"), "");
@@ -1756,11 +1962,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             Dictionary<string, object> value = raw as Dictionary<string, object>;
             if (value == null) return ClientRectangle;
+            double scale = CurrentViewToPhysicalScale();
             return new Rectangle(
-                JsonUtil.IntValue(Get(value, "x"), 0),
-                JsonUtil.IntValue(Get(value, "y"), 0),
-                JsonUtil.IntValue(Get(value, "width"), ClientSize.Width),
-                JsonUtil.IntValue(Get(value, "height"), ClientSize.Height));
+                (int)Math.Round(JsonUtil.DoubleValue(Get(value, "x"), 0) * scale),
+                (int)Math.Round(JsonUtil.DoubleValue(Get(value, "y"), 0) * scale),
+                (int)Math.Round(JsonUtil.DoubleValue(Get(value, "width"), ClientSize.Width / scale) * scale),
+                (int)Math.Round(JsonUtil.DoubleValue(Get(value, "height"), ClientSize.Height / scale) * scale));
         }
 
         private Rectangle NormalizeAetherBounds(Rectangle bounds)
@@ -2101,7 +2308,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 bool preserveStartupActivation = startupActivationRequested;
                 Bounds = target;
-                MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
+                double targetScale = ResolveTotalScaleForScreen(Screen.FromRectangle(target));
+                currentAppliedTotalScale = targetScale;
+                MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea, targetScale);
                 ApplyCurrentBackdrop();
                 HideIris();
                 if (preserveStartupActivation)
@@ -2117,7 +2326,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 };
             }
             Bounds = target;
-            MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea);
+            double restoredScale = ResolveTotalScaleForScreen(Screen.FromRectangle(target));
+            currentAppliedTotalScale = restoredScale;
+            MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea, restoredScale);
             ApplyCurrentBackdrop();
             NativeLog.Write("separate_screen=" + separateScreenMode + " target=" + target);
             return new Dictionary<string, object>
@@ -2233,7 +2444,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 {
                     fullScreen = false;
                     fullScreenScale = 1.0;
-                    MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(windowedBounds).WorkingArea);
+                    Screen restoredScreen = Screen.FromRectangle(windowedBounds);
+                    double restoredScale = ResolveTotalScaleForScreen(restoredScreen);
+                    currentAppliedTotalScale = restoredScale;
+                    MinimumSize = MainWindowGeometry.MinimumFor(restoredScreen.WorkingArea, restoredScale);
                     WindowState = FormWindowState.Normal;
                     RestoreWindowedBounds();
                     SyncBrowserBounds();
@@ -2730,16 +2944,22 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 Bounds = target;
                 return;
             }
-            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            Screen screen = Screen.PrimaryScreen;
+            Rectangle area = screen.WorkingArea;
             if (windowedBounds.Width > 0)
             {
-                area = Screen.FromRectangle(windowedBounds).WorkingArea;
-                MinimumSize = MainWindowGeometry.MinimumFor(area);
-                Bounds = MainWindowGeometry.FitBounds(windowedBounds, area);
+                screen = Screen.FromRectangle(windowedBounds);
+                area = screen.WorkingArea;
+                double totalScale = ResolveTotalScaleForScreen(screen);
+                currentAppliedTotalScale = totalScale;
+                MinimumSize = MainWindowGeometry.MinimumFor(area, totalScale);
+                Bounds = MainWindowGeometry.FitBounds(windowedBounds, area, totalScale);
                 return;
             }
-            MinimumSize = MainWindowGeometry.MinimumFor(area);
-            Size size = MainWindowGeometry.FitSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), area);
+            double primaryScale = ResolveTotalScaleForScreen(screen);
+            currentAppliedTotalScale = primaryScale;
+            MinimumSize = MainWindowGeometry.MinimumFor(area, primaryScale);
+            Size size = MainWindowGeometry.FitLogicalSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), area, primaryScale);
             Bounds = new Rectangle(area.Left + (area.Width - size.Width) / 2,
                 area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
         }
@@ -2748,13 +2968,17 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (source.Width <= 0 || source.Height <= 0)
             {
-                Rectangle primary = Screen.PrimaryScreen.WorkingArea;
-                Size size = MainWindowGeometry.FitSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), primary);
+                Screen primaryScreen = Screen.PrimaryScreen;
+                Rectangle primary = primaryScreen.WorkingArea;
+                double primaryScale = ResolveTotalScaleForScreen(primaryScreen);
+                Size size = MainWindowGeometry.FitLogicalSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), primary, primaryScale);
                 return new Rectangle(primary.Left + (primary.Width - size.Width) / 2,
                     primary.Top + (primary.Height - size.Height) / 2, size.Width, size.Height);
             }
-            Rectangle area = Screen.FromRectangle(source).WorkingArea;
-            return MainWindowGeometry.FitBounds(source, area);
+            Screen sourceScreen = Screen.FromRectangle(source);
+            Rectangle area = sourceScreen.WorkingArea;
+            double totalScale = ResolveTotalScaleForScreen(sourceScreen);
+            return MainWindowGeometry.FitBounds(source, area, totalScale);
         }
 
         private void RestoreWindowedBounds()
@@ -2790,14 +3014,43 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NativeLog.Write("main window size migrated to " + DefaultMainWindowWidth + "x" + DefaultMainWindowHeight);
         }
 
+        private void MigrateDefaultFontSizes()
+        {
+            Dictionary<string, object> current = config.Get();
+            object rawAppTitle;
+            object rawFeatureTitle;
+            object rawFeatureBody;
+            object rawDescription;
+            int appTitle = current.TryGetValue("font_app_title_size", out rawAppTitle)
+                ? JsonUtil.IntValue(rawAppTitle, 14) : 14;
+            int featureTitle = current.TryGetValue("font_feature_title_size", out rawFeatureTitle)
+                ? JsonUtil.IntValue(rawFeatureTitle, 25) : 25;
+            int featureBody = current.TryGetValue("font_feature_body_size", out rawFeatureBody)
+                ? JsonUtil.IntValue(rawFeatureBody, 12) : 12;
+            int description = current.TryGetValue("font_description_size", out rawDescription)
+                ? JsonUtil.IntValue(rawDescription, 10) : 10;
+            if (appTitle != 14 || featureTitle != 25 || featureBody != 12 || description != 10) return;
+            config.Update(new Dictionary<string, object>
+            {
+                { "font_app_title_size", 15 },
+                { "font_feature_title_size", 28 },
+                { "font_feature_body_size", 13 },
+                { "font_description_size", 11 }
+            });
+            NativeLog.Write("default font sizes migrated to 15/28/13/11");
+        }
+
         internal Rectangle GetClipboardWindowBounds()
         {
             Screen screen = Screen.FromPoint(Cursor.Position);
             Rectangle area = screen.WorkingArea;
             Rectangle screenBounds = screen.Bounds;
             int percent = Math.Max(60, Math.Min(100, JsonUtil.IntValue(ConfigValue("clipboard_history_width"), 100)));
-            int width = Math.Min(area.Width, Math.Max(720, area.Width * percent / 100));
-            int height = Math.Min(area.Height, Math.Max(260, area.Height / 4));
+            double totalScale = ResolveTotalScaleForScreen(screen);
+            int minWidth = (int)Math.Round(720 * totalScale);
+            int minHeight = (int)Math.Round(260 * totalScale);
+            int width = Math.Min(area.Width, Math.Max(minWidth, area.Width * percent / 100));
+            int height = Math.Min(area.Height, Math.Max(minHeight, area.Height / 4));
             // 使用显示器物理底边定位，使剪贴板弹窗紧贴屏幕底缘而非停在任务栏工作区上方。
             int bottom = screenBounds.Bottom;
             Rectangle bounds = new Rectangle(area.Left + (area.Width - width) / 2, bottom - height, width, height);

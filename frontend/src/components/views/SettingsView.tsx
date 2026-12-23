@@ -84,6 +84,15 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                   <button data-control="listItem" type="button" className={appliedTheme==='dark'?'theme-option active':''} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button>
                   <button data-control="listItem" type="button" className={appliedTheme==='light'?'theme-option active':''} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button>
                 </div></div>
+                {config.debug_version_editable&&<div className="setting-row"><div><b>界面缩放</b><span>{String(config.ui_scale||'auto')==='auto'?`按屏幕分辨率自动适配（当前 ${Math.round((Number(config.effective_ui_scale)||1)*100)}%）`:'应用到主窗口与独立弹窗，切换后立即生效'}</span></div><div className="theme-switch" role="group" aria-label="界面缩放">
+                  {[
+                    {value:'auto',label:'自动'},
+                    {value:'0.9',label:'90%'},
+                    {value:'1',label:'100%'},
+                    {value:'1.1',label:'110%'},
+                    {value:'1.25',label:'125%'},
+                  ].map(option=><button data-control="listItem" key={option.value} type="button" className={String(config.ui_scale||'auto')===option.value?'theme-option active':'theme-option'} onClick={()=>void saveConfig({ui_scale:option.value})}>{option.label}</button>)}
+                </div></div>}
                 <div className="setting-row scene-theme-setting">
                   <div className="scene-theme-header">
                     <div className="scene-theme-header-copy">
@@ -141,10 +150,10 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
             {settingsSection==='appearance'&&config.debug_version_editable&&<section data-control="card" className="settings-group font-settings-group" data-scene-region="panel" data-scene-key="settings-fonts" data-scene-decoration="edge">
               <div data-control-part="icon" className="settings-category"><Type size={16}/><div><b>字体</b><span>失焦或按回车后应用，字号范围 8–48</span></div></div>
               {[
-                {key:'font_app_title_size',label:'应用标题',description:'品牌名称与应用标识',fallback:14},
-                {key:'font_feature_title_size',label:'功能标题',description:'页面和功能区标题',fallback:25},
-                {key:'font_feature_body_size',label:'功能正文',description:'按钮、记录和设置项文字',fallback:12},
-                {key:'font_description_size',label:'描述文本',description:'辅助说明、状态和提示信息',fallback:10},
+                {key:'font_app_title_size',label:'应用标题',description:'品牌名称与应用标识',fallback:15},
+                {key:'font_feature_title_size',label:'功能标题',description:'页面和功能区标题',fallback:28},
+                {key:'font_feature_body_size',label:'功能正文',description:'按钮、记录和设置项文字',fallback:13},
+                {key:'font_description_size',label:'描述文本',description:'辅助说明、状态和提示信息',fallback:11},
               ].map(({key,label,description,fallback})=><div className="setting-row font-setting-row" key={key}>
                 <div><b>{label}</b><span>{description}</span></div>
                 <div className="font-setting-control"><FontSizeField label={label} value={config[key]??fallback} onCommit={value=>updateFontSetting(key,value)}/></div>

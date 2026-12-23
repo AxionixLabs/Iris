@@ -81,7 +81,38 @@ export type SubmissionClientWait = {
   phase:SubmissionStatus; phaseKey:string; startedAt:number; deadlineAt:number; clockOffsetMs:number
   lastCheckedAt?:number; syncError?:string
 }
-export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number; pendingDecision?:PendingSubmissionDecision; clientWait?:SubmissionClientWait }
+export type SubmissionRetryPayload =
+  | {
+      kind:'screenshot'
+      screenshotPath:string
+      templateId:string
+      promptTitle:string
+      systemPrompt:string
+      additionalContext:string
+      supplementalImages:SupplementalImage[]
+    }
+  | {
+      kind:'device_log'
+      deviceSerial:string
+      deviceName:string
+      recordId:string
+      sessionId:string
+      sessionPath:string
+      defectSecond:number
+      recordingRadius:5|10|15|30
+      templateId:string
+      promptTitle:string
+      systemPrompt:string
+      additionalContext:string
+      previousSubmissionId:string
+      supplementalImages:SupplementalImage[]
+      includeDefectFrame:boolean
+    }
+  | {
+      kind:'pc_log'
+      options:PcSubmissionOptions
+    }
+export type SubmissionTask = { response:SubmissionResponse; feature:string; sessionPath:string; operationId:string; updatedAt:number; pendingDecision?:PendingSubmissionDecision; clientWait?:SubmissionClientWait; retryPayload?:SubmissionRetryPayload }
 export type SubmissionDraft = {
   recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
   templateId:string; systemPrompt:string; additionalContext:string

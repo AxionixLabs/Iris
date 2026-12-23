@@ -12,6 +12,7 @@ export function useDeviceToolStateSync(options:{enabled:boolean;read:()=>Promise
   const syncRef=useRef<DeviceToolStateSync|null>(null)
   const visibleRef=useRef(false)
   const [visible,setVisible]=useState(false)
+  const [appFocused,setAppFocused]=useState<boolean|undefined>(undefined)
   useEffect(()=>{
     let disposed=false
     let hostVisible=!window.chrome?.webview
@@ -31,6 +32,7 @@ export function useDeviceToolStateSync(options:{enabled:boolean;read:()=>Promise
         visibilityRevision=revision
       }else if(visibilityRevision>=0)return
       hostVisible=state.visible
+      if(typeof state.app_focused==='boolean')setAppFocused(state.app_focused)
       updateVisibility()
     }
     const onMessage=(event:MessageEvent)=>{
@@ -61,5 +63,5 @@ export function useDeviceToolStateSync(options:{enabled:boolean;read:()=>Promise
   },[])
   useEffect(()=>{syncRef.current?.setActive(options.enabled&&visibleRef.current)},[options.enabled])
   const refresh=useCallback(()=>syncRef.current?.refresh()||Promise.resolve(),[])
-  return {refresh,visible}
+  return {refresh,visible,appFocused}
 }

@@ -1,9 +1,9 @@
 :root{--df-submission-warning:var(--df-style-application-root-base-submission-warning)}
 .theme-light{--df-submission-warning:var(--df-style-application-theme-light-base-submission-warning)}
-.submission-refresh-button.tool{display:inline-flex;align-items:center;justify-content:center;gap:var(--df-button-gap);height:var(--df-button-size-compact);padding:0 var(--df-button-padding-inline);font-size:var(--df-feature-body-size);font-weight:var(--df-feature-body-weight);white-space:nowrap}
-.submission-refresh-button.tool:where(:not([data-control])){border-radius:var(--df-button-radius);color:var(--df-ui-text)}
+.submission-refresh-button.tool,.submission-record-retry.tool{display:inline-flex;align-items:center;justify-content:center;gap:var(--df-button-gap);height:var(--df-button-size-compact);padding:0 var(--df-button-padding-inline);font-size:var(--df-feature-body-size);font-weight:var(--df-feature-body-weight);white-space:nowrap}
+.submission-refresh-button.tool:where(:not([data-control])),.submission-record-retry.tool:where(:not([data-control])){border-radius:var(--df-button-radius);color:var(--df-ui-text)}
 .submission-refresh-button.tool.compact{width:var(--df-button-size-compact);min-width:var(--df-button-size-compact);padding:0}
-.submission-refresh-button svg{flex-shrink:0;color:var(--df-ui-accent-icon)}
+.submission-refresh-button svg,.submission-record-retry svg{flex-shrink:0;color:var(--df-ui-accent-icon)}
 .submission-record-actions,.device-operation-latest-actions{display:flex;align-items:center;gap:var(--df-button-gap)}
 .submission-record-detail{min-width:0;max-width:58%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--df-ui-muted);font-size:var(--df-description-size);font-weight:var(--df-description-weight);text-align:right}
 .submission-record-detail.status-warning{color:var(--df-submission-warning)}

@@ -9,7 +9,7 @@ namespace Iris.Native
 {
     internal static class DeviceAssetService
     {
-        private const string Endpoint = "http://10.0.80.123:8000/device-assets/";
+        private static readonly Uri Endpoint = new Uri(new Uri(PhoneMonitorService.OnlineSubmissionEndpoint), "/device-assets/");
 
         internal static Map Execute(ConfigStore config, AndroidDeviceService devices, ZentaoConfigService zentao,
             string serial, long revision, Map input)
@@ -48,7 +48,7 @@ namespace Iris.Native
         {
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create(Endpoint + path);
+                var request = (HttpWebRequest)WebRequest.Create(new Uri(Endpoint, path));
                 request.AllowAutoRedirect = false;
                 request.Timeout = request.ReadWriteTimeout = 10000;
                 request.Headers["X-Client-Account"] = account;
