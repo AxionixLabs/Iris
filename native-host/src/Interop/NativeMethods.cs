@@ -60,6 +60,12 @@ namespace Iris.Native
         [DllImport("kernel32.dll")]
         internal static extern IntPtr GlobalFree(IntPtr handle);
 
+        [DllImport("winmm.dll")]
+        internal static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll")]
+        internal static extern uint timeEndPeriod(uint uPeriod);
+
         // 窗口消息、非客户区拖拽命中测试及窗口显隐/扩展样式常量
         internal const int WM_HOTKEY = 0x0312;
         internal const int WM_CLOSE = 0x0010;
@@ -67,6 +73,8 @@ namespace Iris.Native
         internal const int WM_NCLBUTTONDOWN = 0x00A1;
         internal const int WM_ENTERSIZEMOVE = 0x0231;
         internal const int WM_EXITSIZEMOVE = 0x0232;
+        internal const int WM_MOUSEACTIVATE = 0x0021;
+        internal const int MA_NOACTIVATE = 3;
         internal const int WM_DPICHANGED = 0x02E0;
         internal const int LOGPIXELSX = 88;
         internal const int LOGPIXELSY = 90;
@@ -78,7 +86,23 @@ namespace Iris.Native
         internal const int SW_HIDE = 0;
         internal const int SW_RESTORE = 9;
         internal const int GWL_EXSTYLE = -20;
+        internal const int WS_EX_TOPMOST = 0x00000008;
         internal const int WS_EX_TOOLWINDOW = 0x00000080;
+        internal const int WS_EX_LAYERED = 0x00080000;
+        internal const int WS_EX_NOACTIVATE = 0x08000000;
+        internal const int ULW_ALPHA = 0x00000002;
+        internal const byte AC_SRC_OVER = 0x00;
+        internal const byte AC_SRC_ALPHA = 0x01;
+        internal const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+        internal const int QUNS_BUSY = 2;
+        internal const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
+        internal const int QUNS_PRESENTATION_MODE = 4;
+        internal const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+        internal static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        internal const uint SWP_NOSIZE = 0x0001;
+        internal const uint SWP_NOMOVE = 0x0002;
+        internal const uint SWP_NOACTIVATE = 0x0010;
+        internal const uint SWP_SHOWWINDOW = 0x0040;
         // DWM 窗口属性常量：禁用过渡动画及控制/查询窗口遮蔽（Cloak）状态
         internal const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
         internal const int DWMWA_CLOAK = 13;
@@ -118,6 +142,26 @@ namespace Iris.Native
         internal static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
         // 窗口消息派发、无边框拖拽捕获释放及窗口枚举/几何查询
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool SetWindowPos(IntPtr hwnd, IntPtr hwndInsertAfter, int x, int y,
+            int cx, int cy, uint flags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref NativePoint pptDst,
+            ref NativeSize psize, IntPtr hdcSrc, ref NativePoint pptSrc, int crKey,
+            ref BlendFunction pblend, int dwFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint dwAffinity);
+
+        [DllImport("shell32.dll")]
+        internal static extern int SHQueryUserNotificationState(out int pquns);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool SystemParametersInfo(uint uiAction, uint uiParam,
+            [MarshalAs(UnmanagedType.Bool)] ref bool pvParam, uint fWinIni);
+
         [DllImport("user32.dll")]
         internal static extern bool ReleaseCapture();
 
@@ -273,6 +317,22 @@ namespace Iris.Native
         {
             internal int X;
             internal int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct NativeSize
+        {
+            internal int Width;
+            internal int Height;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        internal struct BlendFunction
+        {
+            internal byte BlendOp;
+            internal byte BlendFlags;
+            internal byte SourceConstantAlpha;
+            internal byte AlphaFormat;
         }
 
         [StructLayout(LayoutKind.Sequential)]

@@ -552,7 +552,8 @@ namespace Iris.Native
         internal Dictionary<string, object> SubmitAiAnalysis(string requestedSessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true,
+            string testVersion = "", string osVersion = "")
         {
             string sessionPath;
             DateTime sessionStart;
@@ -585,14 +586,16 @@ namespace Iris.Native
                 Path.Combine(sessionPath, "logs", "all.log"), Path.Combine(sessionPath, "logs", "processes.tsv"),
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, sessionDeviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
-                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo, includeDefectFrame);
+                promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo, includeDefectFrame,
+                testVersion, osVersion);
         }
 
         internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string targetSerial, string recordId,
             string activeLogPath, double defectSecond, int videoRadius, string promptTitle,
             string systemPrompt, string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
-            string zentaoToken, bool echo = true, bool includeDefectFrame = true)
+            string zentaoToken, bool echo = true, bool includeDefectFrame = true,
+            string testVersion = "", string osVersion = "")
         {
             CapturedLogRecord record = FindLogRecord(targetSerial, recordId, activeLogPath);
             if (record == null) return Result(false, "日志记录不存在或已被删除");
@@ -609,7 +612,8 @@ namespace Iris.Native
                 processMap, outputDirectory, record.StartedAt, record.EndedAt, record.DeviceName,
                 record.Videos, false, defectSecond, videoRadius, submissionSource,
                 previousSubmissionId, zentaoToken, promptTitle, systemPrompt, additionalContext,
-                supplementalImages, annotatedScreenshotData, echo, includeDefectFrame);
+                supplementalImages, annotatedScreenshotData, echo, includeDefectFrame,
+                testVersion, osVersion);
         }
 
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,
@@ -725,7 +729,8 @@ namespace Iris.Native
             bool clearPending, double defectSecond, int videoRadius, string submissionSource,
             string previousSubmissionId, string zentaoToken, string promptTitle, string systemPrompt,
             string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, bool echo, bool includeDefectFrame = true)
+            string annotatedScreenshotData, bool echo, bool includeDefectFrame = true,
+            string testVersion = "", string osVersion = "")
         {
             submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
             if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
@@ -874,7 +879,8 @@ namespace Iris.Native
                     " files=" + String.Join(",", attachments.Select(item => item.Category + ":" + item.Role + ":" +
                         item.FileName + ":" + new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
-                    submissionSource, previousSubmissionId, zentaoToken, prompt, echo, promptTitle);
+                    submissionSource, previousSubmissionId, zentaoToken, prompt, echo, promptTitle,
+                    testVersion, osVersion);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                 {
                     NativeLog.Write("submission rejected id=" + submissionId + " message=" +
@@ -2313,10 +2319,21 @@ namespace Iris.Native
             return prompt.ToString();
         }
 
+        private static string NormalizePreconditionField(string value)
+        {
+            string normalized = (value ?? "").Replace("\r", "").Replace("\n", "").Replace("\0", "").Trim();
+            if (normalized.Length > 64) normalized = normalized.Substring(0, 64).Trim();
+            return normalized;
+        }
+
         private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
             string submissionId, string submissionSource, string previousSubmissionId,
-            string zentaoToken, string prompt, bool echo = true, string templateName = "")
+            string zentaoToken, string prompt, bool echo = true, string templateName = "",
+            string testVersion = "", string osVersion = "")
         {
+            string normalizedTestVersion = NormalizePreconditionField(testVersion);
+            string normalizedOsVersion = NormalizePreconditionField(osVersion);
+            bool hasPrecondition = normalizedTestVersion.Length > 0 && normalizedOsVersion.Length > 0;
             string endpoint = SubmissionEndpoint;
             try
             {
@@ -2337,6 +2354,11 @@ namespace Iris.Native
                     SubmissionTemplate.AddSelection(form, templateName, previousSubmissionId);
                     form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");
                     form.Add(new StringContent(prompt ?? "", Encoding.UTF8), "prompt");
+                    if (hasPrecondition)
+                    {
+                        form.Add(new StringContent(normalizedTestVersion, Encoding.UTF8), "testVersion");
+                        form.Add(new StringContent(normalizedOsVersion, Encoding.UTF8), "osVersion");
+                    }
 
                     foreach (SubmissionAttachment attachment in attachments)
                     {
@@ -2358,6 +2380,14 @@ namespace Iris.Native
                         // 即使服务端后续响应省略了 echo 字段，也保留提交时选择的回显模式，由客户端随任务一并持久化。
                         result["echo"] = echo;
                         result["analysis_endpoint"] = endpoint;
+                        if (hasPrecondition && (!result.ContainsKey("precondition") || result["precondition"] == null))
+                        {
+                            result["precondition"] = new Dictionary<string, object>
+                            {
+                                { "testVersion", normalizedTestVersion },
+                                { "osVersion", normalizedOsVersion }
+                            };
+                        }
                         return result;
                     }
                 }
@@ -2421,7 +2451,8 @@ namespace Iris.Native
         internal Dictionary<string, object> ConfirmAnalysis(string submissionId, string action,
             string requestId, int analysisRevision, string remark, string zentaoToken,
             string requestedEndpoint = "", IEnumerable<string> editedSteps = null,
-            string editedActualResult = null, string editedExpectedResult = null)
+            string editedActualResult = null, string editedExpectedResult = null,
+            Dictionary<string, object> editedPrecondition = null)
         {
             submissionId = (submissionId ?? "").Trim();
             if (!Regex.IsMatch(submissionId, @"^[A-Za-z0-9._:-]{1,128}$"))
@@ -2466,6 +2497,28 @@ namespace Iris.Native
                 if (normalizedEditedExpectedResult.Length > 800)
                     return Result(false, "预期结果最多 800 个字符");
             }
+            Dictionary<string, object> normalizedEditedPrecondition = null;
+            if (action == "create_bug" && editedPrecondition != null)
+            {
+                object rawTestVersion;
+                object rawOsVersion;
+                string editedTest = editedPrecondition.TryGetValue("testVersion", out rawTestVersion)
+                    ? JsonUtil.StringValue(rawTestVersion, "").Trim() : "";
+                string editedOs = editedPrecondition.TryGetValue("osVersion", out rawOsVersion)
+                    ? JsonUtil.StringValue(rawOsVersion, "").Trim() : "";
+                if (editedTest.Length == 0 || editedOs.Length == 0)
+                    return Result(false, "前置条件的测试版本和系统版本需同时填写");
+                if (editedTest.Length > 64 || editedOs.Length > 64)
+                    return Result(false, "前置条件每项最多 64 个字符");
+                if (editedTest.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0 ||
+                    editedOs.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                    return Result(false, "前置条件不能包含换行符");
+                normalizedEditedPrecondition = new Dictionary<string, object>
+                {
+                    { "testVersion", editedTest },
+                    { "osVersion", editedOs }
+                };
+            }
 
             string endpointRoot = SubmissionEndpoint;
             requestedEndpoint = (requestedEndpoint ?? "").Trim();
@@ -2497,6 +2550,7 @@ namespace Iris.Native
                         if (normalizedEditedSteps != null) payload["editedSteps"] = normalizedEditedSteps;
                         if (normalizedEditedActualResult != null) payload["editedActualResult"] = normalizedEditedActualResult;
                         if (normalizedEditedExpectedResult != null) payload["editedExpectedResult"] = normalizedEditedExpectedResult;
+                        if (normalizedEditedPrecondition != null) payload["editedPrecondition"] = normalizedEditedPrecondition;
                     }
                     else payload["remark"] = remark;
                     string json = JsonUtil.CreateSerializer().Serialize(payload);

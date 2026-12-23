@@ -59,9 +59,12 @@ export type SubmissionAnalysis = {
   applicationAttribution?:{packageName?:string;probability:number;reason:string}
   routing?:{action:'create_bug'|'notify_dingtalk';threshold:number;reason:string}
 }
+export type SubmissionPrecondition = { testVersion:string; osVersion:string }
 export type SubmissionResponse = {
   submissionId:string; submissionSource?:'manual_review'|'ai_one_click'|'pc_log'; status:SubmissionStatus
   echo?:boolean
+  precondition?:SubmissionPrecondition|null
+  editedPrecondition?:SubmissionPrecondition|null
   decisionStatus?:'awaiting_confirmation'|'reanalyzing'|'created'|'expired'|string
   analysisRevision?:number; analysisExpiresAt?:string
   duplicate?:boolean; sha256?:string; product?:{id:number;name:string}
@@ -107,6 +110,7 @@ export type SubmissionRetryPayload =
       previousSubmissionId:string
       supplementalImages:SupplementalImage[]
       includeDefectFrame:boolean
+      precondition?:SubmissionPrecondition|null
     }
   | {
       kind:'pc_log'
@@ -116,7 +120,8 @@ export type SubmissionTask = { response:SubmissionResponse; feature:string; sess
 export type SubmissionDraft = {
   recordId:string; sessionPath:string; defectSecond:number; radius:5|10|15|30
   templateId:string; systemPrompt:string; additionalContext:string
-  supplementalImages:SupplementalImage[]; includeDefectFrame?:boolean; updatedAt:number
+  supplementalImages:SupplementalImage[]; includeDefectFrame?:boolean
+  precondition?:SubmissionPrecondition|null; updatedAt:number
 }
 export type NoTicketDetail = { recordId:string; title:string; startedAt:string; response:SubmissionResponse }
 export type EditorInteraction = { kind:'select'|'move'|'resize'|'draw'; origin:Point; selection:Selection|null; handle?:string }

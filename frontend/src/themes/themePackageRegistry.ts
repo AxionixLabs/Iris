@@ -31,7 +31,7 @@ export async function refreshThemeCatalog(force=false){
   const trustedUrl=(value:string)=>{try{const url=new URL(value);return (url.origin==='https://iris-themes.local'||url.origin===location.origin)&&url.pathname.startsWith(prefix)&&!url.search&&!url.hash}catch{return false}}
   if(!trustedUrl(item.bundle.entry)||!item.bundle.styles.every(trustedUrl))continue
   present.add(item.id)
-  if(installed.get(item.id)===item.bundle.hash)continue
+  if(installed.get(item.id)===item.bundle.hash&&themeCatalog[item.id]?.source===item.source)continue
   const bundle=item.bundle
   const builtIn=catalog[item.id]
   themeCatalog[item.id]={...item,preview:item.preview.dark.startsWith('url(')?item.preview:(builtIn?.preview??item.preview)}

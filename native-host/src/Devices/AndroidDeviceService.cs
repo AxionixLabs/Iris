@@ -36,6 +36,8 @@ namespace Iris.Native
             internal string[] Imeis;
             internal DateTime RetryImeiAt;
             internal Dictionary<string, CachedAppVersion> Versions = new Dictionary<string, CachedAppVersion>();
+            internal string[] InstalledNeewerPackages;
+            internal DateTime InstalledPackagesExpires;
             internal string Manufacturer = "";
             internal string Brand = "";
             internal string Model = "";
@@ -709,7 +711,11 @@ namespace Iris.Native
             {
                 DeviceDetails cached;
                 if (deviceDetailsCache.TryGetValue(serial, out cached))
+                {
                     cached.Versions = new Dictionary<string, CachedAppVersion>();
+                    cached.InstalledNeewerPackages = null;
+                    cached.InstalledPackagesExpires = DateTime.MinValue;
+                }
             }
             return Result(true, "测试包安装成功", apkPath);
         }
@@ -790,11 +796,12 @@ namespace Iris.Native
         internal Dictionary<string, object> SubmitMonitorAiAnalysis(string sessionId, double defectSecond,
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
-            string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true)
+            string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true,
+            string testVersion = "", string osVersion = "")
         {
             return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
                 systemPrompt, additionalContext, previousSubmissionId, supplementalImages,
-                annotatedScreenshotData, zentaoToken, echo, includeDefectFrame);
+                annotatedScreenshotData, zentaoToken, echo, includeDefectFrame, testVersion, osVersion);
         }
 
         internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
@@ -805,12 +812,13 @@ namespace Iris.Native
         internal Dictionary<string, object> ConfirmMonitorAnalysis(string submissionId, string action,
             string requestId, int analysisRevision, string remark, string zentaoToken,
             string analysisEndpoint = "", IEnumerable<string> editedSteps = null,
-            string editedActualResult = null, string editedExpectedResult = null)
+            string editedActualResult = null, string editedExpectedResult = null,
+            Dictionary<string, object> editedPrecondition = null)
         {
             return phoneMonitor.ConfirmAnalysis(submissionId, action, requestId, analysisRevision,
                 remark, zentaoToken, requestedEndpoint: analysisEndpoint,
                 editedSteps: editedSteps, editedActualResult: editedActualResult,
-                editedExpectedResult: editedExpectedResult);
+                editedExpectedResult: editedExpectedResult, editedPrecondition: editedPrecondition);
         }
 
         internal Dictionary<string, object> GetLogRecords(string serial)
@@ -832,11 +840,13 @@ namespace Iris.Native
             double defectSecond, int videoRadius, string promptTitle, string systemPrompt,
             string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
-            string zentaoToken, bool echo = true, bool includeDefectFrame = true)
+            string zentaoToken, bool echo = true, bool includeDefectFrame = true,
+            string testVersion = "", string osVersion = "")
         {
             return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
                 videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
-                supplementalImages, annotatedScreenshotData, zentaoToken, echo, includeDefectFrame);
+                supplementalImages, annotatedScreenshotData, zentaoToken, echo, includeDefectFrame,
+                testVersion, osVersion);
         }
 
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,

@@ -264,8 +264,8 @@ namespace Iris.Native
                     foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme"))
                         if (priorityNames.Contains(Path.GetFileNameWithoutExtension(file)))
                             AddBundledTo(file, cacheSnapshot, loadedItems, loadedCache, null);
-                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "online"), cacheSnapshot, loadedItems, loadedCache, null, priorityNames);
-                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "approved"), cacheSnapshot, loadedItems, loadedCache, null, priorityNames);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "online"), "online", cacheSnapshot, loadedItems, loadedCache, null, priorityNames);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "approved"), "imported", cacheSnapshot, loadedItems, loadedCache, null, priorityNames);
                 lock (items)
                 {
                     foreach (var pair in loadedItems) items[pair.Key] = pair.Value;
@@ -296,8 +296,8 @@ namespace Iris.Native
                 if (Directory.Exists(bundledDirectory))
                     foreach (string file in Directory.GetFiles(bundledDirectory, "*.iristheme"))
                         AddBundledTo(file, cacheSnapshot, newItems, newCache, seenFiles);
-                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "online"), cacheSnapshot, newItems, newCache, seenFiles, null);
-                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "approved"), cacheSnapshot, newItems, newCache, seenFiles, null);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "online"), "online", cacheSnapshot, newItems, newCache, seenFiles, null);
+                LoadVerifiedDirectoryTo(Path.Combine(userDirectory, "approved"), "imported", cacheSnapshot, newItems, newCache, seenFiles, null);
                 lock (items)
                 {
                     items.Clear();
@@ -321,12 +321,14 @@ namespace Iris.Native
                     cached.FileLastWriteUtcTicks == info.LastWriteTimeUtc.Ticks &&
                     Directory.Exists(cached.CacheDirectory))
                 {
+                    cached.Item["source"] = "bundled";
                     targetItems[Text(cached.Item, "id")] = cached.Item;
                     targetCache[file] = cached;
                     if (seenFiles != null) seenFiles.Add(file);
                     return;
                 }
                 var item = Read(file);
+                item["source"] = "bundled";
                 string archiveHash = Text(Map(item["bundle"]), "hash");
                 targetItems[Text(item, "id")] = item;
                 targetCache[file] = new CachedBundleEntry
@@ -342,7 +344,7 @@ namespace Iris.Native
             }
             catch (Exception error) { NativeLog.Write("Theme bundle rejected: " + Path.GetFileName(file) + " " + error.Message); }
         }
-        private void LoadVerifiedDirectoryTo(string directory, Dictionary<string, CachedBundleEntry> cacheSnapshot, Dictionary<string, Dictionary<string, object>> targetItems, Dictionary<string, CachedBundleEntry> targetCache, HashSet<string> seenFiles, HashSet<string> nameFilter)
+        private void LoadVerifiedDirectoryTo(string directory, string source, Dictionary<string, CachedBundleEntry> cacheSnapshot, Dictionary<string, Dictionary<string, object>> targetItems, Dictionary<string, CachedBundleEntry> targetCache, HashSet<string> seenFiles, HashSet<string> nameFilter)
         {
             if (!Directory.Exists(directory)) return;
             foreach (string file in Directory.GetFiles(directory, "*.iristheme"))
@@ -361,6 +363,7 @@ namespace Iris.Native
                         cached.SidecarLastWriteUtcTicks == sidecarInfo.LastWriteTimeUtc.Ticks &&
                         Directory.Exists(cached.CacheDirectory))
                     {
+                        cached.Item["source"] = source;
                         targetItems[Text(cached.Item, "id")] = cached.Item;
                         targetCache[file] = cached;
                         if (seenFiles != null) seenFiles.Add(file);
@@ -371,6 +374,7 @@ namespace Iris.Native
                     if (String.Equals(File.ReadAllText(sidecar).Trim(), snapshotHash, StringComparison.OrdinalIgnoreCase))
                     {
                         var item = Read(file, snapshot, snapshotHash);
+                        item["source"] = source;
                         string archiveHash = Text(Map(item["bundle"]), "hash");
                         targetItems[Text(item, "id")] = item;
                         targetCache[file] = new CachedBundleEntry
@@ -453,6 +457,48 @@ namespace Iris.Native
                 File.WriteAllText(target+".sha256", snapshotHash);
                 lock (items) fileCache.Remove(target);
                 Refresh();
+            }
+        }
+        internal object[] DeleteImported(string id)
+        {
+            string normalized = (id ?? "").Trim();
+            if (!Regex.IsMatch(normalized, "^[a-z][a-z0-9-]{0,63}$") || normalized == "none" || normalized == "classic")
+                throw new InvalidOperationException("仅支持删除手动导入的主题");
+            lock (refreshGate)
+            {
+                string approvedBundle = Path.Combine(userDirectory, "approved", normalized + ".iristheme");
+                if (!File.Exists(approvedBundle))
+                    throw new InvalidOperationException("仅支持删除手动导入的主题");
+                string oldHash = "";
+                Dictionary<string, object> existing;
+                lock (items)
+                {
+                    if (items.TryGetValue(normalized, out existing) &&
+                        String.Equals(Text(existing, "source"), "imported", StringComparison.Ordinal))
+                    {
+                        oldHash = Text(Map(existing["bundle"]), "hash");
+                    }
+                }
+                File.Delete(approvedBundle);
+                string approvedHash = approvedBundle + ".sha256";
+                if (File.Exists(approvedHash)) try { File.Delete(approvedHash); } catch { }
+                lock (items) fileCache.Remove(approvedBundle);
+                object[] refreshed = Refresh();
+                if (!String.IsNullOrEmpty(oldHash))
+                {
+                    bool stillReferenced;
+                    lock (items)
+                    {
+                        stillReferenced = items.Values.Any(entry =>
+                            String.Equals(Text(Map(entry["bundle"]), "hash"), oldHash, StringComparison.OrdinalIgnoreCase));
+                    }
+                    if (!stillReferenced)
+                    {
+                        string cacheDir = Path.Combine(CacheRoot, oldHash);
+                        if (Directory.Exists(cacheDir)) try { Directory.Delete(cacheDir, true); } catch { }
+                    }
+                }
+                return refreshed;
             }
         }
         internal byte[] Export(string id,bool developerMode)

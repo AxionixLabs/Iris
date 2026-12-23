@@ -41,6 +41,7 @@ export type ThemeRuntime = {
 }
 export type ThemePackageSummary = Pick<ThemeManifest,'id'|'name'|'description'|'version'> & {
   preview:Record<ThemeTone,string>
+  source?:'bundled'|'online'|'imported'
   bundle?:{hash:string;entry:string;styles:string[]}
 }
 export type OnlineThemeItem = {

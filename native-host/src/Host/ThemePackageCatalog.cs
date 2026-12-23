@@ -53,6 +53,27 @@ namespace Iris.Native
             return Color.FromArgb(44, 46, 52);
         }
 
+        internal Color AccentColor(string selection, string tone)
+        {
+            Dictionary<string, object> manifest;
+            object interactionValue;
+            Dictionary<string, object> interaction;
+            object toneValue;
+            Dictionary<string, object> toneColors;
+            object accentValue;
+            if (TryRead(selection == "none" ? "classic" : selection, out manifest) &&
+                manifest.TryGetValue("interaction", out interactionValue) &&
+                (interaction = interactionValue as Dictionary<string, object>) != null &&
+                interaction.TryGetValue(tone, out toneValue) &&
+                (toneColors = toneValue as Dictionary<string, object>) != null &&
+                toneColors.TryGetValue("accent", out accentValue))
+            {
+                string color = JsonUtil.StringValue(accentValue, "");
+                if (Regex.IsMatch(color, "^#[0-9a-fA-F]{6}$")) return ColorTranslator.FromHtml(color);
+            }
+            return Color.FromArgb(0xDE, 0x76, 0x22);
+        }
+
         internal uint AcrylicTint(string selection, string tone)
         {
             object value;

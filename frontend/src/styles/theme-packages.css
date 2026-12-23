@@ -26,6 +26,36 @@
   align-items:stretch;
   width:100%;
 }
+.scene-theme-card-slot {
+  position:relative;
+  min-width:0;
+  display:flex;
+}
+.scene-theme-delete-btn {
+  position:absolute;
+  top:6px;
+  left:6px;
+  z-index:2;
+  min-height:24px;
+  height:24px;
+  padding:0 6px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity var(--df-control-button-transition-duration) var(--df-control-button-transition-timing);
+}
+.scene-theme-delete-btn:not(.is-confirm) {
+  width:24px;
+  padding:0;
+}
+.scene-theme-card-slot:hover .scene-theme-delete-btn,
+.scene-theme-card-slot:focus-within .scene-theme-delete-btn,
+.scene-theme-card-slot.is-confirming-delete .scene-theme-delete-btn {
+  opacity:1;
+  pointer-events:auto;
+}
 .scene-theme-option {
   display:flex;
   flex-direction:column;

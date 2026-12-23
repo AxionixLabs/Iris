@@ -35,7 +35,8 @@ namespace Iris.Native
         {
             "hotkey", "ai_submission_hotkey", "screenshot_hotkey", "clipboard_hotkey", "clipboard_history_limit",
             "clipboard_history_width", "screenshot_history_height", "window_width", "window_height",
-            "window_opacity", "ui_scale", "theme", "scene_theme", "visual_mode", "screenshot_output_dir", "dev_mode",
+            "window_opacity", "ui_scale", "theme", "scene_theme", "floating_ball_enabled", "floating_ball_side",
+            "floating_ball_y_ratio", "floating_ball_screen", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
             "submission_recording_radius_seconds", "submission_echo", "default_start_tab", "device_assets_enabled",
@@ -107,6 +108,7 @@ namespace Iris.Native
                 case "install_online_theme": return form.InstallOnlineTheme(StringArg(args,0));
                 case "import_theme_package": return form.ImportThemePackage(requestOwner,sessionDebugMode);
                 case "export_theme_package": return form.ExportThemePackage(requestOwner,StringArg(args,0),sessionDebugMode);
+                case "delete_theme_package": return form.DeleteThemePackage(StringArg(args,0));
                 case "get_pc_app_status": return pcLogs.GetAppStatus(StringArg(args, 0));
                 case "get_pc_app_details": return pcEnvironment.GetAppDetails(StringArg(args, 0));
                 case "get_pc_log_files": return pcLogs.GetLogFiles(StringArg(args, 0));
@@ -204,6 +206,14 @@ namespace Iris.Native
                     return DeviceAssetService.Execute(config, devices, zentao, StringArg(args, 0), IntArg(args, 1), DictionaryArg(args, 2));
                 case "get_android_device_info": return devices.GetDeviceInfo(StringArg(args, 0), false);
                 case "get_android_device_imeis": return devices.GetDeviceInfo(StringArg(args, 0), true);
+                case "get_android_submission_precondition":
+                    Dictionary<string, object> precondConfig = config.Get();
+                    object rawPrecondApps;
+                    IEnumerable<Dictionary<string, object>> precondApps =
+                        precondConfig.TryGetValue("android_log_apps", out rawPrecondApps)
+                            ? DictionaryListArg(new[] { rawPrecondApps }, 0)
+                            : null;
+                    return devices.GetSubmissionPrecondition(StringArg(args, 0), StringArg(args, 1), precondApps);
                 case "copy_device_identifier": return clipboard.CopyDeviceIdentifier(StringArg(args, 0));
                 case "get_android_log_apps": return GetAndroidLogApps(StringArg(args, 0));
                 case "get_android_log_records": return devices.GetLogRecords(StringArg(args, 0));
@@ -232,18 +242,21 @@ namespace Iris.Native
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
                     DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()), Arg(args, 9) == null || BoolArg(args, 9));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 9) == null || BoolArg(args, 9),
+                    StringArg(args, 10), StringArg(args, 11));
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), zentao.GetAccessToken(), StringArg(args, 5),
-                    NullableStringListArg(args, 6), NullableStringArg(args, 7), NullableStringArg(args, 8));
+                    NullableStringListArg(args, 6), NullableStringArg(args, 7), NullableStringArg(args, 8),
+                    Arg(args, 9) == null ? null : DictionaryArg(args, 9));
                 case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()), Arg(args, 10) == null || BoolArg(args, 10));
+                    SubmissionEchoEnabled(config.Get()), Arg(args, 10) == null || BoolArg(args, 10),
+                    StringArg(args, 11), StringArg(args, 12));
                 case "submit_screenshot_ai_analysis": return devices.SubmitScreenshotAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3),
                     DictionaryListArg(args, 4), zentao.GetAccessToken(),
@@ -300,6 +313,11 @@ namespace Iris.Native
             return result;
         }
 
+        internal Dictionary<string, object> GetDecoratedConfig()
+        {
+            return GetConfig();
+        }
+
         private Dictionary<string, object> GetConfig()
         {
             Dictionary<string, object> value = config.Get();
@@ -354,6 +372,32 @@ namespace Iris.Native
             if (safe.ContainsKey("ui_scale"))
                 safe["ui_scale"] = DisplayScale.NormalizeUiScaleSetting(
                     JsonUtil.StringValue(safe["ui_scale"], DisplayScale.DefaultUiScale));
+            if (safe.ContainsKey("floating_ball_enabled"))
+                safe["floating_ball_enabled"] = JsonUtil.BoolValue(safe["floating_ball_enabled"], true);
+            if (safe.ContainsKey("floating_ball_side"))
+            {
+                string side = JsonUtil.StringValue(safe["floating_ball_side"], "right").Trim().ToLowerInvariant();
+                safe["floating_ball_side"] = side == "left" ? "left" : "right";
+            }
+            if (safe.ContainsKey("floating_ball_y_ratio"))
+            {
+                object rawRatio = safe["floating_ball_y_ratio"];
+                double ratio = 0.46;
+                if (rawRatio != null)
+                {
+                    double parsed;
+                    if (Double.TryParse(Convert.ToString(rawRatio, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+                        ratio = parsed;
+                }
+                if (Double.IsNaN(ratio) || Double.IsInfinity(ratio)) ratio = 0.46;
+                safe["floating_ball_y_ratio"] = Math.Round(Math.Max(0.08, Math.Min(0.88, ratio)), 4);
+            }
+            if (safe.ContainsKey("floating_ball_screen"))
+            {
+                string screenName = JsonUtil.StringValue(safe["floating_ball_screen"], "").Trim();
+                if (screenName.Length > 128) screenName = screenName.Substring(0, 128);
+                safe["floating_ball_screen"] = screenName;
+            }
             if (safe.ContainsKey("screenshot_output_dir"))
             {
                 safe["screenshot_output_dir"] = screenshot.SetOutputDirectory(JsonUtil.StringValue(safe["screenshot_output_dir"], ""));
@@ -390,6 +434,9 @@ namespace Iris.Native
                 form.ReloadHotkeys();
             if (safe.ContainsKey("analysis_endpoint_mode")) form.ReloadAnalysisEndpoint();
             if (safe.ContainsKey("ui_scale")) form.ReloadUiScale();
+            if (safe.ContainsKey("floating_ball_enabled") || safe.ContainsKey("floating_ball_side") ||
+                safe.ContainsKey("floating_ball_y_ratio") || safe.ContainsKey("floating_ball_screen"))
+                form.ApplyFloatingCapsuleConfig();
             return DecorateConfig(next);
         }
 
@@ -426,6 +473,25 @@ namespace Iris.Native
             value["current_version"] = ApplicationVersion.Current;
             value["ui_scale"] = form.UiScaleSetting;
             value["effective_ui_scale"] = Math.Round(form.EffectiveUiScale, 2);
+            value["floating_ball_enabled"] = value.ContainsKey("floating_ball_enabled")
+                ? JsonUtil.BoolValue(value["floating_ball_enabled"], true) : true;
+            string ballSide = value.ContainsKey("floating_ball_side")
+                ? JsonUtil.StringValue(value["floating_ball_side"], "right").Trim().ToLowerInvariant() : "right";
+            value["floating_ball_side"] = ballSide == "left" ? "left" : "right";
+            double ballRatio = 0.46;
+            if (value.ContainsKey("floating_ball_y_ratio") && value["floating_ball_y_ratio"] != null)
+            {
+                double parsedRatio;
+                if (Double.TryParse(Convert.ToString(value["floating_ball_y_ratio"], CultureInfo.InvariantCulture),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out parsedRatio) &&
+                    !Double.IsNaN(parsedRatio) && !Double.IsInfinity(parsedRatio))
+                {
+                    ballRatio = Math.Max(0.08, Math.Min(0.88, parsedRatio));
+                }
+            }
+            value["floating_ball_y_ratio"] = Math.Round(ballRatio, 4);
+            value["floating_ball_screen"] = value.ContainsKey("floating_ball_screen")
+                ? JsonUtil.StringValue(value["floating_ball_screen"], "").Trim() : "";
             value.Remove("debug_mode_unlocked");
             value["debug_version_editable"] = sessionDebugMode;
             object rawSeparateScreen;

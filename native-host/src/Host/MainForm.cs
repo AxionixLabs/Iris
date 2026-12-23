@@ -100,6 +100,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private readonly bool selfTest;
         private readonly bool packagedApplication;
         private NotifyIcon trayIcon;
+        private FloatingCapsuleForm floatingCapsule;
+        private bool deviceMonitorActive;
+        private bool deviceRecordingActive;
+        private int trackedAnalyzingCount;
+        private int trackedPendingConfirmationCount;
         private IDesktopNotificationService feedbackNotifications;
         private IDesktopNotificationService deviceNotifications;
         private bool notificationServiceUnavailable;
@@ -191,6 +196,16 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             };
             devices.DeviceTasksChanged += delegate(Dictionary<string, object> state)
             {
+                bool monitorActive = false;
+                bool recordingActive = false;
+                if (state != null)
+                {
+                    Dictionary<string, object> monitor = Get(state, "monitor") as Dictionary<string, object>;
+                    Dictionary<string, object> recording = Get(state, "recording") as Dictionary<string, object>;
+                    monitorActive = monitor != null && JsonUtil.BoolValue(Get(monitor, "active"), false);
+                    recordingActive = recording != null && JsonUtil.BoolValue(Get(recording, "active"), false);
+                }
+                UpdateDeviceActivityIndicators(monitorActive, recordingActive);
                 PostScreenMirrorMessage(new Dictionary<string, object>
                 {
                     { "kind", "device-tools-changed" },
@@ -969,6 +984,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 ReloadHotkeys();
             }
             if (!previewUpdate) SetupTray();
+            if (!previewUpdate && !selfTest) EnsureFloatingCapsule();
             if (awaitingUpdateStartup)
             {
                 Execute(@"(function(){
@@ -1266,6 +1282,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     String.Equals(method, "device_asset_request", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_device_info", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_device_imeis", StringComparison.Ordinal) ||
+                    String.Equals(method, "get_android_submission_precondition", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
                     String.Equals(method, "get_android_log_records", StringComparison.Ordinal) ||
                     String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
@@ -1336,6 +1353,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                         JsonUtil.StringValue(Get(webViewDialogContexts[existingId], "selected_device_serial"), "")))
                 {
                     existing.ShowAndActivate();
+                    if (IsMonitorDialogType(type)) RefreshFloatingCapsuleStatus();
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
                 }
                 else
@@ -1353,6 +1371,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (String.Equals(type, "screenshot", StringComparison.OrdinalIgnoreCase))
                 dialog.PrepareScreenshot(JsonUtil.StringValue(Get(pendingScreenshot, "capture_id"), ""), pendingScreenshotCapture);
             else dialog.ShowAndActivate();
+            if (IsMonitorDialogType(type)) RefreshFloatingCapsuleStatus();
             return new Dictionary<string, object> { { "ok", true }, { "dialog_id", dialog.DialogId } };
         }
 
@@ -1412,9 +1431,17 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Dictionary<string, object> message = new Dictionary<string, object> { { "kind", kind } };
             if (kind == "submission-task-changed")
             {
-                message["task"] = Get(value, "task");
+                object taskObj = Get(value, "task");
+                message["task"] = taskObj;
                 string replaceId = JsonUtil.StringValue(Get(value, "replace_submission_id"), "");
                 if (replaceId.Length > 0) message["replace_submission_id"] = replaceId;
+            }
+            else if (kind == "submission-status-summary")
+            {
+                UpdateSubmissionStatusSummary(
+                    JsonUtil.IntValue(Get(value, "analyzing_count"), 0),
+                    JsonUtil.IntValue(Get(value, "pending_confirmation_count"), 0));
+                return new Dictionary<string, object> { { "ok", true } };
             }
             else if (kind == "submission-refresh-requested")
                 message["submission_id"] = JsonUtil.StringValue(Get(value, "submission_id"), "");
@@ -1527,6 +1554,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 webViewDialogParents.Remove(dialog.DialogId);
                 webViewDialogResultSent.Remove(dialog.DialogId);
             }
+            if (IsMonitorDialogType(dialog.DialogType))
+                RefreshFloatingCapsuleStatus();
             if (dialog.DialogType == "screenshot" && pendingScreenshotCapture != null &&
                 pendingScreenshotCapture.Id == dialog.ScreenshotCaptureId)
                 CloseScreenshot(true);
@@ -2027,6 +2056,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 screenshotStartupTimer = Stopwatch.StartNew();
                 NativeLog.Write("capture screenshot");
                 screenshotActive = true;
+                if (floatingCapsule != null) floatingCapsule.SetScreenshotHidden(true);
                 pendingScreenshotCapture = screenshot.CaptureDesktop();
                 pendingScreenshot = pendingScreenshotCapture.Metadata();
                 NativeLog.Write("screenshot captured elapsed_ms=" + screenshotStartupTimer.ElapsedMilliseconds);
@@ -2040,6 +2070,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 NativeLog.Write("capture screenshot failed: " + exception);
                 screenshotActive = false;
+                if (floatingCapsule != null) floatingCapsule.SetScreenshotHidden(false);
                 pendingScreenshot = null;
                 HideScreenshotWindows();
                 ReleaseScreenshotCapture();
@@ -2177,6 +2208,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (!screenshotActive) return new Dictionary<string, object> { { "ok", true } };
             HideScreenshotWindows();
             screenshotActive = false;
+            if (floatingCapsule != null) floatingCapsule.SetScreenshotHidden(false);
             pendingScreenshot = null;
             ReleaseScreenshotCapture();
             if (screenshotStartupTimer != null) screenshotStartupTimer.Stop();
@@ -2796,6 +2828,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             if (!IsHandleCreated) return;
             ApplyCurrentBackdropCore();
             RefreshBackdropSurface();
+            UpdateFloatingCapsuleTheme();
         }
 
         private void RefreshBackdropSurface()
@@ -2887,7 +2920,38 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             foreach(var window in webViewDialogs.Values.ToArray())if(window.CoreWebView!=null)window.CoreWebView.PostWebMessageAsJson(updated);
             if(!reapplyBackdrop)return;
             ApplyCurrentBackdrop();
+            UpdateFloatingCapsuleTheme();
             foreach(var window in webViewDialogs.Values.ToArray())window.ApplyNativeWindowChrome();
+        }
+
+        internal object DeleteThemePackage(string id)
+        {
+            if (InvokeRequired) return Invoke(new Func<object>(() => DeleteThemePackage(id)));
+            try
+            {
+                object[] items = themePackages.Bundles.DeleteImported(id);
+                string currentScene = JsonUtil.StringValue(ConfigValue("scene_theme"), "none");
+                bool fallbackToClassic = false;
+                if (!String.Equals(currentScene, "none", StringComparison.Ordinal) &&
+                    !String.Equals(currentScene, "classic", StringComparison.Ordinal) &&
+                    !themePackages.IsAvailable(currentScene))
+                {
+                    fallbackToClassic = true;
+                    config.Update(new Dictionary<string, object> { { "scene_theme", "none" } });
+                    PostConfigChanged(router.GetDecoratedConfig(), true);
+                }
+                NotifyThemePackagesChanged();
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "items", items },
+                    { "fallback_to_classic", fallbackToClassic }
+                };
+            }
+            catch (Exception error)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "message", error.Message } };
+            }
         }
 
         internal object ExportThemePackage(Form owner,string id,bool debugMode)
@@ -2914,6 +2978,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         internal Color ThemeWindowColor
         {
             get { return themePackages.WindowColor(JsonUtil.StringValue(ConfigValue("scene_theme"), "none"),
+                JsonUtil.StringValue(ConfigValue("theme"), "dark")); }
+        }
+
+        internal Color ThemeAccentColor
+        {
+            get { return themePackages.AccentColor(JsonUtil.StringValue(ConfigValue("scene_theme"), "none"),
                 JsonUtil.StringValue(ConfigValue("theme"), "dark")); }
         }
 
@@ -3299,6 +3369,17 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             ContextMenuStrip menu = new ContextMenuStrip();
             menu.Items.Add("打开 Iris", null, delegate { ShowMainWindow(); });
             menu.Items.Add("剪贴板历史", null, delegate { ShowClipboardWindow(); });
+            ToolStripMenuItem capsuleMenuItem = new ToolStripMenuItem("桌面悬浮球");
+            capsuleMenuItem.Click += delegate
+            {
+                bool currentEnabled = ConfigBool("floating_ball_enabled", true);
+                SetFloatingCapsuleEnabled(!currentEnabled);
+            };
+            menu.Items.Add(capsuleMenuItem);
+            menu.Opening += delegate
+            {
+                capsuleMenuItem.Checked = ConfigBool("floating_ball_enabled", true);
+            };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { QuitApplication(); });
             trayIcon = new NotifyIcon();
@@ -3328,6 +3409,222 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 ReloadHotkeys();
             };
             timer.Start();
+        }
+
+        private FloatingCapsuleTheme BuildFloatingCapsuleTheme()
+        {
+            if (SystemInformation.HighContrast)
+            {
+                return new FloatingCapsuleTheme
+                {
+                    DarkMode = SystemColors.Window.GetBrightness() < 0.5f,
+                    Surface = SystemColors.Window,
+                    Border = SystemColors.WindowText,
+                    Text = SystemColors.WindowText,
+                    MutedText = SystemColors.GrayText,
+                    HoverBg = Color.FromArgb(48, SystemColors.Highlight.R, SystemColors.Highlight.G, SystemColors.Highlight.B),
+                    Accent = SystemColors.Highlight
+                };
+            }
+            bool dark = String.Equals(JsonUtil.StringValue(ConfigValue("theme"), "dark"), "dark", StringComparison.OrdinalIgnoreCase);
+            Color baseColor = ThemeWindowColor;
+            Color accent = ThemeAccentColor;
+            return new FloatingCapsuleTheme
+            {
+                DarkMode = dark,
+                Surface = Color.FromArgb(dark ? 232 : 242, baseColor.R, baseColor.G, baseColor.B),
+                Border = dark ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(38, 15, 23, 42),
+                Text = dark ? Color.FromArgb(245, 232, 236, 248) : Color.FromArgb(245, 31, 41, 55),
+                MutedText = dark ? Color.FromArgb(210, 154, 167, 194) : Color.FromArgb(210, 100, 116, 139),
+                HoverBg = dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(18, 15, 23, 42),
+                Accent = accent
+            };
+        }
+
+        private void EnsureFloatingCapsule()
+        {
+            if (quitting || IsDisposed || previewUpdate || selfTest) return;
+            if (floatingCapsule == null)
+            {
+                floatingCapsule = new FloatingCapsuleForm(
+                    delegate { if (!awaitingUpdateStartup) CaptureScreenshot(true); },
+                    delegate { if (!awaitingUpdateStartup) ShowClipboardWindow(); },
+                    delegate { if (!awaitingUpdateStartup) ShowAiSubmissionWindow(); },
+                    ToggleMainWindowFromCapsule,
+                    UpdateFloatingCapsuleDock,
+                    delegate { SetFloatingCapsuleEnabled(false); },
+                    QuitApplication,
+                    delegate
+                    {
+                        if (!awaitingUpdateStartup && ready && !screenshotActive)
+                            OpenWebViewDialog("submission-records", new Dictionary<string, object>());
+                    });
+            }
+            Dictionary<string, object> initialToolState = devices.GetState() as Dictionary<string, object>;
+            if (initialToolState != null)
+            {
+                Dictionary<string, object> monitor = Get(initialToolState, "monitor") as Dictionary<string, object>;
+                Dictionary<string, object> recording = Get(initialToolState, "recording") as Dictionary<string, object>;
+                deviceMonitorActive = monitor != null && JsonUtil.BoolValue(Get(monitor, "active"), false);
+                deviceRecordingActive = recording != null && JsonUtil.BoolValue(Get(recording, "active"), false);
+            }
+            floatingCapsule.ApplyTheme(BuildFloatingCapsuleTheme());
+            ApplyFloatingCapsuleConfig();
+            RefreshFloatingCapsuleStatus();
+        }
+
+        internal void ApplyFloatingCapsuleConfig()
+        {
+            if (quitting || IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(ApplyFloatingCapsuleConfig)); } catch { }
+                return;
+            }
+            if (floatingCapsule == null)
+            {
+                if (!ready || previewUpdate || selfTest) return;
+                EnsureFloatingCapsule();
+                return;
+            }
+            bool enabled = ConfigBool("floating_ball_enabled", true);
+            string side = JsonUtil.StringValue(ConfigValue("floating_ball_side"), "right");
+            double ratio = 0.46;
+            object rawRatio = ConfigValue("floating_ball_y_ratio");
+            if (rawRatio != null)
+            {
+                double parsed;
+                if (Double.TryParse(Convert.ToString(rawRatio, System.Globalization.CultureInfo.InvariantCulture),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out parsed) &&
+                    !Double.IsNaN(parsed) && !Double.IsInfinity(parsed))
+                {
+                    ratio = parsed;
+                }
+            }
+            string screenName = JsonUtil.StringValue(ConfigValue("floating_ball_screen"), "");
+            floatingCapsule.ApplyConfig(enabled, side, ratio, screenName);
+        }
+
+        private void UpdateFloatingCapsuleTheme()
+        {
+            if (floatingCapsule == null || quitting || IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(UpdateFloatingCapsuleTheme)); } catch { }
+                return;
+            }
+            floatingCapsule.ApplyTheme(BuildFloatingCapsuleTheme());
+        }
+
+        private void ToggleMainWindowFromCapsule()
+        {
+            if (quitting || IsDisposed) return;
+            if (Visible && WindowState != FormWindowState.Minimized && NativeMethods.GetForegroundWindow() == Handle)
+                HideIris();
+            else
+                ShowMainWindow();
+        }
+
+        private void UpdateFloatingCapsuleDock(string side, double ratio, string screenName)
+        {
+            if (quitting || IsDisposed) return;
+            string safeSide = String.Equals(side, "left", StringComparison.OrdinalIgnoreCase) ? "left" : "right";
+            double safeRatio = Math.Round(Math.Max(0.08, Math.Min(0.88, ratio)), 4);
+            string safeScreen = (screenName ?? "").Trim();
+            if (safeScreen.Length > 128) safeScreen = safeScreen.Substring(0, 128);
+            config.Update(new Dictionary<string, object>
+            {
+                { "floating_ball_side", safeSide },
+                { "floating_ball_y_ratio", safeRatio },
+                { "floating_ball_screen", safeScreen }
+            });
+            PostConfigChanged(router.GetDecoratedConfig(), false);
+        }
+
+        private void SetFloatingCapsuleEnabled(bool enabled)
+        {
+            if (quitting || IsDisposed) return;
+            config.Update(new Dictionary<string, object> { { "floating_ball_enabled", enabled } });
+            ApplyFloatingCapsuleConfig();
+            PostConfigChanged(router.GetDecoratedConfig(), false);
+        }
+
+        private void UpdateDeviceActivityIndicators(bool monitorActive, bool recordingActive)
+        {
+            if (quitting || IsDisposed) return;
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action(delegate { UpdateDeviceActivityIndicators(monitorActive, recordingActive); })); } catch { }
+                return;
+            }
+            if (deviceMonitorActive == monitorActive && deviceRecordingActive == recordingActive) return;
+            deviceMonitorActive = monitorActive;
+            deviceRecordingActive = recordingActive;
+            RefreshFloatingCapsuleStatus();
+        }
+
+        private static bool IsMonitorDialogType(string dialogType)
+        {
+            return String.Equals(dialogType, "monitor-report", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(dialogType, "monitor-confirm", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool HasOpenMonitorDialog()
+        {
+            foreach (WebViewDialogForm dialog in webViewDialogs.Values)
+            {
+                if (dialog == null || dialog.IsDisposed) continue;
+                if (IsMonitorDialogType(dialog.DialogType))
+                    return true;
+            }
+            return false;
+        }
+
+        private void UpdateSubmissionStatusSummary(int analyzingCount, int pendingConfirmationCount)
+        {
+            if (quitting || IsDisposed) return;
+            int nextAnalyzing = Math.Max(0, analyzingCount);
+            int nextPending = Math.Max(0, pendingConfirmationCount);
+            Action update = delegate
+            {
+                if (quitting || IsDisposed) return;
+                if (trackedAnalyzingCount == nextAnalyzing && trackedPendingConfirmationCount == nextPending) return;
+                trackedAnalyzingCount = nextAnalyzing;
+                trackedPendingConfirmationCount = nextPending;
+                RefreshFloatingCapsuleStatus();
+            };
+            if (IsHandleCreated && InvokeRequired)
+            {
+                try { BeginInvoke(update); } catch { }
+            }
+            else
+            {
+                update();
+            }
+        }
+
+        private void RefreshFloatingCapsuleStatus()
+        {
+            if (floatingCapsule == null || quitting || IsDisposed) return;
+            int pendingCount = trackedPendingConfirmationCount;
+            bool analyzing = trackedAnalyzingCount > 0;
+            bool aiAvailable = deviceMonitorActive || HasOpenMonitorDialog();
+            if (pendingCount > 0)
+            {
+                floatingCapsule.ApplyStatus(FloatingCapsuleStatusKind.PendingConfirmation, "待回显 (" + pendingCount + ")", aiAvailable);
+            }
+            else if (analyzing)
+            {
+                floatingCapsule.ApplyStatus(FloatingCapsuleStatusKind.Analyzing, "AI 分析中", aiAvailable);
+            }
+            else if (deviceMonitorActive || deviceRecordingActive)
+            {
+                floatingCapsule.ApplyStatus(FloatingCapsuleStatusKind.Recording, "录屏进行中", aiAvailable);
+            }
+            else
+            {
+                floatingCapsule.ApplyStatus(FloatingCapsuleStatusKind.Idle, "Iris 就绪", aiAvailable);
+            }
         }
 
         private void OnFormClosing(object sender, FormClosingEventArgs args)
@@ -3393,6 +3690,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 trayIcon.Visible = false;
                 trayIcon.Dispose();
                 trayIcon = null;
+            }
+            if (floatingCapsule != null)
+            {
+                try { floatingCapsule.Dispose(); } catch { }
+                floatingCapsule = null;
             }
             DisposeAetherBrowser();
             foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())

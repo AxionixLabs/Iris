@@ -71,7 +71,9 @@ const teleprompterLogFiles = [
 const initialConfig = {
   hotkey:'ctrl+shift+space', ai_submission_hotkey:'ctrl+shift+b', screenshot_hotkey:'ctrl+`',
   clipboard_hotkey:'ctrl+shift+v', startup_enabled:false, clipboard_history_limit:100,
-  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, ui_scale:'auto', effective_ui_scale:1, theme:'dark', scene_theme:'none', screenshot_output_dir:'D:\\Iris Demo\\Screenshots',
+  clipboard_history_width:100, screenshot_history_height:100, window_opacity:0, ui_scale:'auto', effective_ui_scale:1, theme:'dark', scene_theme:'none',
+  floating_ball_enabled:true, floating_ball_side:'right', floating_ball_y_ratio:0.46, floating_ball_screen:'',
+  screenshot_output_dir:'D:\\Iris Demo\\Screenshots',
   default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
@@ -253,6 +255,16 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async get_android_device_info(serial:string) {
       await delay()
       return {ok:true as const,foreground_app:serial===devices[0].serial?{package:'com.neewer.home',version:'3.2.1'}:null}
+    },
+    async get_android_submission_precondition(serial:string,templateName:string) {
+      await delay(50)
+      const name = String(templateName||'').trim().toLowerCase()
+      if (!serial || !name.includes('home')) return {ok:true,matched:false}
+      const device = devices.find(item=>item.serial===serial)
+      if (!device?.android_version) return {ok:true,matched:false}
+      const model = String(device.model||'').trim()
+      const osLabel = `Android ${device.android_version}`
+      return {ok:true,matched:true,packageName:'com.neewer.home',testVersion:'3.2.1',osVersion:model?`${model} / ${osLabel}`:osLabel}
     },
     async get_android_device_imeis(serial:string) {
       await delay()

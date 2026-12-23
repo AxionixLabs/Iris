@@ -12,6 +12,7 @@ export type ThemeBundleApi={
  install_online_theme:(id:string)=>Promise<{ok:boolean;id?:string;version?:string;hash?:string;items?:import('../themes/types').ThemePackageSummary[];message?:string}>
  import_theme_package:()=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
  export_theme_package:(id:string)=>Promise<{ok:boolean;cancelled?:boolean;message?:string}>
+ delete_theme_package:(id:string)=>Promise<{ok:boolean;items?:import('../themes/types').ThemePackageSummary[];fallback_to_classic?:boolean;message?:string}>
 }
 export type ReleaseTokenSettings = {ok:boolean;configured?:boolean;source?:'saved'|'environment'|'none';message?:string}
 export type ReleaseNativeApi = {
@@ -46,7 +47,7 @@ export type AndroidDeviceInfo = {
 export type DeviceAsset = {
   id:string; systemAssetId:string; version:number; category:string; createdAt:string
   brand?:string;model?:string;osVersion?:string;internalUse?:string
-  userId?:string;borrowType?:string;borrowedAt?:string;dueDate?:string;overdueDays?:number;isOverdue?:boolean
+  userId?:string;userName?:string;borrowType?:string;borrowedAt?:string;dueDate?:string;overdueDays?:number;isOverdue?:boolean
 }
 export type AssetAction =
   | {action:'lookup';imei:string}
@@ -63,6 +64,7 @@ type DeviceInfoApi = {
   device_asset_request:(serial:string,revision:number,action:AssetAction)=>Promise<AssetResponse>
   get_android_device_imeis:(serial:string)=>Promise<{ok:true;imeis:string[]}|{ok:false;message:string}>
   get_android_device_info:(serial:string)=>Promise<({ok:true}&AndroidDeviceInfo)|{ok:false;message:string}>
+  get_android_submission_precondition:(serial:string,templateName:string)=>Promise<{ok:boolean;matched:boolean;packageName?:string;testVersion?:string;osVersion?:string}>
   copy_device_identifier:(value:string)=>Promise<{ok:boolean}>
 }
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<DeviceInfoApi & ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
@@ -75,6 +77,7 @@ export type WorkflowEvent =
   | {kind:'submission-refresh-state';submission_ids:string[]}
   | {kind:'submission-retry-requested';submission_id:string}
   | {kind:'submission-retry-state';submission_ids:string[]}
+  | {kind:'submission-status-summary';analyzing_count:number;pending_confirmation_count:number}
   | {kind:'device-log-records-changed';device_serial:string}
 export type HostVisibilityState = {visible:boolean;app_focused?:boolean;revision?:number}
 export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}

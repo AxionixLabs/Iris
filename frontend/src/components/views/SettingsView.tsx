@@ -7,7 +7,7 @@ import {themePackages,themePreviewVariables,normalizeThemePackage} from '../../t
 import type {OnlineThemeItem} from '../../themes/types'
 import {ReleaseTokenSetting} from '../ReleaseTokenSetting'
 import {ThemeBundleActions} from '../ThemeBundleActions'
-import {useState,useSyncExternalStore,type CSSProperties} from 'react'
+import {useEffect,useState,useSyncExternalStore,type CSSProperties} from 'react'
 import {subscribeThemeCatalog,themeCatalogRevision} from '../../themes/themePackageRegistry'
 import { Camera, Check, ChevronDown, ChevronRight, Clipboard, Command, Download, Eye, EyeOff, FolderOpen, Globe2, Moon, PackageSearch, Plus, Power, RefreshCw, Save, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Type, Video } from '../../themes/icons'
 
@@ -16,7 +16,8 @@ type SettingsViewModel = Record<string, any>
 
 export function SettingsView({model}:{model:SettingsViewModel}) {
   useSyncExternalStore(subscribeThemeCatalog,themeCatalogRevision)
-  const {applyingThemeId,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme,appliedScene}=model
+  const {applyingThemeId,deletingThemeId,deleteImportedTheme,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme,appliedScene}=model
+  const [confirmDeleteThemeId,setConfirmDeleteThemeId]=useState('')
   const [assetSaving,setAssetSaving]=useState(false)
   const toggleAssets=async(enabled:boolean)=>{
     setAssetSaving(true)
@@ -40,6 +41,7 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
         name: local.name,
         description: local.description,
         installed: true as const,
+        imported: local.source === 'imported',
         hasUpdate,
         size: remote?.size || 0,
       }
@@ -51,14 +53,16 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
       name: remote.name,
       description: remote.description,
       installed: false as const,
+      imported: false,
       hasUpdate: false,
       size: remote.size,
       previewUrl: remote.previewUrls?.[appliedTheme==='light'?'light':'dark'] || remote.previewUrl || '',
     }))
-  const themeCards:Array<{id:string;name:string;description:string;installed:boolean;hasUpdate:boolean;size:number;previewUrl?:string}> = [...installedCards, ...remoteOnlyCards]
+  const themeCards:Array<{id:string;name:string;description:string;installed:boolean;imported:boolean;hasUpdate:boolean;size:number;previewUrl?:string}> = [...installedCards, ...remoteOnlyCards]
   const installingId = String(onlineThemes?.installingId || '')
-  const themePickerBusy = !!sceneThemeBusy || !!installingId
+  const themePickerBusy = !!sceneThemeBusy || !!installingId || !!deletingThemeId
   const { settingsSection, setSettingsSection, config, changeTheme, updateFontSetting, formatFileSize, separateScreenBusy, changeSeparateScreenMode, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages } = model as any
+  useEffect(()=>{if(settingsSection!=='appearance')setConfirmDeleteThemeId('')},[settingsSection])
   const updateButtonLabels: Record<string,string> = {
     checking: '检查中',
     downloading: updateState.total_bytes>0?`下载中 ${updateState.progress}%`:'下载中',
@@ -84,6 +88,11 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                   <button data-control="listItem" type="button" className={appliedTheme==='dark'?'theme-option active':''} onClick={()=>void changeTheme('dark')}><Moon size={14}/>暗色</button>
                   <button data-control="listItem" type="button" className={appliedTheme==='light'?'theme-option active':''} onClick={()=>void changeTheme('light')}><Sun size={14}/>亮色</button>
                 </div></div>
+                <label className="setting-row"><div><b>桌面悬浮球</b><span>贴边常驻桌面，移入或点击展开截图、剪贴板与 AI 提单快捷入口</span></div><input type="checkbox" role="switch" aria-label="桌面悬浮球" checked={config.floating_ball_enabled!==false} onChange={event=>void saveConfig({floating_ball_enabled:event.target.checked})}/></label>
+                {config.floating_ball_enabled!==false&&<div className="setting-row"><div><b>悬浮球贴边位置</b><span>可直接在桌面拖动悬浮球跨边切换</span></div><div className="theme-switch" role="group" aria-label="悬浮球贴边位置">
+                  <button data-control="listItem" type="button" className={(config.floating_ball_side||'right')==='left'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({floating_ball_side:'left'})}>左侧</button>
+                  <button data-control="listItem" type="button" className={(config.floating_ball_side||'right')!=='left'?'theme-option active':'theme-option'} onClick={()=>void saveConfig({floating_ball_side:'right'})}>右侧</button>
+                </div></div>}
                 {config.debug_version_editable&&<div className="setting-row"><div><b>界面缩放</b><span>{String(config.ui_scale||'auto')==='auto'?`按屏幕分辨率自动适配（当前 ${Math.round((Number(config.effective_ui_scale)||1)*100)}%）`:'应用到主窗口与独立弹窗，切换后立即生效'}</span></div><div className="theme-switch" role="group" aria-label="界面缩放">
                   {[
                     {value:'auto',label:'自动'},
@@ -107,8 +116,13 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                       const active = card.installed && selectedTheme===card.id
                       const downloading = installingId===card.id
                       const applying = applyingThemeId===card.id
-                      const pending = downloading||applying
-                      return <button data-control="card" key={card.id} type="button" title={card.description} className={active?'scene-theme-option active':'scene-theme-option'} aria-pressed={active} aria-busy={pending||undefined} aria-disabled={themePickerBusy||undefined} disabled={themePickerBusy} onClick={()=>void selectSceneThemeCard(card.id,!card.installed,card.hasUpdate)}>
+                      const deleting = deletingThemeId===card.id
+                      const confirmingDelete = confirmDeleteThemeId===card.id
+                      const pending = downloading||applying||deleting
+                      return <div className={`scene-theme-card-slot${confirmingDelete?' is-confirming-delete':''}`} key={card.id}
+                        onMouseLeave={()=>{if(confirmingDelete&&!deleting)setConfirmDeleteThemeId('')}}
+                        onKeyDown={event=>{if(event.key==='Escape'&&confirmingDelete){event.stopPropagation();setConfirmDeleteThemeId('')}}}>
+                        <button data-control="card" type="button" title={card.description} className={active?'scene-theme-option active':'scene-theme-option'} aria-pressed={active} aria-busy={pending||undefined} aria-disabled={themePickerBusy||undefined} disabled={themePickerBusy} onClick={()=>void selectSceneThemeCard(card.id,!card.installed,card.hasUpdate)}>
                         {card.installed ? (
                           <i className={pending?'scene-theme-swatch is-'+card.id+' is-downloading':'scene-theme-swatch is-'+card.id} style={themePreviewVariables(card.id,appliedTheme)} aria-hidden="true">
                             {pending && (
@@ -116,7 +130,7 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                                 <Loading/>
                               </span>
                             )}
-                            {pending ? <em className="scene-theme-badge">{applying?'应用中':'下载中'}</em> : card.hasUpdate ? <em className="scene-theme-badge">可更新</em> : null}
+                            {pending ? <em className="scene-theme-badge">{deleting?'删除中':applying?'应用中':'下载中'}</em> : card.hasUpdate ? <em className="scene-theme-badge">可更新</em> : null}
                           </i>
                         ) : card.previewUrl ? (
                           <i className={downloading?'scene-theme-swatch is-remote-preview is-downloading':'scene-theme-swatch is-remote-preview'} style={{'--df-region-page':`url(${JSON.stringify(card.previewUrl)}) center / cover no-repeat, var(--df-color-inset)`} as CSSProperties} aria-hidden="true">
@@ -142,6 +156,10 @@ export function SettingsView({model}:{model:SettingsViewModel}) {
                             : null}
                         </div>
                       </button>
+                      {card.installed&&card.imported&&!pending&&(confirmingDelete
+                        ? <Button variant="deleteConfirm" type="button" className="scene-theme-delete-btn is-confirm" disabled={themePickerBusy} aria-label={`确认删除${card.name}主题`} onClick={event=>{event.stopPropagation();setConfirmDeleteThemeId('');void deleteImportedTheme(card.id)}}>确认删除</Button>
+                        : <Button iconOnly variant="delete" type="button" className="scene-theme-delete-btn" disabled={themePickerBusy} title={`删除已导入主题「${card.name}」`} aria-label={`删除${card.name}主题`} onClick={event=>{event.stopPropagation();setConfirmDeleteThemeId(card.id)}}><Trash2 size={13}/></Button>)}
+                      </div>
                     })}
                   </div>
                 </div>

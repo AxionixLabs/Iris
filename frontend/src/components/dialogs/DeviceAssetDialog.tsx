@@ -40,7 +40,8 @@ function DeviceAssetDialog({device,close}:{device:AndroidDevice;close:()=>void})
   const [success,setSuccess]=useState('')
   const serial=device.hardware_serial||(!device.serial.includes(':')&&!device.serial.endsWith('._adb-tls-connect._tcp')?device.serial:'')
   const serialValid=/^[a-zA-Z0-9._:-]{4,64}$/.test(serial)&&!/^unknown$/i.test(serial)
-  const borrowed=!!asset?.userId
+  const borrowerName=asset?.userName?.trim()
+  const borrowed=!!(asset?.userId||borrowerName)
   const saving=stage==='saving'
   const confirming=stage==='confirm'||saving
   const action=asset?'登记归还':'上报设备'
@@ -160,7 +161,7 @@ function DeviceAssetDialog({device,close}:{device:AndroidDevice;close:()=>void})
         <Field name="内部用途" value={asset.internalUse}/>
         <Field name="登记时间" value={asset.createdAt?.slice(0,10)}/>
         {borrowed&&<>
-          <Field name="借用人员" value={asset.userId}/>
+          <Field name="借用人员" value={borrowerName||'未提供'}/>
           <Field name="借用类型" value={asset.borrowType==='external'?'外借':asset.borrowType==='internal'?'内借':asset.borrowType}/>
           <Field name="借用日期" value={asset.borrowedAt}/>
           <Field name="应还日期" value={asset.dueDate}/>

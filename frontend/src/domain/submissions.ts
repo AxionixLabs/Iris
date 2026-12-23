@@ -2,7 +2,7 @@
  * 提单任务领域规则模块：包含状态归一化、响应版本合并、PC/移动端人工确认校验、
  * 本地草稿与任务持久化以及状态文案映射。
  */
-import type { PcZentaoUser, PendingSubmissionDecision, SubmissionDraft, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
+import type { PcZentaoUser, PendingSubmissionDecision, SubmissionDraft, SubmissionPrecondition, SubmissionResponse, SubmissionStatus, SubmissionTask, SupplementalImage, SupplementalImageRole } from './types'
 import {reconcileSubmissionWait} from './submissionWait.ts'
 
 /** 仍处于进行中、需要前端持续轮询的任务状态集合。 */
@@ -75,8 +75,20 @@ export const requiresSubmissionConfirmation = (response:SubmissionResponse):bool
     (response.decisionStatus!=='created' && response.decisionStatus!=='expired')) &&
   (response.status==='awaiting_confirmation'||response.decisionStatus==='awaiting_confirmation')
 
+/** 归一化前置条件对象；仅当测试版本与系统版本同时非空时返回有效对象，否则返回 null。 */
+export const normalizeSubmissionPrecondition = (raw:any):SubmissionPrecondition|null => {
+  if (!raw || typeof raw !== 'object') return null
+  const testVersion = String(raw.testVersion ?? raw.test_version ?? '').replace(/[\r\n\0]/g,'').trim()
+  const osVersion = String(raw.osVersion ?? raw.os_version ?? '').replace(/[\r\n\0]/g,'').trim()
+  if (!testVersion || !osVersion) return null
+  return {testVersion:testVersion.slice(0,64), osVersion:osVersion.slice(0,64)}
+}
+
 /** 移动端提单确认弹窗的可编辑草稿字段。 */
-export type SubmissionConfirmationDraft = {steps:string[]; expectedResult:string; actualResult:string}
+export type SubmissionConfirmationDraft = {
+  steps:string[]; expectedResult:string; actualResult:string
+  precondition?:{visible:boolean; testVersion:string; osVersion:string}
+}
 
 // 校验当前可编辑草稿，同时确保标题、指派人等服务端字段非空；
 // 即使分析结果尚不足以提单，也必须允许用户发起重新分析。
@@ -102,6 +114,14 @@ export const submissionConfirmationErrors = (response:SubmissionResponse, draft:
   if (steps.some(step=>step.length>300)) errors.push('每项操作步骤最多 300 个字符')
   if (draft.expectedResult.length>800) errors.push('预期结果最多 800 个字符')
   if (draft.actualResult.length>800) errors.push('实际结果最多 800 个字符')
+  if (draft.precondition?.visible) {
+    const testVersion = draft.precondition.testVersion.trim()
+    const osVersion = draft.precondition.osVersion.trim()
+    if (!testVersion || !osVersion)
+      errors.push('前置条件的测试版本和系统版本不能为空')
+    if (testVersion.length>64 || osVersion.length>64)
+      errors.push('前置条件每项最多 64 个字符')
+  }
   return errors
 }
 
@@ -141,10 +161,14 @@ export const normalizeSubmissionResponse = (raw:any):SubmissionResponse => {
     if (raw?.decisionStatus==='reanalyzing') status='reanalyzing'
     else if (raw?.decisionStatus==='creating_bug') status='creating_bug'
   }
+  const precondition = normalizeSubmissionPrecondition(raw?.precondition)
+  const editedPrecondition = normalizeSubmissionPrecondition(raw?.editedPrecondition ?? raw?.edited_precondition)
   return {
     ...raw,
     submissionId:String(raw?.submissionId || raw?.submission_id || ''),
     submissionSource:raw?.submissionSource || raw?.submission_source,
+    ...(precondition ? {precondition} : {}),
+    ...(editedPrecondition ? {editedPrecondition} : {}),
     status:['queued','analyzing','reanalyzing','creating_bug','awaiting_confirmation','analyzed','expired','failed'].includes(status) ? status : 'queued',
     ...(status==='awaiting_confirmation' &&
       (raw?.submissionSource!=='pc_log' && raw?.submission_source!=='pc_log' || raw?.decisionStatus!=='created')
@@ -190,7 +214,10 @@ export const reconcileSubmissionResponse = (previous:SubmissionResponse|undefine
   const response = normalizeSubmissionResponse({...previous,...raw,
     submissionId:incoming.submissionId||previous?.submissionId||'',status,analysis_status:status,
     // 回显设置变更仅作用于新提单，不影响已存在的历史任务。
-    echo:previous?.echo ?? raw?.echo})
+    echo:previous?.echo ?? raw?.echo,
+    // 轮询响应未返回前置条件时保留本地已知值，避免重新分析或刷新时丢失。
+    precondition:raw?.precondition ?? previous?.precondition,
+    editedPrecondition:raw?.editedPrecondition ?? raw?.edited_precondition ?? previous?.editedPrecondition})
   if (!pendingDecision) return {response,pendingDecision:undefined,stale:false}
   const finished = response.status==='failed' || response.status==='expired' || response.decisionStatus==='expired' ||
     (['analyzed','awaiting_confirmation'].includes(response.status) && (pendingDecision.action==='reanalyze'
