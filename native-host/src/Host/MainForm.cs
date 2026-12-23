@@ -862,7 +862,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 CoreWebView2EnvironmentOptions environmentOptions = new CoreWebView2EnvironmentOptions();
                 List<string> browserArguments = new List<string>
                 {
-                    "--disable-features=msEdgeFluentOverlayScrollbar"
+                    "--disable-features=msEdgeFluentOverlayScrollbar",
+                    // 降低动态画布触发 Skia 上下文丢失时主窗口闪烁的风险，保留 GPU 合成和视频加速。
+                    "--disable-accelerated-2d-canvas"
                 };
                 int debugPort;
                 if (Int32.TryParse(Environment.GetEnvironmentVariable("IRIS_WEBVIEW_DEBUG_PORT"), out debugPort) &&
