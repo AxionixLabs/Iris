@@ -38,7 +38,16 @@ internal static class IdleUpdateProbe
         Require(!(bool)Call(update, "CanCheckInBackground", "http://horizon.example.test/deskflow/Version", false), "HTTP version endpoint");
         Require((bool)Call(update, "CanCheckInBackground", "http://127.0.0.1:8011/deskflow/Version", true), "local debug endpoint");
         Require(!(bool)Call(update, "CanCheckInBackground", "https://horizon.example.test/deskflow/Version", true), "non-local debug endpoint");
+        const string IntranetVersionUrl = "http://192.168.2.82/deskflow/Version";
+        const string IntranetPackageUrl = "http://192.168.2.82/iris/releases/0.2.8/Iris-0.2.8-000bdc.zip";
+        Require((bool)Call(update, "CanCheckInBackground", IntranetVersionUrl, false), "trusted intranet HTTP version endpoint");
+        Require(!(bool)Call(update, "CanCheckInBackground", "http://192.168.2.82:8080/deskflow/Version", false), "non-default port intranet HTTP endpoint");
+        Require(!(bool)Call(update, "CanCheckInBackground", IntranetVersionUrl, true), "intranet endpoint rejected in debug mode");
         Call(update, "ValidateBackgroundRelease", Version, PackageUrl, Bytes, false);
+        Call(update, "ValidateBackgroundRelease", Version, IntranetPackageUrl, Bytes, false);
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, "http://192.168.2.82:8080/iris/releases/0.2.8/Iris-0.2.8-000bdc.zip", Bytes, false));
+        Reject(() => Call(update, "ValidateBackgroundRelease", "0.2.6-debug", IntranetPackageUrl, Bytes, false));
+        Reject(() => Call(update, "ValidateBackgroundRelease", Version, "http://user@192.168.2.82/iris/releases/0.2.8/Iris-0.2.8-000bdc.zip", Bytes, false));
         Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl.Replace("https:", "http:"), Bytes, false));
         Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl.Replace("https://", "https://user@"), Bytes, false));
         Reject(() => Call(update, "ValidateBackgroundRelease", Version, PackageUrl + "#fragment", Bytes, false));

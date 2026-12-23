@@ -108,8 +108,13 @@ namespace Iris.Native
             lock (sync)
             {
                 if (backgroundTimer == null || backgroundRunning) return;
-                if (!CanCheckInBackground(endpoint, ApplicationVersion.DebugVersionEditable) ||
-                    status == "scheduled" || status == "applying") return;
+                if (!CanCheckInBackground(endpoint, ApplicationVersion.DebugVersionEditable))
+                {
+                    NativeLog.Write("update.background.skipped reason=endpoint_not_allowed endpoint=" + endpoint +
+                        " debug=" + ApplicationVersion.DebugVersionEditable);
+                    return;
+                }
+                if (status == "scheduled" || status == "applying") return;
                 if (downloadRunning || status == "checking" || status == "ready")
                 {
                     backgroundTimer.Change(InitialCheckDelay, Timeout.Infinite);
@@ -734,8 +739,18 @@ namespace Iris.Native
             Uri uri;
             if (!Uri.TryCreate(source, UriKind.Absolute, out uri) || uri.UserInfo.Length != 0 ||
                 uri.Fragment.Length != 0) return false;
-            if (!debugBuild) return uri.Scheme == Uri.UriSchemeHttps;
+            if (!debugBuild) return uri.Scheme == Uri.UriSchemeHttps || IsTrustedIntranetUpdateUri(uri);
             return uri.IsLoopback && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+        }
+
+        private static bool IsTrustedIntranetUpdateUri(Uri uri)
+        {
+            Uri onlineUri;
+            if (uri == null || uri.Scheme != Uri.UriSchemeHttp) return false;
+            if (!Uri.TryCreate(PhoneMonitorService.OnlineSubmissionEndpoint, UriKind.Absolute, out onlineUri))
+                return false;
+            return String.Equals(uri.Host, onlineUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                uri.Port == onlineUri.Port;
         }
 
         private static void ValidateBackgroundRelease(string version, string packageUrl, long size, bool debugBuild)
@@ -749,7 +764,7 @@ namespace Iris.Native
             }
             if (!CanCheckInBackground(packageUrl, false) ||
                 !Regex.IsMatch(version, @"\A(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}\z"))
-                throw new InvalidDataException("正式版后台更新需要 HTTPS 下载地址和正式版本号");
+                throw new InvalidDataException("正式版后台更新需要 HTTPS 或受信内网更新源地址和正式版本号");
         }
 
         private static string ReadText(string source, string checkId, bool background)
