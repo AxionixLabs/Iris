@@ -1,6 +1,7 @@
 ﻿param(
     [string]$ScrcpyDir = '',
     [string]$FfmpegPath = '',
+    [string]$AppleDriverMsi = '',
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\tools'),
     [switch]$PublishToZDrive
 )
@@ -95,8 +96,47 @@ function Read-FfmpegVersion([string]$ExePath) {
     return 'unknown'
 }
 
+function Find-LocalAppleDriverMsi([string]$ExplicitPath) {
+    $candidates = New-Object System.Collections.Generic.List[object]
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitPath)) {
+        $real = Resolve-RealFilePath $ExplicitPath
+        if ($real.Length -eq 0 -or -not (Test-Path -LiteralPath $real)) {
+            throw "指定的 Apple USB 驱动 MSI 不存在：$ExplicitPath"
+        }
+        $candidates.Add([pscustomobject]@{ Path = $real; Version = '' })
+    } else {
+        $prodRoot = 'HKLM:\SOFTWARE\Classes\Installer\Products'
+        if (Test-Path $prodRoot) {
+            Get-ChildItem $prodRoot -ErrorAction SilentlyContinue | ForEach-Object {
+                $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+                if ($p -and $p.ProductName -like 'Apple Mobile Device Support*') {
+                    $code = $_.PSChildName
+                    $ip = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\$code\InstallProperties" -ErrorAction SilentlyContinue
+                    if ($ip -and $ip.LocalPackage -and (Test-Path -LiteralPath $ip.LocalPackage)) {
+                        $candidates.Add([pscustomobject]@{ Path = [string]$ip.LocalPackage; Version = [string]$ip.DisplayVersion })
+                    }
+                }
+            }
+        }
+    }
+    foreach ($c in $candidates) {
+        $fi = Get-Item -LiteralPath $c.Path -ErrorAction SilentlyContinue
+        if ($null -eq $fi -or $fi.Length -lt 10485760) { continue }
+        try {
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                [System.Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($fi.FullName))
+            if ($cert.Subject -notmatch 'Apple Inc\.') { continue }
+            $ver = ($c.Version -replace '[^0-9.]', '').Trim('.')
+            if ($ver.Length -eq 0) { $ver = 'unknown' }
+            return [pscustomobject]@{ Path = $fi.FullName; Version = $ver }
+        } catch { continue }
+    }
+    return $null
+}
+
 $scrcpySourceDir = Find-LocalScrcpyDir $ScrcpyDir
 $ffmpegSourceExe = Find-LocalFfmpegExe $FfmpegPath
+$appleDriverInfo = Find-LocalAppleDriverMsi $AppleDriverMsi
 $scrcpyVersion = Read-ScrcpyVersion (Join-Path $scrcpySourceDir 'scrcpy.exe')
 $ffmpegVersion = Read-FfmpegVersion $ffmpegSourceExe
 
@@ -125,40 +165,69 @@ Compress-Archive -Path $ffmpegFiles.ToArray() -DestinationPath $ffmpegZipPath -C
 $ffmpegZip = Get-Item -LiteralPath $ffmpegZipPath
 $ffmpegSha = (Get-FileHash -LiteralPath $ffmpegZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
-# 3. 生成统一 index.json
+# 3. 打包 Apple USB 驱动官方 MSI（如本机存在完整苹果签名 MSI）
+$toolsMap = [ordered]@{
+    scrcpy = [ordered]@{
+        id = 'scrcpy'
+        name = 'scrcpy'
+        version = $scrcpyVersion
+        size = $scrcpyZip.Length
+        sha256 = $scrcpySha
+        fileName = $scrcpyZipName
+        downloadUrl = "/iris/tools/$scrcpyZipName"
+        entry = 'scrcpy.exe'
+    }
+    ffmpeg = [ordered]@{
+        id = 'ffmpeg'
+        name = 'FFmpeg'
+        version = $ffmpegVersion
+        size = $ffmpegZip.Length
+        sha256 = $ffmpegSha
+        fileName = $ffmpegZipName
+        downloadUrl = "/iris/tools/$ffmpegZipName"
+        entry = 'ffmpeg.exe'
+    }
+}
+
+$appleMsiName = ''
+$appleMsiOutPath = ''
+if ($null -ne $appleDriverInfo) {
+    $appleVer = [string]$appleDriverInfo.Version
+    $appleMsiName = "AppleMobileDeviceSupport64-$appleVer.msi"
+    $appleMsiOutPath = Join-Path $outDir $appleMsiName
+    Copy-Item -LiteralPath $appleDriverInfo.Path -Destination $appleMsiOutPath -Force
+    $appleMsiFile = Get-Item -LiteralPath $appleMsiOutPath
+    $appleMsiSha = (Get-FileHash -LiteralPath $appleMsiOutPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $toolsMap['apple_mobile_device'] = [ordered]@{
+        id = 'apple_mobile_device'
+        name = 'Apple USB 驱动服务'
+        version = $appleVer
+        size = $appleMsiFile.Length
+        sha256 = $appleMsiSha
+        fileName = $appleMsiName
+        downloadUrl = "/iris/tools/$appleMsiName"
+        kind = 'msi'
+    }
+}
+
+# 4. 生成统一 index.json
 $index = [ordered]@{
     schemaVersion = 1
-    tools = [ordered]@{
-        scrcpy = [ordered]@{
-            id = 'scrcpy'
-            name = 'scrcpy'
-            version = $scrcpyVersion
-            size = $scrcpyZip.Length
-            sha256 = $scrcpySha
-            fileName = $scrcpyZipName
-            downloadUrl = "/iris/tools/$scrcpyZipName"
-            entry = 'scrcpy.exe'
-        }
-        ffmpeg = [ordered]@{
-            id = 'ffmpeg'
-            name = 'FFmpeg'
-            version = $ffmpegVersion
-            size = $ffmpegZip.Length
-            sha256 = $ffmpegSha
-            fileName = $ffmpegZipName
-            downloadUrl = "/iris/tools/$ffmpegZipName"
-            entry = 'ffmpeg.exe'
-        }
-    }
+    tools = $toolsMap
 } | ConvertTo-Json -Depth 5
 
 $utf8NoBom = [Text.UTF8Encoding]::new($false)
 $indexPath = Join-Path $outDir 'index.json'
 [IO.File]::WriteAllText($indexPath, $index, $utf8NoBom)
 
-Write-Host "Packaged Z-drive tools directory: $outDir"
+Write-Host "Packaged tools directory: $outDir"
 Write-Host "  scrcpy : $scrcpyZipName (v$scrcpyVersion, $([Math]::Round($scrcpyZip.Length / 1MB, 2)) MB, sha256=$scrcpySha)"
 Write-Host "  ffmpeg : $ffmpegZipName (v$ffmpegVersion, $([Math]::Round($ffmpegZip.Length / 1MB, 2)) MB, sha256=$ffmpegSha)"
+if ($appleMsiName.Length -gt 0) {
+    Write-Host "  apple  : $appleMsiName (v$($appleDriverInfo.Version), $([Math]::Round((Get-Item $appleMsiOutPath).Length / 1MB, 2)) MB, sha256=$appleMsiSha)"
+} else {
+    Write-Host "  apple  : (未在本机找到完整苹果签名 MSI，可通过 -AppleDriverMsi 手动指定)"
+}
 Write-Host "  index  : $indexPath"
 
 if ($PublishToZDrive) {
@@ -166,8 +235,11 @@ if ($PublishToZDrive) {
     New-Item -ItemType Directory -Force -Path $zTarget | Out-Null
     Copy-Item -LiteralPath $scrcpyZipPath -Destination (Join-Path $zTarget $scrcpyZipName) -Force
     Copy-Item -LiteralPath $ffmpegZipPath -Destination (Join-Path $zTarget $ffmpegZipName) -Force
+    if ($appleMsiOutPath.Length -gt 0 -and (Test-Path -LiteralPath $appleMsiOutPath)) {
+        Copy-Item -LiteralPath $appleMsiOutPath -Destination (Join-Path $zTarget $appleMsiName) -Force
+    }
     Copy-Item -LiteralPath $indexPath -Destination (Join-Path $zTarget 'index.json') -Force
     Write-Host "Published to Z-drive: $zTarget"
 } else {
-    Write-Host "Copy the files in '$outDir' into Z:\iris\tools\ to publish (or run with -PublishToZDrive)."
+    Write-Host "Copy the files in '$outDir' into 83 server's iris/tools/ (Z:\iris\tools\) and expose /iris/tools/ on 82 server."
 }

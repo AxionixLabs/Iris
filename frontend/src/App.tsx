@@ -1405,17 +1405,27 @@ export default function App() {
     let disposed = false
     let firstFrame = 0
     let secondFrame = 0
+    let fallbackTimer = 0
     let observer: MutationObserver | null = null
     const notifyWhenReady = () => {
       if (disposed || !document.querySelector(selector)) return false
       observer?.disconnect()
       observer = null
+      let sent = false
+      const sendReady = () => {
+        if (disposed || sent) return
+        sent = true
+        window.cancelAnimationFrame(firstFrame)
+        window.cancelAnimationFrame(secondFrame)
+        window.clearTimeout(fallbackTimer)
+        if (document.querySelector(selector))
+          window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
+      }
       firstFrame = window.requestAnimationFrame(() => {
-        secondFrame = window.requestAnimationFrame(() => {
-          if (!disposed && document.querySelector(selector))
-            window.chrome?.webview?.postMessage({kind:'webview-dialog-ready',dialog_id:dialogId})
-        })
+        secondFrame = window.requestAnimationFrame(sendReady)
       })
+      // 窗口在后台或被遮挡时 Chromium 可能暂停 rAF；兜底定时器确保仍按时通知宿主取消遮罩并置前。
+      fallbackTimer = window.setTimeout(sendReady, 180)
       return true
     }
     if (!notifyWhenReady()) {
@@ -1429,6 +1439,7 @@ export default function App() {
       observer?.disconnect()
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
+      window.clearTimeout(fallbackTimer)
     }
   },[dialogMode,clipboardDialog,clipboardClearWindow,iosScreenWindow,screenshotDialog,submissionDecisionWindow,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog,!!submissionDecisionDialog])
   const beginDialogDrag = () => {
@@ -4330,7 +4341,7 @@ export default function App() {
     try {
       const result = await call('install_environment_tool',tool.key)
       showToast(result?.message||'无法启动安装', result?.ok === false ? 'error' : 'default')
-      if (result?.ok && (tool.key === 'ios_patch' || tool.key === 'scrcpy' || tool.key === 'ffmpeg')) {
+      if (result?.ok && (tool.key === 'ios_patch' || tool.key === 'scrcpy' || tool.key === 'ffmpeg' || tool.key === 'apple_mobile_device')) {
         await Promise.all([refreshEnvironmentStatus(false), refreshAndroidDevices(true), refreshDeviceToolState()])
       }
     } finally { setEnvironmentInstallBusy('') }

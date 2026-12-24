@@ -227,11 +227,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     recordingActive = recording != null && JsonUtil.BoolValue(Get(recording, "active"), false);
                 }
                 UpdateDeviceActivityIndicators(monitorActive, recordingActive);
-                PostScreenMirrorMessage(new Dictionary<string, object>
+                PostRawScreenMirrorJson(serializer.Serialize(new Dictionary<string, object>
                 {
                     { "kind", "device-tools-changed" },
                     { "state", state }, { "external_scrcpy", state["external_scrcpy"] }
-                });
+                }), true);
                 PublishWorkflowEvent(new Dictionary<string, object> {
                     { "kind", "device-log-records-changed" }, { "device_serial", "" }
                 });
@@ -955,7 +955,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             return base.ProcessCmdKey(ref message, keyData);
         }
 
-        private bool IsMainWindowIconic()
+        internal bool IsMainWindowIconic()
         {
             return WindowState == FormWindowState.Minimized ||
                 (IsHandleCreated && NativeMethods.IsIconic(Handle));

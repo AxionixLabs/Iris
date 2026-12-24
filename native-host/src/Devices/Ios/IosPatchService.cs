@@ -14,13 +14,11 @@ namespace Iris.Native
 {
     /// <summary>
     /// 管理 iOS 独立扩展补丁包（安装目录：%LOCALAPPDATA%\Iris\Tools\ios-pack）：
-    /// 支持从内网 Z 盘映射服务（http://192.168.2.82/iris/ios-pack/index.json）或本机 Z:\iris\ios-pack\ 下载校验安装与一键卸载。
+    /// 统一通过内网服务（http://192.168.2.82/iris/ios-pack/index.json）下载校验安装与一键卸载。
     /// </summary>
     internal sealed class IosPatchService
     {
         private const string DefaultHttpIndexEndpoint = "http://192.168.2.82/iris/ios-pack/index.json";
-        private const string DefaultLocalPackDir = @"Z:\iris\ios-pack";
-        private const string DefaultLocalIrisDir = @"Z:\iris";
         private const int MaxIndexBytes = 1024 * 1024;
         private const int MaxPackageBytes = 64 * 1024 * 1024;
 
@@ -35,7 +33,6 @@ namespace Iris.Native
             internal string FileName = "";
             internal string SourceKind = "";
             internal Uri DownloadUri;
-            internal string LocalZipPath = "";
         }
 
         private readonly object gate = new object();
@@ -182,7 +179,7 @@ namespace Iris.Native
                 RemotePatchInfo remote;
                 string resolveError;
                 if (!TryResolveRemote(out remote, out resolveError))
-                    return Fail(resolveError.Length > 0 ? resolveError : "未在 Z 盘或内网服务中找到 iOS 补丁包");
+                    return Fail(resolveError.Length > 0 ? resolveError : "无法从内网服务获取 iOS 补丁包");
 
                 byte[] zipBytes = DownloadPackageBytes(remote);
                 if (zipBytes == null || zipBytes.Length == 0)
@@ -246,13 +243,12 @@ namespace Iris.Native
                 if (Directory.Exists(LegacyInstallDirectory)) TryDeleteDirectoryWithRetry(LegacyInstallDirectory);
 
                 string version = ReadInstalledVersion();
-                string sourceLabel = remote.SourceKind == "z-drive" ? "Z 盘" : "内网服务";
                 NativeLog.Write("ios patch installed version=" + version + " source=" + remote.SourceKind + " dir=" + targetDir);
                 lock (gate) busy = false;
                 Dictionary<string, object> status = GetStatus(false);
                 status["ok"] = true;
                 status["busy"] = false;
-                status["message"] = "已从" + sourceLabel + "安装 iOS 补丁包" + (version.Length > 0 ? " v" + version : "");
+                status["message"] = "已安装 iOS 补丁包" + (version.Length > 0 ? " v" + version : "");
                 return status;
             }
             catch (Exception ex)
@@ -314,29 +310,18 @@ namespace Iris.Native
             info = null;
             error = "";
             string overrideEndpoint = (Environment.GetEnvironmentVariable("IRIS_IOS_PATCH_ENDPOINT") ?? "").Trim();
-            if (overrideEndpoint.Length > 0)
+            string endpoint = overrideEndpoint.Length > 0 ? overrideEndpoint : DefaultHttpIndexEndpoint;
+            if (!endpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !endpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
-                if (overrideEndpoint.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                    overrideEndpoint.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                {
-                    return TryResolveHttpIndex(overrideEndpoint, out info, out error);
-                }
-                return TryResolveLocalPath(overrideEndpoint, out info, out error);
+                error = "iOS 补丁服务地址必须为 http:// 或 https://";
+                return false;
             }
-
             string httpError;
-            if (TryResolveHttpIndex(DefaultHttpIndexEndpoint, out info, out httpError))
+            if (TryResolveHttpIndex(endpoint, out info, out httpError))
                 return true;
 
-            string localError;
-            if (TryResolveLocalPath(DefaultLocalPackDir, out info, out localError))
-                return true;
-
-            if (TryResolveLocalZipInDir(DefaultLocalIrisDir, out info))
-                return true;
-
-            error = "未在 Z:\\iris\\ios-pack 或内网服务中找到 iOS 补丁包（" +
-                (localError.Length > 0 ? localError : httpError) + "）";
+            error = "无法从服务器获取 iOS 补丁包（" + endpoint + "：" + httpError + "）";
             return false;
         }
 
@@ -373,128 +358,6 @@ namespace Iris.Native
             }
         }
 
-        private bool TryResolveLocalPath(string path, out RemotePatchInfo info, out string error)
-        {
-            info = null;
-            error = "";
-            try
-            {
-                if (File.Exists(path))
-                {
-                    if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        info = BuildInfoFromLocalZip(path);
-                        return true;
-                    }
-                    return TryParseLocalIndexFile(path, out info, out error);
-                }
-                if (!Directory.Exists(path))
-                {
-                    error = "目录不存在：" + path;
-                    return false;
-                }
-                string indexPath = Path.Combine(path, "index.json");
-                if (File.Exists(indexPath))
-                {
-                    if (TryParseLocalIndexFile(indexPath, out info, out error))
-                        return true;
-                }
-                if (TryResolveLocalZipInDir(path, out info))
-                    return true;
-                error = "未找到 index.json 或补丁压缩包：" + path;
-                return false;
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-                return false;
-            }
-        }
-
-        private bool TryParseLocalIndexFile(string indexFile, out RemotePatchInfo info, out string error)
-        {
-            info = null;
-            error = "";
-            try
-            {
-                string raw = File.ReadAllText(indexFile, Encoding.UTF8);
-                Dictionary<string, object> dict = serializer.DeserializeObject(raw) as Dictionary<string, object>;
-                if (dict == null) { error = "Z 盘索引格式无效"; return false; }
-                RemotePatchInfo parsed = ParseIndexDictionary(dict);
-                string baseDir = Path.GetDirectoryName(indexFile) ?? DefaultLocalPackDir;
-                string fileName = parsed.FileName;
-                if (String.IsNullOrWhiteSpace(fileName))
-                {
-                    string dl = ReadString(dict, "downloadUrl");
-                    if (!String.IsNullOrWhiteSpace(dl))
-                    {
-                        int slash = dl.LastIndexOf('/');
-                        fileName = slash >= 0 ? dl.Substring(slash + 1) : dl;
-                    }
-                }
-                if (String.IsNullOrWhiteSpace(fileName))
-                {
-                    error = "Z 盘索引缺少 fileName";
-                    return false;
-                }
-                string zipPath = Path.Combine(baseDir, fileName);
-                if (!File.Exists(zipPath))
-                {
-                    error = "Z 盘缺少补丁文件：" + zipPath;
-                    return false;
-                }
-                parsed.LocalZipPath = zipPath;
-                parsed.SourceKind = "z-drive";
-                info = parsed;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-                return false;
-            }
-        }
-
-        private bool TryResolveLocalZipInDir(string dir, out RemotePatchInfo info)
-        {
-            info = null;
-            try
-            {
-                if (!Directory.Exists(dir)) return false;
-                FileInfo match = new DirectoryInfo(dir)
-                    .GetFiles("Iris-iOS-*.zip", SearchOption.TopDirectoryOnly)
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .FirstOrDefault();
-                if (match == null) return false;
-                info = BuildInfoFromLocalZip(match.FullName);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static RemotePatchInfo BuildInfoFromLocalZip(string zipPath)
-        {
-            FileInfo fi = new FileInfo(zipPath);
-            string version = "";
-            Match m = Regex.Match(fi.Name, @"(\d+\.\d+\.\d+(?:-[0-9A-Za-z._-]+)?)\.zip$", RegexOptions.IgnoreCase);
-            if (m.Success) version = m.Groups[1].Value;
-            return new RemotePatchInfo
-            {
-                Id = "iris-ios-patch",
-                Name = "iOS 设备支持补丁包",
-                Description = "提供 iPhone USB 识别、智能日志抓取及 AirPlay 实时投屏录屏能力",
-                Version = version,
-                Size = fi.Length,
-                Sha256 = "",
-                FileName = fi.Name,
-                LocalZipPath = fi.FullName,
-                SourceKind = "z-drive"
-            };
-        }
-
         private static RemotePatchInfo ParseIndexDictionary(Dictionary<string, object> dict)
         {
             long size = 0;
@@ -517,8 +380,6 @@ namespace Iris.Native
 
         private static byte[] DownloadPackageBytes(RemotePatchInfo remote)
         {
-            if (remote.SourceKind == "z-drive" && !String.IsNullOrWhiteSpace(remote.LocalZipPath))
-                return File.ReadAllBytes(remote.LocalZipPath);
             if (remote.DownloadUri != null)
                 return DownloadHttpBytes(remote.DownloadUri, MaxPackageBytes, 30000);
             throw new InvalidOperationException("缺少有效的补丁包下载地址");

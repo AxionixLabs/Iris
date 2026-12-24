@@ -25,6 +25,8 @@ namespace Iris.Native
         private bool closing;
         private bool navigationCompleted;
         private bool contentReady;
+        private bool pendingForegroundActivation;
+        private Timer revealFallbackTimer;
         private bool backgroundWork;
         private Task initializationTask;
         private bool screenshotPageReady;
@@ -67,9 +69,10 @@ namespace Iris.Native
             }
             else
             {
-                Screen screen = IsClipboardClearWindow
+                bool ownerVisibleOnScreen = owner.IsHandleCreated && owner.Visible && !owner.IsMainWindowIconic();
+                Screen screen = IsClipboardClearWindow || !ownerVisibleOnScreen
                     ? Screen.FromPoint(Cursor.Position)
-                    : (owner.IsHandleCreated ? Screen.FromControl(owner) : Screen.PrimaryScreen);
+                    : Screen.FromControl(owner);
                 double dpiScale = DisplayScale.GetDpiScaleForScreen(screen);
                 double zoomFactor = owner.ResolveUiZoomForScreen(screen, dpiScale);
                 double totalScale = DisplayScale.TotalScale(dpiScale, zoomFactor);
@@ -82,15 +85,18 @@ namespace Iris.Native
                 ClientSize = new Size(
                     Math.Min(size.Width, Math.Max(MinimumSize.Width, maxWidth)),
                     Math.Min(size.Height, Math.Max(MinimumSize.Height, maxHeight)));
-                if (String.Equals(type, "ios-screen", StringComparison.Ordinal) && owner.IsHandleCreated && owner.Visible)
+                if (String.Equals(type, "ios-screen", StringComparison.Ordinal) && ownerVisibleOnScreen)
                 {
                     int gap = Math.Max(8, (int)Math.Round(14 * dpiScale));
                     int leftX = owner.Left - Width - gap;
                     int rightX = owner.Right + gap;
-                    int posX = leftX >= area.Left ? leftX
-                        : (rightX + Width <= area.Right ? rightX : area.Left + (area.Width - Width) / 2);
+                    int posX = leftX >= area.Left && leftX + Width <= area.Right ? leftX
+                        : (rightX >= area.Left && rightX + Width <= area.Right ? rightX
+                            : area.Left + (area.Width - Width) / 2);
                     int posY = Math.Max(area.Top, Math.Min(owner.Top, area.Bottom - Height));
-                    Location = new Point(posX, posY);
+                    Location = new Point(
+                        Math.Max(area.Left, Math.Min(posX, area.Right - Width)),
+                        posY);
                 }
                 else
                 {
@@ -112,6 +118,7 @@ namespace Iris.Native
                 if (closing || IsDisposed) return;
                 ApplyUiZoom();
                 navigationCompleted = true;
+                if (!IsScreenshotWindow && !contentReady) ArmRevealFallback();
                 RevealContent();
             };
             Controls.Add(browser);
@@ -356,11 +363,22 @@ namespace Iris.Native
             }
             else
             {
+                StopRevealFallback();
+                bool shouldActivateForeground = pendingForegroundActivation;
+                pendingForegroundActivation = false;
                 bool hadFocus = Form.ActiveForm == this;
                 ApplyNativeWindowChrome();
                 SetContentCloaked(false);
-                // 此时 React 已完成弹窗挂载并应用主题（不仅是 index.html 加载完毕）；仅当窗口仍保持焦点时才把焦点转入浏览器，尊重期间的焦点切换。
-                if (hadFocus && Form.ActiveForm == this) browser.Focus();
+                if (shouldActivateForeground)
+                {
+                    BringToForeground(IsClipboardWindow || IsClipboardClearWindow);
+                    browser.Focus();
+                }
+                else if (hadFocus && Form.ActiveForm == this)
+                {
+                    // 此时 React 已完成弹窗挂载并应用主题（不仅是 index.html 加载完毕）；仅当窗口仍保持焦点时才把焦点转入浏览器，尊重期间的焦点切换。
+                    browser.Focus();
+                }
             }
             NativeLog.Write("WebView dialog content ready type=" + DialogType);
             if (IsScreenshotWindow) owner.OnScreenshotFrameShown(screenshotRequestId);
@@ -369,6 +387,8 @@ namespace Iris.Native
         internal void HideForBackgroundWork()
         {
             if (closing || IsDisposed) return;
+            StopRevealFallback();
+            pendingForegroundActivation = false;
             backgroundWork = true;
             HideSurface();
         }
@@ -387,6 +407,8 @@ namespace Iris.Native
         internal void HideForUserSwitch()
         {
             if (closing || IsDisposed) return;
+            StopRevealFallback();
+            pendingForegroundActivation = false;
             Hide();
             if (IsScreenshotWindow)
             {
@@ -414,15 +436,98 @@ namespace Iris.Native
             if (closing || IsDisposed || backgroundWork) return;
             // 保证工作流窗口在正常 Z 序中独立存在；单独调用 Show() 不会清除此前 Show(owner) 遗留的宿主归属关系，需显式置空 Owner。
             Owner = null;
-            TopMost = IsClipboardWindow || IsClipboardClearWindow || IsScreenshotWindow;
+            bool keepTopMost = IsClipboardWindow || IsClipboardClearWindow || IsScreenshotWindow;
+            TopMost = keepTopMost;
             if (IsClipboardWindow) Bounds = owner.GetClipboardWindowBounds();
             else if (IsScreenshotWindow) Bounds = owner.GetScreenshotWindowBounds();
+            else EnsureBoundsOnScreen();
             if (!Visible) Show();
             WindowState = FormWindowState.Normal;
             ApplyNativeWindowChrome();
             if (IsScreenshotWindow && !contentReady) return;
-            Activate();
-            BringToFront();
+            pendingForegroundActivation = !IsScreenshotWindow && !contentReady;
+            BringToForeground(keepTopMost);
+            if (!IsScreenshotWindow && contentReady) browser.Focus();
+        }
+
+        private void EnsureBoundsOnScreen()
+        {
+            if (IsClipboardWindow || IsScreenshotWindow) return;
+            Rectangle current = Bounds;
+            foreach (Screen candidate in Screen.AllScreens)
+            {
+                Rectangle intersect = Rectangle.Intersect(current, candidate.WorkingArea);
+                if (intersect.Width >= Math.Min(120, Math.Max(1, current.Width)) &&
+                    intersect.Height >= Math.Min(80, Math.Max(1, current.Height)))
+                    return;
+            }
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int width = Math.Min(Math.Max(MinimumSize.Width, Width), Math.Max(320, area.Width - 40));
+            int height = Math.Min(Math.Max(MinimumSize.Height, Height), Math.Max(200, area.Height - 40));
+            Bounds = new Rectangle(
+                area.Left + (area.Width - width) / 2,
+                area.Top + (area.Height - height) / 2,
+                width,
+                height);
+        }
+
+        private void BringToForeground(bool keepTopMost)
+        {
+            if (closing || IsDisposed || !Visible || !IsHandleCreated) return;
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            uint foregroundProcess = 0;
+            uint foregroundThread = foreground == IntPtr.Zero
+                ? 0 : NativeMethods.GetWindowThreadProcessId(foreground, out foregroundProcess);
+            uint currentThread = NativeMethods.GetCurrentThreadId();
+            bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
+                NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+            bool activated = false;
+            bool isForeground = false;
+            bool pulsedTopMost = false;
+            try
+            {
+                if (WindowState == FormWindowState.Minimized || NativeMethods.IsIconic(Handle))
+                {
+                    WindowState = FormWindowState.Normal;
+                    NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
+                }
+                TopMost = keepTopMost;
+                NativeMethods.BringWindowToTop(Handle);
+                NativeMethods.SetActiveWindow(Handle);
+                activated = NativeMethods.SetForegroundWindow(Handle);
+                isForeground = activated && NativeMethods.GetForegroundWindow() == Handle;
+                if (!isForeground && !keepTopMost)
+                {
+                    // 主窗口不在前台时，Windows 前台锁会拦截后台进程拉起的新窗口；通过瞬时 TopMost 脉冲提升 Z 序，随后恢复普通层级。
+                    pulsedTopMost = true;
+                    TopMost = true;
+                    NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
+                    NativeMethods.BringWindowToTop(Handle);
+                    NativeMethods.SetActiveWindow(Handle);
+                    activated = NativeMethods.SetForegroundWindow(Handle);
+                    isForeground = activated && NativeMethods.GetForegroundWindow() == Handle;
+                }
+                Activate();
+                BringToFront();
+            }
+            finally
+            {
+                if (attached) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+                if (pulsedTopMost && !keepTopMost)
+                {
+                    TopMost = false;
+                    NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_NOTOPMOST, 0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+                }
+                else
+                {
+                    TopMost = keepTopMost;
+                }
+            }
+            NativeLog.Write("dialog foreground activation type=" + DialogType +
+                " foreground=" + isForeground + " attached_input=" + attached +
+                " pulsed_topmost=" + pulsedTopMost + " bounds=" + Bounds);
         }
 
         private void RemoveScreenshotNoActivateStyle()
@@ -682,8 +787,36 @@ namespace Iris.Native
             base.OnHandleDestroyed(eventArgs);
         }
 
+        private void ArmRevealFallback()
+        {
+            StopRevealFallback();
+            revealFallbackTimer = new Timer { Interval = 1200 };
+            revealFallbackTimer.Tick += delegate
+            {
+                StopRevealFallback();
+                if (closing || IsDisposed || backgroundWork || contentReady || IsScreenshotWindow) return;
+                NativeLog.Write("WebView dialog reveal fallback triggered type=" + DialogType);
+                contentReady = true;
+                RevealContent();
+            };
+            revealFallbackTimer.Start();
+        }
+
+        private void StopRevealFallback()
+        {
+            if (revealFallbackTimer == null) return;
+            try
+            {
+                revealFallbackTimer.Stop();
+                revealFallbackTimer.Dispose();
+            }
+            catch { }
+            revealFallbackTimer = null;
+        }
+
         protected override void Dispose(bool disposing)
         {
+            if (disposing) StopRevealFallback();
             if (disposing && browser != null)
             {
                 try

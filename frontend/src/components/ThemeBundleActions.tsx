@@ -15,7 +15,7 @@ export function ThemeBundleActions({themeId}:{themeId:string}){
    if(!result?.ok)throw Error(result?.message||'当前宿主不支持主题包导入导出')
    if(result.cancelled)return
    if(install)await refreshThemeCatalog(true)
-   setMessage(install?'主题已导入，可在外观页选择':'当前主题包已导出')
+   setMessage(install?'主题已导入，可在上方界面风格中选择':'当前主题包已导出')
   }catch(error){setMessage(String(error instanceof Error?error.message:error))}finally{setAction(null)}
  }
  return <div className="setting-row"><div><b>主题包</b><span>{message||'仅导入可信来源的 .iristheme，主题可以包含场景脚本'}</span></div><div className="theme-switch">

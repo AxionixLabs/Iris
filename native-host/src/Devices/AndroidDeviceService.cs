@@ -1074,14 +1074,32 @@ namespace Iris.Native
                 string error;
                 if (IosUsbmuxClient.IsServiceAvailable(out detail, out error))
                     return Result(true, "Apple USB 驱动服务已就绪", detail);
+
+                bool driverSourceUnavailable;
+                Dictionary<string, object> driverResult = managedTools.InstallAppleMobileDeviceDriver(out driverSourceUnavailable);
+                if (JsonUtil.BoolValue(driverResult.ContainsKey("ok") ? driverResult["ok"] : null, false))
+                {
+                    if (iosPatchService.IsInstalled && deviceTrackingStarted)
+                    {
+                        iosDeviceManager.Start();
+                        iosDeviceManager.RefreshNow();
+                    }
+                    OnDeviceSnapshotChanged(deviceManager.Current);
+                    QueueDeviceReconciliation();
+                    QueueTaskStateChanged();
+                    return driverResult;
+                }
+                if (!driverSourceUnavailable)
+                    return driverResult;
+
                 try
                 {
                     desktop.OpenTarget("ms-windows-store://pdp/?productid=9NP83LWLPZ9K");
-                    return Result(true, "已打开 Microsoft Store「Apple 设备」安装页，安装后即可自动识别 iPhone");
+                    return Result(true, "内网驱动服务暂不可达，已打开 Microsoft Store「Apple 设备」安装页");
                 }
                 catch (Exception exception)
                 {
-                    return Result(false, "无法打开 Microsoft Store：" + exception.Message);
+                    return Result(false, Value(driverResult, "message", "无法打开 Microsoft Store：" + exception.Message));
                 }
             }
             string packageId = toolProvider.PackageName(tool);

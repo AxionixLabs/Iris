@@ -99,6 +99,7 @@ namespace Iris.Native
         internal const int QUNS_PRESENTATION_MODE = 4;
         internal const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
         internal static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        internal static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
         internal const uint SWP_NOSIZE = 0x0001;
         internal const uint SWP_NOMOVE = 0x0002;
         internal const uint SWP_NOZORDER = 0x0004;
