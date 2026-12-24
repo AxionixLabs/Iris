@@ -5,6 +5,7 @@
   "clipboard_hotkey": "ctrl+shift+v",
   "clipboard_history_limit": 100,
   "analysis_endpoint_mode": "auto",
+  "submitter_stats_endpoints": [],
   "clipboard_history_width": 100,
   "screenshot_history_height": 100,
   "startup_enabled": false,

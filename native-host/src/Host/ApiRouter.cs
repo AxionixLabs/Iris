@@ -39,6 +39,7 @@ namespace Iris.Native
             "floating_ball_y_ratio", "floating_ball_screen", "visual_mode", "screenshot_output_dir", "dev_mode",
             "separate_screen_mode",
             "android_log_apps", "ai_prompt_templates", "ai_last_prompt_template_id", "analysis_endpoint_mode",
+            "submitter_stats_endpoints",
             "submission_recording_radius_seconds", "submission_echo", "default_start_tab", "device_assets_enabled",
             "font_app_title_size", "font_app_title_bold", "font_feature_title_size",
             "font_feature_title_bold", "font_feature_body_size", "font_feature_body_bold",
@@ -122,6 +123,7 @@ namespace Iris.Native
                         JsonUtil.StringValue(previewOptions.ContainsKey("keyword") ? previewOptions["keyword"] : null, ""));
                 case "submit_pc_log_analysis":
                     Dictionary<string, object> submitOptions = DictionaryArg(args, 0);
+                    Dictionary<string, object> pcConfig = config.Get();
                     return pcLogs.SubmitAnalysis(
                         JsonUtil.StringValue(submitOptions.ContainsKey("app_id") ? submitOptions["app_id"] : null, ""),
                         JsonUtil.StringValue(submitOptions.ContainsKey("file_id") ? submitOptions["file_id"] : null, ""),
@@ -130,8 +132,9 @@ namespace Iris.Native
                         JsonUtil.StringValue(submitOptions.ContainsKey("system_prompt") ? submitOptions["system_prompt"] : null, ""),
                         JsonUtil.StringValue(submitOptions.ContainsKey("additional_context") ? submitOptions["additional_context"] : null, ""),
                         DictionaryListArg(new[] { submitOptions.ContainsKey("supplemental_images") ? submitOptions["supplemental_images"] : null }, 0),
-                        zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(config.Get()),
-                        JsonUtil.StringValue(submitOptions.ContainsKey("template_name") ? submitOptions["template_name"] : null, ""));
+                        zentao.GetAccessToken(), form.AnalysisEndpoint, SubmissionEchoEnabled(pcConfig),
+                        JsonUtil.StringValue(submitOptions.ContainsKey("template_name") ? submitOptions["template_name"] : null, ""),
+                        zentao.GetSubmitterProfile(), SubmitterStatsEndpoints(pcConfig));
                 case "get_pc_log_analysis": return pcLogs.GetAnalysisStatus(StringArg(args, 0), StringArg(args, 1));
                 case "get_iris_projects": return zentao.GetIrisProjects(form.AnalysisEndpoint);
                 case "get_pc_zentao_products": return zentao.GetProducts();
@@ -241,12 +244,15 @@ namespace Iris.Native
                 case "discard_android_monitor": return devices.DiscardMonitor(StringArg(args, 0));
                 case "confirm_android_monitor_bug": return devices.ConfirmMonitorBug(StringArg(args, 0));
                 case "keep_android_monitor": return devices.KeepMonitor(StringArg(args, 0));
-                case "submit_android_monitor_ai_analysis": return devices.SubmitMonitorAiAnalysis(
+                case "submit_android_monitor_ai_analysis":
+                    Dictionary<string, object> monitorConfig = config.Get();
+                    return devices.SubmitMonitorAiAnalysis(
                     StringArg(args, 0), DoubleArg(args, 1), IntArg(args, 2), StringArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6),
                     DictionaryListArg(args, 7), StringArg(args, 8), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()), Arg(args, 9) == null || BoolArg(args, 9),
-                    StringArg(args, 10), StringArg(args, 11));
+                    SubmissionEchoEnabled(monitorConfig), Arg(args, 9) == null || BoolArg(args, 9),
+                    StringArg(args, 10), StringArg(args, 11),
+                    zentao.GetSubmitterProfile(), SubmitterStatsEndpoints(monitorConfig));
                 case "get_android_monitor_analysis": return devices.GetMonitorAnalysis(
                     StringArg(args, 0), StringArg(args, 1));
                 case "confirm_android_monitor_analysis": return devices.ConfirmMonitorAnalysis(
@@ -254,16 +260,22 @@ namespace Iris.Native
                     StringArg(args, 4), zentao.GetAccessToken(), StringArg(args, 5),
                     NullableStringListArg(args, 6), NullableStringArg(args, 7), NullableStringArg(args, 8),
                     Arg(args, 9) == null ? null : DictionaryArg(args, 9));
-                case "submit_android_log_record_ai_analysis": return devices.SubmitLogRecordAiAnalysis(
+                case "submit_android_log_record_ai_analysis":
+                    Dictionary<string, object> logRecordConfig = config.Get();
+                    return devices.SubmitLogRecordAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), DoubleArg(args, 2), IntArg(args, 3),
                     StringArg(args, 4), StringArg(args, 5), StringArg(args, 6), StringArg(args, 7),
                     DictionaryListArg(args, 8), StringArg(args, 9), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()), Arg(args, 10) == null || BoolArg(args, 10),
-                    StringArg(args, 11), StringArg(args, 12));
-                case "submit_screenshot_ai_analysis": return devices.SubmitScreenshotAiAnalysis(
+                    SubmissionEchoEnabled(logRecordConfig), Arg(args, 10) == null || BoolArg(args, 10),
+                    StringArg(args, 11), StringArg(args, 12),
+                    zentao.GetSubmitterProfile(), SubmitterStatsEndpoints(logRecordConfig));
+                case "submit_screenshot_ai_analysis":
+                    Dictionary<string, object> screenshotConfig = config.Get();
+                    return devices.SubmitScreenshotAiAnalysis(
                     StringArg(args, 0), StringArg(args, 1), StringArg(args, 2), StringArg(args, 3),
                     DictionaryListArg(args, 4), zentao.GetAccessToken(),
-                    SubmissionEchoEnabled(config.Get()));
+                    SubmissionEchoEnabled(screenshotConfig),
+                    zentao.GetSubmitterProfile(), SubmitterStatsEndpoints(screenshotConfig));
                 case "open_device_output_dir": return devices.OpenOutputDirectory();
                 case "clear_device_cache": return devices.ClearDeviceToolCache();
                 case "open_monitor_frame": return OpenMonitorFrame(StringArg(args, 0), DoubleArg(args, 1));
@@ -425,6 +437,10 @@ namespace Iris.Native
                 else
                     safe["analysis_endpoint_mode"] = mode;
             }
+            if (safe.ContainsKey("submitter_stats_endpoints"))
+            {
+                safe["submitter_stats_endpoints"] = SubmissionSubmitter.NormalizeEndpointList(safe["submitter_stats_endpoints"]);
+            }
 
             Dictionary<string, object> next = config.Update(safe);
             if (safe.ContainsKey("device_assets_enabled"))
@@ -472,6 +488,9 @@ namespace Iris.Native
             value["analysis_endpoint_mode"] = form.AnalysisEndpointSelection;
             value["analysis_endpoint_effective_mode"] = form.AnalysisEndpointEffectiveMode;
             value["analysis_endpoint"] = form.AnalysisEndpoint;
+            string[] submitterEndpoints = SubmitterStatsEndpoints(value);
+            value["submitter_stats_endpoints"] = submitterEndpoints;
+            value["submitter_stats_enabled"] = SubmissionSubmitter.ShouldReportForEndpoint(form.AnalysisEndpoint, submitterEndpoints);
             value["packaged_application"] = form.PackagedApplication;
             value["current_version"] = ApplicationVersion.Current;
             value["ui_scale"] = form.UiScaleSetting;
@@ -507,6 +526,14 @@ namespace Iris.Native
         {
             object raw;
             return !value.TryGetValue("submission_echo", out raw) || raw == null || JsonUtil.BoolValue(raw, true);
+        }
+
+        private static string[] SubmitterStatsEndpoints(Dictionary<string, object> value)
+        {
+            object raw;
+            return value != null && value.TryGetValue("submitter_stats_endpoints", out raw)
+                ? SubmissionSubmitter.NormalizeEndpointList(raw)
+                : new string[0];
         }
 
         private Dictionary<string, object> SetDebugVersion(string version)

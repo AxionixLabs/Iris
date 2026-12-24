@@ -77,7 +77,7 @@ const initialConfig = {
   default_start_tab:'device',
   separate_screen_mode:false,
   analysis_endpoint_mode:'local', analysis_endpoint_effective_mode:'local',
-  analysis_endpoint:'http://127.0.0.1:8011/submissions', packaged_application:false,
+  analysis_endpoint:'http://127.0.0.1:8011/submissions', submitter_stats_endpoints:[] as string[], submitter_stats_enabled:false, packaged_application:false,
     current_version:frontendVersion, debug_version_editable:true,
   android_log_apps:applications, ai_prompt_templates:[defaultAiPromptTemplate, defaultPcAiPromptTemplate],
   ai_last_prompt_template_id:defaultAiPromptTemplate.id,

@@ -1145,7 +1145,8 @@ namespace Iris.Native
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
             string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true,
-            string testVersion = "", string osVersion = "")
+            string testVersion = "", string osVersion = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             string sessionPath;
             DateTime sessionStart;
@@ -1179,7 +1180,7 @@ namespace Iris.Native
                 Path.Combine(sessionPath, "logs"), sessionStart, sessionEnd, sessionDeviceName, sourceVideos, true,
                 defectSecond, videoRadius, submissionSource, previousSubmissionId, zentaoToken,
                 promptTitle, systemPrompt, additionalContext, supplementalImages, annotatedScreenshotData, echo, includeDefectFrame,
-                testVersion, osVersion);
+                testVersion, osVersion, submitter, submitterStatsEndpoints);
         }
 
         internal Dictionary<string, object> SubmitLogRecordAiAnalysis(string targetSerial, string recordId,
@@ -1187,7 +1188,8 @@ namespace Iris.Native
             string systemPrompt, string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
             string zentaoToken, bool echo = true, bool includeDefectFrame = true,
-            string testVersion = "", string osVersion = "")
+            string testVersion = "", string osVersion = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             CapturedLogRecord record = FindLogRecord(targetSerial, recordId, activeLogPath);
             if (record == null) return Result(false, "日志记录不存在或已被删除");
@@ -1205,13 +1207,14 @@ namespace Iris.Native
                 record.Videos, false, defectSecond, videoRadius, submissionSource,
                 previousSubmissionId, zentaoToken, promptTitle, systemPrompt, additionalContext,
                 supplementalImages, annotatedScreenshotData, echo, includeDefectFrame,
-                testVersion, osVersion);
+                testVersion, osVersion, submitter, submitterStatsEndpoints);
         }
 
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,
             string promptTitle, string systemPrompt, string additionalContext,
             IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken,
-            bool echo = true)
+            bool echo = true,
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             string path = (screenshotPath ?? "").Trim();
             try { path = Path.GetFullPath(path); }
@@ -1288,7 +1291,8 @@ namespace Iris.Native
                         item.Category + ":" + item.Role + ":" + item.FileName + ":" +
                         new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
-                    submissionSource, "", zentaoToken, prompt, echo, promptTitle);
+                    submissionSource, "", zentaoToken, prompt, echo, promptTitle,
+                    "", "", submitter, submitterStatsEndpoints);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                     return result;
                 result["path"] = "";
@@ -1322,7 +1326,8 @@ namespace Iris.Native
             string previousSubmissionId, string zentaoToken, string promptTitle, string systemPrompt,
             string additionalContext, IEnumerable<Dictionary<string, object>> supplementalImages,
             string annotatedScreenshotData, bool echo, bool includeDefectFrame = true,
-            string testVersion = "", string osVersion = "")
+            string testVersion = "", string osVersion = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             submissionSource = (submissionSource ?? "").Trim().ToLowerInvariant();
             if (submissionSource != "manual_review" && submissionSource != "ai_one_click")
@@ -1519,7 +1524,7 @@ namespace Iris.Native
                         item.FileName + ":" + new FileInfo(item.Path).Length.ToString(CultureInfo.InvariantCulture))));
                 Dictionary<string, object> result = PostSubmission(attachments, submissionId,
                     submissionSource, previousSubmissionId, zentaoToken, prompt, echo, promptTitle,
-                    testVersion, osVersion);
+                    testVersion, osVersion, submitter, submitterStatsEndpoints);
                 if (!JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
                 {
                     NativeLog.Write("submission rejected id=" + submissionId + " message=" +
@@ -2979,12 +2984,15 @@ namespace Iris.Native
         private Dictionary<string, object> PostSubmission(IList<SubmissionAttachment> attachments,
             string submissionId, string submissionSource, string previousSubmissionId,
             string zentaoToken, string prompt, bool echo = true, string templateName = "",
-            string testVersion = "", string osVersion = "")
+            string testVersion = "", string osVersion = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             string normalizedTestVersion = NormalizePreconditionField(testVersion);
             string normalizedOsVersion = NormalizePreconditionField(osVersion);
             bool hasPrecondition = normalizedTestVersion.Length > 0 && normalizedOsVersion.Length > 0;
             string endpoint = SubmissionEndpoint;
+            SubmissionSubmitterSnapshot submitterSnapshot = SubmissionSubmitter.ResolveForSubmission(
+                submissionId, endpoint, submitter, submitterStatsEndpoints);
             try
             {
                 using (HttpClientHandler handler = new HttpClientHandler
@@ -2993,33 +3001,13 @@ namespace Iris.Native
                     UseProxy = false
                 })
                 using (HttpClient client = new HttpClient(handler))
-                using (MultipartFormDataContent form = new MultipartFormDataContent())
+                using (MultipartFormDataContent form = CreateSubmissionForm(attachments, submissionId,
+                    submissionSource, previousSubmissionId, zentaoToken, prompt, echo, templateName,
+                    normalizedTestVersion, normalizedOsVersion, submitterSnapshot))
                 {
                     client.Timeout = TimeSpan.FromMilliseconds(SubmissionTimeoutMilliseconds);
                     client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("Iris/1.0");
-                    form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
-                    form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
-                    form.Add(new StringContent(echo ? "true" : "false", Encoding.UTF8), "echo");
-                    SubmissionTemplate.AddSelection(form, templateName, previousSubmissionId);
-                    form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");
-                    form.Add(new StringContent(prompt ?? "", Encoding.UTF8), "prompt");
-                    if (hasPrecondition)
-                    {
-                        form.Add(new StringContent(normalizedTestVersion, Encoding.UTF8), "testVersion");
-                        form.Add(new StringContent(normalizedOsVersion, Encoding.UTF8), "osVersion");
-                    }
-
-                    foreach (SubmissionAttachment attachment in attachments)
-                    {
-                        if (String.IsNullOrWhiteSpace(attachment.Role))
-                            attachment.Role = DefaultAttachmentRole(attachment.Category);
-                        StreamContent file = new StreamContent(File.OpenRead(attachment.Path));
-                        file.Headers.ContentType = new MediaTypeHeaderValue(attachment.ContentType);
-                        form.Add(file, "files[]", attachment.FileName);
-                        form.Add(new StringContent(attachment.Category, Encoding.UTF8), "categories[]");
-                        form.Add(new StringContent(attachment.Role, Encoding.UTF8), "attachmentRoles[]");
-                    }
 
                     using (HttpResponseMessage response = client.PostAsync(endpoint, form)
                         .GetAwaiter().GetResult())
@@ -3048,6 +3036,49 @@ namespace Iris.Native
             }
             catch (HttpRequestException exception) { return EndpointResult(false, "无法连接日志分析接口：" + exception.Message, endpoint); }
             catch (Exception exception) { return EndpointResult(false, "提交附件失败：" + exception.Message, endpoint); }
+        }
+
+        private static MultipartFormDataContent CreateSubmissionForm(IEnumerable<SubmissionAttachment> attachments,
+            string submissionId, string submissionSource, string previousSubmissionId,
+            string zentaoToken, string prompt, bool echo, string templateName,
+            string normalizedTestVersion, string normalizedOsVersion, SubmissionSubmitterSnapshot submitter)
+        {
+            MultipartFormDataContent form = new MultipartFormDataContent();
+            try
+            {
+                form.Add(new StringContent(submissionId ?? "", Encoding.UTF8), "submissionId");
+                form.Add(new StringContent(submissionSource ?? "", Encoding.UTF8), "submissionSource");
+                SubmissionSubmitter.AddFields(form, submitter);
+                form.Add(new StringContent(echo ? "true" : "false", Encoding.UTF8), "echo");
+                SubmissionTemplate.AddSelection(form, templateName, previousSubmissionId);
+                form.Add(new StringContent(zentaoToken ?? "", Encoding.UTF8), "token");
+                form.Add(new StringContent(prompt ?? "", Encoding.UTF8), "prompt");
+                if (!String.IsNullOrEmpty(normalizedTestVersion) && !String.IsNullOrEmpty(normalizedOsVersion))
+                {
+                    form.Add(new StringContent(normalizedTestVersion, Encoding.UTF8), "testVersion");
+                    form.Add(new StringContent(normalizedOsVersion, Encoding.UTF8), "osVersion");
+                }
+
+                if (attachments != null)
+                {
+                    foreach (SubmissionAttachment attachment in attachments)
+                    {
+                        if (String.IsNullOrWhiteSpace(attachment.Role))
+                            attachment.Role = DefaultAttachmentRole(attachment.Category);
+                        StreamContent file = new StreamContent(File.OpenRead(attachment.Path));
+                        file.Headers.ContentType = new MediaTypeHeaderValue(attachment.ContentType);
+                        form.Add(file, "files[]", attachment.FileName);
+                        form.Add(new StringContent(attachment.Category, Encoding.UTF8), "categories[]");
+                        form.Add(new StringContent(attachment.Role, Encoding.UTF8), "attachmentRoles[]");
+                    }
+                }
+                return form;
+            }
+            catch
+            {
+                form.Dispose();
+                throw;
+            }
         }
 
         internal Dictionary<string, object> GetAnalysisStatus(string submissionId, string requestedEndpoint = "")

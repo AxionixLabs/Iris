@@ -295,7 +295,8 @@ namespace Iris.Native
         internal Dictionary<string, object> SubmitAnalysis(string appId, string fileId, string snapshotId,
             string projectName, string systemPrompt, string additionalContext,
             IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken,
-            string endpoint, bool echo, string templateName = "")
+            string endpoint, bool echo, string templateName = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             if (!echo) return Result(false, "PC 提单联调必须开启提单回显");
             string appName = String.Equals(appId, NccId, StringComparison.Ordinal) ? NccName :
@@ -336,7 +337,9 @@ namespace Iris.Native
             string prompt = "产品名称：" + projectName + "\r\n影响版本：Windows 桌面端\r\n" +
                 "日志来源：" + appName + "（PC）\r\n" + systemPrompt;
             if (additionalContext.Length > 0) prompt += "\r\n补充说明：" + additionalContext;
-            return PostSnapshot(snapshotPath, submissionId, projectName, zentaoToken, prompt, endpoint, images, templateName);
+            SubmissionSubmitterSnapshot submitterSnapshot = SubmissionSubmitter.ResolveForSubmission(
+                submissionId, endpoint, submitter, submitterStatsEndpoints);
+            return PostSnapshot(snapshotPath, submissionId, projectName, zentaoToken, prompt, endpoint, images, templateName, submitterSnapshot);
         }
 
         internal string ValidateSupplementalImages(IEnumerable<Dictionary<string, object>> supplementalImages)
@@ -447,11 +450,12 @@ namespace Iris.Native
         }
 
         private Dictionary<string, object> PostSnapshot(string snapshotPath, string submissionId,
-            string projectName, string token, string prompt, string endpoint, IList<Dictionary<string, object>> images, string templateName)
+            string projectName, string token, string prompt, string endpoint, IList<Dictionary<string, object>> images,
+            string templateName, SubmissionSubmitterSnapshot submitter)
         {
             try
             {
-                using (MultipartFormDataContent form = CreateAnalysisForm(snapshotPath, submissionId, projectName, token, prompt, images, templateName))
+                using (MultipartFormDataContent form = CreateAnalysisFormWithSubmitter(snapshotPath, submissionId, projectName, token, prompt, images, templateName, submitter))
                 using (HttpResponseMessage response = httpClient.PostAsync(endpoint, form).GetAwaiter().GetResult())
                 {
                     Dictionary<string, object> result = SubmissionResponse(response.StatusCode, response.Content.ReadAsStringAsync().GetAwaiter().GetResult(), submissionId);
@@ -469,11 +473,19 @@ namespace Iris.Native
         internal static MultipartFormDataContent CreateAnalysisForm(string snapshotPath, string submissionId,
             string projectName, string token, string prompt, IList<Dictionary<string, object>> images, string templateName = "")
         {
+            return CreateAnalysisFormWithSubmitter(snapshotPath, submissionId, projectName, token, prompt, images, templateName, null);
+        }
+
+        internal static MultipartFormDataContent CreateAnalysisFormWithSubmitter(string snapshotPath, string submissionId,
+            string projectName, string token, string prompt, IList<Dictionary<string, object>> images, string templateName,
+            SubmissionSubmitterSnapshot submitter)
+        {
             var form = new MultipartFormDataContent();
             try
             {
                 form.Add(new StringContent(submissionId, Encoding.UTF8), "submissionId");
                 form.Add(new StringContent("manual_review", Encoding.UTF8), "submissionSource");
+                SubmissionSubmitter.AddFields(form, submitter);
                 form.Add(new StringContent("true", Encoding.UTF8), "echo");
                 SubmissionTemplate.AddSelection(form, templateName);
                 if (!String.IsNullOrWhiteSpace(projectName))

@@ -68,6 +68,21 @@ namespace Iris.Native
             lock (gate) return Value(Read(), "username").Trim();
         }
 
+        /// <summary>仅读取本地已保存/缓存的禅道登录资料，不额外查询禅道接口，也不回退到本机系统用户名。</summary>
+        internal SubmissionSubmitterProfile GetSubmitterProfile()
+        {
+            lock (gate)
+            {
+                Dictionary<string, object> stored = Read();
+                string address = Value(stored, "address").Trim();
+                string account = Value(stored, "username").Trim();
+                if (address.Length == 0 || account.Length == 0)
+                    return SubmissionSubmitterProfile.Empty;
+                string displayName = Value(stored, "display_name").Trim();
+                return new SubmissionSubmitterProfile(displayName, account);
+            }
+        }
+
         internal string GetAccessToken()
         {
             return LoadStoredSession().Token;
@@ -325,10 +340,12 @@ namespace Iris.Native
             lock (gate)
             {
                 Dictionary<string, object> previous = Read();
-                if (String.Equals(Value(previous, "address"), normalized, StringComparison.OrdinalIgnoreCase) &&
-                    String.Equals(Value(previous, "username"), username.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                    !String.IsNullOrWhiteSpace(Value(previous, "token_protected")))
+                bool sameIdentity = String.Equals(Value(previous, "address"), normalized, StringComparison.OrdinalIgnoreCase) &&
+                    String.Equals(Value(previous, "username"), username.Trim(), StringComparison.OrdinalIgnoreCase);
+                if (sameIdentity && !String.IsNullOrWhiteSpace(Value(previous, "token_protected")))
                     value["token_protected"] = Value(previous, "token_protected");
+                if (sameIdentity && !String.IsNullOrWhiteSpace(Value(previous, "display_name")))
+                    value["display_name"] = Value(previous, "display_name").Trim();
                 Write(value);
             }
             return Result(true, "禅道配置已保存", "");
@@ -483,8 +500,10 @@ namespace Iris.Native
                         return SessionResult("expired", true, username, username,
                             FirstValue(root, "message", "error", "reason", "msg"));
                     Dictionary<string, object> user = FindUser(parsed, username);
-                    string displayName = FirstValue(user, "realname", "name", "account");
+                    string realName = FirstValue(user, "realname", "name").Trim();
+                    string displayName = realName.Length > 0 ? realName : FirstValue(user, "account");
                     if (String.IsNullOrWhiteSpace(displayName)) displayName = username;
+                    SaveCachedDisplayName(address, username, realName);
                     return SessionResult("online", true, username, displayName, "禅道 Token 有效");
                 }
             }
@@ -507,6 +526,27 @@ namespace Iris.Native
                 return SessionResult("expired", true, username, username,
                     "获取禅道用户信息失败：" + exception.Message);
             }
+        }
+
+        private void SaveCachedDisplayName(string address, string username, string realName)
+        {
+            string normalizedName = SubmissionSubmitter.NormalizeField(realName);
+            try
+            {
+                lock (gate)
+                {
+                    Dictionary<string, object> current = Read();
+                    if (!String.Equals(Value(current, "address"), address, StringComparison.OrdinalIgnoreCase) ||
+                        !String.Equals(Value(current, "username"), username, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    string previous = Value(current, "display_name").Trim();
+                    if (String.Equals(previous, normalizedName, StringComparison.Ordinal)) return;
+                    if (normalizedName.Length > 0) current["display_name"] = normalizedName;
+                    else current.Remove("display_name");
+                    Write(current);
+                }
+            }
+            catch { }
         }
 
         private Dictionary<string, object> ValidateFields(string address, string username, string password, out string normalized)

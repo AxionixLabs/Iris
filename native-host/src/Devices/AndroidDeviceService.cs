@@ -1072,11 +1072,13 @@ namespace Iris.Native
             int videoRadius, string promptTitle, string systemPrompt, string additionalContext,
             string previousSubmissionId, IEnumerable<Dictionary<string, object>> supplementalImages,
             string annotatedScreenshotData, string zentaoToken, bool echo = true, bool includeDefectFrame = true,
-            string testVersion = "", string osVersion = "")
+            string testVersion = "", string osVersion = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             return phoneMonitor.SubmitAiAnalysis(sessionId, defectSecond, videoRadius, promptTitle,
                 systemPrompt, additionalContext, previousSubmissionId, supplementalImages,
-                annotatedScreenshotData, zentaoToken, echo, includeDefectFrame, testVersion, osVersion);
+                annotatedScreenshotData, zentaoToken, echo, includeDefectFrame, testVersion, osVersion,
+                submitter, submitterStatsEndpoints);
         }
 
         internal Dictionary<string, object> GetMonitorAnalysis(string submissionId, string analysisEndpoint = "")
@@ -1116,21 +1118,23 @@ namespace Iris.Native
             string additionalContext, string previousSubmissionId,
             IEnumerable<Dictionary<string, object>> supplementalImages, string annotatedScreenshotData,
             string zentaoToken, bool echo = true, bool includeDefectFrame = true,
-            string testVersion = "", string osVersion = "")
+            string testVersion = "", string osVersion = "",
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             return phoneMonitor.SubmitLogRecordAiAnalysis(serial, recordId, ActiveLogPath(), defectSecond,
                 videoRadius, promptTitle, systemPrompt, additionalContext, previousSubmissionId,
                 supplementalImages, annotatedScreenshotData, zentaoToken, echo, includeDefectFrame,
-                testVersion, osVersion);
+                testVersion, osVersion, submitter, submitterStatsEndpoints);
         }
 
         internal Dictionary<string, object> SubmitScreenshotAiAnalysis(string screenshotPath,
             string promptTitle, string systemPrompt, string additionalContext,
             IEnumerable<Dictionary<string, object>> supplementalImages, string zentaoToken,
-            bool echo = true)
+            bool echo = true,
+            SubmissionSubmitterProfile submitter = null, IEnumerable<string> submitterStatsEndpoints = null)
         {
             return phoneMonitor.SubmitScreenshotAiAnalysis(screenshotPath, promptTitle, systemPrompt,
-                additionalContext, supplementalImages, zentaoToken, echo);
+                additionalContext, supplementalImages, zentaoToken, echo, submitter, submitterStatsEndpoints);
         }
 
         internal Dictionary<string, object> StartMirror(string serial, Action<ScrcpyVideoPacket> packetReceived,
