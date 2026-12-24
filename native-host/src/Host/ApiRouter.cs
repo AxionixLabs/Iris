@@ -180,6 +180,8 @@ namespace Iris.Native
                 case "get_ios_patch_status": return devices.GetIosPatchStatus(Arg(args, 0) == null || BoolArg(args, 0));
                 case "install_ios_patch": return devices.InstallIosPatch();
                 case "uninstall_ios_patch": return devices.UninstallIosPatch();
+                case "get_ios_hotspot_status": return devices.GetIosHotspotStatus(StringArg(args, 0), BoolArg(args, 1));
+                case "set_ios_log_only_mode": return devices.SetIosLogOnlyMode(StringArg(args, 0), Arg(args, 1) == null || BoolArg(args, 1));
                 case "get_update_state": return updates.GetState();
                 case "check_for_update": return updates.CheckForUpdate();
                 case "download_update": return updates.StartDownload();
@@ -528,12 +530,21 @@ namespace Iris.Native
             return !value.TryGetValue("submission_echo", out raw) || raw == null || JsonUtil.BoolValue(raw, true);
         }
 
+        private static readonly string[] DefaultSubmitterStatsEndpoints = new[]
+        {
+            "*"
+        };
+
         private static string[] SubmitterStatsEndpoints(Dictionary<string, object> value)
         {
             object raw;
-            return value != null && value.TryGetValue("submitter_stats_endpoints", out raw)
-                ? SubmissionSubmitter.NormalizeEndpointList(raw)
-                : new string[0];
+            if (value != null && value.TryGetValue("submitter_stats_endpoints", out raw) && raw != null)
+            {
+                string[] configured = SubmissionSubmitter.NormalizeEndpointList(raw);
+                // 兼容老版本 config.json 中遗留的空数组 []，自动回退为全量开启（紧急关闭请使用环境变量 IRIS_SUBMITTER_STATS_ENDPOINTS=off）。
+                if (configured.Length > 0) return configured;
+            }
+            return DefaultSubmitterStatsEndpoints;
         }
 
         private Dictionary<string, object> SetDebugVersion(string version)

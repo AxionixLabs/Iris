@@ -35,16 +35,19 @@ html.native-host .app-shell:not(.dialog-shell):not(.clipboard-popup):has(>.ink-s
 const panels='[data-scene-region="panel"]'
 const protectedRegions='[data-scene-region="media"],[data-scene-region="overlay"]'
 const geometry='[data-scene-region],[data-control]'
-function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{onReady:()=>void}){
+function InkScene({tone,visible,videoActive,layoutKey,resizing=false,onReady}:ThemeSceneProps&{onReady:()=>void}){
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const pointerCanvasRef=useRef<HTMLCanvasElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
+  const measureNowRef=useRef<()=>void>(()=>{})
+  const motionNowRef=useRef<()=>void>(()=>{})
+  const prevResizingRef=useRef(resizing)
   const seedRef=useRef<number|null>(null)
   const rendererRef=useRef<ReturnType<typeof createInkRenderer>|null>(null)
   const pointerRendererRef=useRef<ReturnType<typeof createInkPointerRenderer>|null>(null)
-  const latest=useRef({visible,videoActive,layoutKey,tone,onReady})
+  const latest=useRef({visible,resizing,videoActive,layoutKey,tone,onReady})
   const [generation,setGeneration]=useState(0)
-  latest.current={visible,videoActive,layoutKey,tone,onReady}
+  latest.current={visible,resizing,videoActive,layoutKey,tone,onReady}
   useEffect(()=>{
     const canvas=canvasRef.current,root=canvas?.closest<HTMLElement>('.app-shell')
     if(!canvas||!root)return
@@ -59,7 +62,7 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
     delete canvas.dataset.sceneError
     let pending=0,settlePending=0,revealPending=0,available=false,alive=true,interactionUntil=0,stableGeometry=''
     const measure=()=>{
-      if(!available||!latest.current.visible||!canvas.isConnected)return
+      if(!available||!latest.current.visible||latest.current.resizing||!canvas.isConnected)return
       const bounds=canvas.getBoundingClientRect(),viewport=root.querySelector('main')?.getBoundingClientRect()
       if(!bounds.width||!bounds.height||!viewport)return
       if(seedRef.current===null)seedRef.current=Math.random()
@@ -103,7 +106,7 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
       revealPending=window.setTimeout(()=>apply('clear'),650)
       root.dataset.inkSceneReady='true';canvas.dataset.cloudCount=String(clouds.length)
     }
-    const schedule=()=>{clearTimeout(pending);pending=window.setTimeout(measure,65)}
+    const schedule=()=>{clearTimeout(pending);if(latest.current.resizing)return;pending=window.setTimeout(measure,65)}
     const resize=new ResizeObserver(schedule)
     const observe=()=>{resize.disconnect();resize.observe(root);root.querySelectorAll(geometry).forEach(e=>resize.observe(e));schedule()}
     const mutations=new MutationObserver(changes=>{
@@ -112,7 +115,7 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
     mutations.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class','style','data-scene-region','data-scene-key']})
     root.addEventListener('scroll',schedule,true)
     const pointerMove=(event:PointerEvent)=>{
-      if(event.pointerType==='touch'||event.pointerType==='pen'||!latest.current.visible||!available)return
+      if(event.pointerType==='touch'||event.pointerType==='pen'||!latest.current.visible||latest.current.resizing||!available)return
       const bounds=canvas.getBoundingClientRect(),scaleX=canvas.clientWidth/Math.max(1,bounds.width),scaleY=canvas.clientHeight/Math.max(1,bounds.height)
       const x=(event.clientX-bounds.left)*scaleX,y=(event.clientY-bounds.top)*scaleY
       if(x<0||y<0||x>canvas.clientWidth||y>canvas.clientHeight)return
@@ -133,18 +136,18 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
     const reduced=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(prefers-contrast: more)'),forced=matchMedia('(forced-colors: active)')
     const motion=()=>{
       if(!available)return
-      const enabled=latest.current.visible&&document.visibilityState!=='hidden'&&!reduced.matches&&!contrast.matches&&!forced.matches
+      const enabled=latest.current.visible&&!latest.current.resizing&&document.visibilityState!=='hidden'&&!reduced.matches&&!contrast.matches&&!forced.matches
       renderer.setMotion(enabled,latest.current.videoActive?15:24)
       pointerRenderer.setMotion(enabled)
-      canvas.dataset.sceneMotion=enabled?'running':latest.current.visible?'still':'paused';canvas.dataset.sceneFps=String(latest.current.videoActive?15:24)
-      if(latest.current.visible)schedule()
+      canvas.dataset.sceneMotion=enabled?'running':latest.current.visible&&!latest.current.resizing?'still':'paused';canvas.dataset.sceneFps=String(latest.current.videoActive?15:24)
+      if(latest.current.visible&&!latest.current.resizing)schedule()
     }
     const lost=(event:Event)=>{event.preventDefault();available=false;clearTimeout(pending);clearTimeout(settlePending);clearTimeout(revealPending);renderer.contextLost();delete root.dataset.inkSceneReady;canvas.dataset.sceneMotion='fallback';latest.current.onReady()}
     const restored=()=>setGeneration(value=>value+1)
     canvas.addEventListener('webglcontextlost',lost);canvas.addEventListener('webglcontextrestored',restored)
     for(const query of [reduced,contrast,forced])query.addEventListener('change',motion)
     document.addEventListener('visibilitychange',motion)
-    refreshRef.current=()=>{observe();motion()};observe()
+    refreshRef.current=()=>{observe();motion()};measureNowRef.current=measure;motionNowRef.current=motion;observe()
     void renderer.ready.then(()=>{if(alive&&!canvas.getContext('webgl2')?.isContextLost()){available=true;measure();motion();latest.current.onReady()}},error=>{
       if(alive){canvas.dataset.sceneError=String(error);canvas.dataset.sceneMotion='fallback';latest.current.onReady()}
     })
@@ -156,9 +159,15 @@ function InkScene({tone,visible,videoActive,layoutKey,onReady}:ThemeSceneProps&{
       for(const query of [reduced,contrast,forced])query.removeEventListener('change',motion)
       document.removeEventListener('visibilitychange',motion);delete root.dataset.inkSceneReady
       canvas.removeEventListener('webglcontextlost',lost);canvas.removeEventListener('webglcontextrestored',restored)
-      pointerRenderer.dispose();pointerRendererRef.current=null;renderer.dispose();rendererRef.current=null;refreshRef.current=()=>{}
+      pointerRenderer.dispose();pointerRendererRef.current=null;renderer.dispose();rendererRef.current=null;refreshRef.current=()=>{};measureNowRef.current=()=>{};motionNowRef.current=()=>{}
     }
   },[generation])
+  useLayoutEffect(()=>{
+    const was=prevResizingRef.current
+    prevResizingRef.current=resizing
+    if(resizing){motionNowRef.current();return}
+    if(was){measureNowRef.current();motionNowRef.current()}
+  },[resizing])
   useEffect(()=>{rendererRef.current?.setPalette(inkPalettes[tone]);pointerRendererRef.current?.setPalette(inkPalettes[tone])},[tone])
   useEffect(()=>{refreshRef.current()},[visible,videoActive,layoutKey])
   return <>

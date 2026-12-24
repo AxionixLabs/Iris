@@ -338,7 +338,7 @@ namespace Iris.Native
                 "日志来源：" + appName + "（PC）\r\n" + systemPrompt;
             if (additionalContext.Length > 0) prompt += "\r\n补充说明：" + additionalContext;
             SubmissionSubmitterSnapshot submitterSnapshot = SubmissionSubmitter.ResolveForSubmission(
-                submissionId, endpoint, submitter, submitterStatsEndpoints);
+                submissionId, endpoint, submitter, submitterStatsEndpoints, "windows");
             return PostSnapshot(snapshotPath, submissionId, projectName, zentaoToken, prompt, endpoint, images, templateName, submitterSnapshot);
         }
 
@@ -455,6 +455,11 @@ namespace Iris.Native
         {
             try
             {
+                NativeLog.Write("submission.submitter id=" + submissionId +
+                    " enabled=" + (submitter != null && submitter.ReportEnabled) +
+                    " has_name=" + (submitter != null && submitter.Name.Length > 0) +
+                    " has_account=" + (submitter != null && submitter.Account.Length > 0) +
+                    " os=" + (submitter != null && submitter.Os.Length > 0 ? submitter.Os : "none"));
                 using (MultipartFormDataContent form = CreateAnalysisFormWithSubmitter(snapshotPath, submissionId, projectName, token, prompt, images, templateName, submitter))
                 using (HttpResponseMessage response = httpClient.PostAsync(endpoint, form).GetAwaiter().GetResult())
                 {

@@ -73,7 +73,8 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
   const scene='layoutKey' in props?props:null
   const mode:'scene'|'flood'=scene?'scene':'flood'
   const {tone,visible}=props
-  const videoActive=scene?.videoActive??false,layoutKey=scene?.layoutKey??'',entrance=scene?.entrance
+  const videoActive=scene?.videoActive??false,layoutKey=scene?.layoutKey??'',entrance=scene?.entrance,resizing=scene?.resizing??false
+  const prevResizingRef=useRef(resizing)
   const completePrelude='complete' in props?props.complete:undefined
   const hostRef=useRef<HTMLDivElement>(null),canvasRef=useRef<HTMLCanvasElement>(null),rainRef=useRef<HTMLDivElement>(null)
   const entrySession=useRef<{key:number;started:number;finished:boolean}|null>(null)
@@ -93,8 +94,8 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
     '--coast-rain-opacity':String(.4+Math.random()*.45),
   } as CSSProperties)))
   const [reducedMotion,setReducedMotion]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const latest=useRef({visible,videoActive,reducedMotion,entrance,completePrelude,mode,sceneKey:`${tone}:${layoutKey}`})
-  latest.current={visible,videoActive,reducedMotion,entrance,completePrelude,mode,sceneKey:`${tone}:${layoutKey}`}
+  const latest=useRef({visible,resizing,videoActive,reducedMotion,entrance,completePrelude,mode,sceneKey:`${tone}:${layoutKey}`})
+  latest.current={visible,resizing,videoActive,reducedMotion,entrance,completePrelude,mode,sceneKey:`${tone}:${layoutKey}`}
   useEffect(()=>{
     const preference=window.matchMedia('(prefers-reduced-motion: reduce)')
     const update=()=>setReducedMotion(preference.matches)
@@ -111,7 +112,7 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
     let pending=0
     const contrast=window.matchMedia('(prefers-contrast: more)'),forced=window.matchMedia('(forced-colors: active)')
     const measure=()=>{
-      if(!latest.current.visible||!canvas.isConnected)return
+      if(!latest.current.visible||latest.current.resizing||!canvas.isConnected)return
       const rainStyle=rainRef.current?.style,travel=`${canvas.clientHeight+100}px`
       if(rainStyle&&rainStyle.getPropertyValue('--coast-entry-travel')!==travel)rainStyle.setProperty('--coast-entry-travel',travel)
       if(latest.current.mode==='flood'){
@@ -159,6 +160,7 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
     }
     const schedule=()=>{
       window.clearTimeout(pending)
+      if(latest.current.resizing)return
       pending=window.setTimeout(measure,80)
     }
     const observer=new ResizeObserver(schedule)
@@ -178,9 +180,9 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
     measureRef.current=measure
     const updateMotion=()=>{
       const state=latest.current
-      const shown=state.visible&&document.visibilityState!=='hidden'
+      const shown=state.visible&&!state.resizing&&document.visibilityState!=='hidden'
       const animated=shown&&!state.reducedMotion&&!contrast.matches&&!forced.matches
-      if(!animated)finishRef.current()
+      if(!animated&&!state.resizing)finishRef.current()
       renderer.setMotion(animated,state.videoActive?15:30)
       if(shown)schedule()
     }
@@ -248,8 +250,14 @@ export function CoastalScene(props:ThemeSceneProps|ThemeEntranceProps){
       queueMicrotask(()=>{if(phaseLifetime.current===lifetime)finish(true)})
     }
   },[mode,entrance?.key,tone,generation])
+  useLayoutEffect(()=>{
+    const wasResizing=prevResizingRef.current
+    prevResizingRef.current=resizing
+    if(resizing){motionRef.current();return}
+    if(wasResizing){measureRef.current();motionRef.current()}
+  },[resizing])
   useEffect(()=>{refreshRef.current()},[layoutKey])
-  useEffect(()=>{motionRef.current();if(visible)refreshRef.current()},[visible,videoActive,reducedMotion])
+  useEffect(()=>{motionRef.current();if(visible&&!resizing)refreshRef.current()},[visible,videoActive,reducedMotion])
   return <div ref={hostRef} className="coastal-scene-host" aria-hidden="true">
     <style data-scene-styles="coast">{sceneStyles}</style>
     <canvas key={generation} ref={canvasRef} className={mode==='flood'?'coastal-entry-flood':`coastal-scene${available?' is-ready':''}`}

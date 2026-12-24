@@ -2250,6 +2250,35 @@ export function createSiameseRenderer(
     drawFrame()
   }
 
+  const clampActiveCatToLayout=(cat:CatAgent,clampTargets=false)=>{
+    if(isPrelude||isCatHidden(cat)||isCatInEntry(cat)||cat.state==='exit-run'||cat.state==='dragged'||cat.state==='caged'||cat.state==='caged-escape')return
+    const minX=56
+    const maxX=Math.max(minX,layout.width-60)
+    const minY=Math.max(100,layout.topbarBottom+44)
+    const maxY=Math.max(minY,layout.height-18)
+    if(cat.state==='box-inside'&&box.phase!=='none'){
+      box.x=clamp(box.x,minX+16,Math.max(minX+16,layout.width-76))
+      box.y=clamp(box.y,minY,maxY)
+      cat.x=box.x
+      cat.y=box.y
+      return
+    }
+    cat.x=clamp(cat.x,minX,maxX)
+    cat.y=clamp(cat.y,minY,maxY)
+    if(clampTargets){
+      cat.strollTargetX=clamp(cat.strollTargetX,minX,maxX)
+      cat.strollTargetY=clamp(cat.strollTargetY,minY,maxY)
+      cat.pageTargetX=clamp(cat.pageTargetX,minX,maxX)
+      cat.pageTargetY=clamp(cat.pageTargetY,minY,maxY)
+      cat.pairTargetX=clamp(cat.pairTargetX,minX,maxX)
+      cat.pairTargetY=clamp(cat.pairTargetY,minY,maxY)
+      cat.fallTargetX=clamp(cat.fallTargetX,minX,maxX)
+      cat.fallTargetY=clamp(cat.fallTargetY,minY,maxY)
+      cat.returnRubX=clamp(cat.returnRubX,minX,maxX)
+      cat.returnRubY=clamp(cat.returnRubY,minY,maxY)
+    }
+  }
+
   const resize=(nextLayout:SiameseLayout)=>{
     const prevHomes=cats.map(c=>homePoint(c.id))
     const sleepersAtPreferredSpot=cats.map(cat=>{
@@ -2261,6 +2290,15 @@ export function createSiameseRenderer(
     applySize()
     syncPerchedItemsToAnchors()
     syncSeasonalLedges()
+    const propMinX=56
+    const propMaxX=Math.max(propMinX,layout.width-60)
+    const propMinY=Math.max(100,layout.topbarBottom+44)
+    const propMaxY=Math.max(propMinY,layout.height-18)
+    if(box.phase!=='none'){box.x=clamp(box.x,propMinX+16,Math.max(propMinX+16,layout.width-76));box.y=clamp(box.y,propMinY,propMaxY)}
+    if(yarn.phase!=='none'){yarn.x=clamp(yarn.x,propMinX,propMaxX);yarn.y=clamp(yarn.y,propMinY,propMaxY)}
+    if(fish.phase!=='none'){fish.x=clamp(fish.x,propMinX,propMaxX);fish.y=clamp(fish.y,propMinY,propMaxY)}
+    if(sunbeam.phase!=='none'){sunbeam.x=clamp(sunbeam.x,propMinX,propMaxX);sunbeam.y=clamp(sunbeam.y,propMinY,propMaxY)}
+    if(groundItem){groundItem.x=clamp(groundItem.x,propMinX,propMaxX);groundItem.y=clamp(groundItem.y,propMinY,propMaxY)}
     if(!initializedPos){
       for(const cat of cats){
         const h=homePoint(cat.id)
@@ -2308,6 +2346,7 @@ export function createSiameseRenderer(
             cat.x=rest.x
             cat.y=rest.y
           }
+          clampActiveCatToLayout(cat,true)
         }else if(
           cat.state==='sit-calm'||cat.state==='sit-meow'||cat.state==='yawn'||
           cat.state==='loaf-happy'||cat.state==='sleeping'||cat.state==='stretch'||
@@ -2316,8 +2355,9 @@ export function createSiameseRenderer(
         ){
           cat.x+=nextH.x-prevH.x
           cat.y+=nextH.y-prevH.y
-          cat.x=clamp(cat.x,56,Math.max(56,layout.width-60))
-          cat.y=clamp(cat.y,100,Math.max(100,layout.height-18))
+          clampActiveCatToLayout(cat,true)
+        }else{
+          clampActiveCatToLayout(cat,true)
         }
       }
     }
@@ -8291,6 +8331,7 @@ export function createSiameseRenderer(
     for(const cat of cats){
       if(cat.state==='companion-off')continue
       stepCat(cat,dt)
+      clampActiveCatToLayout(cat,false)
     }
 
     stepSeasonalAccumulation(dt)

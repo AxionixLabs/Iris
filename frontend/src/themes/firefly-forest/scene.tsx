@@ -28,10 +28,10 @@ const flies=Array.from({length:120},(_,i)=>({x:random(i+3),y:.1+random(i+41)*.8,
  drift:4+random(i+211)*12,arrival:random(i+257)*.6}))
 const duration=2800
 export function FireflyForestScene(props:ThemeSceneProps|ThemeEntranceProps){
- const scene='layoutKey' in props?props:null,prelude=scene===null
+ const scene='layoutKey' in props?props:null,prelude=scene===null,resizing=Boolean(scene?.resizing)
  const [cover,setCover]=useState(prelude),canvasRef=useRef<HTMLCanvasElement>(null)
- const latest=useRef(props),started=useRef<number|null>(null),signalled=useRef(false)
- const refresh=useRef<()=>void>(()=>{}),entryKey=scene?.entrance?.key
+ const latest=useRef(props),started=useRef<number|null>(null),signalled=useRef(false),prevResizing=useRef(resizing)
+ const refresh=useRef<()=>void>(()=>{}),resizeNow=useRef<()=>void>(()=>{}),entryKey=scene?.entrance?.key
  latest.current=props
  const colors=palette[props.tone]
  const finish=(skip=false)=>{
@@ -57,11 +57,14 @@ export function FireflyForestScene(props:ThemeSceneProps|ThemeEntranceProps){
   if(!ctx){finish(true);return}
   const preferences=['(prefers-reduced-motion: reduce)','(prefers-contrast: more)','(forced-colors: active)'].map(q=>matchMedia(q))
   let frame=0,last=0,disposed=false
-  const allowed=()=>latest.current.visible&&document.visibilityState!=='hidden'&&!preferences.some(q=>q.matches)
+  const isResizing=()=>'resizing' in latest.current&&Boolean(latest.current.resizing)
+  const allowed=()=>latest.current.visible&&!isResizing()&&document.visibilityState!=='hidden'&&!preferences.some(q=>q.matches)
   const draw=(now:number)=>{
    frame=0
    if(disposed)return
-   const state=latest.current,isPrelude='complete' in state,animated=allowed()
+   const state=latest.current,isPrelude='complete' in state
+   if('resizing' in state&&state.resizing){canvas.dataset.sceneMotion='paused';return}
+   const animated=allowed()
    // Schedule before throttling: skipping a frame must not stop the loop.
    if(animated)frame=requestAnimationFrame(draw)
    const fps='videoActive' in state&&state.videoActive?15:30
@@ -97,15 +100,23 @@ export function FireflyForestScene(props:ThemeSceneProps|ThemeEntranceProps){
    canvas.dataset.sceneMotion=animated?'running':'still'
   }
   const update=()=>{cancelAnimationFrame(frame);last=0;draw(performance.now())}
-  const resize=()=>{
+  const resize=(force=false)=>{
+   if(!force&&isResizing())return
    const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight),ratio=Math.min(devicePixelRatio||1,1.5,Math.sqrt(1500000/(w*h)))
    canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);ctx.setTransform(ratio,0,0,ratio,0,0);update()
   }
   refresh.current=update
-  const observer=new ResizeObserver(resize);observer.observe(host);resize()
+  resizeNow.current=()=>resize(true)
+  const observer=new ResizeObserver(()=>resize());observer.observe(host);resize()
   preferences.forEach(q=>q.addEventListener('change',update));document.addEventListener('visibilitychange',update)
-  return()=>{disposed=true;cancelAnimationFrame(frame);observer.disconnect();preferences.forEach(q=>q.removeEventListener('change',update));document.removeEventListener('visibilitychange',update);refresh.current=()=>{}}
+  return()=>{disposed=true;cancelAnimationFrame(frame);observer.disconnect();preferences.forEach(q=>q.removeEventListener('change',update));document.removeEventListener('visibilitychange',update);refresh.current=()=>{};resizeNow.current=()=>{}}
  },[])
+ useLayoutEffect(()=>{
+  const was=prevResizing.current
+  prevResizing.current=resizing
+  if(resizing){refresh.current();return}
+  if(was)resizeNow.current()
+ },[resizing])
  useEffect(()=>{refresh.current()},[props.visible,props.tone,scene?.videoActive,prelude])
  const style={'--forest-image-opacity':colors.imageOpacity,'--forest-ground':colors.ground,'--forest-night':colors.night} as CSSProperties
   return <div className="firefly-host" data-cover={cover} data-phase={!prelude&&cover?'reveal':prelude?'entry':'ambient'} style={style} aria-hidden="true">

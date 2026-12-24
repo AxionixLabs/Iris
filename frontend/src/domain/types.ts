@@ -15,7 +15,7 @@ export type DeviceTask = { active:boolean; device:string; path:string; started_a
 /** 手机监听录屏分段预览元信息 */
 export type MonitorPreviewSegment = { url:string; start_second:number; duration_seconds:number }
 export type MonitorTask = { active:boolean; pending:boolean; stopping?:boolean; capture_healthy?:boolean; screenshot_only?:boolean; screenshot_path?:string; device:string; device_name:string; path:string; session_path:string; session_id:string; started_at:string; duration_seconds:number; segment_seconds:number; segment_count:number; max_recording_seconds?:number; max_log_bytes?:number; video_error?:string; log_error?:string; preview_segments?:MonitorPreviewSegment[] }
-export type DeviceToolState = { revision?:number; external_scrcpy?:import('./externalScrcpy').ExternalScrcpyState; adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask }
+export type DeviceToolState = { revision?:number; external_scrcpy?:import('./externalScrcpy').ExternalScrcpyState; adb_available:boolean; output_dir:string; log:DeviceTask; recording:DeviceTask; monitor:MonitorTask; ios_log_only_serial?:string }
 /** 手机工具区操作与提单状态记录 */
 export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; statusLabel?:string; analysisEndpoint?:string; status:'success'|'error'|'info'|'warning' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
@@ -33,6 +33,11 @@ export type IosPatchStatus = {
   apple_service_available:boolean; apple_service_detail:string; apple_service_error:string;
   remote_available:boolean; remote_version:string; remote_size:number; remote_source:string; remote_description:string; remote_error:string;
   update_available:boolean; busy:boolean; message?:string;
+}
+export type IosHotspotStatus = {
+  ok:boolean; supported:boolean; active:boolean; ssid:string; band:string; wifi_qr:string;
+  client_count:number; ios_client_count:number; matched:boolean; match_reason:string; matched_ip:string;
+  serial?:string; log_only?:boolean; mirror_ready?:boolean; message?:string; error?:string;
 }
 /** 测试包所属项目与分发渠道 */
 export type ReleaseProject = 'neewer-home'|'neewer-studio'|'neewer-flash'|'neewer-teleprompter'|'neewer-mic'

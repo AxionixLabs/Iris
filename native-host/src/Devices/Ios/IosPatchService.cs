@@ -248,8 +248,10 @@ namespace Iris.Native
                 string version = ReadInstalledVersion();
                 string sourceLabel = remote.SourceKind == "z-drive" ? "Z 盘" : "内网服务";
                 NativeLog.Write("ios patch installed version=" + version + " source=" + remote.SourceKind + " dir=" + targetDir);
+                lock (gate) busy = false;
                 Dictionary<string, object> status = GetStatus(false);
                 status["ok"] = true;
+                status["busy"] = false;
                 status["message"] = "已从" + sourceLabel + "安装 iOS 补丁包" + (version.Length > 0 ? " v" + version : "");
                 return status;
             }
@@ -289,8 +291,10 @@ namespace Iris.Native
                         removedAny = true;
                 }
                 NativeLog.Write("ios patch uninstalled removed=" + removedAny);
+                lock (gate) busy = false;
                 Dictionary<string, object> status = GetStatus(false);
                 status["ok"] = true;
+                status["busy"] = false;
                 status["message"] = removedAny ? "已卸载 iOS 扩展补丁包" : "iOS 扩展补丁包当前未安装";
                 return status;
             }
@@ -671,6 +675,7 @@ namespace Iris.Native
         {
             Dictionary<string, object> status = GetStatus(false);
             status["ok"] = false;
+            status["busy"] = false;
             status["message"] = message ?? "操作失败";
             return status;
         }

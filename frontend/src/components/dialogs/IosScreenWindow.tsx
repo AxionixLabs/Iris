@@ -1,8 +1,10 @@
-/** 分离模式下的 iOS AirPlay 独立实时画面窗口，复用 WebCodecs 解码与主题变量。 */
-import { useEffect, useRef, useState } from 'react'
+/** 分离模式下的 iOS AirPlay 独立实时画面窗口，复用 WebCodecs 解码与主题变量，并集成 2.4G 热点二维码引导与仅抓日志入口。 */
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Smartphone } from '../../themes/icons'
 import { decodeBase64, joinBytes } from '../../shared/format'
-import type { ScreenMirrorState } from '../../domain/types'
+import { api, waitForApi } from '../../platform/nativeApi'
+import type { IosHotspotStatus, ScreenMirrorState } from '../../domain/types'
+import { IosMirrorGuide } from '../devices/IosMirrorGuide'
 import { RecordsWindowActions } from './RecordsWindowActions'
 
 export interface IosScreenWindowModel {
@@ -12,10 +14,11 @@ export interface IosScreenWindowModel {
   beginDialogDrag: () => void
   minimizeWindow: () => void
   closeWindow: () => void
+  showToast?: (message: string, kind?: 'default' | 'error') => void
 }
 
 export function IosScreenWindow({ model }: { model: IosScreenWindowModel }) {
-  const { serial, deviceName, initialState, beginDialogDrag, minimizeWindow, closeWindow } = model
+  const { serial, deviceName, initialState, beginDialogDrag, minimizeWindow, closeWindow, showToast } = model
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const decoderRef = useRef<any>(null)
@@ -23,6 +26,13 @@ export function IosScreenWindow({ model }: { model: IosScreenWindowModel }) {
   const configRef = useRef<Uint8Array | null>(null)
   const needsKeyFrameRef = useRef(true)
   const [hasFrame, setHasFrame] = useState(false)
+  const [hotspot, setHotspot] = useState<IosHotspotStatus | null>(null)
+  const [hotspotLoading, setHotspotLoading] = useState(false)
+  const [logOnlyActive, setLogOnlyActive] = useState(false)
+  const [logOnlyBusy, setLogOnlyBusy] = useState(false)
+  const [showQrOverride, setShowQrOverride] = useState(false)
+  const [skipQrToMirror, setSkipQrToMirror] = useState(false)
+  const lastMatchedRef = useRef(false)
   const [mirror, setMirror] = useState<ScreenMirrorState>(() => ({
     ok: initialState?.ok !== false,
     active: initialState?.active !== false,
@@ -166,6 +176,11 @@ export function IosScreenWindow({ model }: { model: IosScreenWindowModel }) {
 
     const onMessage = (event: MessageEvent) => {
       const msg = event.data || {}
+      if (msg.kind === 'device-tools-changed' && msg.state) {
+        const activeSerial = String(msg.state.ios_log_only_serial || '')
+        setLogOnlyActive(!!activeSerial && activeSerial.toLowerCase() === serial.toLowerCase())
+        return
+      }
       if (msg.kind !== 'device-screen-state' && msg.kind !== 'device-screen-packet') return
       if (msg.serial && msg.serial !== serial) return
       if (msg.kind === 'device-screen-state') {
@@ -227,7 +242,84 @@ export function IosScreenWindow({ model }: { model: IosScreenWindowModel }) {
     }
   }, [serial])
 
-  const statusText = hasFrame ? '在线' : mirror.error ? '离线' : '等待镜像'
+  const queryHotspot = useCallback(async (autoStart: boolean) => {
+    if (!serial) return
+    const nativeApi = await waitForApi(1600)
+    if (!nativeApi?.get_ios_hotspot_status) return
+    if (autoStart) setHotspotLoading(true)
+    try {
+      const result = await nativeApi.get_ios_hotspot_status(serial, autoStart)
+      if (!result) return
+      const nextMatched = !!result.matched
+      const wasMatched = lastMatchedRef.current
+      lastMatchedRef.current = nextMatched
+      setHotspot(prev => {
+        if (
+          prev &&
+          prev.active === result.active &&
+          prev.matched === result.matched &&
+          prev.match_reason === result.match_reason &&
+          prev.ssid === result.ssid &&
+          prev.band === result.band &&
+          prev.wifi_qr === result.wifi_qr &&
+          prev.client_count === result.client_count &&
+          prev.error === result.error
+        ) return prev
+        return result
+      })
+      if (typeof result.log_only === 'boolean') setLogOnlyActive(result.log_only)
+      // 仅在从未匹配新变为匹配时自动切回等待镜像，避免覆盖用户手动点开的二维码页
+      if (!wasMatched && nextMatched) setShowQrOverride(false)
+    } catch {
+      // 忽略瞬时轮询错误，等待下次重试
+    } finally {
+      if (autoStart) setHotspotLoading(false)
+    }
+  }, [serial])
+
+  useEffect(() => {
+    if (!serial) return
+    lastMatchedRef.current = false
+    setHotspot(null)
+    setShowQrOverride(false)
+    setSkipQrToMirror(false)
+    let cancelled = false
+    const runInitial = async () => {
+      if (cancelled) return
+      await queryHotspot(true)
+    }
+    void runInitial()
+    return () => { cancelled = true }
+  }, [serial, queryHotspot])
+
+  useEffect(() => {
+    if (!serial || hasFrame || mirror.ready || logOnlyActive) return
+    const timer = window.setInterval(() => { void queryHotspot(false) }, 3000)
+    return () => window.clearInterval(timer)
+  }, [serial, hasFrame, mirror.ready, logOnlyActive, queryHotspot])
+
+  const toggleLogOnlyMode = useCallback(async (enabled: boolean) => {
+    if (!serial || logOnlyBusy) return
+    const nativeApi = api() || await waitForApi(1600)
+    if (!nativeApi?.set_ios_log_only_mode) return
+    setLogOnlyBusy(true)
+    try {
+      const result = await nativeApi.set_ios_log_only_mode(serial, enabled)
+      if (result?.ok) {
+        setLogOnlyActive(!!result.log_only)
+        showToast?.(result.message || (enabled ? '已进入仅抓日志模式' : '已切换回屏幕镜像引导'))
+        if (!enabled) void queryHotspot(false)
+      } else {
+        showToast?.(result?.message || '切换仅抓日志模式失败', 'error')
+      }
+    } catch (error) {
+      showToast?.(String(error), 'error')
+    } finally {
+      setLogOnlyBusy(false)
+    }
+  }, [serial, logOnlyBusy, showToast, queryHotspot])
+
+  const statusText = hasFrame ? '在线' : logOnlyActive ? '仅抓日志' : mirror.error ? '离线' : ((hotspot?.matched || skipQrToMirror) && !showQrOverride) || mirror.ready ? '等待镜像' : '连接热点'
   const statusClass = hasFrame ? ' ready' : mirror.error ? ' error' : ''
   const targetName = mirror.device_name || 'Iris'
 
@@ -244,15 +336,23 @@ export function IosScreenWindow({ model }: { model: IosScreenWindowModel }) {
       <div className="ios-screen-window-stage">
         <canvas ref={canvasRef} className="ios-screen-window-canvas" aria-label="iPhone 实时屏幕镜像" />
         {!hasFrame && (
-          <div className="device-screen-placeholder">
-            <Smartphone size={24} />
-            <b>{mirror.error ? '实时画面已断开' : mirror.ready ? '正在同步实时画面' : '等待 iPhone 屏幕镜像'}</b>
-            <span>
-              {mirror.error || (mirror.ready
-                ? '如数秒未刷新画面，请在 iPhone 重新点选一次屏幕镜像'
-                : `请在 iPhone 控制中心点「屏幕镜像」→ 选择「${targetName}」`)}
-            </span>
-          </div>
+          <IosMirrorGuide
+            deviceReady={true}
+            mirrorError={mirror.error}
+            mirrorReady={mirror.ready}
+            mirrorDeviceName={targetName}
+            hotspot={hotspot}
+            hotspotLoading={hotspotLoading}
+            logOnlyActive={logOnlyActive}
+            logOnlyBusy={logOnlyBusy}
+            showQrOverride={showQrOverride}
+            skipQrToMirror={skipQrToMirror}
+            onEnableLogOnly={() => void toggleLogOnlyMode(true)}
+            onDisableLogOnly={() => void toggleLogOnlyMode(false)}
+            onRefreshHotspot={() => void queryHotspot(true)}
+            onShowQr={() => { setShowQrOverride(true); setSkipQrToMirror(false) }}
+            onSkipQrToMirror={() => { setSkipQrToMirror(true); setShowQrOverride(false) }}
+          />
         )}
       </div>
     </section>

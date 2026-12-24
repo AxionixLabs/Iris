@@ -101,7 +101,9 @@ namespace Iris.Native
         private readonly AdbDeviceManager deviceManager;
         private readonly IosDeviceManager iosDeviceManager;
         private readonly IosPatchService iosPatchService;
+        private readonly WindowsHotspotService hotspotService = new WindowsHotspotService();
         private readonly DeviceTaskStatePublisher taskStatePublisher;
+        private string iosLogOnlySerial = "";
         private volatile bool deviceTrackingStarted;
         private long combinedSnapshotRevision;
         private int deviceReconciliationQueued;
@@ -429,6 +431,7 @@ namespace Iris.Native
             string currentLogSerial;
             string currentRecordingSerial;
             bool scrcpyRecording;
+            string currentIosLogOnly;
             lock (gate)
             {
                 mirrorSerial = mirrorSession != null ? mirrorSession.State.Serial
@@ -437,8 +440,17 @@ namespace Iris.Native
                 currentLogSerial = logSerial;
                 currentRecordingSerial = recordingSerial;
                 scrcpyRecording = recordingUsesScrcpy;
+                currentIosLogOnly = iosLogOnlySerial;
                 foreach (string serial in deviceDetailsCache.Keys.Where(serial => deviceManager.Current.ConnectionRevisionOf(serial) != deviceDetailsCache[serial].Revision).ToArray())
                     deviceDetailsCache.Remove(serial);
+            }
+            if (currentIosLogOnly.Length > 0 && !IsAnyDeviceOnline(currentIosLogOnly))
+            {
+                lock (gate)
+                {
+                    if (String.Equals(iosLogOnlySerial, currentIosLogOnly, StringComparison.OrdinalIgnoreCase))
+                        iosLogOnlySerial = "";
+                }
             }
             if (mirrorSerial.Length > 0 && !IsAnyDeviceOnline(mirrorSerial)) StopMirror(mirrorSerial);
             if (externalSerial.Length > 0 && !deviceManager.Current.IsOnline(externalSerial))
@@ -488,6 +500,153 @@ namespace Iris.Native
             }
         }
 
+        private bool IsIosLogOnlyActive(string serial)
+        {
+            if (String.IsNullOrWhiteSpace(serial)) return false;
+            lock (gate)
+            {
+                return String.Equals(iosLogOnlySerial, serial, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private void ClearIosLogOnly(string serial)
+        {
+            lock (gate)
+            {
+                if (String.IsNullOrWhiteSpace(serial) ||
+                    String.Equals(iosLogOnlySerial, serial, StringComparison.OrdinalIgnoreCase))
+                {
+                    iosLogOnlySerial = "";
+                }
+            }
+        }
+
+        internal Dictionary<string, object> GetIosHotspotStatus(string serial, bool autoStart)
+        {
+            serial = (serial ?? "").Trim();
+            if (!IsIosDevice(serial) || !iosDeviceManager.IsOnline(serial))
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "supported", true },
+                    { "active", false },
+                    { "ssid", "" },
+                    { "band", "" },
+                    { "wifi_qr", "" },
+                    { "client_count", 0 },
+                    { "ios_client_count", 0 },
+                    { "matched", false },
+                    { "match_reason", "device_offline" },
+                    { "matched_ip", "" },
+                    { "serial", serial },
+                    { "log_only", false },
+                    { "mirror_ready", false },
+                    { "message", "iOS 设备未连接或尚未信任此电脑" },
+                    { "error", "" }
+                };
+            }
+            string wifiMac;
+            string deviceName;
+            iosDeviceManager.GetDeviceNetworkIdentity(serial, out wifiMac, out deviceName);
+            List<string> networkIps = IosUsbmuxClient.ListNetworkDeviceIpv4s(serial, 1200);
+            Dictionary<string, object> status = hotspotService.GetStatus(wifiMac, deviceName, autoStart, networkIps);
+            status["serial"] = serial;
+            status["log_only"] = IsIosLogOnlyActive(serial);
+            status["mirror_ready"] = IsAirPlayMirrorReady(serial);
+            return status;
+        }
+
+        internal Dictionary<string, object> SetIosLogOnlyMode(string serial, bool enabled)
+        {
+            serial = (serial ?? "").Trim();
+            try
+            {
+                lock (deviceLifecycleGate)
+                {
+                    if (!enabled)
+                    {
+                        ClearIosLogOnly(serial);
+                        Dictionary<string, object> currentMonitor = phoneMonitor.GetState();
+                        if (JsonUtil.BoolValue(currentMonitor["active"], false) &&
+                            String.Equals(Value(currentMonitor, "device"), serial, StringComparison.OrdinalIgnoreCase) &&
+                            !IsAirPlayMirrorReady(serial))
+                        {
+                            phoneMonitor.StopForDisconnect();
+                        }
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", true },
+                            { "serial", serial },
+                            { "log_only", false },
+                            { "message", "已切换回屏幕镜像引导" },
+                            { "monitor", phoneMonitor.GetState() }
+                        };
+                    }
+
+                    if (!IsIosDevice(serial) || !iosDeviceManager.IsOnline(serial))
+                        return Result(false, "iOS 设备未连接或尚未信任此电脑");
+
+                    lock (gate) { iosLogOnlySerial = serial; }
+
+                    string displayName = String.Equals(serial, preferredMonitorSerial, StringComparison.OrdinalIgnoreCase)
+                        ? preferredMonitorName : "";
+                    if (String.IsNullOrWhiteSpace(displayName))
+                    {
+                        AdbDeviceSnapshot snapshot = BuildCombinedSnapshot(deviceManager.Current);
+                        Dictionary<string, object> matched = snapshot.Devices.FirstOrDefault(
+                            item => String.Equals(Value(item, "serial"), serial, StringComparison.OrdinalIgnoreCase));
+                        if (matched != null)
+                            displayName = (Value(matched, "manufacturer") + " " + Value(matched, "model").Replace('_', ' ')).Trim();
+                    }
+                    if (String.IsNullOrWhiteSpace(displayName))
+                    {
+                        string unusedMac;
+                        string usbName;
+                        if (iosDeviceManager.GetDeviceNetworkIdentity(serial, out unusedMac, out usbName) && !String.IsNullOrWhiteSpace(usbName))
+                            displayName = usbName;
+                        else
+                            displayName = "iPhone";
+                    }
+
+                    preferredMonitorSerial = serial;
+                    preferredMonitorName = displayName;
+                    Dictionary<string, object> monitor = phoneMonitor.GetState();
+                    bool alreadyRunningForDevice = JsonUtil.BoolValue(monitor["active"], false) &&
+                        String.Equals(Value(monitor, "device"), serial, StringComparison.OrdinalIgnoreCase) &&
+                        JsonUtil.BoolValue(monitor["capture_healthy"], false);
+                    if (!alreadyRunningForDevice)
+                    {
+                        if (JsonUtil.BoolValue(monitor["active"], false))
+                        {
+                            Dictionary<string, object> stopped = phoneMonitor.StopForDisconnect();
+                            if (!JsonUtil.BoolValue(stopped["ok"], false))
+                            {
+                                ClearIosLogOnly(serial);
+                                return stopped;
+                            }
+                        }
+                        Dictionary<string, object> started = StartMonitorCore(serial, displayName, monitorPackages);
+                        if (!JsonUtil.BoolValue(started["ok"], false))
+                        {
+                            ClearIosLogOnly(serial);
+                            return started;
+                        }
+                    }
+
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true },
+                        { "serial", serial },
+                        { "log_only", true },
+                        { "message", "已进入仅抓日志模式，正在通过 USB 抓取 iOS 日志" },
+                        { "monitor", phoneMonitor.GetState() }
+                    };
+                }
+            }
+            finally { QueueTaskStateChanged(); }
+        }
+
         private void EnsureAutomaticMonitor()
         {
             if (assetMode || !automaticMonitorEnabled) return;
@@ -507,8 +666,8 @@ namespace Iris.Native
             if (target == null) return;
             string targetSerial = Value(target, "serial");
             bool isIos = String.Equals(Value(target, "platform"), "ios", StringComparison.OrdinalIgnoreCase);
-            // iOS 监听与屏幕镜像就绪时机对齐：未连上 AirPlay 镜像前不提前启动日志采集，避免日志与录屏起点错位。
-            if (isIos && !IsAirPlayMirrorReady(targetSerial))
+            // iOS 监听默认与屏幕镜像就绪时机对齐；若用户主动开启了「仅抓日志」模式，则直接启动纯 USB syslog 采集。
+            if (isIos && !IsAirPlayMirrorReady(targetSerial) && !IsIosLogOnlyActive(targetSerial))
             {
                 automaticMonitorError = "";
                 return;
@@ -750,7 +909,8 @@ namespace Iris.Native
                             { "started_at", recordingSerial.Length > 0 ? recordingStartedAt.ToString("HH:mm:ss") : "" }
                         }
                     },
-                    { "monitor", monitorState }
+                    { "monitor", monitorState },
+                    { "ios_log_only_serial", iosLogOnlySerial }
                 };
             }
         }
@@ -780,7 +940,7 @@ namespace Iris.Native
                     { "available", iosPatchInstalled },
                     { "path", iosPatchInstalled ? ((iosPatchVersion.Length > 0 ? "v" + iosPatchVersion + " · " : "") + iosPatchExe) : "" },
                     { "installing", false },
-                    { "error", iosPatchInstalled ? "" : "未安装（可选扩展，可从 Z 盘或内网一键下载安装）" },
+                    { "error", iosPatchInstalled ? "" : "未安装" },
                     { "uninstallable", iosPatchInstalled },
                     { "version", iosPatchVersion }
                 }
@@ -885,6 +1045,7 @@ namespace Iris.Native
                     try { StopLog(); } catch { }
                 }
                 StopActiveAirPlaySession();
+                ClearIosLogOnly("");
                 if (iosDeviceManager != null)
                 {
                     iosDeviceManager.Stop();
@@ -1009,7 +1170,7 @@ namespace Iris.Native
                     Dictionary<string, object> saved = phoneMonitor.StopForDisconnect();
                     if (!JsonUtil.BoolValue(saved["ok"], false)) return saved;
                 }
-                if (manualRevision <= 0 && IsIosDevice(serial) && !IsAirPlayMirrorReady(serial))
+                if (manualRevision <= 0 && IsIosDevice(serial) && !IsAirPlayMirrorReady(serial) && !IsIosLogOnlyActive(serial))
                     return Result(false, "等待 iPhone 屏幕镜像连接后自动开始监听");
                 return StartMonitorCore(serial, deviceName, monitorPackages);
             }
@@ -1030,11 +1191,12 @@ namespace Iris.Native
                 }
                 string targetSerial = serial;
                 List<IosInstalledApp> iosApps = iosDeviceManager.GetInstalledAppsSnapshot(targetSerial);
+                string iosOsVersion = iosDeviceManager.GetDeviceOsVersion(targetSerial);
                 return phoneMonitor.StartIos(serial, deviceName, iosDeviceManager.ConnectionRevisionOf(serial),
                     delegate(Action<string> onLine, Action<string> onErr, ManualResetEvent stopEvt)
                     {
                         return iosDeviceManager.StartSyslogCapture(targetSerial, onLine, onErr, stopEvt);
-                    }, iosApps);
+                    }, iosApps, iosOsVersion);
             }
             string executable;
             Dictionary<string, object> validation = ValidateDevice(serial, out executable);
@@ -1163,7 +1325,7 @@ namespace Iris.Native
                 }
                 string airPlayExe = AirPlayMirrorSession.FindExecutable(localDataDirectory);
                 if (String.IsNullOrWhiteSpace(airPlayExe))
-                    return Result(false, "未安装 iOS 扩展补丁包，请前往「设置 → 系统设置」下载安装");
+                    return Result(false, "未安装 iOS 扩展补丁包，请前往「设置 → 环境检测」下载安装");
 
                 ScrcpyStreamSession oldAndroid = null;
                 AirPlayMirrorSession oldAirPlay = null;
@@ -1190,7 +1352,11 @@ namespace Iris.Native
                                 phoneMonitor.StopExternalVideoRing(targetSerial);
                             if (stateChanged != null) stateChanged(nextState);
                             if (isReady && !lastMirrorReady)
+                            {
+                                ClearIosLogOnly(targetSerial);
                                 QueueDeviceReconciliation();
+                                QueueTaskStateChanged();
+                            }
                             lastMirrorReady = isReady;
                         });
                     airPlaySession = nextAirPlay;

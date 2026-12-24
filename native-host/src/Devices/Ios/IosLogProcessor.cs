@@ -26,6 +26,7 @@ namespace Iris.Native
 
     internal sealed class IosDiagnosticsBundle
     {
+        internal string DeviceOsVersion = "";
         internal string TargetBundleId = "";
         internal string TargetExecutable = "";
         internal string TargetAppName = "";
@@ -69,6 +70,11 @@ namespace Iris.Native
         // 解析由 IosDeviceManager 写入的 syslog 行：MM-dd HH:mm:ss.fff Jan 20 21:54:15 iPhone Proc(Sub)[123] <Level>: msg
         private static readonly Regex PrefixedSyslogPattern = new Regex(
             @"^(?<pc>\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\S+\s+(?<proc>[^\[\(\s]+)(?:\((?<subsys>[^\)]+)\))?\[(?<pid>\d+)\]\s+<(?<level>[^>]+)>:\s*(?<msg>.*)$",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        // 解析由 IosDeviceManager 写入的 syslog 多行续行（含异常调用栈等）：MM-dd HH:mm:ss.fff <continuation>
+        private static readonly Regex PrefixedContinuationPattern = new Regex(
+            @"^(?<pc>\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(?<rest>.*)$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // 解析原始 syslog_relay 行（采集期过滤用）
@@ -123,34 +129,154 @@ namespace Iris.Native
         }
 
         private static readonly Regex SpringBoardKeepPattern = new Regex(
-            @"(?i)(foreground|background|suspend|running|launch|exit|terminate|jetsam|activation|scene|frontmost|invalidat|crash|fail|error|application)",
+            @"(?i)\b(foreground|background|launch(?:ed|ing)?|exit(?:ed|ing)?|terminat(?:ed|ing)|killed|jetsam|crash(?:ed)?|frontmost|running-active|memorystatus)\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex BluetoothKeepPattern = new Regex(
-            @"(?i)(connect|disconnect|discover|scan|peripheral|central|gatt|characteristic|timeout|fail|error|cancel|power|neewer)",
+            @"(?i)\b(connect(?:ed|ing|ion)?|disconnect(?:ed|ing)?|discover(?:ed|ing)?|peripheral|gatt|characteristic|timeout|timed\s*out|fail(?:ed|ure)?|error|cancel(?:led|ed)?|neewer)\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex TccKeepPattern = new Regex(
-            @"(?i)(grant|deny|access|permission|prompt|tccaccess|bluetooth|camera|photo|location|microphone|error|fail)",
+            @"(?i)\b(grant(?:ed)?|den(?:y|ied)|permission|prompt|tccaccess|bluetooth|camera|photo|location|microphone|error|fail(?:ed)?)\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex BackboardKeepPattern = new Regex(
-            @"(?i)(backlight|screen.*(on|off)|lock|unlock|orientation)",
+            @"(?i)\b(screen\s+(?:on|off|locked|unlocked|dimmed)|display\s+(?:on|off|sleep|wake)|device\s+(?:locked|unlocked)|lock\s+state|orientation\s+changed|backlight\s+(?:on|off|level\s*=\s*0))\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex WifiKeepPattern = new Regex(
-            @"(?i)(associated|disassociated|link\s+(up|down)|joined\s+network|left\s+network)",
+            @"(?i)\b(associated|disassociated|link\s+(?:up|down)|joined\s+network|left\s+network)\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex KernelKeepPattern = new Regex(
-            @"(?i)(jetsam|panic|crash|oom|killed|memorystatus|exc_|watchdog|sandbox.*deny)",
+            @"(?i)\b(panic|crash|oom|memorystatus:\s*killing|exc_|watchdog|sandbox.*deny)\b|\bjetsam\b.*\b(kill(?:ed|ing)?|terminat|oom|evict|exceeded|limit)\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex RealJetsamOrCrashPattern = new Regex(
+            @"(?i)\b(exc_[a-z0-9_]+|sigabrt|sigsegv|sigbus|watchdog|terminating\s+app|memorystatus:\s*killing)\b|\bjetsam\b.*\b(kill(?:ed|ing)?|terminat|oom|evict|exceeded|limit)\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly string[] BackboardNoiseTokens = new[]
+        {
+            "backlightd.peer", "ScheduleSetBrightness", "WaitUntil late", "activating connection:",
+            "BKDigitizerTouchStreamClient", "canceling paths contacts"
+        };
+
+        private static readonly string[] BluetoothNoiseTokens = new[]
+        {
+            "sharingd", "locationd", "rapportd", "CBDaemon", "WPDaemon", "FindMyNotOptedIn",
+            "ObjectDiscovery", "ScanParams:", "Returning scan parameters:", "fShouldRetainDupsNextUpdate",
+            "clear dup filter cache", "CBMsgIdClearDuplicateFilterCache", "enableObjectDiscoveryADVBuffersIfNeeded",
+            "updateAgentScanUseCaseEntry", "advertisingAddressDidChange", "Trying to remove scan filters",
+            "Waiting for scan state to settle", "handleScanStoppedEvent", "ShouldScan=",
+            "Starting passive scan", "Scanning stopped successfully", "minRSSILevelForConnection",
+            "clientBundleID NoClientBundleID", "activating connection:"
+        };
+
+        private static readonly string[] SpringBoardNoiseTokens = new[]
+        {
+            "AVHapticPlayer", "CHHapticEngine", "UINotificationFeedbackGenerator", "activate generator",
+            "deactivate generator", "AWAttentionAwarenessConfiguration", "attention client SUSPEND",
+            "ControlCenterUI", "sceneOfRecord", "SuperHighLevelSystemAperture", "com.apple.chrono",
+            "WidgetRenderer", "com.apple.dmd", "com.apple.lsd", "com.apple.mediaremoted",
+            "com.apple.MediaRemoteUI", "com.apple.replaykitangel", "Set jetsam priority",
+            "Ignoring jetsam update", "is not RunningBoard jetsam managed", "activating connection:"
+        };
+
+        private static bool ContainsAnyIgnoreCase(string text, string[] tokens)
+        {
+            if (String.IsNullOrEmpty(text) || tokens == null) return false;
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                if (text.IndexOf(tokens[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsRealJetsamOrCrash(string proc, string level, string msg)
+        {
+            if (String.Equals(proc, "ReportCrash", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(proc, "osanalyticshelper", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (String.Equals(level, "Fault", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (String.IsNullOrWhiteSpace(msg)) return false;
+            // 排除正常的 RunningBoard 优先级设置与 ANE 统计字段（JetsamTriggeredColdStarts: 0）
+            if (msg.IndexOf("Set jetsam priority", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("Ignoring jetsam update", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("is not RunningBoard jetsam managed", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("JetsamTriggeredColdStarts: 0", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("ANE_Init:", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("ANE_deInit:", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("AVHapticPlayer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                msg.IndexOf("CHHapticEngine", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+            return RealJetsamOrCrashPattern.IsMatch(msg);
+        }
+
+        private static bool IsSystemNoiseLine(string proc, string subsys, string level, string msg)
+        {
+            if (String.IsNullOrWhiteSpace(proc)) return true;
+            if (NoisyDaemons.Contains(proc) && !String.Equals(level, "Fault", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (String.Equals(proc, "backboardd", StringComparison.OrdinalIgnoreCase))
+            {
+                if (String.Equals(subsys, "libxpc.dylib", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(subsys, "CoreBrightness", StringComparison.OrdinalIgnoreCase) ||
+                    ContainsAnyIgnoreCase(msg, BackboardNoiseTokens))
+                    return true;
+                return !BackboardKeepPattern.IsMatch(msg);
+            }
+            if (String.Equals(proc, "bluetoothd", StringComparison.OrdinalIgnoreCase))
+            {
+                bool isErr = String.Equals(level, "Error", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(level, "Fault", StringComparison.OrdinalIgnoreCase);
+                if (!isErr && (String.Equals(subsys, "WPDaemon", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(subsys, "libxpc.dylib", StringComparison.OrdinalIgnoreCase) ||
+                    ContainsAnyIgnoreCase(msg, BluetoothNoiseTokens)))
+                    return true;
+                return !isErr && !BluetoothKeepPattern.IsMatch(msg);
+            }
+            if (String.Equals(proc, "SpringBoard", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(proc, "runningboardd", StringComparison.OrdinalIgnoreCase))
+            {
+                if (String.Equals(subsys, "CoreHaptics", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(subsys, "ControlCenterUI", StringComparison.OrdinalIgnoreCase) ||
+                    String.Equals(subsys, "libxpc.dylib", StringComparison.OrdinalIgnoreCase) ||
+                    ContainsAnyIgnoreCase(msg, SpringBoardNoiseTokens))
+                    return true;
+                if (msg.IndexOf("app<com.apple.", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    msg.IndexOf("osservice<com.apple.", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return !IsRealJetsamOrCrash(proc, level, msg);
+                }
+                return !IsRealJetsamOrCrash(proc, level, msg) && !SpringBoardKeepPattern.IsMatch(msg);
+            }
+            if (String.Equals(proc, "wifid", StringComparison.OrdinalIgnoreCase))
+            {
+                if (msg.IndexOf("LQM-WiFi:", StringComparison.Ordinal) >= 0 ||
+                    msg.IndexOf("WiFiRoam", StringComparison.Ordinal) >= 0 ||
+                    msg.IndexOf("LQAMgr", StringComparison.Ordinal) >= 0)
+                    return true;
+                return !WifiKeepPattern.IsMatch(msg);
+            }
+            if (String.Equals(proc, "kernel", StringComparison.OrdinalIgnoreCase))
+            {
+                if (msg.IndexOf("ANE_Init:", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    msg.IndexOf("ANE_deInit:", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    msg.IndexOf("com.apple.p2p:", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+                return !IsRealJetsamOrCrash(proc, level, msg) && !KernelKeepPattern.IsMatch(msg);
+            }
+            return false;
+        }
 
         /// <summary>
         /// 采集期三层精准保留判断（带跨行续行状态联动）：
-        /// 1) 100% 保留所有已装第三方用户 App 进程 + 任意 Fault/Crash/Jetsam/neewer 行；
-        /// 2) 对 SpringBoard/runningboardd/bluetoothd/tccd/backboardd/wifid/kernel 仅保留高价值状态与错误事件；
-        /// 3) 丢弃其余纯苹果系统后台守护进程及其跨行续行残片（实测压缩 95%~98%+）。
+        /// 1) 100% 保留所有已装第三方用户 App 进程 + 真实 Fault/Crash/OOM/neewer 行；
+        /// 2) 对 SpringBoard/runningboardd/bluetoothd/tccd/backboardd/wifid/kernel 剔除系统高频噪音后仅保留高语义事件；
+        /// 3) 丢弃其余纯苹果系统后台守护进程及其跨行续行残片（实测压缩 98%+）。
         /// </summary>
         internal static bool ShouldKeepSyslogLine(string rawLine, HashSet<string> userAppExecutables, ref bool lastLineDropped)
         {
@@ -176,20 +302,13 @@ namespace Iris.Native
             }
 
             string proc = m.Groups["proc"].Value;
+            string subsys = m.Groups["subsys"].Value;
             string level = m.Groups["level"].Value;
             string msg = m.Groups["msg"].Value;
 
-            // 第 1 层：用户 App 进程、崩溃/Fault、或包含 neewer 关键词 -> 100% 保留
-            bool isCritical = String.Equals(level, "Fault", StringComparison.OrdinalIgnoreCase) ||
-                String.Equals(proc, "ReportCrash", StringComparison.OrdinalIgnoreCase) ||
-                String.Equals(proc, "osanalyticshelper", StringComparison.OrdinalIgnoreCase) ||
-                rawLine.IndexOf("neewer", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                msg.IndexOf("EXC_", StringComparison.Ordinal) >= 0 ||
-                msg.IndexOf("SIGABRT", StringComparison.Ordinal) >= 0 ||
-                msg.IndexOf("SIGSEGV", StringComparison.Ordinal) >= 0 ||
-                msg.IndexOf("Jetsam", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                msg.IndexOf("Terminating app", StringComparison.OrdinalIgnoreCase) >= 0;
-            if (isCritical)
+            // 第 1 层：用户 App 进程、真实崩溃/Fault/OOM、或包含 neewer 关键词 -> 100% 保留
+            if (rawLine.IndexOf("neewer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                IsRealJetsamOrCrash(proc, level, msg))
             {
                 lastLineDropped = false;
                 return true;
@@ -201,35 +320,20 @@ namespace Iris.Native
                 return true;
             }
 
-            // 第 2 层：7 个关键系统服务仅保留高语义生命周期/权限/蓝牙/亮灭屏/网络通断/崩溃事件
+            // 第 2 层：7 个关键系统服务先剔除已知苹果高频后台噪音，仅保留高语义事件
             bool keep = false;
             if (String.Equals(proc, "SpringBoard", StringComparison.OrdinalIgnoreCase) ||
-                String.Equals(proc, "runningboardd", StringComparison.OrdinalIgnoreCase))
+                String.Equals(proc, "runningboardd", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(proc, "bluetoothd", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(proc, "backboardd", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(proc, "wifid", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(proc, "kernel", StringComparison.OrdinalIgnoreCase))
             {
-                keep = SpringBoardKeepPattern.IsMatch(msg);
-            }
-            else if (String.Equals(proc, "bluetoothd", StringComparison.OrdinalIgnoreCase))
-            {
-                keep = String.Equals(level, "Error", StringComparison.OrdinalIgnoreCase) || BluetoothKeepPattern.IsMatch(msg);
+                keep = !IsSystemNoiseLine(proc, subsys, level, msg);
             }
             else if (String.Equals(proc, "tccd", StringComparison.OrdinalIgnoreCase))
             {
                 keep = String.Equals(level, "Error", StringComparison.OrdinalIgnoreCase) || TccKeepPattern.IsMatch(msg);
-            }
-            else if (String.Equals(proc, "backboardd", StringComparison.OrdinalIgnoreCase))
-            {
-                keep = BackboardKeepPattern.IsMatch(msg);
-            }
-            else if (String.Equals(proc, "wifid", StringComparison.OrdinalIgnoreCase))
-            {
-                keep = msg.IndexOf("LQM-WiFi:", StringComparison.Ordinal) < 0 &&
-                    msg.IndexOf("WiFiRoam", StringComparison.Ordinal) < 0 &&
-                    msg.IndexOf("LQAMgr", StringComparison.Ordinal) < 0 &&
-                    WifiKeepPattern.IsMatch(msg);
-            }
-            else if (String.Equals(proc, "kernel", StringComparison.OrdinalIgnoreCase))
-            {
-                keep = KernelKeepPattern.IsMatch(msg);
             }
             else if (userAppExecutables == null || userAppExecutables.Count == 0)
             {
@@ -380,18 +484,96 @@ namespace Iris.Native
             int radiusSeconds,
             IosDiagnosticsBundle diagnostics)
         {
+            string autoProcessMap = "";
+            if (!String.IsNullOrWhiteSpace(sourceSyslogPath))
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(sourceSyslogPath);
+                    if (!String.IsNullOrWhiteSpace(dir))
+                    {
+                        string candidate = Path.Combine(dir, "processes.tsv");
+                        if (File.Exists(candidate)) autoProcessMap = candidate;
+                    }
+                }
+                catch { }
+            }
+            BuildIosAiAnalysisLogWithProcessMap(
+                sourceSyslogPath, destinationPath, headerMetadata, deviceName, osVersion,
+                targetBundleId, targetAppName, targetExecutable, targetAppVersion,
+                sessionStart, sessionEnd, defectTime, radiusSeconds, diagnostics, autoProcessMap);
+        }
+
+        private sealed class KnownUserApp
+        {
+            internal string BundleId = "";
+            internal string Executable = "";
+            internal string Name = "";
+            internal string Version = "";
+        }
+
+        private static List<KnownUserApp> ReadKnownUserApps(string processMapPath)
+        {
+            List<KnownUserApp> list = new List<KnownUserApp>();
+            if (String.IsNullOrWhiteSpace(processMapPath) || !File.Exists(processMapPath)) return list;
+            try
+            {
+                foreach (string line in File.ReadLines(processMapPath))
+                {
+                    string[] cols = (line ?? "").Split('\t');
+                    if (cols.Length >= 4 && String.Equals(cols[0], "ios_app", StringComparison.OrdinalIgnoreCase))
+                    {
+                        list.Add(new KnownUserApp
+                        {
+                            BundleId = cols[1].Trim(),
+                            Executable = cols[2].Trim(),
+                            Name = cols[3].Trim(),
+                            Version = cols.Length >= 5 ? cols[4].Trim() : ""
+                        });
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        internal static void BuildIosAiAnalysisLogWithProcessMap(
+            string sourceSyslogPath,
+            string destinationPath,
+            IEnumerable<string> headerMetadata,
+            string deviceName,
+            string osVersion,
+            string targetBundleId,
+            string targetAppName,
+            string targetExecutable,
+            string targetAppVersion,
+            DateTime sessionStart,
+            DateTime sessionEnd,
+            DateTime defectTime,
+            int radiusSeconds,
+            IosDiagnosticsBundle diagnostics,
+            string processMapPath)
+        {
             string bundleId = (targetBundleId ?? "").Trim();
             string appName = (targetAppName ?? "").Trim();
             string executable = (targetExecutable ?? "").Trim();
             string appVersion = (targetAppVersion ?? "").Trim();
+            string resolvedOsVersion = (osVersion ?? "").Trim();
 
             if (diagnostics != null)
             {
+                if (resolvedOsVersion.Length == 0 && !String.IsNullOrWhiteSpace(diagnostics.DeviceOsVersion))
+                    resolvedOsVersion = diagnostics.DeviceOsVersion.Trim();
                 if (bundleId.Length == 0) bundleId = diagnostics.TargetBundleId ?? "";
                 if (executable.Length == 0) executable = diagnostics.TargetExecutable ?? "";
                 if (appName.Length == 0) appName = diagnostics.TargetAppName ?? "";
                 if (appVersion.Length == 0) appVersion = diagnostics.TargetAppVersion ?? "";
             }
+
+            List<KnownUserApp> knownUserApps = ReadKnownUserApps(processMapPath);
+            HashSet<string> knownUserExecs = new HashSet<string>(
+                knownUserApps.Select(a => a.Executable).Where(e => e.Length > 0),
+                StringComparer.OrdinalIgnoreCase);
 
             // 操作前置窗口向前看 60s（帮助 AI 还原完整操作路径），缺陷聚焦窗为 [defect - radius, defect + radius]
             DateTime timelineStart = defectTime.AddSeconds(-Math.Max(60, radiusSeconds * 2));
@@ -404,7 +586,7 @@ namespace Iris.Native
             DateTime focusEnd = defectTime.AddSeconds(Math.Max(10, radiusSeconds));
             if (focusEnd > sessionEnd.AddSeconds(2)) focusEnd = sessionEnd.AddSeconds(2);
 
-            // 1. 解析 syslog（按时间窗读取并识别目标应用 PID）
+            // 1. 解析 syslog（按时间窗读取、拼接多行续行/堆栈、清除历史漏网系统噪音并识别目标应用 PID）
             List<SyslogEntry> syslogEntries = new List<SyslogEntry>();
             HashSet<string> targetPids = new HashSet<string>(StringComparer.Ordinal);
             int totalSyslogScanned = 0;
@@ -412,17 +594,35 @@ namespace Iris.Native
 
             if (!String.IsNullOrWhiteSpace(sourceSyslogPath) && File.Exists(sourceSyslogPath))
             {
-                DateTime currentTime = DateTime.MinValue;
+                SyslogEntry lastKeptEntry = null;
                 foreach (string rawLine in File.ReadLines(sourceSyslogPath))
                 {
                     if (String.IsNullOrWhiteSpace(rawLine) || rawLine.StartsWith("#", StringComparison.Ordinal)) continue;
                     totalSyslogScanned++;
                     Match m = PrefixedSyslogPattern.Match(rawLine);
-                    if (!m.Success) continue;
+                    if (!m.Success)
+                    {
+                        // 保留多行 syslog 续行（例如 NSException 堆栈、多行报错详情），拼接到上一条有效条目
+                        if (lastKeptEntry != null)
+                        {
+                            Match cont = PrefixedContinuationPattern.Match(rawLine);
+                            string text = cont.Success ? cont.Groups["rest"].Value.Trim() : rawLine.Trim();
+                            if (text.Length > 0 && lastKeptEntry.Message.Length < 2400)
+                                lastKeptEntry.Message += " " + text;
+                        }
+                        continue;
+                    }
                     DateTime pcTime;
-                    if (!LogcatTimeFilter.TryParse(m.Groups["pc"].Value + " ", sessionEnd, out pcTime)) continue;
-                    currentTime = pcTime;
-                    if (pcTime < timelineStart || pcTime > timelineEnd) continue;
+                    if (!LogcatTimeFilter.TryParse(m.Groups["pc"].Value + " ", sessionEnd, out pcTime))
+                    {
+                        lastKeptEntry = null;
+                        continue;
+                    }
+                    if (pcTime < timelineStart || pcTime > timelineEnd)
+                    {
+                        lastKeptEntry = null;
+                        continue;
+                    }
 
                     string proc = m.Groups["proc"].Value;
                     string subsys = m.Groups["subsys"].Value;
@@ -431,22 +631,19 @@ namespace Iris.Native
                     string msg = m.Groups["msg"].Value;
 
                     bool isTargetProc = MatchesTargetProcess(proc, executable, bundleId, appName);
+                    bool isKnownUserProc = knownUserExecs.Contains(proc);
                     if (isTargetProc && pid.Length > 0) targetPids.Add(pid);
 
-                    if (!isTargetProc && NoisyDaemons.Contains(proc) &&
-                        !String.Equals(level, "Fault", StringComparison.OrdinalIgnoreCase))
+                    if (!isTargetProc && !isKnownUserProc &&
+                        msg.IndexOf("neewer", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        IsSystemNoiseLine(proc, subsys, level, msg))
                     {
                         noisySkipped++;
-                        continue;
-                    }
-                    if (!isTargetProc && String.Equals(proc, "wifid", StringComparison.OrdinalIgnoreCase) &&
-                        msg.IndexOf("LQM-WiFi:", StringComparison.Ordinal) >= 0)
-                    {
-                        noisySkipped++;
+                        lastKeptEntry = null;
                         continue;
                     }
 
-                    syslogEntries.Add(new SyslogEntry
+                    lastKeptEntry = new SyslogEntry
                     {
                         PcTime = pcTime,
                         Process = proc,
@@ -455,7 +652,44 @@ namespace Iris.Native
                         Level = level,
                         Message = msg,
                         RawLine = rawLine
-                    });
+                    };
+                    syslogEntries.Add(lastKeptEntry);
+                }
+            }
+
+            // 若模板名未匹配到目标 App，尝试从本段会话中活跃出现的第三方用户 App 自动推断
+            bool targetAutoInferred = false;
+            if (bundleId.Length == 0 && executable.Length == 0 && knownUserApps.Count > 0)
+            {
+                KnownUserApp best = null;
+                int bestScore = 0;
+                foreach (KnownUserApp candidate in knownUserApps)
+                {
+                    if (String.Equals(candidate.BundleId, "com.apple.TestFlight", StringComparison.OrdinalIgnoreCase)) continue;
+                    int score = 0;
+                    foreach (SyslogEntry e in syslogEntries)
+                    {
+                        if (MatchesTargetProcess(e.Process, candidate.Executable, candidate.BundleId, candidate.Name)) score += 3;
+                        else if (MentionsTarget(e.Message, candidate.Executable, candidate.BundleId, null)) score += 1;
+                    }
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = candidate;
+                    }
+                }
+                if (best != null && bestScore > 0)
+                {
+                    bundleId = best.BundleId;
+                    executable = best.Executable;
+                    appName = best.Name;
+                    if (appVersion.Length == 0) appVersion = best.Version;
+                    targetAutoInferred = true;
+                    foreach (SyslogEntry e in syslogEntries)
+                    {
+                        if (MatchesTargetProcess(e.Process, executable, bundleId, appName) && e.Pid.Length > 0)
+                            targetPids.Add(e.Pid);
+                    }
                 }
             }
 
@@ -464,16 +698,16 @@ namespace Iris.Native
 
             // 3. 构造【用户操作与状态时间线】
             List<string> timelineLines = BuildActionTimeline(
-                sandboxEntries, syslogEntries, executable, bundleId, appName, targetPids);
+                sandboxEntries, syslogEntries, executable, bundleId, appName, targetPids, knownUserApps);
 
             // 4. 构造【指定应用报错与崩溃聚合】
             List<ErrorGroup> errorGroups = AggregateErrors(
-                sandboxEntries, syslogEntries, executable, bundleId, appName, targetPids);
+                sandboxEntries, syslogEntries, executable, bundleId, appName, targetPids, knownUserApps);
 
             // 5. 构造【缺陷时间窗精简日志】
             List<string> focusedSandboxLines = BuildFocusedSandboxLines(sandboxEntries, focusStart, focusEnd);
             List<string> focusedSyslogLines = BuildFocusedSyslogLines(
-                syslogEntries, executable, bundleId, appName, targetPids, focusStart, focusEnd);
+                syslogEntries, executable, bundleId, appName, targetPids, knownUserApps, focusStart, focusEnd);
 
             // 6. 写出四段式 AI 分析日志
             StringBuilder doc = new StringBuilder(32768);
@@ -484,8 +718,9 @@ namespace Iris.Native
             doc.AppendLine("=== [1] iOS 设备与目标应用画像 ===");
             doc.AppendLine("Platform: iOS");
             if (!String.IsNullOrWhiteSpace(deviceName)) doc.AppendLine("Device: " + deviceName);
-            if (!String.IsNullOrWhiteSpace(osVersion)) doc.AppendLine("OS: " + osVersion);
-            doc.AppendLine("Target App: " + (appName.Length > 0 ? appName : "全部/未匹配") +
+            if (!String.IsNullOrWhiteSpace(resolvedOsVersion)) doc.AppendLine("OS: " + resolvedOsVersion);
+            doc.AppendLine("Target App: " + (appName.Length > 0 ? appName : "未锁定单一应用（按已装第三方应用聚合）") +
+                (targetAutoInferred ? " [auto-inferred]" : "") +
                 (bundleId.Length > 0 ? " | BundleID=" + bundleId : "") +
                 (executable.Length > 0 ? " | Process=" + executable : "") +
                 (appVersion.Length > 0 ? " | Version=" + appVersion : ""));
@@ -669,15 +904,39 @@ namespace Iris.Native
             return result.OrderBy(item => item.PcTime).ToList();
         }
 
+        private static bool MatchesAnyKnownUserApp(string proc, List<KnownUserApp> knownUserApps)
+        {
+            if (knownUserApps == null || knownUserApps.Count == 0 || String.IsNullOrWhiteSpace(proc)) return false;
+            foreach (KnownUserApp app in knownUserApps)
+            {
+                if (MatchesTargetProcess(proc, app.Executable, app.BundleId, app.Name))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool MentionsAnyKnownUserApp(string message, List<KnownUserApp> knownUserApps)
+        {
+            if (knownUserApps == null || knownUserApps.Count == 0 || String.IsNullOrWhiteSpace(message)) return false;
+            foreach (KnownUserApp app in knownUserApps)
+            {
+                if (MentionsTarget(message, app.Executable, app.BundleId, null))
+                    return true;
+            }
+            return false;
+        }
+
         private static List<string> BuildActionTimeline(
             List<SandboxEntry> sandboxEntries,
             List<SyslogEntry> syslogEntries,
             string executable,
             string bundleId,
             string appName,
-            HashSet<string> targetPids)
+            HashSet<string> targetPids,
+            List<KnownUserApp> knownUserApps)
         {
             List<KeyValuePair<DateTime, string>> events = new List<KeyValuePair<DateTime, string>>();
+            bool hasSingleTarget = executable.Length > 0 || bundleId.Length > 0 || targetPids.Count > 0;
 
             // A) 来自 App 沙盒业务日志的高语义事件（接口请求/结果、BLE 发现/连接/失败、设备状态、页面/点击）
             foreach (SandboxEntry entry in sandboxEntries)
@@ -702,9 +961,13 @@ namespace Iris.Native
             // B) 来自 syslog 的应用生命周期、权限、蓝牙、网络和目标应用关键动作
             foreach (SyslogEntry entry in syslogEntries)
             {
-                bool isTarget = MatchesTargetProcess(entry.Process, executable, bundleId, appName) ||
-                    (entry.Pid.Length > 0 && targetPids.Contains(entry.Pid));
-                bool mentionsTarget = MentionsTarget(entry.Message, executable, bundleId, targetPids);
+                bool isTarget = hasSingleTarget
+                    ? (MatchesTargetProcess(entry.Process, executable, bundleId, appName) ||
+                       (entry.Pid.Length > 0 && targetPids.Contains(entry.Pid)))
+                    : MatchesAnyKnownUserApp(entry.Process, knownUserApps);
+                bool mentionsTarget = hasSingleTarget
+                    ? MentionsTarget(entry.Message, executable, bundleId, targetPids)
+                    : MentionsAnyKnownUserApp(entry.Message, knownUserApps);
 
                 string label = null;
                 if (isTarget)
@@ -723,20 +986,21 @@ namespace Iris.Native
                      String.Equals(entry.Process, "tccd", StringComparison.OrdinalIgnoreCase) ||
                      String.Equals(entry.Process, "ReportCrash", StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (Regex.IsMatch(entry.Message, @"(?i)(foreground|background|suspend|running|launch|exit|terminate|jetsam|invalidat|permission|grant|deny|connect|disconnect|scan|discover|gatt|crash|activation)"))
+                    if (SpringBoardKeepPattern.IsMatch(entry.Message) ||
+                        TccKeepPattern.IsMatch(entry.Message) ||
+                        BluetoothKeepPattern.IsMatch(entry.Message) ||
+                        IsRealJetsamOrCrash(entry.Process, entry.Level, entry.Message))
                     {
                         label = "System/" + entry.Process;
                     }
                 }
                 else if (String.Equals(entry.Process, "backboardd", StringComparison.OrdinalIgnoreCase) &&
-                    Regex.IsMatch(entry.Message, @"(?i)(backlight|screen.*(on|off)|lock|unlock|orientation)"))
+                    !IsSystemNoiseLine(entry.Process, entry.Subsystem, entry.Level, entry.Message))
                 {
                     label = "Device/Screen";
                 }
                 else if (String.Equals(entry.Process, "wifid", StringComparison.OrdinalIgnoreCase) &&
-                    entry.Message.IndexOf("WiFiRoam", StringComparison.Ordinal) < 0 &&
-                    entry.Message.IndexOf("LQAMgr", StringComparison.Ordinal) < 0 &&
-                    Regex.IsMatch(entry.Message, @"(?i)(associated|disassociated|link\s+(up|down)|joined\s+network|left\s+network)"))
+                    !IsSystemNoiseLine(entry.Process, entry.Subsystem, entry.Level, entry.Message))
                 {
                     label = "Device/WiFi";
                 }
@@ -750,16 +1014,17 @@ namespace Iris.Native
                 }
             }
 
-            // 稳定按时间排序（保留同毫秒事件的原始顺序）并折叠连续重复项
+            // 稳定按时间排序（保留同毫秒事件的原始顺序）并按规范化签名折叠连续重复项
             events = events.OrderBy(item => item.Key).ToList();
 
             List<string> collapsed = new List<string>();
-            string lastBody = "";
+            string lastSig = "";
             int repeatCount = 0;
             foreach (KeyValuePair<DateTime, string> item in events)
             {
                 string body = item.Value.Length > 13 ? item.Value.Substring(13) : item.Value;
-                if (String.Equals(body, lastBody, StringComparison.Ordinal))
+                string sig = body.StartsWith("[App/", StringComparison.Ordinal) ? body : NormalizeErrorSignature(body);
+                if (String.Equals(sig, lastSig, StringComparison.Ordinal))
                 {
                     repeatCount++;
                     continue;
@@ -770,7 +1035,7 @@ namespace Iris.Native
                     repeatCount = 0;
                 }
                 collapsed.Add(item.Value);
-                lastBody = body;
+                lastSig = sig;
             }
             if (repeatCount > 0 && collapsed.Count > 0)
                 collapsed[collapsed.Count - 1] += " (连续重复 x" + (repeatCount + 1) + ")";
@@ -786,9 +1051,11 @@ namespace Iris.Native
             string executable,
             string bundleId,
             string appName,
-            HashSet<string> targetPids)
+            HashSet<string> targetPids,
+            List<KnownUserApp> knownUserApps)
         {
             Dictionary<string, ErrorGroup> map = new Dictionary<string, ErrorGroup>(StringComparer.Ordinal);
+            bool hasSingleTarget = executable.Length > 0 || bundleId.Length > 0 || targetPids.Count > 0;
 
             Action<string, DateTime, string> record = delegate(string source, DateTime time, string text)
             {
@@ -826,12 +1093,17 @@ namespace Iris.Native
 
             foreach (SyslogEntry entry in syslogEntries)
             {
-                bool isTarget = MatchesTargetProcess(entry.Process, executable, bundleId, appName) ||
-                    (entry.Pid.Length > 0 && targetPids.Contains(entry.Pid));
-                bool mentionsTarget = MentionsTarget(entry.Message, executable, bundleId, targetPids);
-                if (!isTarget && !mentionsTarget) continue;
-                bool isErr = String.Equals(entry.Level, "Error", StringComparison.OrdinalIgnoreCase) ||
-                    String.Equals(entry.Level, "Fault", StringComparison.OrdinalIgnoreCase) ||
+                bool isTarget = hasSingleTarget
+                    ? (MatchesTargetProcess(entry.Process, executable, bundleId, appName) ||
+                       (entry.Pid.Length > 0 && targetPids.Contains(entry.Pid)))
+                    : MatchesAnyKnownUserApp(entry.Process, knownUserApps);
+                bool mentionsTarget = hasSingleTarget
+                    ? MentionsTarget(entry.Message, executable, bundleId, targetPids)
+                    : MentionsAnyKnownUserApp(entry.Message, knownUserApps);
+                bool isCrash = IsRealJetsamOrCrash(entry.Process, entry.Level, entry.Message);
+                if (!isTarget && !mentionsTarget && !isCrash) continue;
+                bool isErr = isCrash ||
+                    String.Equals(entry.Level, "Error", StringComparison.OrdinalIgnoreCase) ||
                     ErrorSignalPattern.IsMatch(entry.Message);
                 if (!isErr) continue;
                 string src = entry.Process + (entry.Subsystem.Length > 0 ? "(" + entry.Subsystem + ")" : "") + "<" + entry.Level + ">";
@@ -867,22 +1139,27 @@ namespace Iris.Native
             string bundleId,
             string appName,
             HashSet<string> targetPids,
+            List<KnownUserApp> knownUserApps,
             DateTime focusStart,
             DateTime focusEnd)
         {
             List<string> raw = new List<string>();
-            bool hasTargetFilter = executable.Length > 0 || bundleId.Length > 0 || targetPids.Count > 0;
+            bool hasSingleTarget = executable.Length > 0 || bundleId.Length > 0 || targetPids.Count > 0;
+            bool hasKnownUsers = knownUserApps != null && knownUserApps.Count > 0;
             foreach (SyslogEntry entry in entries)
             {
                 if (entry.PcTime < focusStart || entry.PcTime > focusEnd) continue;
-                bool isTarget = MatchesTargetProcess(entry.Process, executable, bundleId, appName) ||
-                    (entry.Pid.Length > 0 && targetPids.Contains(entry.Pid));
-                bool mentionsTarget = MentionsTarget(entry.Message, executable, bundleId, targetPids);
-                bool isCriticalSystem = String.Equals(entry.Level, "Fault", StringComparison.OrdinalIgnoreCase) ||
-                    entry.Message.IndexOf("Jetsam", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    entry.Message.IndexOf("Terminating app", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isTarget = hasSingleTarget
+                    ? (MatchesTargetProcess(entry.Process, executable, bundleId, appName) ||
+                       (entry.Pid.Length > 0 && targetPids.Contains(entry.Pid)))
+                    : MatchesAnyKnownUserApp(entry.Process, knownUserApps);
+                bool mentionsTarget = hasSingleTarget
+                    ? MentionsTarget(entry.Message, executable, bundleId, targetPids)
+                    : MentionsAnyKnownUserApp(entry.Message, knownUserApps);
+                bool isCriticalSystem = IsRealJetsamOrCrash(entry.Process, entry.Level, entry.Message);
 
-                if (hasTargetFilter && !isTarget && !mentionsTarget && !isCriticalSystem) continue;
+                if ((hasSingleTarget || hasKnownUsers) && !isTarget && !mentionsTarget && !isCriticalSystem) continue;
+                if (!isTarget && !isCriticalSystem && IsSystemNoiseLine(entry.Process, entry.Subsystem, entry.Level, entry.Message)) continue;
 
                 string compact = CompactGenericMessage(entry.Message, 280);
                 string line = entry.PcTime.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + " " +

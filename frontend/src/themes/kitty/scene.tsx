@@ -160,12 +160,12 @@ function KittyHandoff({tone,entrance}:{tone:ThemeTone;entrance?:{key:number;comp
   </div>
 }
 
-function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeSceneProps){
+function KittySceneBase({visible,videoActive,layoutKey,tone,resizing=false,entrance}:ThemeSceneProps){
   const sceneRef=useRef<HTMLDivElement>(null)
   const refreshRef=useRef<()=>void>(()=>{})
   const resetInteractionRef=useRef<()=>void>(()=>{})
-  const latest=useRef({visible,videoActive})
-  latest.current={visible,videoActive}
+  const latest=useRef({visible,videoActive,resizing})
+  latest.current={visible,videoActive,resizing}
   const [placements,setPlacements]=useState<KittyPlacement[]>([])
   const placementsRef=useRef<KittyPlacement[]>([])
   placementsRef.current=placements
@@ -180,7 +180,7 @@ function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeScene
     let prints:PawPrint[]=[]
     const timers=new Map<number,number>()
     const contrast=matchMedia('(prefers-contrast: more)'),forced=matchMedia('(forced-colors: active)')
-    const allowed=(target:EventTarget|null)=>latest.current.visible&&document.visibilityState!=='hidden'&&!contrast.matches&&!forced.matches&&
+    const allowed=(target:EventTarget|null)=>latest.current.visible&&!latest.current.resizing&&document.visibilityState!=='hidden'&&!contrast.matches&&!forced.matches&&
       target instanceof Element&&!target.closest('[data-scene-region="overlay"],[role="dialog"],.dialog-shell,.screenshot-overlay')
     const reset=()=>{
       window.clearTimeout(idleTimer);window.clearTimeout(stretchTimer);window.clearTimeout(dwellTimer);idleTimer=0;stretchTimer=0;dwellTimer=0;awake=false;armed=true;lastPoint=null
@@ -262,7 +262,7 @@ function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeScene
     let frame=0,guards:KittyRect[]|null=null,textTimer=0
     const measure=()=>{
       frame=0
-      if(!latest.current.visible||!scene.isConnected)return
+      if(!latest.current.visible||latest.current.resizing||!scene.isConnected)return
       const bounds=scene.getBoundingClientRect()
       if(!bounds.width||!bounds.height)return
       const scaleX=scene.clientWidth/bounds.width,scaleY=scene.clientHeight/bounds.height
@@ -298,8 +298,8 @@ function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeScene
       const next=placeKitties(sidebar&&shown(sidebar)?rectangle(sidebar.getBoundingClientRect()):null,panels,guards,viewport,floorGuards)
       setPlacements(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next)
     }
-    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)}
-    const invalidate=()=>{guards=null;schedule()}
+    const schedule=()=>{if(!frame&&!latest.current.resizing)frame=requestAnimationFrame(measure)}
+    const invalidate=()=>{if(latest.current.resizing)return;guards=null;schedule()}
     const resize=new ResizeObserver(invalidate)
     const observe=()=>{
       resize.disconnect();resize.observe(root)
@@ -316,8 +316,8 @@ function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeScene
     mutations.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','open','data-scene-region','data-scene-decoration']})
     const reduced=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(prefers-contrast: more)'),forced=matchMedia('(forced-colors: active)')
     const update=()=>{
-      setMotion(latest.current.visible&&!latest.current.videoActive&&document.visibilityState!=='hidden'&&!reduced.matches&&!contrast.matches&&!forced.matches)
-      schedule()
+      setMotion(latest.current.visible&&!latest.current.resizing&&!latest.current.videoActive&&document.visibilityState!=='hidden'&&!reduced.matches&&!contrast.matches&&!forced.matches)
+      if(!latest.current.resizing)schedule()
     }
     refreshRef.current=update
     for(const preference of [reduced,contrast,forced])preference.addEventListener('change',update)
@@ -331,7 +331,7 @@ function KittySceneBase({visible,videoActive,layoutKey,tone,entrance}:ThemeScene
       refreshRef.current=()=>{}
     }
   },[])
-  useEffect(()=>{refreshRef.current()},[visible,videoActive,layoutKey])
+  useEffect(()=>{refreshRef.current()},[visible,resizing,videoActive,layoutKey])
   useEffect(()=>{if(!visible)resetInteractionRef.current()},[visible])
   return <>
     <div ref={sceneRef} className="kitty-scene" aria-hidden="true" data-visible={visible} data-scene-motion={motion?'running':'still'}>

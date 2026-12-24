@@ -191,6 +191,68 @@ namespace Iris.Native
             return result;
         }
 
+        /// <summary>查询 Apple Mobile Device Service 当前在局域网/热点中发现的指定 UDID 设备的 IPv4 地址。</summary>
+        internal static List<string> ListNetworkDeviceIpv4s(string targetUdid, int timeoutMs = 1500)
+        {
+            List<string> result = new List<string>();
+            if (String.IsNullOrWhiteSpace(targetUdid)) return result;
+            string expected = targetUdid.Trim();
+            try
+            {
+                using (TcpClient client = OpenSocket(timeoutMs))
+                {
+                    NetworkStream stream = client.GetStream();
+                    Dictionary<string, object> request = new Dictionary<string, object>
+                    {
+                        { "MessageType", "ListDevices" },
+                        { "ClientVersionString", "Iris" },
+                        { "ProgName", "Iris" },
+                        { "kLibUSBMuxVersion", 3 }
+                    };
+                    WritePlistPacket(stream, request, NextTag());
+                    Dictionary<string, object> response = ReadPlistPacket(stream);
+                    object rawList;
+                    if (!response.TryGetValue("DeviceList", out rawList)) return result;
+                    IEnumerable list = rawList as IEnumerable;
+                    if (list == null) return result;
+                    foreach (object item in list)
+                    {
+                        Dictionary<string, object> entry = IosPlistCodec.Dict(item);
+                        if (entry == null) continue;
+                        object rawProps;
+                        Dictionary<string, object> props = entry.TryGetValue("Properties", out rawProps)
+                            ? IosPlistCodec.Dict(rawProps)
+                            : null;
+                        if (props == null) continue;
+                        string connectionType = IosPlistCodec.Str(props, "ConnectionType");
+                        if (!String.Equals(connectionType, "Network", StringComparison.OrdinalIgnoreCase)) continue;
+                        string udid = IosPlistCodec.Str(props, "SerialNumber").Trim();
+                        if (!String.Equals(udid, expected, StringComparison.OrdinalIgnoreCase)) continue;
+                        byte[] rawAddr = IosPlistCodec.Bytes(props, "NetworkAddress");
+                        string ip = ParseSockAddrIpv4(rawAddr);
+                        if (ip.Length > 0 && !result.Contains(ip)) result.Add(ip);
+                    }
+                }
+            }
+            catch
+            {
+                // 无线网络枚举失败时不阻塞主流程
+            }
+            return result;
+        }
+
+        private static string ParseSockAddrIpv4(byte[] raw)
+        {
+            if (raw == null || raw.Length < 8) return "";
+            // Windows sockaddr_in: [family_lo=2, family_hi=0, port_hi, port_lo, ip0..ip3]
+            // macOS/BSD sockaddr_in: [len, family=2, port_hi, port_lo, ip0..ip3]
+            bool isWinIpv4 = raw[0] == 2 && raw[1] == 0;
+            bool isBsdIpv4 = raw[1] == 2;
+            if (!isWinIpv4 && !isBsdIpv4) return "";
+            if (raw[4] == 0 && raw[5] == 0 && raw[6] == 0 && raw[7] == 0) return "";
+            return raw[4] + "." + raw[5] + "." + raw[6] + "." + raw[7];
+        }
+
         internal static TcpClient Connect(int deviceId, int devicePort, int timeoutMs = 5000)
         {
             TcpClient client = OpenSocket(timeoutMs);

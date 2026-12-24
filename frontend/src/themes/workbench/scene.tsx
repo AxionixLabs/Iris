@@ -125,7 +125,9 @@ const workbenchEntranceStyles = `
 }
 `
 
-function WorkbenchSceneView({layoutKey, tone, visible}: ThemeSceneProps) {
+function WorkbenchSceneView({layoutKey, tone, visible, resizing = false}: ThemeSceneProps) {
+  const resizingRef = useRef(resizing)
+  resizingRef.current = resizing
   const sceneRef = useRef<HTMLDivElement>(null)
   const previousLayout = useRef(layoutKey)
   const [pageTurn, setPageTurn] = useState(0)
@@ -272,7 +274,7 @@ function WorkbenchSceneView({layoutKey, tone, visible}: ThemeSceneProps) {
       scene.style.setProperty('--workbench-pen-angle', `${Math.max(-18, Math.min(18, (horizontalProgress - 0.5) * 36))}deg`)
       frame = 0
     }
-    const onPointerMove = (event: PointerEvent) => {
+    const onPointerMove = (event: PointerEvent) => { if (resizingRef.current) return
       if (isWriting) return
       pointerX = event.clientX
       pointerY = event.clientY

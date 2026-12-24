@@ -25,6 +25,7 @@ namespace Iris.Native
             internal string Model = "";
             internal string ProductType = "";
             internal string DeviceName = "";
+            internal string WifiAddress = "";
             internal string ProductVersion = "";
             internal string BuildVersion = "";
             internal string HardwareSerial = "";
@@ -140,6 +141,21 @@ namespace Iris.Native
             {
                 IosDeviceEntry entry;
                 return entries.TryGetValue(serial.Trim(), out entry) && entry.State == "device";
+            }
+        }
+
+        internal bool GetDeviceNetworkIdentity(string serial, out string wifiAddress, out string deviceName)
+        {
+            wifiAddress = "";
+            deviceName = "";
+            if (String.IsNullOrWhiteSpace(serial)) return false;
+            lock (gate)
+            {
+                IosDeviceEntry entry;
+                if (!entries.TryGetValue(serial.Trim(), out entry)) return false;
+                wifiAddress = entry.WifiAddress ?? "";
+                deviceName = entry.DeviceName ?? "";
+                return true;
             }
         }
 
@@ -342,6 +358,7 @@ namespace Iris.Native
                         ?? new Dictionary<string, object>();
                     string productType = IosPlistCodec.Str(allValues, "ProductType");
                     string deviceName = IosPlistCodec.Str(allValues, "DeviceName");
+                    string wifiAddress = IosPlistCodec.Str(allValues, "WiFiAddress");
                     string productVersion = IosPlistCodec.Str(allValues, "ProductVersion");
                     string buildVersion = IosPlistCodec.Str(allValues, "BuildVersion");
                     string hardwareSerial = IosPlistCodec.Str(allValues, "SerialNumber");
@@ -403,6 +420,7 @@ namespace Iris.Native
                         target.StateMessage = nextMessage;
                         target.ProductType = productType;
                         target.DeviceName = deviceName;
+                        if (wifiAddress.Length > 0) target.WifiAddress = wifiAddress;
                         target.Model = model.Length > 0 ? model : "iPhone";
                         target.ProductVersion = productVersion;
                         target.BuildVersion = buildVersion;
@@ -681,6 +699,20 @@ namespace Iris.Native
             return worker;
         }
 
+        internal string GetDeviceOsVersion(string udid)
+        {
+            if (String.IsNullOrWhiteSpace(udid)) return "";
+            lock (gate)
+            {
+                IosDeviceEntry entry;
+                if (!entries.TryGetValue(udid.Trim(), out entry)) return "";
+                string pv = (entry.ProductVersion ?? "").Trim();
+                string bv = (entry.BuildVersion ?? "").Trim();
+                if (pv.Length == 0) return "";
+                return "iOS " + pv + (bv.Length > 0 ? " (" + bv + ")" : "");
+            }
+        }
+
         internal List<IosInstalledApp> GetInstalledAppsSnapshot(string udid)
         {
             if (String.IsNullOrWhiteSpace(udid)) return new List<IosInstalledApp>();
@@ -697,13 +729,18 @@ namespace Iris.Native
             IosDeviceEntry entry;
             int deviceId;
             string targetUdid;
+            string cachedOsVersion = "";
             lock (gate)
             {
                 if (!entries.TryGetValue(udid.Trim(), out entry) || entry.State != "device")
                     return bundle;
                 deviceId = entry.DeviceId;
                 targetUdid = entry.Udid;
+                string pv = (entry.ProductVersion ?? "").Trim();
+                string bv = (entry.BuildVersion ?? "").Trim();
+                if (pv.Length > 0) cachedOsVersion = "iOS " + pv + (bv.Length > 0 ? " (" + bv + ")" : "");
             }
+            bundle.DeviceOsVersion = cachedOsVersion;
 
             try
             {

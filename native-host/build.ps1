@@ -97,6 +97,7 @@ using System.Reflection;
         /reference:System.IO.Compression.dll `
         /reference:System.IO.Compression.FileSystem.dll `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
+        /reference:"C:\Windows\System32\WinMetadata\Windows.Networking.winmd" `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Graphics.winmd" `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
         /reference:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `

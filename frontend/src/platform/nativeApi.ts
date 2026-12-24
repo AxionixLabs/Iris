@@ -68,6 +68,8 @@ type DeviceInfoApi = {
   get_ios_patch_status:(checkRemote?:boolean)=>Promise<import('../domain/types').IosPatchStatus>
   install_ios_patch:()=>Promise<import('../domain/types').IosPatchStatus>
   uninstall_ios_patch:()=>Promise<import('../domain/types').IosPatchStatus>
+  get_ios_hotspot_status:(serial:string,autoStart?:boolean)=>Promise<import('../domain/types').IosHotspotStatus>
+  set_ios_log_only_mode:(serial:string,enabled?:boolean)=>Promise<{ok:boolean;serial?:string;log_only?:boolean;message?:string;monitor?:import('../domain/types').MonitorTask}>
   copy_device_identifier:(value:string)=>Promise<{ok:boolean}>
 }
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<DeviceInfoApi & ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
@@ -82,7 +84,7 @@ export type WorkflowEvent =
   | {kind:'submission-retry-state';submission_ids:string[]}
   | {kind:'submission-status-summary';analyzing_count:number;pending_confirmation_count:number}
   | {kind:'device-log-records-changed';device_serial:string}
-export type HostVisibilityState = {visible:boolean;app_focused?:boolean;revision?:number}
+export type HostVisibilityState = {visible:boolean;app_focused?:boolean;resizing?:boolean;revision?:number}
 export type DeviceTasksChangedMessage = {kind:'device-tools-changed';state?:import('../domain/types').DeviceToolState;external_scrcpy?:import('../domain/externalScrcpy').ExternalScrcpyState}
 
 type ScreenshotBufferEvent = {

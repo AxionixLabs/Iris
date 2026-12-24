@@ -15,6 +15,7 @@ export type ThemeIconRole = keyof typeof icons | 'pin'
 export type ThemeSceneProps = {
   tone:ThemeTone;visible:boolean;videoActive:boolean;layoutKey:string
   appFocused?:boolean
+  resizing?:boolean
   entrance?:{key:number;complete:()=>void}
 }
 export type ThemeEntranceProps={tone:ThemeTone;visible:boolean;complete:(skipReveal?:boolean)=>void}

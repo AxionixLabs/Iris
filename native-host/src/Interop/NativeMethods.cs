@@ -101,6 +101,7 @@ namespace Iris.Native
         internal static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         internal const uint SWP_NOSIZE = 0x0001;
         internal const uint SWP_NOMOVE = 0x0002;
+        internal const uint SWP_NOZORDER = 0x0004;
         internal const uint SWP_NOACTIVATE = 0x0010;
         internal const uint SWP_SHOWWINDOW = 0x0040;
         // DWM 窗口属性常量：禁用过渡动画及控制/查询窗口遮蔽（Cloak）状态

@@ -11,7 +11,13 @@ $snapshotType = $assembly.GetType('Iris.Native.SubmissionSubmitterSnapshot', $tr
 $phoneType = $assembly.GetType('Iris.Native.PhoneMonitorService', $true)
 $pcType = $assembly.GetType('Iris.Native.PcLogService', $true)
 
-$resolveMethod = $submitterType.GetMethod('ResolveForSubmission', $nonPublicStatic)
+$resolveMethod = $submitterType.GetMethod('ResolveForSubmission', $nonPublicStatic, $null, @(
+    [string], [string], $profileType, [System.Collections.Generic.IEnumerable[string]]
+), $null)
+$resolveWithOsMethod = $submitterType.GetMethod('ResolveForSubmission', $nonPublicStatic, $null, @(
+    [string], [string], $profileType, [System.Collections.Generic.IEnumerable[string]], [string]
+), $null)
+$normalizeOsMethod = $submitterType.GetMethod('NormalizeOs', $nonPublicStatic)
 $addFieldsMethod = $submitterType.GetMethod('AddFields', $nonPublicStatic)
 $clearCacheMethod = $submitterType.GetMethod('ClearCacheForTests', $nonPublicStatic)
 $phoneFormMethod = $phoneType.GetMethod('CreateSubmissionForm', $nonPublicStatic)
@@ -117,15 +123,84 @@ try {
     }
 } finally { $form7.Dispose() }
 
-# 6. PC 日志分析表单同步支持 submitterName / submitterAccount
+# 6. PC 日志分析表单同步支持 submitterName / submitterAccount / os
 $images = [Collections.Generic.List[Collections.Generic.Dictionary[string,object]]]::new()
-$snapPc = $resolveMethod.Invoke($null, @('iris-pc-probe-1', $localEndpoint, (New-Profile '张三' 'zhangsan'), $enabledLocalOnly))
+$snapPc = $resolveWithOsMethod.Invoke($null, @('iris-pc-probe-1', $localEndpoint, (New-Profile '张三' 'zhangsan'), $enabledLocalOnly, 'windows'))
 $formPc = $pcFormMethod.Invoke($null, @($PSCommandPath, 'iris-pc-probe-1', 'Product', 'dummy', 'context', $images, 'Local Name', $snapPc))
 try {
     $rPc = Read-FormFields $formPc
-    if ($rPc.Fields.submitterName -cne '张三' -or $rPc.Fields.submitterAccount -cne 'zhangsan') {
-        throw 'PC analysis form must include submitter fields when enabled'
+    if ($rPc.Fields.submitterName -cne '张三' -or $rPc.Fields.submitterAccount -cne 'zhangsan' -or $rPc.Fields.os -cne 'windows') {
+        throw 'PC analysis form must include submitter fields and os=windows when enabled'
     }
 } finally { $formPc.Dispose() }
+
+# 7. 可选字段 os 枚举标准化、未升级服务端省略、同 submissionId 重发冻结
+$snapOsDisabled = $resolveWithOsMethod.Invoke($null, @('sub-os-off', $onlineEndpoint, (New-Profile '张三' 'zhangsan'), $enabledLocalOnly, 'ios'))
+$formOsOff = $phoneFormMethod.Invoke($null, @($null, 'sub-os-off', 'ai_one_click', '', 'tok', 'prompt', $true, 'Tpl', '', '', $snapOsDisabled))
+try {
+    $rOff = Read-FormFields $formOsOff
+    if ($rOff.Fields.ContainsKey('os')) { throw 'Unconfirmed endpoint must omit os field' }
+} finally { $formOsOff.Dispose() }
+
+foreach ($pair in @(
+    @('Android', 'android'), @('iOS', 'ios'), @('Windows', 'windows'),
+    @('macOS', 'macos'), @('Linux', 'linux'), @('other', 'other'),
+    @('HarmonyOS', 'other'), @('   ', '')
+)) {
+    $actual = [string]$normalizeOsMethod.Invoke($null, @($pair[0]))
+    if ($actual -cne $pair[1]) { throw "NormalizeOs('$($pair[0])') expected '$($pair[1])', got '$actual'" }
+}
+
+$snapIos = $resolveWithOsMethod.Invoke($null, @('sub-ios-1', $localEndpoint, (New-Profile '张三' 'zhangsan'), $enabledLocalOnly, 'ios'))
+$formIos = $phoneFormMethod.Invoke($null, @($null, 'sub-ios-1', 'ai_one_click', '', 'tok', 'prompt', $true, 'Tpl', '', '', $snapIos))
+try {
+    $addFieldsMethod.Invoke($null, @($formIos, $snapIos))
+    $rIos = Read-FormFields $formIos
+    if ($rIos.Fields.os -cne 'ios' -or $rIos.Counts['os'] -ne 1) {
+        throw 'iOS submission must carry os=ios at most once'
+    }
+} finally { $formIos.Dispose() }
+
+$snapIosResend = $resolveWithOsMethod.Invoke($null, @('sub-ios-1', $localEndpoint, (New-Profile '李四' 'lisi'), $enabledLocalOnly, 'android'))
+$formIosResend = $phoneFormMethod.Invoke($null, @($null, 'sub-ios-1', 'ai_one_click', '', 'tok', 'prompt', $true, 'Tpl', '', '', $snapIosResend))
+try {
+    $rIosResend = Read-FormFields $formIosResend
+    if ($rIosResend.Fields.os -cne 'ios' -or $rIosResend.Fields.submitterAccount -cne 'zhangsan') {
+        throw 'Same submissionId resend must preserve original os and submitter'
+    }
+} finally { $formIosResend.Dispose() }
+
+# 8. 默认配置及老版本遗留的空数组 [] 均对所有地址开启上报，紧急场景仍可通过环境变量 off 关闭
+$routerType = $assembly.GetType('Iris.Native.ApiRouter', $true)
+$defaultEndpointsMethod = $routerType.GetMethod('SubmitterStatsEndpoints', $nonPublicStatic)
+$shouldReportMethod = $submitterType.GetMethod('ShouldReportForEndpoint', $nonPublicStatic)
+$normalizeListMethod = $submitterType.GetMethod('NormalizeEndpointList', $nonPublicStatic)
+$emptyConfig = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+$defaultEndpoints = [string[]]$defaultEndpointsMethod.Invoke($null, [object[]]@($emptyConfig.PSObject.BaseObject))
+foreach ($target in @($onlineEndpoint, $localEndpoint, 'https://horizon.example.test/submissions')) {
+    if (-not [bool]$shouldReportMethod.Invoke($null, @($target, $defaultEndpoints))) {
+        throw "Default config must enable submitter stats for endpoint: $target"
+    }
+}
+$wildcardArg = [object[]]::new(1)
+$wildcardArg[0] = [object[]]@('*')
+$wildcardNormalized = [string[]]$normalizeListMethod.Invoke($null, $wildcardArg)
+if ($wildcardNormalized.Count -ne 1 -or $wildcardNormalized[0] -cne '*') {
+    throw 'NormalizeEndpointList must preserve wildcard "*"'
+}
+$legacyEmptyConfig = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+$legacyEmptyConfig['submitter_stats_endpoints'] = [object[]]@()
+$legacyEndpoints = [string[]]$defaultEndpointsMethod.Invoke($null, [object[]]@($legacyEmptyConfig.PSObject.BaseObject))
+if (-not [bool]$shouldReportMethod.Invoke($null, @($onlineEndpoint, $legacyEndpoints))) {
+    throw 'Legacy empty submitter_stats_endpoints in config.json must fall back to enabled'
+}
+try {
+    $env:IRIS_SUBMITTER_STATS_ENDPOINTS = 'off'
+    if ([bool]$shouldReportMethod.Invoke($null, @($onlineEndpoint, $legacyEndpoints))) {
+        throw 'IRIS_SUBMITTER_STATS_ENDPOINTS=off must still disable reporting'
+    }
+} finally {
+    $env:IRIS_SUBMITTER_STATS_ENDPOINTS = ''
+}
 
 Write-Output 'Submission submitter checks passed'

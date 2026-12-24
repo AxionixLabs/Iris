@@ -8,6 +8,21 @@ namespace Iris.Native
     {
         internal const int MinimumWidth = 832;
         internal const int DefaultWidth = 1325;
+        internal const double MinProportionalZoom = 0.55;
+        internal const double MaxProportionalZoom = 2.60;
+
+        /// <summary>
+        /// 依据当前 8:5 主窗口物理宽度与屏幕 DPI 计算等比 WebView2 ZoomFactor，
+        /// 使 CSS 逻辑视口恒定维持在基准宽度（1325px），缩放时不触发排版重排与失真。
+        /// </summary>
+        internal static double ResolveProportionalZoom(int physicalWidth, double dpiScale)
+        {
+            double safeDpi = Math.Max(1.0, dpiScale);
+            double raw = physicalWidth / (DefaultWidth * safeDpi);
+            if (double.IsNaN(raw) || double.IsInfinity(raw)) return 1.0;
+            double clamped = Math.Max(MinProportionalZoom, Math.Min(MaxProportionalZoom, raw));
+            return Math.Round(clamped, 4);
+        }
 
         internal static int HeightForWidth(int width)
         {

@@ -29,17 +29,19 @@ namespace Iris.Native
     /// </summary>
     internal sealed class SubmissionSubmitterSnapshot
     {
-        internal static readonly SubmissionSubmitterSnapshot Disabled = new SubmissionSubmitterSnapshot(false, "", "");
+        internal static readonly SubmissionSubmitterSnapshot Disabled = new SubmissionSubmitterSnapshot(false, "", "", "");
 
         internal bool ReportEnabled { get; private set; }
         internal string Name { get; private set; }
         internal string Account { get; private set; }
+        internal string Os { get; private set; }
 
-        internal SubmissionSubmitterSnapshot(bool reportEnabled, string name, string account)
+        internal SubmissionSubmitterSnapshot(bool reportEnabled, string name, string account, string os = "")
         {
             ReportEnabled = reportEnabled;
             Name = reportEnabled ? SubmissionSubmitter.NormalizeField(name) : "";
             Account = reportEnabled ? SubmissionSubmitter.NormalizeField(account) : "";
+            Os = reportEnabled ? SubmissionSubmitter.NormalizeOs(os) : "";
         }
     }
 
@@ -51,6 +53,10 @@ namespace Iris.Native
     {
         internal const string NameField = "submitterName";
         internal const string AccountField = "submitterAccount";
+        internal const string OsField = "os";
+        private static readonly HashSet<string> AllowedOsValues = new HashSet<string>(
+            new[] { "android", "ios", "windows", "macos", "linux", "other" },
+            StringComparer.Ordinal);
         private const int MaxFieldLength = 128;
         private const int MaxCachedSubmissions = 512;
 
@@ -73,6 +79,17 @@ namespace Iris.Native
             return trimmed;
         }
 
+        internal static string NormalizeOs(string value)
+        {
+            string trimmed = (value ?? "").Trim().ToLowerInvariant();
+            if (trimmed.Length == 0) return "";
+            if (trimmed.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0) return "";
+            if (AllowedOsValues.Contains(trimmed)) return trimmed;
+            if (trimmed == "osx" || trimmed == "mac" || trimmed == "darwin") return "macos";
+            if (trimmed == "win" || trimmed == "win32" || trimmed == "win64") return "windows";
+            return "other";
+        }
+
         internal static string NormalizeEndpointKey(string endpoint)
         {
             string trimmed = (endpoint ?? "").Trim();
@@ -92,7 +109,10 @@ namespace Iris.Native
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (object item in sequence)
             {
-                string normalized = NormalizeEndpointKey(item == null ? "" : Convert.ToString(item));
+                string rawText = item == null ? "" : Convert.ToString(item).Trim();
+                string normalized = String.Equals(rawText, "*", StringComparison.Ordinal)
+                    ? "*"
+                    : NormalizeEndpointKey(rawText);
                 if (normalized.Length == 0 || !seen.Add(normalized)) continue;
                 result.Add(normalized);
                 if (result.Count >= 20) break;
@@ -126,6 +146,12 @@ namespace Iris.Native
         internal static SubmissionSubmitterSnapshot ResolveForSubmission(string submissionId, string endpoint,
             SubmissionSubmitterProfile currentProfile, IEnumerable<string> configuredEndpoints)
         {
+            return ResolveForSubmission(submissionId, endpoint, currentProfile, configuredEndpoints, "");
+        }
+
+        internal static SubmissionSubmitterSnapshot ResolveForSubmission(string submissionId, string endpoint,
+            SubmissionSubmitterProfile currentProfile, IEnumerable<string> configuredEndpoints, string os)
+        {
             string id = (submissionId ?? "").Trim();
             if (id.Length > 0)
             {
@@ -140,7 +166,7 @@ namespace Iris.Native
             bool enabled = ShouldReportForEndpoint(endpoint, configuredEndpoints);
             SubmissionSubmitterProfile safeProfile = currentProfile ?? SubmissionSubmitterProfile.Empty;
             SubmissionSubmitterSnapshot snapshot = enabled
-                ? new SubmissionSubmitterSnapshot(true, safeProfile.Name, safeProfile.Account)
+                ? new SubmissionSubmitterSnapshot(true, safeProfile.Name, safeProfile.Account, os)
                 : SubmissionSubmitterSnapshot.Disabled;
 
             if (id.Length > 0)
@@ -169,6 +195,8 @@ namespace Iris.Native
                 form.Add(new StringContent(snapshot.Name, Encoding.UTF8), NameField);
             if (snapshot.Account.Length > 0 && !HasField(form, AccountField))
                 form.Add(new StringContent(snapshot.Account, Encoding.UTF8), AccountField);
+            if (snapshot.Os.Length > 0 && !HasField(form, OsField))
+                form.Add(new StringContent(snapshot.Os, Encoding.UTF8), OsField);
         }
 
         internal static void ClearCacheForTests()

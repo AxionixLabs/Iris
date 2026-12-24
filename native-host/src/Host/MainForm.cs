@@ -58,7 +58,18 @@ window.irisNative={api:api};
 window.chrome.webview.addEventListener('message',function(event){var message=event.data||{};if(message.kind!=='rpc-result')return;var task=pending[String(message.id)];if(!task)return;delete pending[String(message.id)];if(message.ok)task.resolve(message.result);else task.reject(new Error(message.error||'Native API error'));});
 function markNative(){if(document.documentElement)document.documentElement.classList.add('native-host');}
 markNative();document.addEventListener('DOMContentLoaded',markNative,{once:true});
- document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.native-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;event.preventDefault();event.stopPropagation();window.chrome.webview.postMessage('window:drag');});
+var isMainWindow=!/[?&]dialog=/.test(location.search||'');
+var resizeCursors={1:'ew-resize',2:'ew-resize',3:'ns-resize',4:'nwse-resize',5:'nesw-resize',6:'ns-resize',7:'nesw-resize',8:'nwse-resize'};
+function canResizeMain(){if(!isMainWindow)return false;var shell=document.querySelector('.app-shell');if(!shell)return false;if(shell.classList.contains('window-fullscreen')||shell.classList.contains('clipboard-popup')||shell.classList.contains('dialog-shell'))return false;if(document.querySelector('.screenshot-overlay'))return false;return true;}
+function hitResizeEdge(x,y,target){if(!canResizeMain())return 0;var w=window.innerWidth||0,h=window.innerHeight||0;if(w<=0||h<=0)return 0;var b=6,c=14;var nearLeft=x>=0&&x<b,nearRight=x<=w&&x>=w-b,nearTop=y>=0&&y<b,nearBottom=y<=h&&y>=h-b;if(!nearLeft&&!nearRight&&!nearTop&&!nearBottom)return 0;var interactive=target&&target.closest&&target.closest('button,input,select,textarea,a,[role=button]');if(interactive){var tight=3;if(!(x<tight||x>=w-tight||y<tight||y>=h-tight))return 0;}var left=nearLeft||(x<c&&(nearTop||nearBottom));var right=nearRight||(x>=w-c&&(nearTop||nearBottom));var top=nearTop||(y<c&&(nearLeft||nearRight));var bottom=nearBottom||(y>=h-c&&(nearLeft||nearRight));if(top&&left)return 4;if(top&&right)return 5;if(bottom&&left)return 7;if(bottom&&right)return 8;if(left)return 1;if(right)return 2;if(top)return 3;if(bottom)return 6;return 0;}
+function setResizeCursor(edge){var root=document.documentElement;if(!root)return;var next=edge?resizeCursors[edge]||'':'';if(next){if(root.dataset.resizeCursor!==next)root.dataset.resizeCursor=next;}else if(root.dataset.resizeCursor){delete root.dataset.resizeCursor;}}
+if(isMainWindow){
+document.addEventListener('pointermove',function(event){if(event.buttons&1){if(!document.querySelector('.app-shell.window-resizing'))setResizeCursor(0);return;}setResizeCursor(hitResizeEdge(event.clientX,event.clientY,event.target));},{passive:true,capture:true});
+document.addEventListener('pointerleave',function(){setResizeCursor(0);},{passive:true});
+window.addEventListener('blur',function(){setResizeCursor(0);});
+document.addEventListener('pointerdown',function(event){if(event.button!==0||event.isPrimary===false)return;var edge=hitResizeEdge(event.clientX,event.clientY,event.target);if(!edge)return;setResizeCursor(edge);event.preventDefault();event.stopPropagation();window.chrome.webview.postMessage({kind:'window:resize',edge:edge});},true);
+}
+document.addEventListener('pointerdown',function(event){var region=event.target&&event.target.closest?event.target.closest('.native-drag-region'):null;if(!region||event.target.closest('button,input,select,textarea,a,[role=button]'))return;event.preventDefault();event.stopPropagation();window.chrome.webview.postMessage('window:drag');});
 setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 })();";
 
@@ -115,6 +126,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private static readonly uint CurrentProcessId = (uint)Process.GetCurrentProcess().Id;
         private bool? reportedWindowVisibility;
         private bool? reportedAppFocused;
+        private bool? reportedWindowResizing;
         private long windowVisibilityRevision;
         private bool quitting;
         private bool clipboardListenerRegistered;
@@ -142,6 +154,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private int mainResizeEdge;
         private Point mainResizeStartPoint;
         private Rectangle mainResizeStartBounds;
+        private bool mainWindowResizing;
+        private int mainResizeLastTick;
+        private Rectangle mainResizePendingBounds;
+        private bool mainResizeHasPendingBounds;
+        private bool mainResizeBackdropSuspended;
+        private Rectangle aetherResizeStartBounds;
+        private double aetherResizeStartZoom;
         private Size sizeMoveStartSize;
 
         internal bool DialogDevToolsEnabled { get { return ConfigBool("dev_mode", false); } }
@@ -240,8 +259,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             double initialZoom = ResolveUiZoomForScreen(initialScreen, initialDpi);
             double initialTotalScale = DisplayScale.TotalScale(initialDpi, initialZoom);
             currentAppliedTotalScale = initialTotalScale;
-            currentUiZoomFactor = initialZoom;
-            Size = MainWindowGeometry.FitLogicalSize(DefaultMainWindowWidth, initialScreen.WorkingArea, initialTotalScale);
+            int initialLogicalWidth = JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth);
+            Size initialSize = MainWindowGeometry.FitLogicalSize(initialLogicalWidth, initialScreen.WorkingArea, initialTotalScale);
+            Size = initialSize;
+            currentUiZoomFactor = MainWindowGeometry.ResolveProportionalZoom(initialSize.Width, initialDpi);
             MinimumSize = MainWindowGeometry.MinimumFor(initialScreen.WorkingArea, initialTotalScale);
             BackColor = Color.FromArgb(20, 23, 34);
             Opacity = 0;
@@ -316,15 +337,17 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             bool visible = Visible && WindowState != FormWindowState.Minimized;
             bool appFocused = appFocusedOverride.HasValue ? appFocusedOverride.Value : IsIrisAppForeground();
-            if (reportedWindowVisibility != visible || reportedAppFocused != appFocused)
+            bool resizing = mainWindowResizing;
+            if (reportedWindowVisibility != visible || reportedAppFocused != appFocused || reportedWindowResizing != resizing)
             {
                 reportedWindowVisibility = visible;
                 reportedAppFocused = appFocused;
+                reportedWindowResizing = resizing;
                 windowVisibilityRevision++;
             }
             return new Dictionary<string, object>
             {
-                { "ok", true }, { "visible", visible }, { "app_focused", appFocused }, { "revision", windowVisibilityRevision }
+                { "ok", true }, { "visible", visible }, { "app_focused", appFocused }, { "resizing", resizing }, { "revision", windowVisibilityRevision }
             };
         }
 
@@ -451,6 +474,29 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
         }
 
+        private double ResolveMainWindowZoom(int physicalWidth, Screen screen, double dpiScale)
+        {
+            if (fullScreen)
+                return ResolveUiZoomForScreen(screen, dpiScale);
+            if (physicalWidth > 0)
+                return MainWindowGeometry.ResolveProportionalZoom(physicalWidth, dpiScale);
+            return ResolveUiZoomForScreen(screen, dpiScale);
+        }
+
+        private void ApplyMainWindowProportionalZoom(int physicalWidth, Screen screen, double dpiScale)
+        {
+            ApplyMainUiZoom(ResolveMainWindowZoom(physicalWidth, screen, dpiScale));
+        }
+
+        private void ApplyMainWindowProportionalZoom()
+        {
+            Screen screen = IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen;
+            double dpi = IsHandleCreated
+                ? DisplayScale.GetDpiScaleForWindow(Handle)
+                : DisplayScale.GetDpiScaleForScreen(screen);
+            ApplyMainWindowProportionalZoom(Width, screen, dpi);
+        }
+
         internal void ReloadUiScale()
         {
             if (quitting || IsDisposed) return;
@@ -460,7 +506,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 : DisplayScale.GetDpiScaleForScreen(screen);
             double nextZoom = ResolveUiZoomForScreen(screen, dpi);
             double nextTotalScale = DisplayScale.TotalScale(dpi, nextZoom);
-            ApplyMainUiZoom(nextZoom);
             if (!fullScreen && !IsMainWindowIconic() && WindowState == FormWindowState.Normal && IsHandleCreated)
             {
                 int logicalWidth = JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth);
@@ -476,10 +521,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 Bounds = nextBounds;
                 if (CanRecordWindowedBounds(Bounds)) windowedBounds = Bounds;
                 SyncBrowserBounds();
+                ApplyMainWindowProportionalZoom(Bounds.Width, screen, dpi);
             }
             else
             {
                 currentAppliedTotalScale = nextTotalScale;
+                ApplyMainUiZoom(nextZoom);
             }
             foreach (WebViewDialogForm dialog in webViewDialogs.Values.ToArray())
             {
@@ -487,7 +534,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 catch { }
             }
             NativeLog.Write("ui scale applied setting=" + UiScaleSetting +
-                " dpi=" + dpi.ToString("0.##") + " zoom=" + nextZoom.ToString("0.##"));
+                " dpi=" + dpi.ToString("0.##") + " zoom=" + currentUiZoomFactor.ToString("0.##"));
         }
 
         private string ResolveUpdateEndpoint()
@@ -532,6 +579,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             nativeBackdropActive = false;
             nativeWindowMoveActive = false;
             mainResizeEdge = 0;
+            mainWindowResizing = false;
+            mainResizeHasPendingBounds = false;
+            mainResizeBackdropSuspended = false;
             mainWindowHandle = IntPtr.Zero;
             base.OnHandleDestroyed(e);
         }
@@ -589,7 +639,6 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 double newZoom = ResolveUiZoomForScreen(screen, newDpiScale);
                 double newTotalScale = DisplayScale.TotalScale(newDpiScale, newZoom);
                 double previousTotalScale = currentAppliedTotalScale > 0 ? currentAppliedTotalScale : newTotalScale;
-                ApplyMainUiZoom(newZoom);
                 currentAppliedTotalScale = newTotalScale;
                 if (!fullScreen && !IsMainWindowIconic() && WindowState == FormWindowState.Normal)
                 {
@@ -607,7 +656,12 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     Bounds = targetBounds;
                     if (CanRecordWindowedBounds(Bounds)) windowedBounds = Bounds;
                     SyncBrowserBounds();
+                    ApplyMainWindowProportionalZoom(Bounds.Width, screen, newDpiScale);
                     ApplyCurrentBackdrop();
+                }
+                else
+                {
+                    ApplyMainUiZoom(newZoom);
                 }
                 message.Result = IntPtr.Zero;
                 return;
@@ -624,11 +678,10 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             }
             if (message.Msg == 0x0020 && !fullScreen && WindowState == FormWindowState.Normal) // WM_SETCURSOR
             {
-                int edge = (message.LParam.ToInt32() & 0xffff) - 9;
+                int edge = mainResizeEdge != 0 ? mainResizeEdge : (message.LParam.ToInt32() & 0xffff) - 9;
                 if (edge >= 1 && edge <= 8)
                 {
-                    Cursor.Current = edge <= 2 ? Cursors.SizeWE : edge == 3 || edge == 6 ? Cursors.SizeNS :
-                        edge == 4 || edge == 8 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+                    ApplyResizeCursor(edge);
                     message.Result = new IntPtr(1);
                     return;
                 }
@@ -638,12 +691,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 int edge = message.WParam.ToInt32() - 9;
                 if (edge >= 1 && edge <= 8)
                 {
-                    mainResizeEdge = edge;
-                    mainResizeStartPoint = MessagePoint(message.LParam);
-                    mainResizeStartBounds = Bounds;
-                    sizeMoveStartSize = Size;
-                    Capture = true;
-                    SetNativeWindowMoveMode(true);
+                    BeginMainResize(edge, MessagePoint(message.LParam));
                     message.Result = IntPtr.Zero;
                     return;
                 }
@@ -652,18 +700,17 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 if (message.Msg == 0x0200) // WM_MOUSEMOVE, including outside the window while captured
                 {
-                    Point current = PointToScreen(MessagePoint(message.LParam));
-                    Rectangle proposed = MainWindowGeometry.Drag(mainResizeStartBounds, mainResizeEdge,
-                        current.X - mainResizeStartPoint.X, current.Y - mainResizeStartPoint.Y);
-                    Rectangle area = Screen.FromRectangle(proposed).WorkingArea;
-                    double totalScale = ResolveTotalScaleForScreen(Screen.FromRectangle(proposed));
-                    MinimumSize = MainWindowGeometry.MinimumFor(area, totalScale);
-                    Bounds = MainWindowGeometry.Resize(proposed, mainResizeEdge, area, totalScale);
+                    ApplyResizeCursor(mainResizeEdge);
+                    UpdateMainResize(Cursor.Position, false);
                     message.Result = IntPtr.Zero;
                     return;
                 }
                 if (message.Msg == 0x0202 || message.Msg == 0x0215 || message.Msg == 0x001F) // button up / capture lost / cancel mode
-                    FinishMainResize(false);
+                {
+                    FinishMainResize(message.Msg == 0x001F);
+                    message.Result = IntPtr.Zero;
+                    return;
+                }
             }
             if (message.Msg == WmSysCommand && (message.WParam.ToInt64() & 0xFFF0L) == 0xF120)
             {
@@ -749,14 +796,153 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             return new Point((short)(point & 0xffff), (short)((point >> 16) & 0xffff));
         }
 
+        private static void ApplyResizeCursor(int edge)
+        {
+            Cursor.Current = edge <= 2 ? Cursors.SizeWE : edge == 3 || edge == 6 ? Cursors.SizeNS :
+                edge == 4 || edge == 8 ? Cursors.SizeNWSE : Cursors.SizeNESW;
+        }
+
+        private void BeginMainResize(int edge, Point screenStartPoint)
+        {
+            if (quitting || IsDisposed || fullScreen || screenshotActive ||
+                WindowState != FormWindowState.Normal || IsMainWindowIconic()) return;
+            if (edge < 1 || edge > 8) return;
+            if (mainResizeEdge != 0) FinishMainResize(false);
+
+            NativeMethods.ReleaseCapture();
+            mainResizeEdge = edge;
+            mainResizeStartPoint = screenStartPoint;
+            mainResizeStartBounds = Bounds;
+            sizeMoveStartSize = Size;
+            mainResizePendingBounds = Bounds;
+            mainResizeHasPendingBounds = false;
+            mainResizeLastTick = Environment.TickCount - 16;
+
+            Screen startScreen = Screen.FromRectangle(Bounds);
+            double startTotalScale = ResolveTotalScaleForScreen(startScreen);
+            currentAppliedTotalScale = startTotalScale;
+            MinimumSize = MainWindowGeometry.MinimumFor(startScreen.WorkingArea, startTotalScale);
+
+            if (aetherBrowser != null && !aetherBrowser.IsDisposed && aetherBrowser.Visible)
+            {
+                aetherResizeStartBounds = aetherBrowser.Bounds;
+                aetherResizeStartZoom = aetherBrowser.ZoomFactor > 0 ? aetherBrowser.ZoomFactor : currentUiZoomFactor;
+            }
+            else
+            {
+                aetherResizeStartBounds = Rectangle.Empty;
+                aetherResizeStartZoom = 1.0;
+            }
+
+            mainWindowResizing = true;
+            if (nativeBackdropActive && browser != null && !browser.IsDisposed)
+            {
+                Color solidBackground = ThemeWindowColor;
+                BackColor = solidBackground;
+                if (browser.DefaultBackgroundColor != solidBackground)
+                    browser.DefaultBackgroundColor = solidBackground;
+                mainResizeBackdropSuspended = true;
+            }
+            Capture = true;
+            ApplyResizeCursor(edge);
+            SetNativeWindowMoveMode(true);
+            NotifyWindowVisibility();
+        }
+
+        private void UpdateMainResize(Point currentScreenPoint, bool forceImmediate)
+        {
+            if (mainResizeEdge == 0) return;
+            Rectangle proposed = MainWindowGeometry.Drag(mainResizeStartBounds, mainResizeEdge,
+                currentScreenPoint.X - mainResizeStartPoint.X, currentScreenPoint.Y - mainResizeStartPoint.Y);
+            Screen targetScreen = Screen.FromRectangle(proposed);
+            Rectangle area = targetScreen.WorkingArea;
+            double totalScale = ResolveTotalScaleForScreen(targetScreen);
+            Rectangle target = MainWindowGeometry.Resize(proposed, mainResizeEdge, area, totalScale);
+            mainResizePendingBounds = target;
+            mainResizeHasPendingBounds = true;
+
+            int now = Environment.TickCount;
+            if (!forceImmediate && unchecked(now - mainResizeLastTick) < 16) return;
+            mainResizeLastTick = now;
+            mainResizeHasPendingBounds = false;
+            ApplyMainResizeBounds(target, targetScreen);
+        }
+
+        private void ApplyMainResizeBounds(Rectangle target, Screen targetScreen)
+        {
+            if (target.Width <= 0 || target.Height <= 0) return;
+            Screen effectiveScreen = targetScreen ?? Screen.FromRectangle(target);
+            double dpi = IsHandleCreated
+                ? DisplayScale.GetDpiScaleForWindow(Handle)
+                : DisplayScale.GetDpiScaleForScreen(effectiveScreen);
+            bool expanding = target.Width > Bounds.Width;
+            // 放大先调高 ZoomFactor 再扩窗，缩小先缩窗再调低 ZoomFactor，避免 WebView2 瞬时算出超大 CSS 视口导致动态主题元素越界。
+            if (expanding) ApplyMainWindowProportionalZoom(target.Width, effectiveScreen, dpi);
+            if (target != Bounds)
+            {
+                NativeMethods.SetWindowPos(Handle, IntPtr.Zero, target.X, target.Y, target.Width, target.Height,
+                    NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+                SyncBrowserBounds();
+            }
+            if (!expanding) ApplyMainWindowProportionalZoom(target.Width, effectiveScreen, dpi);
+
+            if (aetherBrowser != null && !aetherBrowser.IsDisposed && aetherBrowser.Visible &&
+                !aetherResizeStartBounds.IsEmpty && mainResizeStartBounds.Width > 0)
+            {
+                double ratio = (double)target.Width / mainResizeStartBounds.Width;
+                Rectangle nextAether = NormalizeAetherBounds(new Rectangle(
+                    (int)Math.Round(aetherResizeStartBounds.X * ratio),
+                    (int)Math.Round(aetherResizeStartBounds.Y * ratio),
+                    (int)Math.Round(aetherResizeStartBounds.Width * ratio),
+                    (int)Math.Round(aetherResizeStartBounds.Height * ratio)));
+                if (aetherBrowser.Bounds != nextAether) aetherBrowser.Bounds = nextAether;
+                if (aetherBrowser.CoreWebView2 != null)
+                {
+                    double nextAetherZoom = Math.Max(MainWindowGeometry.MinProportionalZoom,
+                        Math.Min(MainWindowGeometry.MaxProportionalZoom, aetherResizeStartZoom * ratio));
+                    if (Math.Abs(aetherBrowser.ZoomFactor - nextAetherZoom) > 0.002)
+                    {
+                        try { aetherBrowser.ZoomFactor = nextAetherZoom; }
+                        catch { }
+                    }
+                }
+            }
+        }
+
         private void FinishMainResize(bool cancel)
         {
             if (mainResizeEdge == 0) return;
+            Rectangle finalBounds = cancel
+                ? mainResizeStartBounds
+                : (mainResizeHasPendingBounds ? mainResizePendingBounds : Bounds);
             mainResizeEdge = 0;
-            if (cancel) Bounds = mainResizeStartBounds;
+            mainResizeHasPendingBounds = false;
             Capture = false;
+
+            Screen finalScreen = Screen.FromRectangle(finalBounds);
+            double finalTotalScale = ResolveTotalScaleForScreen(finalScreen);
+            currentAppliedTotalScale = finalTotalScale;
+            MinimumSize = MainWindowGeometry.MinimumFor(finalScreen.WorkingArea, finalTotalScale);
+            ApplyMainResizeBounds(finalBounds, finalScreen);
+
             SetNativeWindowMoveMode(false);
+            mainWindowResizing = false;
+            if (mainResizeBackdropSuspended)
+            {
+                mainResizeBackdropSuspended = false;
+                BeginInvoke(new Action(delegate
+                {
+                    if (!quitting && !IsDisposed && !mainWindowResizing)
+                        ApplyCurrentBackdrop();
+                }));
+            }
+            if (browser != null && !browser.IsDisposed && browser.CoreWebView2 != null)
+            {
+                try { browser.CoreWebView2.ExecuteScriptAsync("if(document.documentElement)delete document.documentElement.dataset.resizeCursor;"); }
+                catch { }
+            }
             OnResizeEnd(EventArgs.Empty);
+            NotifyWindowVisibility();
         }
 
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
@@ -893,7 +1079,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     environmentOptions
                 );
                 await browser.EnsureCoreWebView2Async(webViewEnvironment);
-                ApplyMainUiZoom(EffectiveUiScale);
+                ApplyMainWindowProportionalZoom();
                 browser.DefaultBackgroundColor = Color.Transparent;
                 browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -1010,7 +1196,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 return;
             }
             ready = true;
-            ApplyMainUiZoom(EffectiveUiScale);
+            ApplyMainWindowProportionalZoom();
             Hide();
             Opacity = 1.0;
             IntPtr handleBeforeTaskbar = Handle;
@@ -1179,6 +1365,15 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Dictionary<string, object> request = payload as Dictionary<string, object>;
             if (request == null) return;
             string kind = JsonUtil.StringValue(Get(request, "kind"), "");
+            if (kind == "window:resize")
+            {
+                if (dragOwner == this && String.IsNullOrWhiteSpace(dialogId))
+                {
+                    int edge = JsonUtil.IntValue(Get(request, "edge"), 0);
+                    BeginMainResize(edge, Cursor.Position);
+                }
+                return;
+            }
             if (kind == "update-startup-ready")
             {
                 if (!String.IsNullOrWhiteSpace(dialogId) || confirmUpdateStartup == null ||
@@ -2426,6 +2621,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 double targetScale = ResolveTotalScaleForScreen(Screen.FromRectangle(target));
                 currentAppliedTotalScale = targetScale;
                 MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea, targetScale);
+                ApplyMainWindowProportionalZoom();
                 ApplyCurrentBackdrop();
                 HideIris();
                 if (preserveStartupActivation)
@@ -2444,6 +2640,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             double restoredScale = ResolveTotalScaleForScreen(Screen.FromRectangle(target));
             currentAppliedTotalScale = restoredScale;
             MinimumSize = MainWindowGeometry.MinimumFor(Screen.FromRectangle(target).WorkingArea, restoredScale);
+            ApplyMainWindowProportionalZoom();
             ApplyCurrentBackdrop();
             NativeLog.Write("separate_screen=" + separateScreenMode + " target=" + target);
             return new Dictionary<string, object>
@@ -2544,14 +2741,24 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             {
                 if (!fullScreen)
                 {
+                    if (mainResizeEdge != 0) FinishMainResize(false);
                     windowedBounds = Bounds;
-                    fullScreenBounds = Screen.FromControl(this).Bounds;
+                    Screen fsScreen = Screen.FromControl(this);
+                    double fsDpi = IsHandleCreated
+                        ? DisplayScale.GetDpiScaleForWindow(Handle)
+                        : DisplayScale.GetDpiScaleForScreen(fsScreen);
+                    double fsBaseZoom = ResolveUiZoomForScreen(fsScreen, fsDpi);
+                    double fsBaseTotalScale = DisplayScale.TotalScale(fsDpi, fsBaseZoom);
+                    Size baseWindowedSize = MainWindowGeometry.FitLogicalSize(
+                        DefaultMainWindowWidth, fsScreen.WorkingArea, fsBaseTotalScale);
+                    fullScreenBounds = fsScreen.Bounds;
                     fullScreenScale = Math.Max(1.0, Math.Min(
-                        (double)fullScreenBounds.Width / Math.Max(1, windowedBounds.Width),
-                        (double)fullScreenBounds.Height / Math.Max(1, windowedBounds.Height)));
+                        (double)fullScreenBounds.Width / Math.Max(1, baseWindowedSize.Width),
+                        (double)fullScreenBounds.Height / Math.Max(1, baseWindowedSize.Height)));
                     fullScreen = true;
                     MinimumSize = Size.Empty;
                     WindowState = FormWindowState.Normal;
+                    ApplyMainUiZoom(fsBaseZoom);
                     Bounds = fullScreenBounds;
                     SyncBrowserBounds();
                 }
@@ -2560,12 +2767,14 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     fullScreen = false;
                     fullScreenScale = 1.0;
                     Screen restoredScreen = Screen.FromRectangle(windowedBounds);
+                    double restoredDpi = DisplayScale.GetDpiScaleForScreen(restoredScreen);
                     double restoredScale = ResolveTotalScaleForScreen(restoredScreen);
                     currentAppliedTotalScale = restoredScale;
                     MinimumSize = MainWindowGeometry.MinimumFor(restoredScreen.WorkingArea, restoredScale);
                     WindowState = FormWindowState.Normal;
                     RestoreWindowedBounds();
                     SyncBrowserBounds();
+                    ApplyMainWindowProportionalZoom(Bounds.Width, restoredScreen, restoredDpi);
                 }
 
                 ApplyCurrentBackdrop();
@@ -3120,6 +3329,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     ? fullScreenBounds
                     : Screen.PrimaryScreen.Bounds;
                 Bounds = target;
+                Screen fsScreen = Screen.FromRectangle(target);
+                ApplyMainUiZoom(ResolveUiZoomForScreen(fsScreen, DisplayScale.GetDpiScaleForScreen(fsScreen)));
                 return;
             }
             Screen screen = Screen.PrimaryScreen;
@@ -3132,6 +3343,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 currentAppliedTotalScale = totalScale;
                 MinimumSize = MainWindowGeometry.MinimumFor(area, totalScale);
                 Bounds = MainWindowGeometry.FitBounds(windowedBounds, area, totalScale);
+                ApplyMainWindowProportionalZoom(Bounds.Width, screen, DisplayScale.GetDpiScaleForScreen(screen));
                 return;
             }
             double primaryScale = ResolveTotalScaleForScreen(screen);
@@ -3140,6 +3352,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Size size = MainWindowGeometry.FitLogicalSize(JsonUtil.IntValue(ConfigValue("window_width"), DefaultMainWindowWidth), area, primaryScale);
             Bounds = new Rectangle(area.Left + (area.Width - size.Width) / 2,
                 area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
+            ApplyMainWindowProportionalZoom(Bounds.Width, screen, DisplayScale.GetDpiScaleForScreen(screen));
         }
 
         private Rectangle NormalizeWindowBounds(Rectangle source)

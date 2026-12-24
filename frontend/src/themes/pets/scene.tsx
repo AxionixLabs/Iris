@@ -12,7 +12,7 @@ const styles=`
 @media (forced-colors:active),(prefers-contrast:more){.app-shell>.pets-scene{display:none}}
 `
 export function PetScene(props:ThemeSceneProps){
-  const ref=useRef<HTMLCanvasElement>(null),refresh=useRef<()=>void>(()=>{}),latest=useRef(props)
+  const ref=useRef<HTMLCanvasElement>(null),refresh=useRef<()=>void>(()=>{}),measureNow=useRef<()=>void>(()=>{}),latest=useRef(props),prevResizing=useRef(Boolean(props.resizing))
   latest.current=props
   useEffect(()=>{
     const canvas=ref.current,root=canvas?.closest<HTMLElement>('.app-shell'),context=canvas?.getContext('2d')
@@ -22,22 +22,24 @@ export function PetScene(props:ThemeSceneProps){
     const reduced=matchMedia('(prefers-reduced-motion:reduce)'),contrast=matchMedia('(prefers-contrast:more)'),forced=matchMedia('(forced-colors:active)')
     let alive=true,pending=0,frame=0,last=0,ready=false,dirty=true,placements:PetPlacement[]=[],pointer:{x:number;y:number}|null=null,entryKey:number|undefined
     const allowed=()=>latest.current.visible&&document.visibilityState!=='hidden'&&!contrast.matches&&!forced.matches
-    const motion=()=>allowed()&&!reduced.matches&&!latest.current.videoActive
+    const motion=()=>allowed()&&!latest.current.resizing&&!reduced.matches&&!latest.current.videoActive
     const complete=()=>{const entrance=latest.current.entrance;if(entrance&&entryKey!==entrance.key){entryKey=entrance.key;entrance.complete()}}
     const paint=()=>{
-      if(!alive||!ready||!allowed()||dirty)return
+      if(!alive||!ready||!allowed()||dirty||latest.current.resizing)return
       const frames=placements.map((p,i)=>activityFrame(p,routes[i],clock,motion()))
       drawPets(context,frames,images,petPalettes[latest.current.tone],clock,pointer,motion(),backdrop)
       if(clock-lastReport>200||!motion()||!canvas.dataset.frames){canvas.dataset.frames=JSON.stringify(frames);lastReport=clock}
     }
     const tick=(time:number)=>{frame=0;if(!alive)return;if(!motion()){updateMotion();return;}if(time-last>=1000/24){clock+=lastTick?Math.min(100,time-lastTick):0;last=time;lastTick=time;paint()}frame=requestAnimationFrame(tick)}
     const updateMotion=()=>{
-      cancelAnimationFrame(frame);frame=0;lastTick=0;canvas.hidden=!allowed()||dirty;canvas.dataset.motion=allowed()?(motion()?'running':'static'):'paused'
+      cancelAnimationFrame(frame);frame=0;lastTick=0
+      if(latest.current.resizing){canvas.dataset.motion='paused';return}
+      canvas.hidden=!allowed()||dirty;canvas.dataset.motion=allowed()?(motion()?'running':'static'):'paused'
       if(!allowed()){complete();return}
       paint();if(motion()&&ready)frame=requestAnimationFrame(tick)
     }
     const measure=()=>{
-      pending=0;if(!alive||!ready||!allowed())return
+      pending=0;if(!alive||!ready||!allowed()||latest.current.resizing)return
       canvas.hidden=false
       const bounds=canvas.getBoundingClientRect();if(!bounds.width||!bounds.height)return
       const scaleX=canvas.clientWidth/bounds.width,scaleY=canvas.clientHeight/bounds.height
@@ -79,6 +81,7 @@ export function PetScene(props:ThemeSceneProps){
       paint();complete();updateMotion()
     }
     const schedule=()=>{
+      if(latest.current.resizing)return
       dirty=true;canvas.hidden=true;delete canvas.dataset.ready;clearTimeout(pending)
       // Measure synchronously before the next paint: status ticks must not cause a 70ms blink.
       measure()
@@ -105,7 +108,7 @@ export function PetScene(props:ThemeSceneProps){
     root.addEventListener('scroll',schedule,true)
     document.addEventListener('visibilitychange',preferences)
     for(const q of [reduced,contrast,forced])q.addEventListener('change',preferences)
-    refresh.current=preferences;observe();updateMotion()
+    refresh.current=preferences;measureNow.current=()=>{dirty=true;measure()};observe();updateMotion()
     void Promise.all(Object.entries(petUrls).map(async([path,url])=>{
       const image=new Image();image.src=url
       try{await image.decode();if(alive)images.set(path.split('/').pop()!.replace('.webp',''),image)}catch{/* A missing decorative resource must not block the app. */}
@@ -115,9 +118,16 @@ export function PetScene(props:ThemeSceneProps){
       root.removeEventListener('pointermove',move);root.removeEventListener('pointerleave',leave);root.removeEventListener('scroll',schedule,true)
       document.removeEventListener('visibilitychange',preferences)
       for(const q of [reduced,contrast,forced])q.removeEventListener('change',preferences)
-      backdrop=undefined;images.clear();refresh.current=()=>{}
+      backdrop=undefined;images.clear();refresh.current=()=>{};measureNow.current=()=>{}
     }
   },[])
-  useEffect(()=>{refresh.current()},[props.visible,props.videoActive,props.layoutKey,props.tone,props.entrance?.key])
+  useEffect(()=>{
+    const resizing=Boolean(props.resizing)
+    const was=prevResizing.current
+    prevResizing.current=resizing
+    if(resizing){refresh.current();return}
+    if(was){measureNow.current();return}
+    refresh.current()
+  },[props.visible,props.resizing,props.videoActive,props.layoutKey,props.tone,props.entrance?.key])
   return <><style data-pets-style="true">{styles}</style><canvas ref={ref} className="pets-scene" aria-hidden="true" hidden/></>
 }

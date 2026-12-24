@@ -529,7 +529,7 @@ function SiameseCatEntrance({tone,visible,complete}:ThemeEntranceProps){
   </div>
 }
 
-export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,visible,videoActive,layoutKey,appFocused,entrance}:ThemeSceneProps){
+export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,visible,videoActive,layoutKey,appFocused,resizing=false,entrance}:ThemeSceneProps){
   const hostRef=useRef<HTMLDivElement>(null)
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const fgCanvasRef=useRef<HTMLCanvasElement>(null)
@@ -549,9 +549,12 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
   const [season,setSeason]=useState(readSavedSeason)
   const [sidebarHost,setSidebarHost]=useState<HTMLElement|null>(null)
   const prevLayoutKeyRef=useRef(layoutKey)
+  const prevResizingRef=useRef(resizing)
+  const syncLayoutRef=useRef<()=>void>(()=>{})
+  const cancelResizeInteractionRef=useRef<()=>void>(()=>{})
 
-  const latest=useRef({tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance})
-  latest.current={tone,visible,videoActive,reducedMotion,highContrast,tabHidden,entrance}
+  const latest=useRef({tone,visible,videoActive,reducedMotion,highContrast,tabHidden,resizing,entrance})
+  latest.current={tone,visible,videoActive,reducedMotion,highContrast,tabHidden,resizing,entrance}
 
   const finishReveal=useCallback(()=>{
     setRevealKey(undefined)
@@ -643,8 +646,9 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       }
     }
 
-    const syncLayout=()=>{
+    const runSyncLayout=(force:boolean)=>{
       if(!root.isConnected)return
+      if(!force&&latest.current.resizing)return
       const measured=measureLayout(root)
       layoutRef.current=measured
       refreshCanvasRect()
@@ -653,19 +657,23 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         renderer.renderStatic()
       }
     }
+    const syncLayout=()=>runSyncLayout(false)
+    syncLayoutRef.current=()=>runSyncLayout(true)
     syncLayout()
     if(latest.current.entrance)renderer.step(0.001)
 
     let layoutPending=0
     const scheduleLayout=()=>{
-      if(layoutPending)return
+      if(layoutPending||latest.current.resizing)return
       layoutPending=window.setTimeout(()=>{
         layoutPending=0
+        if(latest.current.resizing)return
         syncLayout()
       },120)
     }
 
     const observer=new ResizeObserver(()=>{
+      if(latest.current.resizing)return
       if(renderer.isStealingActive())renderer.releaseStolenControl(true)
       syncLayout()
     })
@@ -685,7 +693,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     let scrollRaf=0
     const syncScroll=()=>{
       scrollRaf=0
-      if(!root.isConnected)return
+      if(!root.isConnected||latest.current.resizing)return
       const measured=measureLayout(root)
       layoutRef.current=measured
       const state=latest.current
@@ -974,6 +982,10 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       renderer.cancelChase()
       delete root.dataset.siameseCursor
     }
+    cancelResizeInteractionRef.current=()=>{
+      clearPointer()
+      if(renderer.isStealingActive())renderer.releaseStolenControl(true)
+    }
 
     const onSelectStart=(event:Event)=>{
       if(aimingYarn||draggingCat||draggingItem||wornAccessoryPress||pendingCatDown||holdTriggered){
@@ -1035,7 +1047,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
         return
       }
       const state=latest.current
-      if(!state.visible||state.videoActive||state.highContrast){
+      if(!state.visible||state.resizing||state.videoActive||state.highContrast){
         clearPointer()
         return
       }
@@ -1115,7 +1127,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       hoveredControlSince=0
       if(event.button!==0)return
       const state=latest.current
-      if(!state.visible||state.videoActive||state.highContrast)return
+      if(!state.visible||state.resizing||state.videoActive||state.highContrast)return
       // 若正在靠近尚未叼起的控件被用户主动点击，立刻取消本次叼走，不干扰正常点击
       if(stolenEl&&!stolenEl.dataset.siameseCarried&&event.target instanceof Node&&stolenEl.contains(event.target)){
         renderer.releaseStolenControl(true)
@@ -1287,6 +1299,8 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
       delete root.dataset.siameseCursor
       renderer.destroy()
       rendererRef.current=null
+      syncLayoutRef.current=()=>{}
+      cancelResizeInteractionRef.current=()=>{}
     }
   },[])
 
@@ -1345,6 +1359,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     const picker=sidebarHost?.querySelector(SEASON_PICKER_SELECTOR)
     if(!root||!sidebarHost||!picker)return
     const sync=()=>{
+      if(latest.current.resizing)return
       const layout=measureLayout(root)
       layoutRef.current=layout
       rendererRef.current?.resize(layout)
@@ -1424,9 +1439,27 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
   },[layoutKey,visible,videoActive,reducedMotion,highContrast,tabHidden])
 
-  useEffect(()=>{
+  useLayoutEffect(()=>{
+    const wasResizing=prevResizingRef.current
+    prevResizingRef.current=resizing
+    if(resizing){
+      cancelResizeInteractionRef.current()
+      return
+    }
+    if(!wasResizing)return
+    syncLayoutRef.current()
     const renderer=rendererRef.current
     if(!renderer)return
+    if(!visible||videoActive||reducedMotion||highContrast||tabHidden){
+      renderer.renderStatic()
+    }else{
+      renderer.step(0.001,true,effectiveFocused)
+    }
+  },[resizing,visible,videoActive,reducedMotion,highContrast,tabHidden,effectiveFocused])
+
+  useEffect(()=>{
+    const renderer=rendererRef.current
+    if(!renderer||resizing)return
     if(!visible||videoActive||highContrast||tabHidden){
       renderer.cancelChase()
       renderer.renderStatic()
@@ -1486,7 +1519,7 @@ export const SiameseCatScene:ThemeSceneComponent=function SiameseCatScene({tone,
     }
     raf=requestAnimationFrame(tick)
     return()=>cancelAnimationFrame(raf)
-  },[visible,videoActive,reducedMotion,highContrast,tabHidden,effectiveFocused])
+  },[visible,resizing,videoActive,reducedMotion,highContrast,tabHidden,effectiveFocused])
 
   return <>
     {sidebarHost&&!highContrast&&createPortal(

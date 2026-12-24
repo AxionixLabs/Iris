@@ -1,4 +1,5 @@
 /** 系统级确认与状态弹窗集合：清空设备缓存、清空剪贴板、环境依赖检测及应用更新弹窗。 */
+import {useEffect,useState} from 'react'
 import {Loading} from '../controls/Loading'
 import {Button} from '../controls/Button'
 import { ArrowUpRight, CircleAlert, Download, HardDrive, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from '../../themes/icons'
@@ -7,6 +8,8 @@ type SystemDialogsModel = Record<string, any>
 
 export function SystemDialogs({model}:{model:SystemDialogsModel}) {
   const { cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, clipboardClearStandalone, beginDialogDrag, closeClipboardClear, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, uninstallEnvironmentIosPatch, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart } = model as any
+  const [confirmUninstallIos, setConfirmUninstallIos] = useState(false)
+  useEffect(() => { if (!environmentDialog) setConfirmUninstallIos(false) }, [environmentDialog])
   const dismissClipboardClear = () => { if (closeClipboardClear) closeClipboardClear(); else setClipboardClearDialog(false) }
   const previewRestart = updateDialog==='preview-restart-confirm'
   const restartConfirmation = previewRestart || updateDialog==='restart-confirm'
@@ -38,8 +41,8 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
             <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'||tool.key==='apple_mobile_device'||tool.key==='ios_patch'?<Smartphone size={18}/>:<Video size={18}/>}</span>
             <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
             <em className={tool.available?'available':'missing'}>{tool.available?'已安装':tool.key==='ios_patch'?'未安装':'缺失'}</em>
-            {!tool.available&&tool.key!=='adb'&&<Button busy={environmentInstallBusy===tool.key} variant="confirm" type="button" className="primary environment-install-button" disabled={!!environmentInstallBusy} onClick={()=>void installEnvironmentTool(tool)} icon={tool.key==='ios_patch'?<Download size={14}/>:<Terminal size={14}/>}>{tool.key==='apple_mobile_device'?'去安装':tool.key==='ios_patch'?'下载安装':'安装'}</Button>}
-            {tool.available&&tool.key==='ios_patch'&&<Button busy={environmentInstallBusy==='ios_patch:uninstall'} variant="delete" type="button" className="tool danger-action environment-install-button" disabled={!!environmentInstallBusy} onClick={()=>void uninstallEnvironmentIosPatch()} icon={<Trash2 size={14}/>}>卸载</Button>}
+            {!tool.available&&tool.key!=='adb'&&<Button busy={environmentInstallBusy===tool.key} variant="confirm" type="button" className="primary environment-install-button" disabled={!!environmentInstallBusy} onClick={()=>void installEnvironmentTool(tool)} icon={tool.key==='ios_patch'?<Download size={14}/>:<Terminal size={14}/>}>下载</Button>}
+            {tool.available&&tool.key==='ios_patch'&&<Button busy={environmentInstallBusy==='ios_patch:uninstall'} variant={confirmUninstallIos?'deleteConfirm':'delete'} type="button" className="tool danger-action environment-install-button" title={confirmUninstallIos?'再次点击确认卸载 iOS 扩展补丁包':'卸载 iOS 扩展补丁包'} disabled={!!environmentInstallBusy} onClick={async()=>{if(!confirmUninstallIos){setConfirmUninstallIos(true);return}await uninstallEnvironmentIosPatch();setConfirmUninstallIos(false)}} icon={<Trash2 size={14}/>}>{confirmUninstallIos?'确认':'卸载'}</Button>}
           </div>)}
         </div>
         <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><Button busy={environmentLoading} variant="normal" type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()} icon={<RefreshCw size={14}/>}>重新检测</Button><Button autoFocus variant="confirm" type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</Button></div></footer>
