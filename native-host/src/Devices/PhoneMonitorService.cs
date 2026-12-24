@@ -126,6 +126,7 @@ namespace Iris.Native
         private readonly Func<string> scrcpyProvider;
         private readonly Func<string> ffmpegProvider;
         private readonly Action<Process> trackChildProcess;
+        private Func<string, string, string, DateTime, DateTime, IosDiagnosticsBundle> iosDiagnosticsProvider;
         private readonly string outputRoot;
         private readonly string monitorRoot;
         private string submissionEndpoint;
@@ -140,6 +141,18 @@ namespace Iris.Native
         private IntPtr videoWindowHandle = IntPtr.Zero;
         private Thread recordingThread;
         private Thread processMapThread;
+        private Thread iosLogThread;
+        private bool isIosSession;
+        private readonly object iosVideoGate = new object();
+        private readonly Queue<ScrcpyVideoPacket> iosVideoQueue = new Queue<ScrcpyVideoPacket>();
+        private readonly AutoResetEvent iosVideoWake = new AutoResetEvent(false);
+        private string iosRingSerial = "";
+        private string iosRingDirectory = "";
+        private byte[] iosVideoConfig;
+        private Process iosFfmpegProcess;
+        private Stream iosFfmpegInput;
+        private Thread iosVideoWriterThread;
+        private volatile bool iosVideoWriterStop;
         private int generation;
         private long deviceConnectionRevision;
         private bool active;
@@ -199,16 +212,56 @@ namespace Iris.Native
             lock (gate) submissionEndpoint = endpoint;
         }
 
+        internal void SetIosDiagnosticsProvider(
+            Func<string, string, string, DateTime, DateTime, IosDiagnosticsBundle> provider)
+        {
+            iosDiagnosticsProvider = provider;
+        }
+
         internal bool IsActive
         {
             get { lock (gate) return active; }
         }
 
+        private bool IsIosRingRecordingLocked(string targetSerial)
+        {
+            if (String.IsNullOrWhiteSpace(targetSerial)) return false;
+            lock (iosVideoGate)
+            {
+                return String.Equals(iosRingSerial, targetSerial, StringComparison.OrdinalIgnoreCase) &&
+                    iosFfmpegProcess != null && !HasExited(iosFfmpegProcess);
+            }
+        }
+
+        private string IosRingDirectory(string targetSerial)
+        {
+            return Path.Combine(monitorRoot, "_airplay_ring", SafePart(targetSerial));
+        }
+
+        private void PruneExpiredIosRingChunks(string ringDir)
+        {
+            try
+            {
+                if (String.IsNullOrWhiteSpace(ringDir) || !Directory.Exists(ringDir)) return;
+                DateTime cutoff = DateTime.UtcNow.AddSeconds(-(MaxRecordingSeconds + 300));
+                foreach (FileInfo file in new DirectoryInfo(ringDir).GetFiles("seg_*.ts"))
+                {
+                    if (file.LastWriteTimeUtc < cutoff) TryDeleteFile(file.FullName);
+                }
+            }
+            catch { }
+        }
+
         internal bool IsRecording(string targetSerial)
         {
             lock (gate)
-                return active && !stopping && String.Equals(serial, targetSerial, StringComparison.OrdinalIgnoreCase) &&
-                    videoProcess != null && !HasExited(videoProcess);
+            {
+                if (!active || stopping || !String.Equals(serial, targetSerial, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return isIosSession
+                    ? IsIosRingRecordingLocked(targetSerial)
+                    : (videoProcess != null && !HasExited(videoProcess));
+            }
         }
 
         internal Dictionary<string, object> ClearStoredData()
@@ -222,6 +275,527 @@ namespace Iris.Native
                 NotifyStateChanged();
             }
             return Result(true, "可以清空手机监听数据");
+        }
+
+        internal Dictionary<string, object> StartIos(string targetSerial, string targetDeviceName,
+            long connectionRevision,
+            Func<Action<string>, Action<string>, ManualResetEvent, Thread> startSyslog,
+            IEnumerable<IosInstalledApp> installedApps = null)
+        {
+            if (startSyslog == null) throw new ArgumentNullException("startSyslog");
+            lock (gate)
+            {
+                while (stopping)
+                {
+                    try
+                    {
+                        if (!Monitor.Wait(gate, 30000))
+                            return Result(false, "手机监听仍在整理上一段录屏，请稍后重试");
+                    }
+                    catch (SynchronizationLockException) { return Result(false, "手机监听状态切换失败，请稍后重试"); }
+                }
+                if (active) return Result(false, "手机监听已在运行");
+
+                serial = targetSerial;
+                deviceConnectionRevision = connectionRevision;
+                deviceName = SafePart(String.IsNullOrWhiteSpace(targetDeviceName) ? targetSerial : targetDeviceName);
+                startedAt = LogcatTimeFilter.Normalize(DateTime.Now);
+                stoppedAt = DateTime.MinValue;
+                sessionId = startedAt.ToString("yyyy-MM-dd_HH-mm-ss-fff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                sessionDirectory = Path.Combine(monitorRoot, deviceName, sessionId);
+                logsDirectory = Path.Combine(sessionDirectory, "logs");
+                videosDirectory = Path.Combine(sessionDirectory, "videos");
+                rawLogPath = Path.Combine(logsDirectory, "all.log");
+                previousLogPath = Path.Combine(logsDirectory, "all.previous.log");
+                processMapPath = Path.Combine(logsDirectory, "processes.tsv");
+                videoError = "";
+                logError = "";
+                isIosSession = true;
+                segments.Clear();
+                trackedPackages.Clear();
+                Directory.CreateDirectory(logsDirectory);
+                Directory.CreateDirectory(videosDirectory);
+                WriteSessionInfo();
+                WriteIosInstalledAppsMap(processMapPath, installedApps);
+
+                StreamWriter writer = null;
+                try
+                {
+                    writer = OpenMonitorLogWriter(rawLogPath, false, startedAt);
+                    logWriter = writer;
+                    active = true;
+                    generation++;
+                    stopEvent.Reset();
+                    int currentGeneration = generation;
+                    iosLogThread = startSyslog(
+                        delegate(string line) { WriteIosMonitorLogLine(currentGeneration, line); },
+                        delegate(string err) { SetIosMonitorLogError(currentGeneration, err); },
+                        stopEvent);
+                    NativeLog.Write("ios phone monitor started serial=" + serial + " path=" + sessionDirectory);
+                    NotifyStateChanged();
+                    return State(true, "iOS 日志监听已开始");
+                }
+                catch (Exception exception)
+                {
+                    active = false;
+                    isIosSession = false;
+                    stopEvent.Set();
+                    try { if (writer != null) writer.Dispose(); } catch { }
+                    logWriter = null;
+                    iosLogThread = null;
+                    TryDeleteDirectory(sessionDirectory);
+                    ClearCurrentSession();
+                    return Result(false, "iOS 监听启动失败：" + exception.Message);
+                }
+            }
+        }
+
+        private static void WriteIosInstalledAppsMap(string path, IEnumerable<IosInstalledApp> apps)
+        {
+            if (String.IsNullOrWhiteSpace(path) || apps == null) return;
+            try
+            {
+                List<string> lines = new List<string>();
+                foreach (IosInstalledApp app in apps)
+                {
+                    if (app == null || String.IsNullOrWhiteSpace(app.BundleId)) continue;
+                    lines.Add("ios_app\t" + app.BundleId.Trim() + "\t" + (app.Executable ?? "").Trim() +
+                        "\t" + (app.Name ?? "").Trim() + "\t" + (app.Version ?? "").Trim());
+                }
+                if (lines.Count > 0)
+                    File.WriteAllLines(path, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static bool ResolveIosAppFromProcessMap(string processMapPath, string promptTitle,
+            out string bundleId, out string executable, out string appName, out string appVersion)
+        {
+            bundleId = "";
+            executable = "";
+            appName = "";
+            appVersion = "";
+            if (String.IsNullOrWhiteSpace(processMapPath) || !File.Exists(processMapPath)) return false;
+            List<string[]> rows = new List<string[]>();
+            try
+            {
+                foreach (string line in File.ReadLines(processMapPath))
+                {
+                    string[] cols = line.Split('\t');
+                    if (cols.Length >= 4 && String.Equals(cols[0], "ios_app", StringComparison.OrdinalIgnoreCase))
+                        rows.Add(cols);
+                }
+            }
+            catch { return false; }
+            if (rows.Count == 0) return false;
+
+            string[] picked = null;
+            string normalizedTitle = (promptTitle ?? "").Trim();
+            if (normalizedTitle.Length > 0)
+            {
+                // 1. 名称精确匹配
+                picked = rows.FirstOrDefault(r => String.Equals(r[3], normalizedTitle, StringComparison.OrdinalIgnoreCase));
+                // 2. 去掉 neewer 后的核心词匹配
+                if (picked == null)
+                {
+                    string core = Regex.Replace(normalizedTitle.ToLowerInvariant(), @"[^a-z0-9]", "");
+                    if (core.StartsWith("neewer", StringComparison.Ordinal)) core = core.Substring(6);
+                    if (core.Length >= 2)
+                    {
+                        picked = rows.FirstOrDefault(r =>
+                        {
+                            string hay = Regex.Replace((r[1] + " " + r[2] + " " + r[3]).ToLowerInvariant(), @"[^a-z0-9]", "");
+                            return hay.IndexOf(core, StringComparison.Ordinal) >= 0;
+                        });
+                    }
+                }
+            }
+            if (picked == null)
+            {
+                picked = rows.FirstOrDefault(r => r[1].IndexOf("neewer", StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+            if (picked == null) return false;
+            bundleId = picked[1];
+            executable = picked[2];
+            appName = picked[3];
+            appVersion = picked.Length >= 5 ? picked[4] : "";
+            return true;
+        }
+
+        private void WriteIosMonitorLogLine(int expectedGeneration, string line)
+        {
+            if (line == null) return;
+            lock (gate)
+            {
+                if (!active || !isIosSession || generation != expectedGeneration || logWriter == null) return;
+                try
+                {
+                    if (logWriter.BaseStream.Length >= MonitorLogChunkBytes) RotateMonitorLogLocked();
+                    logWriter.WriteLine(line);
+                    if (logError.Length > 0)
+                    {
+                        logError = "";
+                        NotifyStateChanged();
+                    }
+                }
+                catch (Exception exception)
+                {
+                    if (logError != exception.Message)
+                    {
+                        logError = exception.Message;
+                        NotifyStateChanged();
+                    }
+                    NativeLog.Write("ios phone monitor log write failed: " + exception.Message);
+                }
+            }
+        }
+
+        private void SetIosMonitorLogError(int expectedGeneration, string message)
+        {
+            lock (gate)
+            {
+                if (!active || !isIosSession || generation != expectedGeneration) return;
+                logError = message ?? "iOS 日志采集异常";
+                NotifyStateChanged();
+            }
+        }
+
+        internal void PushExternalVideoPacket(string targetSerial, ScrcpyVideoPacket packet)
+        {
+            if (packet == null || packet.Data == null || packet.Data.Length == 0 || String.IsNullOrWhiteSpace(targetSerial)) return;
+            Thread oldWriter = null;
+            Stream oldInput = null;
+            Process oldProc = null;
+            lock (iosVideoGate)
+            {
+                bool needStart = !String.Equals(iosRingSerial, targetSerial, StringComparison.OrdinalIgnoreCase) ||
+                    iosVideoWriterThread == null || !iosVideoWriterThread.IsAlive;
+                if (needStart)
+                {
+                    DetachExternalVideoRingLocked(out oldWriter, out oldInput, out oldProc);
+                    iosRingSerial = targetSerial;
+                    iosRingDirectory = IosRingDirectory(targetSerial);
+                    Directory.CreateDirectory(iosRingDirectory);
+                    PruneExpiredIosRingChunks(iosRingDirectory);
+                    iosVideoWriterStop = false;
+                    iosVideoWriterThread = new Thread(IosVideoRingWriterLoop)
+                    {
+                        IsBackground = true,
+                        Name = "Iris iOS AirPlay ring recorder"
+                    };
+                    iosVideoWriterThread.Start();
+                }
+                if (packet.IsConfig)
+                {
+                    iosVideoConfig = (byte[])packet.Data.Clone();
+                }
+                if (iosVideoQueue.Count >= 240)
+                {
+                    // 有界队列防积压，绝不阻塞 AirPlay 实时投屏桥接线程
+                    iosVideoQueue.Dequeue();
+                }
+                iosVideoQueue.Enqueue(packet);
+                iosVideoWake.Set();
+            }
+            if (oldWriter != null || oldInput != null || oldProc != null)
+                FinalizeDetachedRingProcess(oldWriter, oldInput, oldProc);
+        }
+
+        internal void StopExternalVideoRing(string targetSerial = "")
+        {
+            Thread writer = null;
+            Stream input = null;
+            Process proc = null;
+            lock (iosVideoGate)
+            {
+                if (!String.IsNullOrWhiteSpace(targetSerial) &&
+                    !String.Equals(iosRingSerial, targetSerial, StringComparison.OrdinalIgnoreCase))
+                    return;
+                DetachExternalVideoRingLocked(out writer, out input, out proc);
+            }
+            FinalizeDetachedRingProcess(writer, input, proc);
+            if (proc != null) NotifyStateChanged();
+        }
+
+        private void DetachExternalVideoRingLocked(out Thread writer, out Stream input, out Process proc)
+        {
+            iosVideoWriterStop = true;
+            iosVideoQueue.Clear();
+            iosVideoConfig = null;
+            iosRingSerial = "";
+            iosVideoWake.Set();
+            input = iosFfmpegInput;
+            proc = iosFfmpegProcess;
+            writer = iosVideoWriterThread;
+            iosFfmpegInput = null;
+            iosFfmpegProcess = null;
+            iosVideoWriterThread = null;
+        }
+
+        private static void FinalizeDetachedRingProcess(Thread writer, Stream input, Process proc)
+        {
+            if (writer != null && writer != Thread.CurrentThread)
+                try { writer.Join(1500); } catch { }
+            if (input != null)
+            {
+                try { input.Flush(); } catch { }
+                try { input.Close(); } catch { }
+            }
+            if (proc != null)
+            {
+                try { if (!proc.HasExited && !proc.WaitForExit(1200)) proc.Kill(); } catch { }
+                try { proc.Dispose(); } catch { }
+            }
+        }
+
+        private const int IosRingChunkSeconds = 2;
+
+        private sealed class IosRingChunkItem
+        {
+            public FileInfo File;
+            public DateTime Start;
+            public DateTime End;
+        }
+
+        private static IosRingChunkItem ParseIosRingChunk(FileInfo file)
+        {
+            Match m = Regex.Match(file.Name, @"^seg_(?<origin>\d{17})_(?<idx>\d+)\.ts$", RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                DateTime origin;
+                int idx;
+                if (DateTime.TryParseExact(m.Groups["origin"].Value, "yyyyMMddHHmmssfff",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out origin) &&
+                    Int32.TryParse(m.Groups["idx"].Value, out idx))
+                {
+                    int step = m.Groups["idx"].Value.Length >= 6 ? IosRingChunkSeconds : 4;
+                    DateTime start = origin.AddSeconds(idx * (double)step);
+                    return new IosRingChunkItem { File = file, Start = start, End = start.AddSeconds(step) };
+                }
+            }
+            DateTime fallbackStart = file.CreationTime;
+            DateTime fallbackEnd = file.LastWriteTime > fallbackStart ? file.LastWriteTime : fallbackStart.AddSeconds(IosRingChunkSeconds);
+            return new IosRingChunkItem { File = file, Start = fallbackStart, End = fallbackEnd };
+        }
+
+        private void IosVideoRingWriterLoop()
+        {
+            byte[] pendingConfig = null;
+            DateTime lastPruneUtc = DateTime.UtcNow;
+            while (true)
+            {
+                ScrcpyVideoPacket packet = null;
+                bool shouldStop = false;
+                string ringDir = "";
+                byte[] configBytes = null;
+                lock (iosVideoGate)
+                {
+                    if (iosVideoWriterStop) shouldStop = true;
+                    else if (iosVideoQueue.Count > 0)
+                    {
+                        packet = iosVideoQueue.Dequeue();
+                        ringDir = iosRingDirectory;
+                        configBytes = iosVideoConfig;
+                    }
+                }
+                if (shouldStop) break;
+                if (packet == null)
+                {
+                    iosVideoWake.WaitOne(200);
+                    continue;
+                }
+
+                try
+                {
+                    if (packet.IsConfig)
+                    {
+                        // 缓存最新 SPS/PPS，与下一帧真实图像数据合并写入，避免 raw h264 出现空 access unit 告警。
+                        pendingConfig = packet.Data;
+                        continue;
+                    }
+
+                    Stream activeInput;
+                    lock (iosVideoGate) activeInput = iosFfmpegInput;
+                    if (activeInput == null)
+                    {
+                        if (!packet.IsKeyFrame) continue;
+                        string ffmpeg = ffmpegProvider();
+                        if (String.IsNullOrWhiteSpace(ffmpeg) || !File.Exists(ffmpeg) || String.IsNullOrWhiteSpace(ringDir)) continue;
+                        Directory.CreateDirectory(ringDir);
+                        DateTime runOrigin = DateTime.Now;
+                        string segPattern = Path.Combine(ringDir,
+                            "seg_" + runOrigin.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture) + "_%06d.ts");
+                        // 按真实挂钟时间生成固定 30fps 时间戳并持续输出 MPEG-TS 环形分片（每 2 秒一块、每 1 秒一个关键帧），
+                        // 使用单调递增 6 位序号与启动时间戳，彻底避免静止画面补帧导致的文件 mtime 偏移。
+                        ProcessStartInfo info = new ProcessStartInfo
+                        {
+                            FileName = ffmpeg,
+                            Arguments = "-y -hide_banner -loglevel error -use_wallclock_as_timestamps 1 -fflags +genpts+discardcorrupt -f h264 -i pipe:0 " +
+                                "-vf \"scale='min(720,iw)':-2\" -fps_mode cfr -r 30 -c:v libx264 -preset ultrafast -tune zerolatency -crf 25 " +
+                                "-g 30 -keyint_min 30 -sc_threshold 0 -f segment -segment_time " + IosRingChunkSeconds + " -segment_format mpegts " +
+                                "-reset_timestamps 1 -flush_packets 1 " +
+                                Quote(segPattern),
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                            RedirectStandardInput = true,
+                            RedirectStandardError = true
+                        };
+                        Process proc = new Process { StartInfo = info };
+                        proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                        {
+                            if (!String.IsNullOrWhiteSpace(e.Data)) NativeLog.Write("ios ffmpeg ring stderr: " + e.Data);
+                        };
+                        if (!proc.Start()) continue;
+                        if (trackChildProcess != null) trackChildProcess(proc);
+                        proc.BeginErrorReadLine();
+                        activeInput = proc.StandardInput.BaseStream;
+                        lock (iosVideoGate)
+                        {
+                            if (iosVideoWriterStop)
+                            {
+                                try { activeInput.Close(); } catch { }
+                                try { proc.Kill(); proc.Dispose(); } catch { }
+                                break;
+                            }
+                            iosFfmpegProcess = proc;
+                            iosFfmpegInput = activeInput;
+                        }
+                        byte[] initConfig = pendingConfig ?? configBytes;
+                        if (initConfig != null && initConfig.Length > 0)
+                            activeInput.Write(initConfig, 0, initConfig.Length);
+                        pendingConfig = null;
+                        NotifyStateChanged();
+                    }
+                    else if (pendingConfig != null && pendingConfig.Length > 0)
+                    {
+                        activeInput.Write(pendingConfig, 0, pendingConfig.Length);
+                        pendingConfig = null;
+                    }
+
+                    activeInput.Write(packet.Data, 0, packet.Data.Length);
+                    activeInput.Flush();
+                    if ((DateTime.UtcNow - lastPruneUtc).TotalSeconds >= 60)
+                    {
+                        lastPruneUtc = DateTime.UtcNow;
+                        PruneExpiredIosRingChunks(ringDir);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    NativeLog.Write("ios video ring write failed: " + exception.Message);
+                    lock (iosVideoGate)
+                    {
+                        Stream failedInput = iosFfmpegInput;
+                        Process failedProc = iosFfmpegProcess;
+                        iosFfmpegInput = null;
+                        iosFfmpegProcess = null;
+                        if (failedInput != null) { try { failedInput.Close(); } catch { } }
+                        if (failedProc != null) { try { if (!failedProc.HasExited) failedProc.Kill(); failedProc.Dispose(); } catch { } }
+                    }
+                }
+            }
+        }
+
+        private void ExportIosRingVideoToSession(string targetSerial, string targetSessionDir, DateTime sessionStart, DateTime sessionEnd)
+        {
+            if (String.IsNullOrWhiteSpace(targetSerial)) return;
+            string ringDir = IosRingDirectory(targetSerial);
+            if (String.IsNullOrWhiteSpace(ringDir) || !Directory.Exists(ringDir)) return;
+            string ffmpeg = ffmpegProvider();
+            if (String.IsNullOrWhiteSpace(ffmpeg) || !File.Exists(ffmpeg)) return;
+
+            try
+            {
+                // 基于真实媒体时间轴（runOrigin + index * chunkSeconds）精准匹配与本次监听区间重叠的分片，
+                // 不再依赖 FileInfo.Length（Windows NTFS 对正在写入的活跃尾部文件会缓存报告 0）或静止补帧后的目录 mtime。
+                IosRingChunkItem[] chunks = new DirectoryInfo(ringDir).GetFiles("seg_*.ts")
+                    .Select(ParseIosRingChunk)
+                    .Where(c => c.End >= sessionStart && c.Start <= sessionEnd.AddSeconds(0.5))
+                    .OrderBy(c => c.Start)
+                    .ThenBy(c => c.File.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                if (chunks.Length == 0)
+                {
+                    NativeLog.Write("ios ring video export skipped: no chunks in window " +
+                        sessionStart.ToString("HH:mm:ss") + ".." + sessionEnd.ToString("HH:mm:ss"));
+                    return;
+                }
+
+                string targetVideosDir = Path.Combine(targetSessionDir, "videos");
+                Directory.CreateDirectory(targetVideosDir);
+                string tempDir = Path.Combine(targetVideosDir, "_remux");
+                Directory.CreateDirectory(tempDir);
+                string listPath = Path.Combine(tempDir, "concat.txt");
+                List<string> lines = new List<string>();
+                List<IosRingChunkItem> copiedChunks = new List<IosRingChunkItem>();
+                int copiedIndex = 0;
+                foreach (IosRingChunkItem chunk in chunks)
+                {
+                    try
+                    {
+                        string copyPath = Path.Combine(tempDir, "c_" + (++copiedIndex).ToString("0000") + ".ts");
+                        using (FileStream src = new FileStream(chunk.File.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        using (FileStream dst = new FileStream(copyPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                        {
+                            src.CopyTo(dst);
+                        }
+                        if (new FileInfo(copyPath).Length > 0)
+                        {
+                            string concatPath = copyPath.Replace('\\', '/').Replace("'", "'\\''");
+                            lines.Add("file '" + concatPath + "'");
+                            copiedChunks.Add(chunk);
+                        }
+                    }
+                    catch { }
+                }
+                if (lines.Count == 0) { TryDeleteDirectory(tempDir); return; }
+                File.WriteAllLines(listPath, lines.ToArray(), new UTF8Encoding(false));
+
+                DateTime firstChunkStart = copiedChunks[0].Start;
+                double headOverlap = Math.Max(0, (sessionStart - firstChunkStart).TotalSeconds);
+                int headTrimSeconds = headOverlap >= 1.0 ? (int)Math.Floor(headOverlap) : 0;
+                DateTime videoStart = firstChunkStart.AddSeconds(headTrimSeconds);
+                if (videoStart < sessionStart || videoStart > sessionEnd) videoStart = sessionStart;
+                string trimArgs = headTrimSeconds > 0
+                    ? " -ss " + headTrimSeconds.ToString(CultureInfo.InvariantCulture)
+                    : "";
+                string outputMp4 = Path.Combine(targetVideosDir,
+                    "segment_001_" + videoStart.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".mp4");
+                CommandResult concatResult = Run(ffmpeg,
+                    "-y -hide_banner -loglevel error -f concat -safe 0 -i " + Quote(listPath) +
+                    trimArgs + " -c copy -movflags +faststart " + Quote(outputMp4),
+                    15000);
+                if (concatResult.ExitCode != 0 || !IsUsableVideo(outputMp4))
+                {
+                    NativeLog.Write("ios ring concat copy failed exit=" + concatResult.ExitCode + " err=" + concatResult.Error);
+                    TryDeleteFile(outputMp4);
+                    CommandResult reencodeResult = Run(ffmpeg,
+                        "-y -hide_banner -loglevel error -f concat -safe 0 -i " + Quote(listPath) +
+                        trimArgs + " -c:v libx264 -preset ultrafast -crf 24 -fps_mode cfr -r 30 -movflags +faststart " + Quote(outputMp4),
+                        30000);
+                    if (reencodeResult.ExitCode != 0)
+                        NativeLog.Write("ios ring concat reencode failed exit=" + reencodeResult.ExitCode + " err=" + reencodeResult.Error);
+                }
+                TryDeleteDirectory(tempDir);
+                bool usable = IsUsableVideo(outputMp4);
+                NativeLog.Write("ios ring video exported chunks=" + lines.Count + " start=" +
+                    videoStart.ToString("HH:mm:ss") + " usable=" + usable + " path=" + outputMp4);
+                if (usable)
+                {
+                    VideoSegment segment = new VideoSegment
+                    {
+                        Path = outputMp4,
+                        StartedAt = videoStart,
+                        EndedAt = sessionEnd > videoStart ? sessionEnd : videoStart.AddSeconds(1)
+                    };
+                    segment.MediaDurationSeconds = ResolveMediaDurationSeconds(segment);
+                    lock (gate) segments.Add(segment);
+                }
+            }
+            catch (Exception exception)
+            {
+                NativeLog.Write("ios ring video export failed: " + exception.Message);
+            }
         }
 
         internal Dictionary<string, object> Start(string targetSerial, string targetDeviceName, IEnumerable<string> packages,
@@ -405,9 +979,13 @@ namespace Iris.Native
             IntPtr currentVideoWindow;
             Thread recorder;
             Thread mapper;
+            Thread iosReader;
             string stoppedSessionId;
             string stoppedSessionDirectory;
+            string stoppedSerial;
+            bool stoppedIsIos;
             DateTime stoppedSessionStartedAt;
+            DateTime stoppedSessionEndedAt;
             lock (gate)
             {
                 if (!active) return Result(false, "手机监听当前未运行");
@@ -415,8 +993,11 @@ namespace Iris.Native
                 stopping = true;
                 NotifyStateChanged();
                 stoppedAt = DateTime.Now;
+                stoppedSessionEndedAt = stoppedAt;
                 stoppedSessionId = sessionId;
                 stoppedSessionDirectory = sessionDirectory;
+                stoppedSerial = serial;
+                stoppedIsIos = isIosSession;
                 stoppedSessionStartedAt = startedAt;
                 stopEvent.Set();
                 currentLog = logProcess;
@@ -424,6 +1005,7 @@ namespace Iris.Native
                 currentVideoWindow = videoWindowHandle;
                 recorder = recordingThread;
                 mapper = processMapThread;
+                iosReader = iosLogThread;
             }
 
             try
@@ -432,6 +1014,8 @@ namespace Iris.Native
                 CloseRecorder(currentVideo, currentVideoWindow);
                 try { if (recorder != null && recorder != Thread.CurrentThread) recorder.Join(15000); } catch { }
                 try { if (mapper != null && mapper != Thread.CurrentThread) mapper.Join(5000); } catch { }
+                try { if (iosReader != null && iosReader != Thread.CurrentThread) iosReader.Join(5000); } catch { }
+                if (stoppedIsIos) ExportIosRingVideoToSession(stoppedSerial, stoppedSessionDirectory, stoppedSessionStartedAt, stoppedSessionEndedAt);
                 CleanupLogProcess();
                 ConsolidateMonitorLog();
                 // 在短时间启停竞态下，录屏进程可能在内存分段状态被移除后才完成 MP4 封尾写入；重扫会话目录以确保完整分段仍可提单。
@@ -538,13 +1122,21 @@ namespace Iris.Native
             }
             try
             {
-                MarkBugConfirmed(path);
+                if (!IsWithinMonitorRoot(path))
+                    throw new InvalidOperationException("监听目录范围无效");
+                bool exists = Directory.Exists(path);
+                if (exists)
+                {
+                    MarkBugConfirmed(path);
+                }
                 lock (gate)
                 {
                     pendingSessions.Remove(requestedSessionId);
                     NotifyStateChanged();
                 }
-                return Result(true, "本次监听数据已保留", path);
+                return exists
+                    ? Result(true, "本次监听数据已保留", path)
+                    : Result(true, "监听目录已不存在，已清理待处理状态");
             }
             catch (Exception exception) { return Result(false, "保留监听数据失败：" + exception.Message); }
         }
@@ -765,7 +1357,10 @@ namespace Iris.Native
             try
             {
                 DateTime defectTime = sessionStart.AddSeconds(defectSecond);
-                string prompt = BuildAiPrompt(defectTime, sourceDeviceName, "Android",
+                Dictionary<string, string> sessionMetadata = ReadLogMetadata(Path.Combine(sessionPath, "session.txt"));
+                bool sessionIsIos = String.Equals(Metadata(sessionMetadata, "Platform"), "iOS", StringComparison.OrdinalIgnoreCase);
+                string sessionSerial = Metadata(sessionMetadata, "Serial");
+                string prompt = BuildAiPrompt(defectTime, sourceDeviceName, sessionIsIos ? "iOS" : "Android",
                     systemPrompt, additionalContext);
                 List<SubmissionAttachment> supplementalAttachments = new List<SubmissionAttachment>();
                 string supplementalError = AddSupplementalImages(supplementalAttachments, supplementalImages);
@@ -814,16 +1409,60 @@ namespace Iris.Native
                     "Defect position: +" + defectSecond.ToString("0.0", CultureInfo.InvariantCulture) +
                         "s (" + defectTime.ToString("yyyy-MM-dd HH:mm:ss.f") + ")"
                 };
-                metadata.Add("Analysis compaction: HTTP headers and Fragment visibility events are grouped; HTTP bodies are summarized; Bluetooth payloads keep the first 16 and last 8 bytes");
-                metadata.Add("Log excerpt: " + SubmissionLogWindowSeconds +
-                    " seconds before and " + SubmissionLogAfterSeconds +
-                    " seconds after the defect position; at most " + SubmissionLogMaximumLines +
-                    " source lines");
-                metadata.Add("Sensitive request values are redacted; the original local log is unchanged");
-                FilterApplicationLog(sourceLog, processMap, filteredLog, "", "全部应用", metadata, true,
-                    defectTime.AddSeconds(-SubmissionLogWindowSeconds),
-                    defectTime.AddSeconds(SubmissionLogAfterSeconds),
-                    SubmissionLogMaximumLines);
+                if (sessionIsIos)
+                {
+                    string targetBundleId;
+                    string targetExecutable;
+                    string targetAppName;
+                    string targetAppVersion;
+                    ResolveIosAppFromProcessMap(processMap, promptTitle,
+                        out targetBundleId, out targetExecutable, out targetAppName, out targetAppVersion);
+                    IosDiagnosticsBundle iosDiag = null;
+                    if (iosDiagnosticsProvider != null && sessionSerial.Length > 0)
+                    {
+                        try
+                        {
+                            iosDiag = iosDiagnosticsProvider(sessionSerial, promptTitle, targetBundleId,
+                                sessionStart, sessionEnd);
+                        }
+                        catch (Exception ex) { NativeLog.Write("ios diagnostics provider failed: " + ex.Message); }
+                    }
+                    metadata.Add("iOS AI log structuring: 4 sections (profile, action timeline, deduplicated errors/crashes, focused window)");
+                    metadata.Add("Sensitive request values are redacted; the original local log is unchanged");
+                    IosLogProcessor.BuildIosAiAnalysisLog(
+                        sourceLog,
+                        filteredLog,
+                        metadata,
+                        sourceDeviceName,
+                        osVersion,
+                        targetBundleId,
+                        targetAppName,
+                        targetExecutable,
+                        targetAppVersion.Length > 0 ? targetAppVersion : testVersion,
+                        sessionStart,
+                        sessionEnd,
+                        defectTime,
+                        videoRadius,
+                        iosDiag);
+                    NativeLog.Write("ios structured AI log built id=" + submissionId +
+                        " app=" + (targetBundleId.Length > 0 ? targetBundleId : (iosDiag == null ? "" : iosDiag.TargetBundleId)) +
+                        " sandbox=" + (iosDiag == null ? 0 : iosDiag.SandboxLogs.Count) +
+                        " crashes=" + (iosDiag == null ? 0 : iosDiag.CrashDigests.Count) +
+                        " bytes=" + new FileInfo(filteredLog).Length);
+                }
+                else
+                {
+                    metadata.Add("Analysis compaction: HTTP headers and Fragment visibility events are grouped; HTTP bodies are summarized; Bluetooth payloads keep the first 16 and last 8 bytes");
+                    metadata.Add("Log excerpt: " + SubmissionLogWindowSeconds +
+                        " seconds before and " + SubmissionLogAfterSeconds +
+                        " seconds after the defect position; at most " + SubmissionLogMaximumLines +
+                        " source lines");
+                    metadata.Add("Sensitive request values are redacted; the original local log is unchanged");
+                    FilterApplicationLog(sourceLog, processMap, filteredLog, "", "全部应用", metadata, true,
+                        defectTime.AddSeconds(-SubmissionLogWindowSeconds),
+                        defectTime.AddSeconds(SubmissionLogAfterSeconds),
+                        SubmissionLogMaximumLines);
+                }
                 FileInfo logInfo = new FileInfo(filteredLog);
                 if (logInfo.Length > MaxSubmissionBytes)
                     return Result(false, "筛选后的日志超过 10 MiB，请缩短监听时间后重试", filteredLog);
@@ -1115,8 +1754,10 @@ namespace Iris.Native
 
         private void MarkBugConfirmed(string path)
         {
-            if (!IsWithinMonitorRoot(path) || !Directory.Exists(path))
+            if (!IsWithinMonitorRoot(path))
                 throw new InvalidOperationException("监听目录范围无效");
+            if (!Directory.Exists(path))
+                throw new InvalidOperationException("监听目录不存在或已被删除");
             File.WriteAllText(Path.Combine(path, ConfirmedBugMarkerFileName),
                 "Confirmed: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + Environment.NewLine,
                 new UTF8Encoding(false));
@@ -1149,6 +1790,7 @@ namespace Iris.Native
             IntPtr currentVideoWindow;
             Thread recorder;
             Thread mapper;
+            Thread iosReader;
             string abandonedSession;
             lock (gate) abandonedSession = active ? sessionDirectory : "";
             RequestShutdown();
@@ -1159,12 +1801,14 @@ namespace Iris.Native
                 currentVideoWindow = videoWindowHandle;
                 recorder = recordingThread;
                 mapper = processMapThread;
+                iosReader = iosLogThread;
             }
 
             try { if (currentLog != null && !HasExited(currentLog)) currentLog.Kill(); } catch { }
             CloseRecorderForShutdown(currentVideo, currentVideoWindow);
             bool recorderStopped = recorder == null;
             bool mapperStopped = mapper == null;
+            bool iosStopped = iosReader == null;
             try
             {
                 if (!recorderStopped && recorder != Thread.CurrentThread) recorderStopped = recorder.Join(1200);
@@ -1175,12 +1819,18 @@ namespace Iris.Native
                 if (!mapperStopped && mapper != Thread.CurrentThread) mapperStopped = mapper.Join(150);
             }
             catch { }
+            try
+            {
+                if (!iosStopped && iosReader != Thread.CurrentThread) iosStopped = iosReader.Join(1200);
+            }
+            catch { }
+            StopExternalVideoRing();
             CleanupLogProcess();
             try { ConsolidateMonitorLog(); } catch { }
             lock (gate) ClearCurrentSession();
             if (abandonedSession.Length > 0 && !IsConfirmedBugSession(abandonedSession))
                 TryDeleteDirectory(abandonedSession);
-            if (recorderStopped && mapperStopped)
+            if (recorderStopped && mapperStopped && iosStopped)
             {
                 try { stopEvent.Dispose(); } catch { }
             }
@@ -2649,6 +3299,7 @@ namespace Iris.Native
         private void WriteSessionInfo()
         {
             File.WriteAllText(Path.Combine(sessionDirectory, "session.txt"),
+                "Platform: " + (isIosSession ? "iOS" : "Android") + Environment.NewLine +
                 "Device: " + deviceName + Environment.NewLine +
                 "Serial: " + serial + Environment.NewLine +
                 "Started: " + startedAt.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine +
@@ -2662,14 +3313,18 @@ namespace Iris.Native
         {
             PendingSession pending = pendingSessions.Values.OrderByDescending(item => item.StoppedAt).FirstOrDefault();
             DateTime end = active ? DateTime.Now : (stoppedAt == DateTime.MinValue ? startedAt : stoppedAt);
-            bool captureHealthy = active && logError.Length == 0 && logProcess != null && !HasExited(logProcess) &&
-                recordingThread != null && recordingThread.IsAlive;
+            bool captureHealthy = active && logError.Length == 0 && (isIosSession
+                ? (iosLogThread != null && iosLogThread.IsAlive)
+                : (logProcess != null && !HasExited(logProcess) && recordingThread != null && recordingThread.IsAlive));
+            bool recordingReady = active && (isIosSession
+                ? IsIosRingRecordingLocked(serial)
+                : (videoProcess != null && !HasExited(videoProcess)));
             return new Dictionary<string, object>
             {
                 { "ok", ok }, { "message", message }, { "active", active },
                 { "stopping", stopping },
                 { "capture_healthy", captureHealthy },
-                { "recording_ready", active && videoProcess != null && !HasExited(videoProcess) },
+                { "recording_ready", recordingReady },
                 { "connection_revision", deviceConnectionRevision },
                 { "pending", pendingSessions.Count > 0 }, { "device", serial }, { "device_name", deviceName },
                 { "path", sessionDirectory }, { "started_at", startedAt == DateTime.MinValue ? "" : startedAt.ToString("HH:mm:ss") },
@@ -2694,6 +3349,8 @@ namespace Iris.Native
             videoWindowHandle = IntPtr.Zero;
             recordingThread = null;
             processMapThread = null;
+            iosLogThread = null;
+            isIosSession = false;
             serial = "";
             sessionId = "";
             sessionDirectory = "";

@@ -7,9 +7,9 @@ export type Selection = { x:number; y:number; w:number; h:number }
 /** 截图画布上的标注图形 */
 export type Annotation = { type:'pen'|'arrow'|'rect'|'text'; x:number; y:number; w:number; h:number; color:string; width?:number; fontSize?:number; text?:string; points?:Point[] }
 export type ScreenshotHistoryItem = { id:string; time:string; width:number; height:number; copied?:boolean; saved?:boolean; original_preview_data?:string; annotated_preview_data?:string }
-/** Android 设备连接状态 */
+/** 移动设备连接状态与描述（兼容 Android 与 iOS） */
 export type AndroidDeviceState = 'disconnected'|'unauthorized'|'connecting'|'device'|'offline'|'error'
-export type AndroidDevice = { serial:string; connection_revision?:number; system_version?:string; hardware_serial?:string; state:AndroidDeviceState; adb_state?:string; state_message?:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
+export type AndroidDevice = { platform?:'android'|'ios'; serial:string; connection_revision?:number; system_version?:string; hardware_serial?:string; state:AndroidDeviceState; adb_state?:string; state_message?:string; manufacturer:string; brand:string; model:string; product:string; android_version:string; sdk:string; resolution:string; battery:string; storage:string; connection:string }
 export type AndroidLogApp = { name:string; package:string }
 export type DeviceTask = { active:boolean; device:string; path:string; started_at:string; running?:boolean; awaiting_save?:boolean; backend?:string; target_package?:string }
 /** 手机监听录屏分段预览元信息 */
@@ -19,15 +19,21 @@ export type DeviceToolState = { revision?:number; external_scrcpy?:import('./ext
 /** 手机工具区操作与提单状态记录 */
 export type DeviceOperation = { id:string; feature:string; message:string; time:string; timestamp?:number; path?:string; url?:string; linkLabel?:string; submissionId?:string; statusLabel?:string; analysisEndpoint?:string; status:'success'|'error'|'info'|'warning' }
 export type DeviceLogRecord = { id:string; kind:'monitor'|'log'; device:string; device_name:string; application:string; path:string; session_path?:string; started_at:string; ended_at:string; duration_seconds:number; size_bytes:number; has_video:boolean; active:boolean }
-export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; backend:string; error:string; width?:number; height?:number; codec?:string }
+export type ScreenMirrorState = { ok:boolean; active:boolean; ready:boolean; serial:string; device_name?:string; backend:string; error:string; width?:number; height?:number; codec?:string }
 export type ScreenRenderFrame = { x:number; y:number; width:number; height:number; sourceWidth:number; sourceHeight:number }
 /** 禅道会话连接状态 */
 export type ZentaoConnection = { visible:boolean; status:'online'|'expired'|'reconnecting'; username:string; message:string }
 export type AiPromptTemplate = { id:string; name:string; prompt:string; project_name?:string }
 export type SupplementalImageRole = 'defect_screenshot'|'expected_screenshot'
 export type SupplementalImage = { path:string; name:string; size:number; width:number; height:number; preview_data:string; role:SupplementalImageRole }
-export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'; name:string; available:boolean; path:string; installing:boolean; error:string }
-export type EnvironmentStatus = { ok:boolean; winget_available:boolean; tools:EnvironmentTool[] }
+export type EnvironmentTool = { key:'adb'|'scrcpy'|'ffmpeg'|'apple_mobile_device'|'ios_patch'; name:string; available:boolean; path:string; installing:boolean; error:string; uninstallable?:boolean; version?:string }
+export type EnvironmentStatus = { ok:boolean; winget_available:boolean; ios_patch_installed?:boolean; tools:EnvironmentTool[] }
+export type IosPatchStatus = {
+  ok:boolean; installed:boolean; installed_version:string; install_dir:string; executable_path:string;
+  apple_service_available:boolean; apple_service_detail:string; apple_service_error:string;
+  remote_available:boolean; remote_version:string; remote_size:number; remote_source:string; remote_description:string; remote_error:string;
+  update_available:boolean; busy:boolean; message?:string;
+}
 /** 测试包所属项目与分发渠道 */
 export type ReleaseProject = 'neewer-home'|'neewer-studio'|'neewer-flash'|'neewer-teleprompter'|'neewer-mic'
 export type ReleaseChannel = 'android'|'ios-test'|'ios-release'

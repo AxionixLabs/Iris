@@ -17,6 +17,7 @@ namespace Iris.Native
         // 前台应用与 IMEI 分别由后台 RPC 读取，避免互相等待。
         internal Dictionary<string, object> GetDeviceInfo(string serial, bool readImeis)
         {
+            if (IsIosDevice(serial)) return iosDeviceManager.GetDeviceInfo(serial, readImeis);
             string adb;
             var failure = ValidateDevice(serial, out adb);
             if (failure != null) return failure;
@@ -48,6 +49,7 @@ namespace Iris.Native
         internal Dictionary<string, object> GetSubmissionPrecondition(string serial, string templateName,
             IEnumerable<Dictionary<string, object>> configuredApps = null)
         {
+            if (IsIosDevice(serial)) return iosDeviceManager.GetSubmissionPrecondition(serial, templateName, configuredApps);
             string normalizedTemplate = (templateName ?? "").Trim();
             if (String.IsNullOrEmpty(serial) || normalizedTemplate.Length == 0)
                 return new Dictionary<string, object> { { "ok", true }, { "matched", false } };

@@ -82,9 +82,22 @@ namespace Iris.Native
                 ClientSize = new Size(
                     Math.Min(size.Width, Math.Max(MinimumSize.Width, maxWidth)),
                     Math.Min(size.Height, Math.Max(MinimumSize.Height, maxHeight)));
-                Location = new Point(
-                    area.Left + (area.Width - Width) / 2,
-                    area.Top + (area.Height - Height) / 2);
+                if (String.Equals(type, "ios-screen", StringComparison.Ordinal) && owner.IsHandleCreated && owner.Visible)
+                {
+                    int gap = Math.Max(8, (int)Math.Round(14 * dpiScale));
+                    int leftX = owner.Left - Width - gap;
+                    int rightX = owner.Right + gap;
+                    int posX = leftX >= area.Left ? leftX
+                        : (rightX + Width <= area.Right ? rightX : area.Left + (area.Width - Width) / 2);
+                    int posY = Math.Max(area.Top, Math.Min(owner.Top, area.Bottom - Height));
+                    Location = new Point(posX, posY);
+                }
+                else
+                {
+                    Location = new Point(
+                        area.Left + (area.Width - Width) / 2,
+                        area.Top + (area.Height - Height) / 2);
+                }
             }
             // 所有弹窗保持固定的原生合成模式（Opacity = 1.0），通过 DWM Cloaking 隐藏加载过程，避免首帧显露时切换 WS_EX_LAYERED 闪烁。
             Opacity = 1.0;
@@ -135,7 +148,8 @@ namespace Iris.Native
         private bool IsClipboardClearWindow { get { return String.Equals(DialogType, "clipboard-clear", StringComparison.Ordinal); } }
         private bool IsScreenshotWindow { get { return String.Equals(DialogType, "screenshot", StringComparison.Ordinal); } }
         private bool IsWorkflowWindow { get { return DialogType == "monitor-confirm" || DialogType == "monitor-report" ||
-            DialogType == "submission-records" || DialogType == "device-logs" || DialogType == "submission-decision"; } }
+            DialogType == "submission-records" || DialogType == "device-logs" || DialogType == "submission-decision" ||
+            DialogType == "ios-screen"; } }
         private bool UsesNativeBackdrop { get { return IsWorkflowWindow || IsClipboardWindow || IsClipboardClearWindow; } }
 
         protected override void OnPaintBackground(PaintEventArgs args)
@@ -599,6 +613,7 @@ namespace Iris.Native
         {
             NativeLog.Write("dialog WebView2 process failed type=" + DialogType + " id=" + DialogId +
                 " kind=" + args.ProcessFailedKind + " reason=" + args.Reason + " exitCode=" + args.ExitCode);
+            owner.RecordWebViewFailure(DialogType + ":" + DialogId, args);
             if (closing || IsDisposed) return;
             if ((args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
                 args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive ||
@@ -690,6 +705,7 @@ namespace Iris.Native
             if (type == "device-logs") return "Iris - 日志记录";
             if (type == "submission-decision") return "Iris - 禅道回显";
             if (type == "clipboard-clear") return "Iris - 清空剪贴板历史";
+            if (type == "ios-screen") return "Iris - iPhone 实时画面";
             return "Iris";
         }
 
@@ -698,6 +714,7 @@ namespace Iris.Native
             if (type == "submission-records" || type == "device-logs") return new Size(630, 544);
             if (type == "submission-decision") return new Size(680, 760);
             if (type == "clipboard-clear") return new Size(520, 320);
+            if (type == "ios-screen") return new Size(376, 760);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
                 return new Size(520, 180);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))
@@ -710,6 +727,7 @@ namespace Iris.Native
             if (type == "submission-records" || type == "device-logs") return new Size(560, 420);
             if (type == "submission-decision") return new Size(560, 480);
             if (type == "clipboard-clear") return new Size(440, 280);
+            if (type == "ios-screen") return new Size(260, 460);
             if (String.Equals(type, "monitor-confirm", StringComparison.Ordinal))
                 return new Size(420, 156);
             if (String.Equals(type, "monitor-report", StringComparison.Ordinal))

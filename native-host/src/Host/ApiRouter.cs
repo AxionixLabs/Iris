@@ -174,6 +174,9 @@ namespace Iris.Native
                     StringArg(args, 0), StringArg(args, 1));
                 case "get_environment_status": return devices.GetEnvironmentStatus();
                 case "install_environment_tool": return devices.InstallEnvironmentTool(StringArg(args, 0));
+                case "get_ios_patch_status": return devices.GetIosPatchStatus(Arg(args, 0) == null || BoolArg(args, 0));
+                case "install_ios_patch": return devices.InstallIosPatch();
+                case "uninstall_ios_patch": return devices.UninstallIosPatch();
                 case "get_update_state": return updates.GetState();
                 case "check_for_update": return updates.CheckForUpdate();
                 case "download_update": return updates.StartDownload();

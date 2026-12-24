@@ -328,11 +328,24 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
     async save_zentao_config() { await delay(200); return {ok:true,message:'演示配置已保存'} },
     async get_environment_status() {
       await delay(180)
-      return {ok:true,winget_available:true,tools:[
+      return {ok:true,winget_available:true,ios_patch_installed:false,tools:[
         {key:'adb',name:'Android Debug Bridge',available:true,path:'C:\\Android\\adb.exe',installing:false,error:''},
         {key:'scrcpy',name:'scrcpy',available:true,path:'C:\\Tools\\scrcpy.exe',installing:false,error:''},
         {key:'ffmpeg',name:'FFmpeg',available:false,path:'',installing:false,error:'演示：尚未安装'},
+        {key:'ios_patch',name:'iOS 扩展补丁包',available:false,path:'',installing:false,error:'演示：未安装（可从 Z 盘一键下载）',uninstallable:false,version:''},
       ]}
+    },
+    async get_ios_patch_status() {
+      await delay(120)
+      return {ok:true,installed:false,installed_version:'',install_dir:'',executable_path:'',apple_service_available:false,apple_service_detail:'',apple_service_error:'',remote_available:true,remote_version:'0.2.9',remote_size:128000,remote_source:'z-drive',remote_description:'演示：iOS 扩展补丁包',remote_error:'',update_available:false,busy:false}
+    },
+    async install_ios_patch() {
+      await delay(300)
+      return {ok:true,installed:true,installed_version:'0.2.9',install_dir:'%LOCALAPPDATA%\\Iris\\Tools\\ios-pack',executable_path:'Iris.AirPlay.exe',apple_service_available:true,apple_service_detail:'演示服务可用',apple_service_error:'',remote_available:true,remote_version:'0.2.9',remote_size:128000,remote_source:'z-drive',remote_description:'',remote_error:'',update_available:false,busy:false,message:'演示模式：已安装 iOS 补丁包'}
+    },
+    async uninstall_ios_patch() {
+      await delay(200)
+      return {ok:true,installed:false,installed_version:'',install_dir:'',executable_path:'',apple_service_available:false,apple_service_detail:'',apple_service_error:'',remote_available:true,remote_version:'0.2.9',remote_size:128000,remote_source:'z-drive',remote_description:'',remote_error:'',update_available:false,busy:false,message:'演示模式：已卸载 iOS 补丁包'}
     },
     async get_update_state() { return currentUpdateState() },
     async check_for_update() { await delay(320); updateState={ok:true,status:'available',message:'发现新版本 0.3.0',current_version:'0.2.0',available_version:'0.3.0',release_notes:['优化后台更新流程','修复已知问题'],mandatory:false,bytes_received:0,total_bytes:18*1024*1024,progress:0,update_endpoint:''}; return currentUpdateState() },

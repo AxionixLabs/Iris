@@ -66,6 +66,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private readonly WebView2 browser;
         private WebView2 aetherBrowser;
         private CoreWebView2Environment webViewEnvironment;
+        private WebViewDiagnostics webViewDiagnostics;
+        private ChromiumGpuLog chromiumGpuLog;
         private string frontendDirectory;
         private readonly Dictionary<string, WebViewDialogForm> webViewDialogs =
             new Dictionary<string, WebViewDialogForm>(StringComparer.OrdinalIgnoreCase);
@@ -564,9 +566,18 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x007E && !quitting) // WM_DISPLAYCHANGE
+            {
+                long dimensions = message.LParam.ToInt64();
+                NativeLog.Event("webview.display.changed", new {
+                    width = dimensions & 0xFFFF, height = (dimensions >> 16) & 0xFFFF,
+                    bitsPerPixel = message.WParam.ToInt32()
+                });
+            }
             if (message.Msg == NativeMethods.WM_DPICHANGED && IsHandleCreated && !quitting)
             {
                 int newDpi = message.WParam.ToInt32() & 0xFFFF;
+                NativeLog.Event("webview.dpi.changed", new { newDpi });
                 double newDpiScale = newDpi > 0
                     ? Math.Max(1.0, newDpi / 96.0)
                     : DisplayScale.GetDpiScaleForWindow(Handle);
@@ -872,6 +883,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 {
                     browserArguments.Add("--remote-debugging-port=" + debugPort);
                 }
+                chromiumGpuLog = ChromiumGpuLog.Configure(userData, browserArguments);
                 environmentOptions.AdditionalBrowserArguments = String.Join(" ", browserArguments.ToArray());
                 string bundledWebViewRuntime = ResolveBundledWebViewRuntime();
                 NativeLog.Write("WebView2 runtime=" + (String.IsNullOrWhiteSpace(bundledWebViewRuntime) ? "system" : bundledWebViewRuntime));
@@ -891,6 +903,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BridgeScript);
                 browser.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
                 browser.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
+                webViewDiagnostics = new WebViewDiagnostics(webViewEnvironment, CaptureWebViewState);
 
                 string page = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "frontend", "dist", "index.html");
                 if (!File.Exists(page)) throw new FileNotFoundException("未找到前端构建文件", page);
@@ -937,10 +950,32 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             return File.Exists(candidate) ? Path.GetDirectoryName(candidate) : null;
         }
 
+        private object CaptureWebViewState()
+        {
+            var settings = config.Get();
+            object scene, tone;
+            settings.TryGetValue("scene_theme", out scene);
+            settings.TryGetValue("theme", out tone);
+            return new {
+                activeView, scene = JsonUtil.StringValue(scene, "none"), tone = JsonUtil.StringValue(tone, "dark"),
+                visible = Visible, focused = ContainsFocus, state = WindowState.ToString(),
+                width = ClientSize.Width, height = ClientSize.Height, scale = currentAppliedTotalScale,
+                fullScreen, separateScreenMode, nativeBackdropActive, screenshotActive, activeRpcCalls,
+                visibleDialogs = webViewDialogs.Values.Where(d => !d.IsDisposed && d.Visible).Select(d => d.DialogType).ToArray()
+            };
+        }
+
+        internal void RecordWebViewFailure(string source, CoreWebView2ProcessFailedEventArgs args)
+        {
+            if (webViewDiagnostics != null) webViewDiagnostics.Failed(source, args);
+            if (chromiumGpuLog != null) chromiumGpuLog.OnFailure();
+        }
+
         private void OnWebViewProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs args)
         {
             NativeLog.Write("main WebView2 process failed kind=" + args.ProcessFailedKind +
                 " reason=" + args.Reason + " exitCode=" + args.ExitCode);
+            RecordWebViewFailure("main", args);
             if (quitting || IsDisposed) return;
             if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
                 args.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive ||
@@ -1351,10 +1386,11 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
                 }
                 else if (context == null || context.Count == 0 || type == "submission-records" ||
-                    (type == "device-logs" && JsonUtil.StringValue(Get(context, "selected_device_serial"), "") ==
+                    ((type == "device-logs" || type == "ios-screen") && JsonUtil.StringValue(Get(context, "selected_device_serial"), "") ==
                         JsonUtil.StringValue(Get(webViewDialogContexts[existingId], "selected_device_serial"), "")))
                 {
                     existing.ShowAndActivate();
+                    if (type == "ios-screen") ReplayAirPlayToDialogAsync(existing, JsonUtil.StringValue(Get(context, "selected_device_serial"), ""));
                     if (IsMonitorDialogType(type)) RefreshFloatingCapsuleStatus();
                     return new Dictionary<string, object> { { "ok", true }, { "dialog_id", existingId } };
                 }
@@ -1414,7 +1450,52 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 return new Dictionary<string, object> { { "ok", false }, { "message", "弹窗上下文不存在" } };
             Dictionary<string, object> result = new Dictionary<string, object>(context);
             result["ok"] = true;
+            WebViewDialogForm dialog;
+            if (webViewDialogs.TryGetValue(id, out dialog) &&
+                String.Equals(dialog.DialogType, "ios-screen", StringComparison.OrdinalIgnoreCase))
+            {
+                string targetSerial = JsonUtil.StringValue(Get(context, "selected_device_serial"), "");
+                ScrcpyStreamState airPlayState = devices.GetActiveAirPlayState(targetSerial);
+                if (airPlayState != null) result["screen_state"] = airPlayState.ToDictionary(String.IsNullOrWhiteSpace(airPlayState.Error));
+                ReplayAirPlayToDialogAsync(dialog, targetSerial);
+            }
             return result;
+        }
+
+        private void ReplayAirPlayToDialogAsync(WebViewDialogForm dialog, string targetSerial)
+        {
+            if (dialog == null || dialog.IsDisposed || String.IsNullOrWhiteSpace(targetSerial)) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    System.Threading.Thread.Sleep(120);
+                    ScrcpyStreamState state = devices.GetActiveAirPlayState(targetSerial);
+                    List<ScrcpyVideoPacket> replay = devices.GetActiveAirPlayReplayPackets(targetSerial);
+                    List<string> payloads = new List<string>();
+                    if (state != null)
+                    {
+                        Dictionary<string, object> stateMsg = state.ToDictionary(String.IsNullOrWhiteSpace(state.Error));
+                        stateMsg["kind"] = "device-screen-state";
+                        payloads.Add(serializer.Serialize(stateMsg));
+                    }
+                    foreach (ScrcpyVideoPacket packet in replay)
+                    {
+                        payloads.Add(BuildScreenPacketJson(targetSerial, packet));
+                    }
+                    if (payloads.Count == 0 || quitting || IsDisposed || dialog.IsDisposed) return;
+                    BeginInvoke((Action)delegate
+                    {
+                        if (quitting || dialog.IsDisposed || dialog.CoreWebView == null) return;
+                        foreach (string json in payloads)
+                        {
+                            try { dialog.CoreWebView.PostWebMessageAsJson(json); }
+                            catch { break; }
+                        }
+                    });
+                }
+                catch { }
+            });
         }
 
         internal Dictionary<string, object> MinimizeWebViewDialog(string id)
@@ -2231,15 +2312,15 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             Hide();
             if (separateScreenMode)
             {
-                // 分离模式使用外置 scrcpy；保持关闭动作即时响应，并在后台线程清理残留的内嵌投屏会话。
+                // 分离模式使用外置 scrcpy；隐藏主窗时仅停止 Android 残留内嵌投屏，保持 iOS AirPlay 后台录屏不断流。
                 System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
-                    try { devices.StopMirror(""); }
+                    try { devices.StopMirror("", true); }
                     catch (Exception exception) { NativeLog.Write("deferred mirror stop failed: " + exception.Message); }
                 });
                 return;
             }
-            StopAndroidScreenMirror("");
+            devices.StopMirror("", true);
         }
 
         internal void MinimizeIris()
@@ -2558,25 +2639,50 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             return devices.StartMirror(serial,
                 delegate(ScrcpyVideoPacket packet)
                 {
-                    PostScreenMirrorMessage(new Dictionary<string, object>
-                    {
-                        { "kind", "device-screen-packet" },
-                        { "serial", serial },
-                        { "data", Convert.ToBase64String(packet.Data) },
-                        { "pts", packet.PresentationTimeUs },
-                        { "config", packet.IsConfig },
-                        { "key_frame", packet.IsKeyFrame },
-                        { "width", packet.Width },
-                        { "height", packet.Height },
-                        { "codec", packet.Codec }
-                    });
+                    // 在后台线程手工构造视频帧 JSON，避免主 UI 线程高频执行反射序列化。
+                    PostRawScreenMirrorJson(BuildScreenPacketJson(serial, packet), true);
                 },
                 delegate(ScrcpyStreamState state)
                 {
                     Dictionary<string, object> message = state.ToDictionary(String.IsNullOrWhiteSpace(state.Error));
                     message["kind"] = "device-screen-state";
-                    PostScreenMirrorMessage(message);
+                    PostRawScreenMirrorJson(serializer.Serialize(message), true);
                 }, manualRevision);
+        }
+
+        private static string BuildScreenPacketJson(string serial, ScrcpyVideoPacket packet)
+        {
+            StringBuilder sb = new StringBuilder((packet.Data == null ? 0 : packet.Data.Length * 4 / 3) + 192);
+            sb.Append("{\"kind\":\"device-screen-packet\",\"serial\":\"");
+            AppendJsonEscaped(sb, serial ?? "");
+            sb.Append("\",\"data\":\"");
+            if (packet.Data != null && packet.Data.Length > 0)
+                sb.Append(Convert.ToBase64String(packet.Data));
+            sb.Append("\",\"pts\":");
+            sb.Append(packet.PresentationTimeUs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append(",\"config\":");
+            sb.Append(packet.IsConfig ? "true" : "false");
+            sb.Append(",\"key_frame\":");
+            sb.Append(packet.IsKeyFrame ? "true" : "false");
+            sb.Append(",\"width\":");
+            sb.Append(packet.Width.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append(",\"height\":");
+            sb.Append(packet.Height.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append(",\"codec\":\"");
+            AppendJsonEscaped(sb, packet.Codec ?? "");
+            sb.Append("\"}");
+            return sb.ToString();
+        }
+
+        private static void AppendJsonEscaped(StringBuilder sb, string value)
+        {
+            if (String.IsNullOrEmpty(value)) return;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char ch = value[i];
+                if (ch == '\\' || ch == '"') { sb.Append('\\'); sb.Append(ch); }
+                else if (ch >= 0x20) sb.Append(ch);
+            }
         }
 
         internal Dictionary<string, object> StopAndroidScreenMirror(string serial)
@@ -3230,17 +3336,36 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             });
         }
 
-        private void PostScreenMirrorMessage(Dictionary<string, object> message)
+        private void PostRawScreenMirrorJson(string json, bool forwardToIosScreen)
         {
-            if (quitting || IsDisposed || Disposing) return;
+            if (quitting || IsDisposed || Disposing || String.IsNullOrEmpty(json)) return;
             try
             {
                 BeginInvoke((Action)delegate
                 {
                     if (quitting || !ready || browser.CoreWebView2 == null) return;
-                    try { browser.CoreWebView2.PostWebMessageAsJson(serializer.Serialize(message)); }
+                    try { browser.CoreWebView2.PostWebMessageAsJson(json); }
                     catch { }
+                    if (!forwardToIosScreen) return;
+                    foreach (WebViewDialogForm dialog in webViewDialogs.Values)
+                    {
+                        if (dialog == null || dialog.IsDisposed || dialog.CoreWebView == null) continue;
+                        if (!String.Equals(dialog.DialogType, "ios-screen", StringComparison.OrdinalIgnoreCase)) continue;
+                        try { dialog.CoreWebView.PostWebMessageAsJson(json); }
+                        catch { }
+                    }
                 });
+            }
+            catch { }
+        }
+
+        private void PostScreenMirrorMessage(Dictionary<string, object> message)
+        {
+            if (quitting || IsDisposed || Disposing) return;
+            try
+            {
+                string json = serializer.Serialize(message);
+                PostRawScreenMirrorJson(json, false);
             }
             catch { }
         }
@@ -3640,6 +3765,8 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         {
             if (quitting) return;
             quitting = true;
+            if (webViewDiagnostics != null) webViewDiagnostics.Dispose();
+            if (chromiumGpuLog != null) chromiumGpuLog.Dispose();
             updateRestartTimer.Dispose();
             updates.StateChanged -= OnUpdateStateChanged;
             updates.StopBackgroundChecks();

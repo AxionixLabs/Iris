@@ -36,8 +36,9 @@ export function ReleasePackageCard({model,selectedDevice,deviceReady}:Props) {
   const {project,channel,latest,selected,history,historyOpen,loading,historyLoading,detailLoading,error,downloadState,busy,
     setProject,setChannel,setHistoryOpen,refresh,loadHistory,selectArtifact,download,install,openDownloadDirectory}=model
   const unavailable=busy||loading||detailLoading
+  const androidDeviceReady=deviceReady&&selectedDevice?.platform!=='ios'
   const installHint=channel!=='android' ? 'iOS 安装包支持下载到电脑，暂不支持直接安装'
-    : !deviceReady ? '连接并授权 Android 设备后可直接安装' : `安装到 ${selectedDevice?.model||selectedDevice?.serial}`
+    : !androidDeviceReady ? '连接并授权 Android 设备后可直接安装' : `安装到 ${selectedDevice?.model||selectedDevice?.serial}`
   const active=downloadState.status==='downloading'||downloadState.status==='installing'
 
   return <section data-control="card" className="release-package-card" aria-label="测试包" data-scene-region="panel" data-scene-key="phone-packages" data-scene-decoration="edge">
@@ -71,7 +72,7 @@ export function ReleasePackageCard({model,selectedDevice,deviceReady}:Props) {
       </details>
       <div className="release-package-actions">
         <Button variant="normal" type="button" className="tool" disabled={unavailable} onClick={()=>void download()} busy={model.operation==='download'} icon={<Download size={15}/>}><span>下载到电脑</span></Button>
-        <Button variant="confirm" type="button" className="primary" disabled={unavailable||channel!=='android'||!deviceReady} title={installHint} onClick={()=>void install(selectedDevice!.serial)} busy={model.operation==='install'} icon={<Smartphone size={15}/>}><span>安装到设备</span></Button>
+        <Button variant="confirm" type="button" className="primary" disabled={unavailable||channel!=='android'||!androidDeviceReady} title={installHint} onClick={()=>void install(selectedDevice!.serial)} busy={model.operation==='install'} icon={<Smartphone size={15}/>}><span>安装到设备</span></Button>
       </div>
       <p className="release-package-hint df-description-text">{installHint}</p>
     </> : !error&&<p className="release-package-empty df-description-text">当前项目与渠道暂无可用测试包</p>}

@@ -34,6 +34,7 @@ namespace Iris.Native
         internal bool Ready;
         internal string Serial = "";
         internal string DeviceName = "";
+        internal string Backend = "scrcpy-stream";
         internal string Error = "";
         internal int Width;
         internal int Height;
@@ -48,7 +49,7 @@ namespace Iris.Native
                 { "ready", Ready },
                 { "serial", Serial },
                 { "device_name", DeviceName },
-                { "backend", "scrcpy-stream" },
+                { "backend", String.IsNullOrEmpty(Backend) ? "scrcpy-stream" : Backend },
                 { "error", Error },
                 { "width", Width },
                 { "height", Height },
@@ -64,6 +65,7 @@ namespace Iris.Native
                 Ready = Ready,
                 Serial = Serial,
                 DeviceName = DeviceName,
+                Backend = Backend,
                 Error = Error,
                 Width = Width,
                 Height = Height,

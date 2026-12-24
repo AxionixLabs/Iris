@@ -65,6 +65,9 @@ type DeviceInfoApi = {
   get_android_device_imeis:(serial:string)=>Promise<{ok:true;imeis:string[]}|{ok:false;message:string}>
   get_android_device_info:(serial:string)=>Promise<({ok:true}&AndroidDeviceInfo)|{ok:false;message:string}>
   get_android_submission_precondition:(serial:string,templateName:string)=>Promise<{ok:boolean;matched:boolean;packageName?:string;testVersion?:string;osVersion?:string}>
+  get_ios_patch_status:(checkRemote?:boolean)=>Promise<import('../domain/types').IosPatchStatus>
+  install_ios_patch:()=>Promise<import('../domain/types').IosPatchStatus>
+  uninstall_ios_patch:()=>Promise<import('../domain/types').IosPatchStatus>
   copy_device_identifier:(value:string)=>Promise<{ok:boolean}>
 }
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<DeviceInfoApi & ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>

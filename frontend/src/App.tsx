@@ -15,7 +15,7 @@ import { ArrowUpRight, Camera, Check, ChevronDown, CircleAlert, FileText, Histor
 import { defaultAiPromptTemplate, defaultPcAiPromptTemplate, defaultPcTeleprompterAiPromptTemplate, includePcAiPromptTemplate, loadMainViewState, loadUpdatePreviewPreference, normalizeAiPromptTemplates, resolveFooterUpdate, saveMainViewState, saveUpdatePreviewPreference, uiFeatureVisibility } from './app/config'
 import type {
   AiPromptTemplate, AndroidDevice, AndroidLogApp, Annotation, AppTab, Clip, DeviceLogRecord, DeviceOperation,
-  DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, MainTab, MainViewState,
+  DeviceToolState, EditorInteraction, EnvironmentStatus, EnvironmentTool, HotkeyFieldKey, IosPatchStatus, MainTab, MainViewState,
   MonitorTask, NoTicketDetail, Point, ScreenMirrorState, ScreenRenderFrame, ScreenshotHistoryItem,
   Selection, SettingsSection, PendingSubmissionDecision, SubmissionDraft, SubmissionPrecondition, SubmissionResponse, SubmissionRetryPayload, SubmissionTask,
   SupplementalImage, SupplementalImageRole, PcSubmissionOptions, UpdateState, ZentaoConnection,
@@ -56,6 +56,7 @@ const loadSubmissionRecordsDialog = () => import('./components/dialogs/Submissio
 const loadDeviceLogDialogs = () => import('./components/dialogs/DeviceLogDialogs')
 const loadMonitorDialog = () => import('./components/dialogs/MonitorDialog')
 const loadSystemDialogs = () => import('./components/dialogs/SystemDialogs')
+const loadIosScreenWindow = () => import('./components/dialogs/IosScreenWindow')
 const ScreenshotEditor = lazy(() => loadScreenshotEditor().then(m => ({default: m.ScreenshotEditor})))
 const ClipboardView = lazy(() => loadClipboardView().then(m => ({default: m.ClipboardView})))
 const SettingsView = lazy(() => import('./components/views/SettingsView').then(m => ({default: m.SettingsView})))
@@ -65,6 +66,7 @@ const SubmissionDecisionDialog = lazy(() => loadSubmissionDecisionDialog().then(
 const SubmissionRecordsDialog = lazy(() => loadSubmissionRecordsDialog().then(m => ({default: m.SubmissionRecordsDialog})))
 const DeviceLogDialogs = lazy(() => loadDeviceLogDialogs().then(m => ({default: m.DeviceLogDialogs})))
 const MonitorDialog = lazy(() => loadMonitorDialog().then(m => ({default: m.MonitorDialog})))
+const IosScreenWindow = lazy(() => loadIosScreenWindow().then(m => ({default: m.IosScreenWindow})))
 import {normalizeThemePackage,sceneThemeValue,themePackages,type SceneTheme} from './themes/themePackages'
 import {refreshThemeCatalog} from './themes/themePackageRegistry'
 import {useOnlineThemes} from './themes/useOnlineThemes'
@@ -91,7 +93,7 @@ const monitorPreviewDuration = (task:MonitorTask|null|undefined) => {
   const segments = Array.isArray(task?.preview_segments) ? task.preview_segments : []
   const previewEnd = segments.reduce((latest,segment) => Math.max(latest,
     Math.max(0,Number(segment.start_second)||0)+Math.max(0,Number(segment.duration_seconds)||0)),0)
-  return previewEnd>0 ? Math.min(sessionDuration||previewEnd,previewEnd) : sessionDuration
+  return previewEnd>0 ? Math.max(sessionDuration,previewEnd) : sessionDuration
 }
 const normalizeMonitorSecond = (value:number) => Math.max(0,Math.round(((Number(value)||0)+1e-8)*10)/10)
 const submissionRecordingRadiusOptions = [5,10,15,30] as const
@@ -101,7 +103,7 @@ const normalizeSubmissionRecordingRadius = (value:unknown):SubmissionRecordingRa
   const seconds = Number(value) as SubmissionRecordingRadius
   return submissionRecordingRadiusOptions.includes(seconds) ? seconds : 15
 }
-type NativeDialogMode = ''|'clipboard'|'clipboard-clear'|'screenshot'|'monitor-confirm'|'monitor-report'|'submission-decision'|RecordsDialogMode
+type NativeDialogMode = ''|'clipboard'|'clipboard-clear'|'screenshot'|'monitor-confirm'|'monitor-report'|'submission-decision'|'ios-screen'|RecordsDialogMode
 
 export default function App() {
   const initialTheme=useInitialTheme()
@@ -114,6 +116,7 @@ export default function App() {
   const submissionRecordsWindow = dialogMode === 'submission-records'
   const deviceLogsWindow = dialogMode === 'device-logs'
   const submissionDecisionWindow = dialogMode === 'submission-decision'
+  const iosScreenWindow = dialogMode === 'ios-screen'
   const recordsWindow = submissionRecordsWindow || deviceLogsWindow
   const nativeRecordsAvailable = !!window.irisNative && hasApiMethod(api(),'open_webview_dialog')
   const dialogId = dialogParams.get('dialogId') || ''
@@ -224,6 +227,13 @@ export default function App() {
   const [environmentLoading, setEnvironmentLoading] = useState(false)
   const [environmentInstallBusy, setEnvironmentInstallBusy] = useState('')
   const [environmentStatus, setEnvironmentStatus] = useState<EnvironmentStatus>({ok:true,winget_available:false,tools:[]})
+  const [iosPatchStatus, setIosPatchStatus] = useState<IosPatchStatus>({
+    ok:true,installed:false,installed_version:'',install_dir:'',executable_path:'',
+    apple_service_available:false,apple_service_detail:'',apple_service_error:'',
+    remote_available:false,remote_version:'',remote_size:0,remote_source:'',remote_description:'',remote_error:'',
+    update_available:false,busy:false,
+  })
+  const [iosPatchBusy, setIosPatchBusy] = useState<''|'install'|'uninstall'>('')
   const [cacheClearDialog, setCacheClearDialog] = useState(false)
   const [cacheClearBusy, setCacheClearBusy] = useState(false)
   const [clipboardClearDialog, setClipboardClearDialog] = useState(false)
@@ -303,6 +313,7 @@ export default function App() {
   const screenConfigRef = useRef<Uint8Array|null>(null)
   const screenNeedsKeyFrameRef = useRef(true)
   const screenSerialRef = useRef('')
+  const screenBackendRef = useRef('scrcpy-stream')
   const screenSourceCanvasRef = useRef<HTMLCanvasElement|null>(null)
   const screenRenderFrameRef = useRef<ScreenRenderFrame|null>(null)
   const screenPointerIdsRef = useRef(new Set<number>())
@@ -310,6 +321,9 @@ export default function App() {
   const screenRevealFrameRef = useRef(0)
   const screenRevealTimerRef = useRef(0)
   const screenMirrorStopTimersRef = useRef(new Map<string,number>())
+  const iosScreenWindowIdRef = useRef('')
+  const iosScreenClosedByUserRef = useRef('')
+  const [iosScreenInitialState, setIosScreenInitialState] = useState<Partial<ScreenMirrorState>|null>(null)
   const externalScrcpyErrorRef = useRef('')
   const monitorPreviewRef = useRef<HTMLVideoElement>(null)
   const monitorTimelineInteractingRef = useRef(false)
@@ -1132,6 +1146,7 @@ export default function App() {
     }
   }, [canvasReady, shot, edit.visible, draft, selection, selectionDraft, imageSize, screenshotActive, screenshotCaptureId])
   const selectedDevice = androidDevices.find(device => device.serial === selectedDeviceSerial) || null
+  const isIosDevice = selectedDevice?.platform === 'ios'
   const selectedDeviceName = selectedDevice?.model?.trim() || selectedDevice?.product?.trim() ||
     selectedDevice?.serial || dialogDeviceName || '当前设备'
   const deviceReady = selectedDevice?.state === 'device'
@@ -1371,6 +1386,7 @@ export default function App() {
     let selector = ''
     if (clipboardDialog) selector = '.app-shell.clipboard-popup .clipboard-view'
     else if (clipboardClearWindow) selector = '.cache-clear-dialog-window'
+    else if (iosScreenWindow) selector = '.ios-screen-window'
     else if (submissionDecisionWindow) {
       if (!submissionDecisionDialog) return
       selector = '.submission-decision-window'
@@ -1409,7 +1425,7 @@ export default function App() {
       window.cancelAnimationFrame(firstFrame)
       window.cancelAnimationFrame(secondFrame)
     }
-  },[dialogMode,clipboardDialog,clipboardClearWindow,screenshotDialog,submissionDecisionWindow,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog,!!submissionDecisionDialog])
+  },[dialogMode,clipboardDialog,clipboardClearWindow,iosScreenWindow,screenshotDialog,submissionDecisionWindow,dialogId,configReady,monitorDialog,!!monitorSession,recordsWindow,submissionRecordsWindow,submissionRecordsOpen,logRecordsDialog,!!submissionDecisionDialog])
   const beginDialogDrag = () => {
     if (!dialogMode || !dialogId) return
     if (window.chrome?.webview) {
@@ -1437,6 +1453,9 @@ export default function App() {
           setSelectedDeviceSerial(String(context.selected_device_serial))
         }
         setDialogDeviceName(String(context.device_name || device?.model || device?.product || ''))
+        if (iosScreenWindow && context.screen_state) {
+          setIosScreenInitialState(context.screen_state as Partial<ScreenMirrorState>)
+        }
         if (Array.isArray(context.android_log_apps))
           setConfig(current => ({...current,android_log_apps:context.android_log_apps}))
         if (context.session) {
@@ -1499,6 +1518,12 @@ export default function App() {
       const result = message.result || {}
       if (dialogMode) return
       if (message.dialog_type === 'submission-records'&&message.dialog_id===submissionRecordsWindowIdRef.current) setSubmissionRecordsOpen(false)
+      if (message.dialog_type === 'ios-screen') {
+        if (message.dialog_id === iosScreenWindowIdRef.current) iosScreenWindowIdRef.current = ''
+        if (result.action === 'closed' || result.action === 'cancel') {
+          iosScreenClosedByUserRef.current = selectedDeviceSerialRef.current
+        }
+      }
       if (message.dialog_type === 'monitor-confirm' || message.dialog_type === 'monitor-report') {
         if (message.kind==='webview-dialog-progress') {
           if (result.operation_id) upsertDeviceOperation({
@@ -2449,12 +2474,19 @@ export default function App() {
       if (message.kind !== 'device-screen-state' && message.kind !== 'device-screen-packet') return
       if (message.serial && message.serial !== screenSerialRef.current) return
       if (message.kind === 'device-screen-state') {
+        const backend = String(message.backend || 'scrcpy-stream')
+        const ready = !!message.ready
+        screenBackendRef.current = backend
+        if (backend === 'airplay-stream' && !ready && (screenDecoderRef.current || screenFirstFrameSerialRef.current || screenConfigRef.current)) {
+          closeScreenDecoder()
+        }
         setScreenMirror({
           ok:message.ok !== false,
           active:!!message.active,
-          ready:!!message.ready,
+          ready,
           serial:String(message.serial || selectedDeviceSerial),
-          backend:String(message.backend || 'scrcpy-stream'),
+          device_name:String(message.device_name || ''),
+          backend,
           error:String(message.error || ''),
           width:Number(message.width || 0),
           height:Number(message.height || 0),
@@ -2477,7 +2509,7 @@ export default function App() {
         if (!decoder || decoder.state !== 'configured' || screenDecoderCodecRef.current !== decoderKey) {
           decoder = createScreenDecoder(codec,width,height,screenSerialRef.current)
         }
-        if (decoder.decodeQueueSize > 10) {
+        if (screenBackendRef.current !== 'airplay-stream' && decoder.decodeQueueSize > 10) {
           decoder = createScreenDecoder(codec,width,height,screenSerialRef.current)
         }
         const keyFrame = !!message.key_frame
@@ -2509,11 +2541,14 @@ export default function App() {
       closeScreenDecoder()
     }
   },[dialogMode,selectedDeviceSerial])
+  const screenMirrorEnabled = !dialogMode && configReady && !!selectedDeviceSerial && deviceReady && (
+    isIosDevice
+      ? allowMirror
+      : (allowMirror && tab === 'device' && !config.separate_screen_mode)
+  )
   useEffect(() => {
-    if (dialogMode) return
-    const enabled = configReady && allowMirror && tab === 'device' && !config.separate_screen_mode && !!selectedDeviceSerial && deviceReady
+    if (!screenMirrorEnabled) return
     let cancelled = false
-    if (!enabled) return
 
     const pendingStopTimer = screenMirrorStopTimersRef.current.get(selectedDeviceSerial)
     if (pendingStopTimer) {
@@ -2524,12 +2559,15 @@ export default function App() {
 
     const updateState = (value:any) => {
       if (cancelled || !value) return
+      const backend = value.backend || 'scrcpy-stream'
+      screenBackendRef.current = backend
       setScreenMirror({
         ok: value.ok !== false,
         active: !!value.active,
         ready: !!value.ready,
         serial: value.serial || selectedDeviceSerial,
-        backend: value.backend || 'scrcpy-stream',
+        device_name: String(value.device_name || ''),
+        backend,
         error: value.error || value.message || '',
         width:Number(value.width || 0),
         height:Number(value.height || 0),
@@ -2543,7 +2581,7 @@ export default function App() {
         if (!reusedSession) closeScreenDecoder()
         setScreenMirror(current => reusedSession && current.serial === selectedDeviceSerial
           ? {...current,ok:true,active:true,error:''}
-          : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:'scrcpy-stream',error:''})
+          : {ok:true,active:true,ready:false,serial:selectedDeviceSerial,backend:isIosDevice?'airplay-stream':'scrcpy-stream',error:''})
         updateState(await nativeApi.start_android_screen_mirror(selectedDeviceSerial,embeddedRequested?manualRevision:0))
       } catch (error) {
         updateState({ok:false,active:false,ready:false,error:String(error)})
@@ -2568,14 +2606,14 @@ export default function App() {
       }, embeddedRequested?0:900)
       screenMirrorStopTimersRef.current.set(serial,timer)
     }
-  }, [dialogMode,configReady,tab, selectedDeviceSerial, deviceReady, screenMirrorReconnectKey, config.separate_screen_mode,embeddedRequested,manualRevision,allowMirror])
+  }, [screenMirrorEnabled, selectedDeviceSerial, isIosDevice, screenMirrorReconnectKey, embeddedRequested, manualRevision])
   useEffect(() => {
     if (dialogMode || !phoneToolsActivated || assetsEnabled) return
     let cancelled = false
     const syncExternalScrcpy = async () => {
       const nativeApi = await waitForApi(1600)
       if (cancelled || !nativeApi) return
-      if (!config.separate_screen_mode || !selectedDeviceSerial || !deviceReady) {
+      if (!config.separate_screen_mode || !selectedDeviceSerial || !deviceReady || isIosDevice) {
         if (hasApiMethod(nativeApi,'stop_external_scrcpy')) {
           try { await nativeApi.stop_external_scrcpy() } catch {}
         }
@@ -2598,7 +2636,38 @@ export default function App() {
     }
     void syncExternalScrcpy()
     return () => { cancelled=true }
-  },[dialogMode,phoneToolsActivated,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady,assetsEnabled])
+  },[dialogMode,phoneToolsActivated,config.separate_screen_mode,selectedDeviceSerial,selectedDeviceName,deviceReady,isIosDevice,assetsEnabled])
+  useEffect(() => {
+    if (dialogMode || !phoneToolsActivated || assetsEnabled) return
+    let cancelled = false
+    const syncIosSeparateWindow = async () => {
+      const nativeApi = await waitForApi(1600)
+      if (cancelled || !nativeApi) return
+      const shouldOpen = !!config.separate_screen_mode && isIosDevice && !!selectedDeviceSerial && deviceReady
+      if (!shouldOpen) {
+        iosScreenClosedByUserRef.current = ''
+        const existing = iosScreenWindowIdRef.current
+        if (existing && hasApiMethod(nativeApi, 'close_webview_dialog')) {
+          iosScreenWindowIdRef.current = ''
+          try { await nativeApi.close_webview_dialog(existing, { action: 'auto-closed' }) } catch {}
+        }
+        return
+      }
+      if (iosScreenClosedByUserRef.current === selectedDeviceSerial) return
+      if (!hasApiMethod(nativeApi, 'open_webview_dialog')) return
+      try {
+        const opened = await nativeApi.open_webview_dialog('ios-screen', {
+          selected_device_serial: selectedDeviceSerial,
+          device_name: selectedDeviceName,
+        })
+        if (!cancelled && opened?.ok && opened.dialog_id) {
+          iosScreenWindowIdRef.current = String(opened.dialog_id)
+        }
+      } catch {}
+    }
+    void syncIosSeparateWindow()
+    return () => { cancelled = true }
+  }, [dialogMode, phoneToolsActivated, config.separate_screen_mode, selectedDeviceSerial, selectedDeviceName, deviceReady, isIosDevice, assetsEnabled])
   useEffect(() => {
     if (tab !== 'device') return
     const canvas = screenCanvasRef.current
@@ -2754,6 +2823,21 @@ export default function App() {
       setEmbeddedRequest(embeddedRequested?'':manualKey)
       return
     }
+    if(isIosDevice){
+      const existing = iosScreenWindowIdRef.current
+      if (existing) {
+        iosScreenWindowIdRef.current = ''
+        await call('close_webview_dialog', existing, { action: 'closed' })
+        return
+      }
+      iosScreenClosedByUserRef.current = ''
+      const opened = await call('open_webview_dialog', 'ios-screen', {
+        selected_device_serial: selectedDeviceSerial,
+        device_name: selectedDeviceName,
+      })
+      if (opened?.ok && opened.dialog_id) iosScreenWindowIdRef.current = String(opened.dialog_id)
+      return
+    }
     setManualScreenBusy(true)
     try {
       const result=manualExternalActive?await call('stop_external_scrcpy'):
@@ -2797,7 +2881,7 @@ export default function App() {
   }
   useEffect(() => {
     if (dialogMode || !phoneToolsActivated) return
-    if (assetsEnabled || !selectedDevice || !deviceReady) {
+    if (assetsEnabled || !selectedDevice || !deviceReady || (isIosDevice && !screenMirror.ready)) {
       monitorAutoStartAttemptRef.current = ''
       return
     }
@@ -2816,7 +2900,7 @@ export default function App() {
       void startPhoneMonitor()
     },250)
     return () => window.clearTimeout(timer)
-  },[dialogMode,phoneToolsActivated,assetsEnabled,selectedDeviceSerial,deviceReady,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active])
+  },[dialogMode,phoneToolsActivated,assetsEnabled,selectedDeviceSerial,deviceReady,isIosDevice,screenMirror.ready,monitorState.active,monitorState.stopping,monitorState.capture_healthy,monitorState.device,monitorBusy,deviceToolState.log.active,deviceToolState.recording.active])
   const [openingMonitor,requestPhoneMonitorSubmission] = usePendingAction(async () => {
     if (!monitorState.active) {
       showToast('当前设备尚未开始监听')
@@ -4121,6 +4205,54 @@ export default function App() {
     setUpdateDialog(null)
     showToast('已模拟点击立即重启')
   }
+  const refreshIosPatchStatus = async (checkRemote=true) => {
+    try {
+      const result = await call('get_ios_patch_status', checkRemote)
+      if (result && typeof result.installed === 'boolean') {
+        setIosPatchStatus(current => ({...current, ...result}))
+      }
+    } catch {}
+  }
+  const installIosPatch = async () => {
+    if (iosPatchBusy) return
+    setIosPatchBusy('install')
+    try {
+      const result = await call('install_ios_patch')
+      if (result && typeof result.installed === 'boolean') {
+        setIosPatchStatus(current => ({...current, ...result}))
+      }
+      showToast(result?.message || (result?.ok ? 'iOS 扩展补丁包已安装' : '安装 iOS 扩展补丁包失败'), result?.ok ? 'default' : 'error')
+      if (result?.ok) {
+        await Promise.all([refreshIosPatchStatus(true), refreshAndroidDevices(true), ...(environmentDialog ? [refreshEnvironmentStatus(false)] : [])])
+      }
+    } catch (error:any) {
+      showToast(error?.message || '安装 iOS 扩展补丁包失败', 'error')
+    } finally { setIosPatchBusy('') }
+  }
+  const uninstallIosPatch = async () => {
+    if (iosPatchBusy) return
+    setIosPatchBusy('uninstall')
+    try {
+      const result = await call('uninstall_ios_patch')
+      if (result && typeof result.installed === 'boolean') {
+        setIosPatchStatus(current => ({...current, ...result}))
+      }
+      showToast(result?.message || (result?.ok ? '已卸载 iOS 扩展补丁包' : '卸载 iOS 扩展补丁包失败'), result?.ok ? 'default' : 'error')
+      if (result?.ok) {
+        await Promise.all([refreshIosPatchStatus(true), refreshAndroidDevices(true), refreshDeviceToolState(), ...(environmentDialog ? [refreshEnvironmentStatus(false)] : [])])
+      }
+    } catch (error:any) {
+      showToast(error?.message || '卸载 iOS 扩展补丁包失败', 'error')
+    } finally { setIosPatchBusy('') }
+  }
+  useEffect(() => {
+    if (dialogMode) return
+    void refreshIosPatchStatus(false)
+  }, [dialogMode])
+  useEffect(() => {
+    if (dialogMode || tab !== 'settings' || settingsSection !== 'system') return
+    void refreshIosPatchStatus(true)
+  }, [dialogMode, tab, settingsSection])
   const refreshEnvironmentStatus = async (showLoading=true) => {
     if (showLoading) setEnvironmentLoading(true)
     try {
@@ -4128,10 +4260,12 @@ export default function App() {
       if (result?.ok) setEnvironmentStatus({
         ok:true,
         winget_available:!!result.winget_available,
+        ios_patch_installed:!!result.ios_patch_installed,
         tools:(Array.isArray(result.tools)?result.tools:[]).map((item:any)=>({
           key:String(item?.key||'') as EnvironmentTool['key'],name:String(item?.name||''),
           available:!!item?.available,path:String(item?.path||''),installing:!!item?.installing,error:String(item?.error||''),
-        })).filter((item:EnvironmentTool)=>['adb','scrcpy','ffmpeg'].includes(item.key)),
+          uninstallable:!!item?.uninstallable,version:String(item?.version||''),
+        })).filter((item:EnvironmentTool)=>['adb','scrcpy','ffmpeg','ios_patch','apple_mobile_device'].includes(item.key)),
       })
       else showToast(result?.message||'环境检测失败')
     } catch (error:any) { showToast(error?.message||'环境检测失败') }
@@ -4146,7 +4280,21 @@ export default function App() {
     setEnvironmentInstallBusy(tool.key)
     try {
       const result = await call('install_environment_tool',tool.key)
-      showToast(result?.message||'无法启动安装')
+      showToast(result?.message||'无法启动安装', result?.ok === false ? 'error' : 'default')
+      if (tool.key === 'ios_patch' && result?.ok) {
+        await Promise.all([refreshEnvironmentStatus(false), refreshIosPatchStatus(true), refreshAndroidDevices(true)])
+      }
+    } finally { setEnvironmentInstallBusy('') }
+  }
+  const uninstallEnvironmentIosPatch = async () => {
+    if (environmentInstallBusy) return
+    setEnvironmentInstallBusy('ios_patch:uninstall')
+    try {
+      const result = await call('uninstall_ios_patch')
+      showToast(result?.message || (result?.ok ? '已卸载 iOS 扩展补丁包' : '卸载失败'), result?.ok ? 'default' : 'error')
+      if (result?.ok) {
+        await Promise.all([refreshEnvironmentStatus(false), refreshIosPatchStatus(true), refreshAndroidDevices(true), refreshDeviceToolState()])
+      }
     } finally { setEnvironmentInstallBusy('') }
   }
   const clearDeviceCache = async () => {
@@ -4456,8 +4604,9 @@ export default function App() {
     else if (submissionRecordsWindow) void loadSubmissionRecordsDialog()
     else if (deviceLogsWindow) void loadDeviceLogDialogs()
     else if (submissionDecisionWindow) void loadSubmissionDecisionDialog()
+    else if (iosScreenWindow) void loadIosScreenWindow()
     else if (dialogMode === 'monitor-confirm' || dialogMode === 'monitor-report') void loadMonitorDialog()
-  }, [dialogMode, clipboardDialog, clipboardClearWindow, submissionRecordsWindow, deviceLogsWindow, submissionDecisionWindow])
+  }, [dialogMode, clipboardDialog, clipboardClearWindow, iosScreenWindow, submissionRecordsWindow, deviceLogsWindow, submissionDecisionWindow])
   useEffect(() => {
     if (!screenshotDialog || !configReady) return
     // 通过浏览器计算包含 CSS 变量在内的主题遮罩底色 RGBA，供原生位图预览使用完全一致的半透明遮罩通道。
@@ -4567,24 +4716,24 @@ export default function App() {
           resolution={selectedDevice?.resolution} previewWidth={screenMirror.width} previewHeight={screenMirror.height}
           screen={allowMirror&&!config.separate_screen_mode&&selectedDevice&&<section className="device-screen-panel" data-scene-region="media" data-scene-key="phone-screen">
               <div className="device-screen-native">
-                <Button busy={screenPowerBusy} variant="icon" className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()} icon={<Power size={14}/>}/>
+                {!isIosDevice&&<Button busy={screenPowerBusy} variant="icon" className="device-screen-power" type="button" title="切换手机屏幕电源" aria-label="切换手机屏幕电源" disabled={screenPowerBusy||!deviceReady} style={screenViewportFrame?{top:screenViewportFrame.y+7,left:screenViewportFrame.x+7}:undefined} onClick={()=>void toggleDeviceScreenPower()} icon={<Power size={14}/>}/>}
                 <div className={`device-screen-status${screenMirror.ready&&screenRevealState!=='waiting'?' ready':screenMirror.error?' error':''}`} style={screenViewportFrame?{top:screenViewportFrame.y+9,right:screenViewportFrame.x+7}:undefined}>
-                  <span>{screenMirror.ready&&screenRevealState!=='waiting'?'在线':screenMirror.error?'离线':'连接中'}</span>
+                  <span>{screenMirror.ready&&screenRevealState!=='waiting'?'在线':screenMirror.error?'离线':isIosDevice?'等待镜像':'连接中'}</span>
                 </div>
                 <div className={`device-screen-viewport screen-${screenRevealState}`}>
-                  <canvas ref={screenCanvasRef} className={`device-screen-canvas screen-${screenRevealState}`} tabIndex={0} aria-label="手机实时屏幕，可点击、滑动和输入"
-                    onPointerDown={handleScreenPointerDown} onPointerMove={handleScreenPointerMove}
-                    onPointerUp={event=>finishScreenPointer(event)} onPointerCancel={event=>finishScreenPointer(event,true)}
-                    onFocus={()=>screenKeyboardRef.current?.focus({preventScroll:true})}
+                  <canvas ref={screenCanvasRef} className={`device-screen-canvas screen-${screenRevealState}`} tabIndex={isIosDevice?-1:0} aria-label={isIosDevice?'iPhone 实时屏幕镜像':'手机实时屏幕，可点击、滑动和输入'}
+                    onPointerDown={isIosDevice?undefined:handleScreenPointerDown} onPointerMove={isIosDevice?undefined:handleScreenPointerMove}
+                    onPointerUp={isIosDevice?undefined:event=>finishScreenPointer(event)} onPointerCancel={isIosDevice?undefined:event=>finishScreenPointer(event,true)}
+                    onFocus={isIosDevice?undefined:()=>screenKeyboardRef.current?.focus({preventScroll:true})}
                     onAnimationEnd={event=>{if(event.animationName==='device-screen-reveal'){window.clearTimeout(screenRevealTimerRef.current);screenRevealTimerRef.current=0;setScreenRevealState('revealed')}}}
                     onContextMenu={event=>event.preventDefault()}/>
-                  <textarea ref={screenKeyboardRef} className="device-screen-keyboard" aria-label="手机键盘输入"
+                  {!isIosDevice&&<textarea ref={screenKeyboardRef} className="device-screen-keyboard" aria-label="手机键盘输入"
                     autoCapitalize="off" autoCorrect="off" spellCheck={false}
-                    onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>
+                    onInput={handleScreenTextInput} onKeyDown={handleScreenKeyDown}/>}
                   {(screenRevealState==='waiting'||!!screenMirror.error)&&<div className={`device-screen-placeholder${screenMirror.error?' error':''}`}>
-                    {screenMirror.error?<Monitor size={28}/>:<Loading size="panel"/>}
-                    <b>{!selectedDevice?'等待设备连接':screenMirror.error?'实时画面连接失败':'正在连接手机画面'}</b>
-                    <span title={screenMirrorMessage}>{!selectedDevice?'连接 Android 设备后将自动显示实时画面':screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
+                    {screenMirror.error?<Monitor size={28}/>:isIosDevice?<Smartphone size={28}/>:<Loading size="panel"/>}
+                    <b>{!selectedDevice?'等待设备连接':screenMirror.error?(isIosDevice?'AirPlay 投屏不可用':'实时画面连接失败'):isIosDevice?(deviceReady?'等待 iPhone 屏幕镜像':'等待信任此电脑'):'正在连接手机画面'}</b>
+                    <span title={screenMirrorMessage}>{!selectedDevice?'连接 Android 或 iPhone 设备后显示':screenMirror.error?screenMirrorMessage:isIosDevice?(deviceReady?`请在 iPhone 控制中心点「屏幕镜像」→ 选择「${screenMirror.device_name||'Iris'}」（需同一局域网）`:(selectedDevice?.state_message||'请在 iPhone 上解锁并点击「信任此电脑」')):screenMirrorMessage||'请保持手机解锁并允许 USB 调试'}</span>
                   </div>}
                 </div>
               </div>
@@ -4600,26 +4749,26 @@ export default function App() {
                   </div>
                 </div>
                 <div ref={deviceSelectRef} className={`device-select${deviceMenuOpen?' open':''}`}>
-                  <button data-control="dropdown" type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择 Android 设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${androidDeviceStateLabel[selectedDevice.state] || '设备异常'}` : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'暂无设备'}</span><ChevronDown size={15}/></button>
-                  {deviceMenuOpen&&<div data-control="dropdownPopup" className="device-select-menu" data-scene-region="overlay" data-scene-key="phone-device-menu" role="listbox" aria-label="Android 设备列表">{androidDevices.map(device=><button data-control="dropdownOption" type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
+                  <button data-control="dropdown" type="button" className="device-select-trigger" disabled={deviceLoading||!androidDevices.length||monitorBusy} aria-label="选择设备" aria-haspopup="listbox" aria-expanded={deviceMenuOpen} onClick={()=>setDeviceMenuOpen(open=>!open)}><span>{selectedDevice ? `${selectedDevice.model||selectedDevice.serial} · ${androidDeviceStateLabel[selectedDevice.state] || '设备异常'}` : deviceError?'设备检测异常':!deviceDiscoveryReady?'正在检测设备':'暂无设备'}</span><ChevronDown size={15}/></button>
+                  {deviceMenuOpen&&<div data-control="dropdownPopup" className="device-select-menu" data-scene-region="overlay" data-scene-key="phone-device-menu" role="listbox" aria-label="设备列表">{androidDevices.map(device=><button data-control="dropdownOption" type="button" role="option" aria-selected={device.serial===selectedDeviceSerial} className={device.serial===selectedDeviceSerial?'selected':''} key={device.serial} onClick={()=>{setDeviceMenuOpen(false);selectedDeviceSerialRef.current=device.serial;setSelectedDeviceSerial(device.serial);void refreshAndroidDevices(true)}}><span><b>{device.model||device.serial}</b><small>{device.platform==='ios'?'[iOS] ':'[Android] '}{device.serial}</small></span>{device.serial===selectedDeviceSerial?<Check size={15}/>:<i className={device.state==='device'?'online':''}/>}</button>)}</div>}
                 </div>
                 <Button variant="icon" className="icon-btn device-refresh" type="button" title="刷新设备" aria-label="刷新设备" disabled={deviceLoading} onClick={()=>void refreshAndroidDevices()} busy={deviceLoading} icon={<RefreshCw size={16}/>}/>
               </div>}
           packages={<ReleasePackageCard model={releasePackages} selectedDevice={selectedDevice} deviceReady={deviceReady}/>}
           notice={<>{deviceError&&<div className="device-alert" data-scene-region="toolbar" data-scene-key="phone-alert"><Terminal size={17}/><span>{deviceError}</span></div>}
-              {!deviceError&&!selectedDevice&&<div className="device-empty" data-scene-region="panel" data-scene-key="phone-empty" data-scene-decoration="edge"><Smartphone size={30}/><b>{deviceDiscoveryReady?'未发现 Android 设备':'正在检测 Android 设备'}</b><span>{deviceDiscoveryReady?'连接手机并开启 USB 调试后刷新':'正在读取已连接的手机，请稍候'}</span></div>}
+              {!deviceError&&!selectedDevice&&<div className="device-empty" data-scene-region="panel" data-scene-key="phone-empty" data-scene-decoration="edge"><Smartphone size={30}/><b>{deviceDiscoveryReady?'未发现手机设备':'正在检测手机设备'}</b><span>{deviceDiscoveryReady?(iosPatchStatus.installed?'连接 Android（开启 USB 调试）或 iPhone（信任此电脑）后刷新':'连接 Android 设备（开启 USB 调试）后刷新'):'正在读取已连接的手机，请稍候'}</span></div>}
             </>}
           monitor={selectedDevice&&<section data-control="card" className={`device-action-panel device-monitor-panel${monitorState.active?' active':''}`} data-scene-region="panel" data-scene-key="phone-monitor" data-scene-decoration="edge">
                 <div className={assetsEnabled?'device-manual-tools':'device-action-compact'}>
                   {assetsEnabled?<>
                   <Button busy={manualScreenBusy} disabled={!deviceReady||!manualRevision} onClick={toggleManualScreen}
-                    icon={<Smartphone size={15}/>}>{(config.separate_screen_mode?manualExternalActive:embeddedRequested)?'停止投屏':'开始投屏'}</Button>
+                    icon={<Smartphone size={15}/>}>{(config.separate_screen_mode?(isIosDevice?!!iosScreenWindowIdRef.current:manualExternalActive):embeddedRequested)?'停止投屏':'开始投屏'}</Button>
                   <Button busy={monitorBusy} disabled={!deviceReady||!manualRevision||monitorState.stopping||(monitorState.active&&monitorState.device!==selectedDeviceSerial)}
                     aria-label={monitorState.active?'停止监听':'开始监听'} onClick={toggleManualMonitor} icon={<Radio size={15}/>}>
                     {!monitorState.active?'开始监听':monitorState.device!==selectedDeviceSerial?'其他设备监听中':
                       <>停止监听 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>}
                   </Button>
-                  </>:<div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:'设备连接后自动开始常驻抓取'}</small></div></div>}
+                  </>:<div className="device-action-label"><span><Radio size={18}/></span><div className="device-action-copy"><b className="df-feature-title-text">手机监听</b><small>{monitorState.active?<>常驻抓取 <MonitorElapsed monitor={monitorState} visible={devicePageVisible}/></>:isIosDevice?(deviceReady?(screenMirror.ready?'正在同步启动日志与录屏...':'等待屏幕镜像，连接后自动同步抓取'):'请先在 iPhone 上信任此电脑'):'设备连接后自动开始常驻抓取'}</small></div></div>}
                   {(!assetsEnabled||monitorState.active)&&<Button busy={monitorBusy||openingMonitor} variant="confirm" className="primary" type="button" disabled={monitorBusy||!monitorState.active||(assetsEnabled&&monitorState.device!==selectedDeviceSerial)} onClick={requestPhoneMonitorSubmission} icon={<Sparkles size={15}/>}>{monitorBusy?'处理中':'AI 一键提单'}</Button>}
                 </div>
               </section>}
@@ -4669,7 +4818,7 @@ export default function App() {
               </section>}
         />}
 
-                    <Suspense fallback={<PageLoading/>}>{tab==='settings'&&<SettingsView model={{applyingThemeId,deletingThemeId,deleteImportedTheme,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh}} />}</Suspense>
+                    <Suspense fallback={<PageLoading/>}>{tab==='settings'&&<SettingsView model={{applyingThemeId,deletingThemeId,deleteImportedTheme,aiTemplateAction,sceneThemeBusy,onlineThemes,selectSceneThemeCard,appliedTheme:activeTheme,appliedScene:sceneTheme,settingsSection, setSettingsSection, config, separateScreenBusy, changeSeparateScreenMode, changeTheme, updateFontSetting, formatFileSize, saveConfig, hotkeyField, chooseScreenshotOutputDir, zentaoConfigExpanded, setZentaoConfigExpanded, zentaoConnection, zentaoLoading, zentaoPasswordVisible, setZentaoPasswordVisible, zentaoConfig, zentaoBusy, updateZentaoConfig, zentaoStatus, validateZentaoConfig, saveZentaoConfig, submissionRecordingRadiusOptions, normalizeSubmissionRecordingRadius, submissionEchoBusy, changeSubmissionEcho, aiTemplateBusy, aiPromptTemplates, aiTemplateEditorId, addAiPromptTemplate, selectAiTemplateEditor, aiTemplateDraftName, setAiTemplateDraftName, aiTemplateDraftPrompt, setAiTemplateDraftPrompt, deleteAiPromptTemplate, saveAiPromptTemplate, call, setConfig, showToast, formatEndpointHost, debugVersionDraft, setDebugVersionDraft, saveDebugVersion, disableDebugMode, updatePreviewEnabled, changeUpdatePreview, openEnvironmentDialog, setCacheClearDialog, updateState, runUpdateAction, debugUnlockClicksRef, refreshReleasePackages:releasePackages.refresh, iosPatchStatus, iosPatchBusy, installIosPatch, uninstallIosPatch}} />}</Suspense>
 
        </main>
        </div>
@@ -4693,7 +4842,8 @@ export default function App() {
     {(logRecordsDialog||!!noTicketDetail)&&<DeviceLogDialogs model={{logRecordsDialog, activeTheme, activeThemeAccent, styleVariables, logRecordsBusy, setLogRecordsDialog, allLogRecordsSelected, selectableLogRecords, toggleAllLogRecords, selectedLogRecordIds, deleteSelectedLogRecords, selectedDevice, selectedDeviceSerial, deviceLogRecords, logRecordsLoading, androidLogApps, submissionTaskByRecordId, toggleLogRecord, noTicketDetail, setNoTicketDetail, call, analyzeDeviceLogRecord, formatElapsed, formatFileSize, openSubmissionDecision, refreshSubmissionTask, submissionRefreshBusy, standalone:deviceLogsWindow, beginDialogDrag, closeRecordsWindow:()=>void closeNativeDialog({action:'closed'}), minimizeRecordsWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {submissionDecisionDialog&&<SubmissionDecisionDialog model={{submissionDecisionDialog, submissionDecisionBusy, closeSubmissionDecision, submissionDecisionSteps, setSubmissionDecisionSteps, submissionDecisionExpectedResult, setSubmissionDecisionExpectedResult, submissionDecisionActualResult, setSubmissionDecisionActualResult, submissionDecisionPreconditionVisible, submissionDecisionTestVersion, setSubmissionDecisionTestVersion, submissionDecisionOsVersion, setSubmissionDecisionOsVersion, submissionDecisionRemark, setSubmissionDecisionRemark, requiresSubmissionConfirmation, submissionDialogBug, confirmSubmissionDecision, call, activeTheme, activeThemeAccent, styleVariables, standalone:submissionDecisionWindow, beginDialogDrag, closeDecisionWindow:()=>void closeNativeDialog({action:'closed'}), minimizeDecisionWindow:()=>void call('minimize_webview_dialog',dialogId)}} />}
     {(!dialogMode||dialogMode==='monitor-confirm'||dialogMode==='monitor-report')&&monitorDialog&&monitorSession&&<MonitorDialog model={{monitorAction,monitorImageRole,dialogMode, monitorDialog, monitorSession, activeTheme, beginDialogDrag, monitorBusy, closeNativeDialog, cancelPhoneMonitorAiReport, monitorDeleteUnusedLogs, setMonitorDeleteUnusedLogs, finishPhoneMonitorWithoutBug, confirmPhoneMonitorBug, monitorPreparingReport, monitorAiSupplement, setMonitorAiSupplement, monitorScreenshotPreview, openSupplementalImagePreview, monitorPreviewSegment, monitorPreviewMounted, monitorPreviewRef, monitorFrames, monitorPreviewState, monitorTemplateSelectRef, monitorTemplateMenuOpen, setMonitorTemplateMenuOpen, linkedReview, monitorAiTemplate, aiPromptTemplates, setMonitorAiTemplateId, setMonitorSystemPromptDraft, monitorRestoredSystemPromptRef, rememberLastAiTemplate, aiTemplateBusy, monitorSystemPromptDraft, saveMonitorSystemPrompt, pasteMonitorSupplementalImages, monitorExpectedImages, monitorImagePasting, chooseMonitorSupplementalImages, monitorSupplementalImages, setMonitorSupplementalImages, monitorActualImages, monitorIncludeDefectFrame, setMonitorIncludeDefectFrame, monitorActualImageCount, monitorActualImagesMissing, currentMonitorDefectFrame, formatPreciseElapsed, openMonitorFrameInViewer, monitorTimelineMax, monitorDefectSecond, rangeProgressStyle, beginMonitorTimelineInteraction, setMonitorTimelinePosition, updateMonitorTimelinePreview, monitorTimelineInteractingRef, monitorAnalysisRecordId, submitPhoneMonitorAiAnalysis, monitorPreconditionVisible, monitorPreconditionTestVersion, setMonitorPreconditionTestVersion, monitorPreconditionOsVersion, setMonitorPreconditionOsVersion}} />}
-    {(cacheClearDialog||clipboardClearDialog||clipboardClearWindow||environmentDialog||!!updateDialog)&&<SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog:clipboardClearDialog||clipboardClearWindow, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, clipboardClearStandalone:clipboardClearWindow, beginDialogDrag, closeClipboardClear, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart}} />}
+    {iosScreenWindow&&<IosScreenWindow model={{serial:selectedDeviceSerial, deviceName:dialogDeviceName, initialState:iosScreenInitialState, beginDialogDrag, minimizeWindow:()=>void call('minimize_webview_dialog',dialogId), closeWindow:()=>void closeNativeDialog({action:'closed'})}} />}
+    {(cacheClearDialog||clipboardClearDialog||clipboardClearWindow||environmentDialog||!!updateDialog)&&<SystemDialogs model={{cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog:clipboardClearDialog||clipboardClearWindow, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, clipboardClearStandalone:clipboardClearWindow, beginDialogDrag, closeClipboardClear, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, uninstallEnvironmentIosPatch, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart}} />}
     </Suspense>
     {submissionNotice&&<div className="submission-front-notice" role="alert" aria-live="assertive">
       <CircleAlert size={18}/><div><b>提单失败</b><span>{submissionNotice}</span></div><Button variant="icon" type="button" title="关闭提示" aria-label="关闭提单失败提示" onClick={()=>setSubmissionNotice('')}><X size={15}/></Button>

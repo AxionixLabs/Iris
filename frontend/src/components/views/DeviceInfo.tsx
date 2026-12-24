@@ -56,19 +56,21 @@ function Details({device,apps}:{device:AndroidDevice;apps:AndroidLogApp[]}) {
     })
     return ()=>{active=false}
   },[device.serial])
+  const isIos=device.platform==='ios'
   const serial=device.hardware_serial||(!device.serial.includes(':')?device.serial:'')
   const pending=device.system_version===undefined
   const app=info?.foreground_app
   return <>
     <dl className="df-feature-body-text">
-      <div className="device-info-row"><dt>安卓版本</dt><dd>{device.android_version||(pending?<Loading size="compact" label="读取中"/>:'暂不可用')}</dd></div>
-      <div className="device-info-row"><dt>系统版本</dt><dd>{pending?<Loading size="compact" label="读取中"/>:device.system_version||'暂不可用'}</dd></div>
+      <div className="device-info-row"><dt>{isIos?'iOS 版本':'安卓版本'}</dt><dd>{device.android_version||(pending?<Loading size="compact" label="读取中"/>:'暂不可用')}</dd></div>
+      <div className="device-info-row"><dt>{isIos?'内部版本':'系统版本'}</dt><dd>{pending?<Loading size="compact" label="读取中"/>:device.system_version||'暂不可用'}</dd></div>
       {serial?<Identifier label="序列号" value={serial}/>:<div className="device-info-row"><dt>序列号</dt><dd>{pending?<Loading size="compact" label="读取中"/>:'暂不可用'}</dd></div>}
+      {isIos&&device.serial&&device.serial!==serial&&<Identifier label="UDID" value={device.serial}/>}
       <div className="device-info-row"><dt>测试应用</dt><dd>
         {app?<span title={app.package}>
           {apps.find(item=>item.package===app.package)?.name||app.package}
           {app.version&&' '+app.version}
-        </span>:!info?<Loading size="compact" label="读取中"/>:app===null?'前台无 NEEWER 应用':'暂不可用'}
+        </span>:!info?<Loading size="compact" label="读取中"/>:app===null?(isIos?'未检测到 NEEWER 应用':'前台无 NEEWER 应用'):'暂不可用'}
       </dd></div>
       {imeis?.length?imeis.map((value,i)=><Identifier key={value} privateValue
         label={imeis.length>1?'IMEI '+(i+1):'IMEI'} value={value}/>)
