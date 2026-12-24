@@ -101,6 +101,7 @@ namespace Iris.Native
         private readonly AdbDeviceManager deviceManager;
         private readonly IosDeviceManager iosDeviceManager;
         private readonly IosPatchService iosPatchService;
+        private readonly ManagedToolPackService managedTools;
         private readonly WindowsHotspotService hotspotService = new WindowsHotspotService();
         private readonly DeviceTaskStatePublisher taskStatePublisher;
         private string iosLogOnlySerial = "";
@@ -154,6 +155,7 @@ namespace Iris.Native
             phoneMonitor.StateChanged += QueueTaskStateChanged;
             deviceManager = new AdbDeviceManager(EnsureAdb, TrackChildProcess);
             iosPatchService = new IosPatchService(localDataDirectory);
+            managedTools = new ManagedToolPackService(localDataDirectory);
             iosDeviceManager = new IosDeviceManager();
             taskStatePublisher = new DeviceTaskStatePublisher(ReadTaskState, delegate(Dictionary<string, object> state)
             {
@@ -925,14 +927,18 @@ namespace Iris.Native
                 scrcpyPath = currentScrcpy;
             }
             string ffmpeg = phoneMonitor.FindFfmpeg();
+            bool scrcpyManaged = managedTools.IsManagedPath("scrcpy", currentScrcpy);
+            string scrcpyVersion = scrcpyManaged ? managedTools.ReadInstalledVersion("scrcpy") : "";
+            bool ffmpegManaged = managedTools.IsManagedPath("ffmpeg", ffmpeg);
+            string ffmpegVersion = ffmpegManaged ? managedTools.ReadInstalledVersion("ffmpeg") : "";
             bool iosPatchInstalled = iosPatchService.IsInstalled;
             string iosPatchExe = iosPatchService.FindExecutable();
             string iosPatchVersion = iosPatchInstalled ? iosPatchService.ReadInstalledVersion() : "";
             List<object> tools = new List<object>
             {
                 EnvironmentToolState("adb", "ADB", currentAdb),
-                EnvironmentToolState("scrcpy", "scrcpy", currentScrcpy),
-                EnvironmentToolState("ffmpeg", "FFmpeg", ffmpeg),
+                EnvironmentToolState("scrcpy", "scrcpy", currentScrcpy, scrcpyManaged, scrcpyVersion),
+                EnvironmentToolState("ffmpeg", "FFmpeg", ffmpeg, ffmpegManaged, ffmpegVersion),
                 new Dictionary<string, object>
                 {
                     { "key", "ios_patch" },
@@ -1080,11 +1086,33 @@ namespace Iris.Native
             }
             string packageId = toolProvider.PackageName(tool);
             if (packageId.Length == 0) return Result(false, "不支持的环境工具");
+
+            string existing = tool == "scrcpy" ? toolProvider.FindScrcpy() : toolProvider.FindFfmpeg();
+            if (existing.Length > 0) return Result(true, "工具已经安装", existing);
+
+            if (ManagedToolPackService.IsSupportedTool(tool))
+            {
+                bool sourceUnavailable;
+                Dictionary<string, object> managedResult = managedTools.Install(tool, delegate
+                {
+                    StopTasksUsingManagedTool(tool);
+                }, out sourceUnavailable);
+                if (JsonUtil.BoolValue(managedResult.ContainsKey("ok") ? managedResult["ok"] : null, false))
+                {
+                    InvalidateToolPathCache();
+                    OnDeviceSnapshotChanged(deviceManager.Current);
+                    QueueDeviceReconciliation();
+                    QueueTaskStateChanged();
+                    return managedResult;
+                }
+                if (!sourceUnavailable || !toolProvider.InstallerAvailable)
+                    return managedResult;
+            }
+
             lock (gate)
             {
-                string existing = tool == "adb" ? toolProvider.FindAdb() :
-                    tool == "scrcpy" ? toolProvider.FindScrcpy() : toolProvider.FindFfmpeg();
-                if (existing.Length > 0) return Result(true, "工具已经安装", existing);
+                string recheck = tool == "scrcpy" ? toolProvider.FindScrcpy() : toolProvider.FindFfmpeg();
+                if (recheck.Length > 0) return Result(true, "工具已经安装", recheck);
                 if (!toolProvider.InstallerAvailable)
                     return Result(false, toolProvider.InstallerUnavailableMessage);
                 try
@@ -1097,6 +1125,71 @@ namespace Iris.Native
                 catch (Exception exception)
                 {
                     return Result(false, "无法打开安装命令行：" + exception.Message);
+                }
+            }
+        }
+
+        internal Dictionary<string, object> UninstallEnvironmentTool(string tool)
+        {
+            tool = (tool ?? "").Trim().ToLowerInvariant();
+            if (tool == "ios_patch" || tool == "ios_airplay")
+                return UninstallIosPatch();
+            if (!ManagedToolPackService.IsSupportedTool(tool))
+                return Result(false, "不支持卸载该环境工具");
+            if (!managedTools.IsInstalled(tool))
+                return Result(false, "当前工具为系统已有安装，不支持从 Iris 卸载");
+
+            Dictionary<string, object> result = managedTools.Uninstall(tool, delegate
+            {
+                StopTasksUsingManagedTool(tool);
+            });
+            if (JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
+            {
+                InvalidateToolPathCache();
+                OnDeviceSnapshotChanged(deviceManager.Current);
+                QueueTaskStateChanged();
+            }
+            return result;
+        }
+
+        private void InvalidateToolPathCache()
+        {
+            lock (toolPathGate)
+            {
+                adbPath = "";
+                scrcpyPath = "";
+            }
+        }
+
+        private void StopTasksUsingManagedTool(string tool)
+        {
+            lock (deviceLifecycleGate)
+            {
+                if (String.Equals(tool, "scrcpy", StringComparison.OrdinalIgnoreCase))
+                {
+                    StopMirrorCore("", true);
+                    StopExternalScrcpyCore(true);
+                    bool stopRec = false;
+                    lock (gate) { stopRec = recordingSerial.Length > 0 && recordingUsesScrcpy; }
+                    if (stopRec)
+                    {
+                        try { StopRecordingCore(); } catch { }
+                    }
+                    Dictionary<string, object> monitor = phoneMonitor.GetState();
+                    string monitorSerial = Value(monitor, "device");
+                    if (JsonUtil.BoolValue(monitor["active"], false) && !IsIosDevice(monitorSerial))
+                    {
+                        try { phoneMonitor.StopForDisconnect(); } catch { }
+                    }
+                }
+                else if (String.Equals(tool, "ffmpeg", StringComparison.OrdinalIgnoreCase))
+                {
+                    Dictionary<string, object> monitor = phoneMonitor.GetState();
+                    if (JsonUtil.BoolValue(monitor["active"], false))
+                    {
+                        try { phoneMonitor.StopForDisconnect(); } catch { }
+                    }
+                    try { phoneMonitor.StopExternalVideoRing(); } catch { }
                 }
             }
         }
@@ -1128,12 +1221,19 @@ namespace Iris.Native
             return Result(true, "测试包安装成功", apkPath);
         }
 
-        private static Dictionary<string, object> EnvironmentToolState(string key, string name, string path)
+        private static Dictionary<string, object> EnvironmentToolState(string key, string name, string path,
+            bool uninstallable = false, string version = "")
         {
+            bool available = !String.IsNullOrWhiteSpace(path);
+            string displayPath = available && !String.IsNullOrWhiteSpace(version)
+                ? "v" + version.Trim() + " · " + path
+                : (path ?? "");
             return new Dictionary<string, object>
             {
-                { "key", key }, { "name", name }, { "available", !String.IsNullOrWhiteSpace(path) },
-                { "path", path ?? "" }, { "installing", false }, { "error", "" }
+                { "key", key }, { "name", name }, { "available", available },
+                { "path", displayPath }, { "installing", false }, { "error", "" },
+                { "uninstallable", available && uninstallable },
+                { "version", version ?? "" }
             };
         }
 

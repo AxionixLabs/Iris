@@ -330,10 +330,14 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       await delay(180)
       return {ok:true,winget_available:true,ios_patch_installed:false,tools:[
         {key:'adb',name:'Android Debug Bridge',available:true,path:'C:\\Android\\adb.exe',installing:false,error:''},
-        {key:'scrcpy',name:'scrcpy',available:true,path:'C:\\Tools\\scrcpy.exe',installing:false,error:''},
-        {key:'ffmpeg',name:'FFmpeg',available:false,path:'',installing:false,error:'演示：尚未安装'},
+        {key:'scrcpy',name:'scrcpy',available:true,path:'v5.0.1 · %LOCALAPPDATA%\\Iris\\Tools\\scrcpy\\scrcpy.exe',installing:false,error:'',uninstallable:true,version:'5.0.1'},
+        {key:'ffmpeg',name:'FFmpeg',available:false,path:'',installing:false,error:'演示：尚未安装',uninstallable:false,version:''},
         {key:'ios_patch',name:'iOS 扩展补丁包',available:false,path:'',installing:false,error:'未安装',uninstallable:false,version:''},
       ]}
+    },
+    async uninstall_environment_tool(tool:string) {
+      await delay(200)
+      return {ok:true,key:tool,message:`演示模式：已卸载 ${tool}`}
     },
     async get_ios_patch_status() {
       await delay(120)

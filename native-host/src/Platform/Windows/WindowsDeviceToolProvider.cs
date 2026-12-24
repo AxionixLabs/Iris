@@ -88,6 +88,9 @@ namespace Iris.Native
             if (!String.IsNullOrWhiteSpace(configured))
                 candidates.Add(Directory.Exists(configured) ? Path.Combine(configured, "scrcpy.exe") : configured);
             AddPathCandidates(candidates, "scrcpy.exe");
+            // 优先使用电脑已有版本；未检测到时再回退到 Iris 从 Z 盘/内网托管下载的副本。
+            if (paths != null && !String.IsNullOrWhiteSpace(paths.LocalDataDirectory))
+                candidates.Add(Path.Combine(paths.LocalDataDirectory, "Tools", "scrcpy", "scrcpy.exe"));
             return candidates.FirstOrDefault(candidate => File.Exists(candidate) &&
                 File.Exists(Path.Combine(Path.GetDirectoryName(candidate), "scrcpy-server"))) ?? "";
         }
@@ -105,6 +108,9 @@ namespace Iris.Native
             if (!String.IsNullOrWhiteSpace(scrcpy))
                 candidates.Add(Path.Combine(Path.GetDirectoryName(scrcpy), "ffmpeg.exe"));
             AddPathCandidates(candidates, "ffmpeg.exe");
+            // 优先使用电脑已有版本；未检测到时再回退到 Iris 从 Z 盘/内网托管下载的副本。
+            if (paths != null && !String.IsNullOrWhiteSpace(paths.LocalDataDirectory))
+                candidates.Add(Path.Combine(paths.LocalDataDirectory, "Tools", "ffmpeg", "ffmpeg.exe"));
             return candidates.FirstOrDefault(File.Exists) ?? "";
         }
 

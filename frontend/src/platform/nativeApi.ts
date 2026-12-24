@@ -68,6 +68,7 @@ type DeviceInfoApi = {
   get_ios_patch_status:(checkRemote?:boolean)=>Promise<import('../domain/types').IosPatchStatus>
   install_ios_patch:()=>Promise<import('../domain/types').IosPatchStatus>
   uninstall_ios_patch:()=>Promise<import('../domain/types').IosPatchStatus>
+  uninstall_environment_tool:(tool:string)=>Promise<{ok:boolean;key?:string;message?:string}>
   get_ios_hotspot_status:(serial:string,autoStart?:boolean)=>Promise<import('../domain/types').IosHotspotStatus>
   set_ios_log_only_mode:(serial:string,enabled?:boolean)=>Promise<{ok:boolean;serial?:string;log_only?:boolean;message?:string;monitor?:import('../domain/types').MonitorTask}>
   copy_device_identifier:(value:string)=>Promise<{ok:boolean}>
