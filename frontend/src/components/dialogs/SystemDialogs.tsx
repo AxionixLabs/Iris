@@ -1,13 +1,13 @@
 /** 系统级确认与状态弹窗集合：清空设备缓存、清空剪贴板、环境依赖检测及应用更新弹窗。 */
 import {useEffect,useState} from 'react'
-import {Loading} from '../controls/Loading'
+import {Loading,Progress} from '../controls/Loading'
 import {Button} from '../controls/Button'
 import { ArrowUpRight, CircleAlert, Download, HardDrive, PackageSearch, RefreshCw, Rocket, ShieldCheck, Smartphone, Terminal, Trash2, Video, X } from '../../themes/icons'
 
 type SystemDialogsModel = Record<string, any>
 
 export function SystemDialogs({model}:{model:SystemDialogsModel}) {
-  const { cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, clipboardClearStandalone, beginDialogDrag, closeClipboardClear, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, installEnvironmentTool, uninstallEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart } = model as any
+  const { cacheClearDialog, cacheClearBusy, setCacheClearDialog, clearDeviceCache, clipboardClearDialog, clipboardClearBusy, setClipboardClearDialog, clearClipboardHistory, clipboardClearStandalone, beginDialogDrag, closeClipboardClear, environmentDialog, activeTheme, activeThemeAccent, styleVariables, setEnvironmentDialog, environmentStatus, environmentLoading, environmentInstallBusy, environmentInstallProgress, installEnvironmentTool, uninstallEnvironmentTool, refreshEnvironmentStatus, updateDialog, updateState, formatFileSize, updateDialogBusy, setUpdateDialog, confirmUpdateDownload, deferPreparedUpdate, applyPreparedUpdate, confirmPreviewRestart } = model as any
   const [confirmUninstallKey, setConfirmUninstallKey] = useState('')
   useEffect(() => { if (!environmentDialog) setConfirmUninstallKey('') }, [environmentDialog])
   const dismissClipboardClear = () => { if (closeClipboardClear) closeClipboardClear(); else setClipboardClearDialog(false) }
@@ -33,19 +33,39 @@ export function SystemDialogs({model}:{model:SystemDialogsModel}) {
         <footer><Button autoFocus variant="cancel" type="button" className="tool" disabled={clipboardClearBusy} onClick={dismissClipboardClear}>取消</Button><Button busy={clipboardClearBusy} variant="deleteConfirm" type="button" className="tool danger-action" disabled={clipboardClearBusy} onClick={()=>void clearClipboardHistory()} icon={<Trash2 size={15}/>}>确认清空</Button></footer>
       </section>
     </div>}
-    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setEnvironmentDialog(false)}}>
+    {environmentDialog&&<div className={`environment-dialog-backdrop themed-dialog-root workflow-dialog-root embedded-dialog-root theme-${activeTheme}`} data-theme-accent={activeThemeAccent.color} style={styleVariables} role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!environmentInstallBusy)setEnvironmentDialog(false)}}>
       <section className="environment-dialog" data-scene-region="overlay" role="dialog" aria-modal="true" aria-labelledby="environment-dialog-title">
-        <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><Button variant="icon" type="button" title="关闭" aria-label="关闭环境检测" onClick={()=>setEnvironmentDialog(false)}><X size={17}/></Button></header>
+        <header><div><PackageSearch size={18}/><div><h2 id="environment-dialog-title">环境检测</h2><span>手机工具运行依赖</span></div></div><Button variant="icon" type="button" title={environmentInstallBusy?'正在处理，请稍候':'关闭'} aria-label="关闭环境检测" disabled={!!environmentInstallBusy} onClick={()=>setEnvironmentDialog(false)}><X size={17}/></Button></header>
         <div className="environment-tool-list">
-          {!environmentStatus.tools.length?<div className="environment-loading">{environmentLoading?<Loading size="panel" label="正在检测环境"/>:<><CircleAlert size={20}/>环境检测不可用</>}</div>:environmentStatus.tools.map((tool:any)=><div className="environment-tool-item" key={tool.key}>
-            <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'||tool.key==='apple_mobile_device'||tool.key==='ios_patch'?<Smartphone size={18}/>:<Video size={18}/>}</span>
-            <div><b>{tool.name}</b><span title={tool.path||tool.error}>{tool.available?tool.path:(tool.error||'未检测到')}</span></div>
-            <em className={tool.available?'available':'missing'}>{tool.available?'已安装':tool.key==='ios_patch'?'未安装':'缺失'}</em>
-            {!tool.available&&tool.key!=='adb'&&<Button busy={environmentInstallBusy===tool.key} variant="confirm" type="button" className="primary environment-install-button" disabled={!!environmentInstallBusy} onClick={()=>void installEnvironmentTool(tool)} icon={tool.key==='ios_patch'||tool.key==='scrcpy'||tool.key==='ffmpeg'||tool.key==='apple_mobile_device'?<Download size={14}/>:<Terminal size={14}/>}>下载</Button>}
-            {tool.available&&tool.uninstallable&&<Button busy={environmentInstallBusy===`${tool.key}:uninstall`} variant={confirmUninstallKey===tool.key?'deleteConfirm':'delete'} type="button" className="tool danger-action environment-install-button" title={confirmUninstallKey===tool.key?`再次点击确认卸载 ${tool.name}`:`卸载 ${tool.name}`} disabled={!!environmentInstallBusy} onClick={async()=>{if(confirmUninstallKey!==tool.key){setConfirmUninstallKey(tool.key);return}await uninstallEnvironmentTool(tool);setConfirmUninstallKey('')}} icon={<Trash2 size={14}/>}>{confirmUninstallKey===tool.key?'确认':'卸载'}</Button>}
-          </div>)}
+          {!environmentStatus.tools.length?<div className="environment-loading">{environmentLoading?<Loading size="panel" label="正在检测环境"/>:<><CircleAlert size={20}/>环境检测不可用</>}</div>:environmentStatus.tools.map((tool:any)=>{
+            const isInstalling = environmentInstallBusy===tool.key
+            const isUninstalling = environmentInstallBusy===`${tool.key}:uninstall`
+            const activeProgress = isInstalling && environmentInstallProgress?.key===tool.key ? environmentInstallProgress : null
+            const progressText = activeProgress
+              ? (activeProgress.phase==='downloading' && activeProgress.total_bytes>0
+                ? `下载中 ${formatFileSize(activeProgress.bytes_received)} / ${formatFileSize(activeProgress.total_bytes)}${activeProgress.progress>=0?` · ${activeProgress.progress}%`:''}`
+                : (activeProgress.message || '正在处理...'))
+              : (isUninstalling ? '正在卸载...' : (tool.available ? tool.path : (tool.error || '未检测到')))
+            const statusText = isInstalling
+              ? (activeProgress?.phase==='downloading' && activeProgress.progress>=0 ? `${activeProgress.progress}%` : '安装中')
+              : isUninstalling ? '卸载中'
+              : tool.available ? '已安装'
+              : tool.key==='ios_patch' ? '未安装' : '缺失'
+            const statusClass = (isInstalling||isUninstalling) ? 'installing' : (tool.available ? 'available' : 'missing')
+            return <div className="environment-tool-item" key={tool.key}>
+              <span className="environment-tool-icon">{tool.key==='adb'?<Terminal size={18}/>:tool.key==='scrcpy'||tool.key==='apple_mobile_device'||tool.key==='ios_patch'?<Smartphone size={18}/>:<Video size={18}/>}</span>
+              <div>
+                <b>{tool.name}</b>
+                <span title={progressText}>{progressText}</span>
+                {isInstalling&&<Progress label={`${tool.name} 下载进度`} value={activeProgress?.phase==='downloading'&&activeProgress.total_bytes>0?activeProgress.progress:undefined}/>}
+              </div>
+              <em className={statusClass}>{statusText}</em>
+              {!tool.available&&tool.key!=='adb'&&<Button busy={isInstalling} variant="confirm" type="button" className="primary environment-install-button" disabled={!!environmentInstallBusy} onClick={()=>void installEnvironmentTool(tool)} icon={tool.key==='ios_patch'||tool.key==='scrcpy'||tool.key==='ffmpeg'||tool.key==='apple_mobile_device'?<Download size={14}/>:<Terminal size={14}/>}>下载</Button>}
+              {tool.available&&tool.uninstallable&&<Button busy={isUninstalling} variant={confirmUninstallKey===tool.key?'deleteConfirm':'delete'} type="button" className="tool danger-action environment-install-button" title={confirmUninstallKey===tool.key?`再次点击确认卸载 ${tool.name}`:`卸载 ${tool.name}`} disabled={!!environmentInstallBusy} onClick={async()=>{if(confirmUninstallKey!==tool.key){setConfirmUninstallKey(tool.key);return}await uninstallEnvironmentTool(tool);setConfirmUninstallKey('')}} icon={<Trash2 size={14}/>}>{confirmUninstallKey===tool.key?'确认':'卸载'}</Button>}
+            </div>
+          })}
         </div>
-        <footer><span className={environmentStatus.winget_available?'available':'missing'}><i/>{environmentStatus.winget_available?'WinGet 可用':'WinGet 不可用'}</span><div><Button busy={environmentLoading} variant="normal" type="button" className="tool" disabled={environmentLoading} onClick={()=>void refreshEnvironmentStatus()} icon={<RefreshCw size={14}/>}>重新检测</Button><Button autoFocus variant="confirm" type="button" className="primary" onClick={()=>setEnvironmentDialog(false)}>完成</Button></div></footer>
+        <footer><span className={environmentInstallBusy?'installing':'available'} title="统一通过内网资源服务获取工具包与驱动"><i/>{environmentInstallBusy?'正在处理，请勿关闭窗口':'内网资源服务'}</span><div><Button busy={environmentLoading} variant="normal" type="button" className="tool" disabled={environmentLoading||!!environmentInstallBusy} onClick={()=>void refreshEnvironmentStatus()} icon={<RefreshCw size={14}/>}>重新检测</Button><Button autoFocus variant="confirm" type="button" className="primary" disabled={!!environmentInstallBusy} onClick={()=>setEnvironmentDialog(false)}>完成</Button></div></footer>
       </section>
     </div>}
     {restartConfirmation&&<div className="update-dialog-backdrop" role="presentation">

@@ -72,6 +72,9 @@ type DeviceInfoApi = {
   get_ios_hotspot_status:(serial:string,autoStart?:boolean)=>Promise<import('../domain/types').IosHotspotStatus>
   set_ios_log_only_mode:(serial:string,enabled?:boolean)=>Promise<{ok:boolean;serial?:string;log_only?:boolean;message?:string;monitor?:import('../domain/types').MonitorTask}>
   copy_device_identifier:(value:string)=>Promise<{ok:boolean}>
+  paste_clipboard_item:(id:string)=>Promise<{ok:boolean;pasted?:boolean;message?:string}>
+  delete_clipboard_item:(id:string)=>Promise<{ok:boolean;message?:string}>
+  hide_clipboard_popup:()=>Promise<{ok:boolean}>
 }
 export type NativeApi = Record<string, (...args:any[]) => Promise<any>> & Partial<DeviceInfoApi & ScreenshotNativeApi & ReleaseNativeApi & WindowTransitionNativeApi & ThemeBundleApi & IrisProjectsApi>
 // 设备提单 RPC 末尾可选布尔参数：传入 false 表示明确忽略默认视频抽帧，原生宿主不得自动补帧兜底。

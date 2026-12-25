@@ -180,7 +180,25 @@ namespace Iris.Native
         internal static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
 
         [DllImport("user32.dll")]
+        internal static extern bool IsWindow(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
         internal static extern bool IsWindowVisible(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        internal static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern uint SendInput(uint nInputs, Input[] pInputs, int cbSize);
+
+        internal const uint INPUT_KEYBOARD = 1;
+        internal const uint KEYEVENTF_KEYUP = 0x0002;
+        internal const ushort VK_CONTROL = 0x11;
+        internal const ushort VK_SHIFT = 0x10;
+        internal const ushort VK_MENU = 0x12;
+        internal const ushort VK_LWIN = 0x5B;
+        internal const ushort VK_RWIN = 0x5C;
+        internal const ushort VK_V = 0x56;
 
         [DllImport("user32.dll")]
         internal static extern bool IsIconic(IntPtr hwnd);
@@ -344,6 +362,43 @@ namespace Iris.Native
             internal int Top;
             internal int Right;
             internal int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct MouseInput
+        {
+            internal int Dx;
+            internal int Dy;
+            internal uint MouseData;
+            internal uint DwFlags;
+            internal uint Time;
+            internal IntPtr DwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct KeyboardInput
+        {
+            internal ushort WVk;
+            internal ushort WScan;
+            internal uint DwFlags;
+            internal uint Time;
+            internal IntPtr DwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        internal struct InputUnion
+        {
+            [FieldOffset(0)]
+            internal MouseInput Mi;
+            [FieldOffset(0)]
+            internal KeyboardInput Ki;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Input
+        {
+            internal uint Type;
+            internal InputUnion U;
         }
 
         /// <summary>

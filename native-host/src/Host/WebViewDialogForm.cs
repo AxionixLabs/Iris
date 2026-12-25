@@ -185,7 +185,12 @@ namespace Iris.Native
                 double newZoom = owner.ResolveUiZoomForScreen(screen, newDpiScale);
                 double newTotalScale = DisplayScale.TotalScale(newDpiScale, newZoom);
                 ApplyUiZoom(newZoom);
-                if (!IsClipboardWindow)
+                if (IsClipboardWindow)
+                {
+                    Bounds = owner.GetClipboardWindowBounds(screen);
+                    browser.Bounds = ClientRectangle;
+                }
+                else
                 {
                     Rectangle area = screen.WorkingArea;
                     int maxWidth = Math.Max(320, area.Width - 40);
@@ -438,7 +443,12 @@ namespace Iris.Native
             Owner = null;
             bool keepTopMost = IsClipboardWindow || IsClipboardClearWindow || IsScreenshotWindow;
             TopMost = keepTopMost;
-            if (IsClipboardWindow) Bounds = owner.GetClipboardWindowBounds();
+            if (IsClipboardWindow)
+            {
+                Bounds = owner.GetClipboardWindowBounds();
+                ApplyUiZoom();
+                browser.Bounds = ClientRectangle;
+            }
             else if (IsScreenshotWindow) Bounds = owner.GetScreenshotWindowBounds();
             else EnsureBoundsOnScreen();
             if (!Visible) Show();

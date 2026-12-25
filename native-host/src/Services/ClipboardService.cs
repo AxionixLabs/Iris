@@ -156,6 +156,24 @@ namespace Iris.Native
         }
 
         /// <summary>
+        /// 删除单条剪贴板历史记录并清理对应的本地图片文件。
+        /// </summary>
+        internal Dictionary<string, object> Delete(string itemId)
+        {
+            if (String.IsNullOrWhiteSpace(itemId)) return Result(false, "记录不存在");
+            lock (gate)
+            {
+                int index = items.FindIndex(candidate => Value(candidate, "id", "") == itemId);
+                if (index < 0) return Result(false, "记录不存在");
+                Dictionary<string, object> target = items[index];
+                items.RemoveAt(index);
+                DeleteImageFiles(target);
+                Save();
+            }
+            return Result(true, "已删除记录");
+        }
+
+        /// <summary>
         /// 清空全部剪贴板历史记录并删除本地缓存的图片文件。
         /// </summary>
         internal Dictionary<string, object> Clear()
@@ -288,6 +306,10 @@ namespace Iris.Native
                 if (File.Exists(previewPath))
                     result["image_url"] = "https://iris-clipboard.local/" +
                         Uri.EscapeDataString(Path.GetFileName(previewPath));
+                string imagePath = Value(item, "image_path", "");
+                if (File.Exists(imagePath))
+                    result["full_image_url"] = "https://iris-clipboard.local/" +
+                        Uri.EscapeDataString(Path.GetFileName(imagePath));
             }
             return result;
         }

@@ -1,4 +1,12 @@
 /* Shared control visuals. Layout stays with each feature; package tokens own states. */
+:where(html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"]) {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+:where(html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"] > svg) {
+  flex:0 0 auto;
+}
 html :is(.app-shell,.themed-dialog-root,.screenshot-overlay) [data-control="button"] {
   border-style:solid;
   border-width:var(--df-control-button-border-width);

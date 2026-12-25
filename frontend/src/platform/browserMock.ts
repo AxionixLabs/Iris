@@ -250,6 +250,13 @@ export const createBrowserMockApi = ():Record<string,(...args:any[])=>Promise<an
       return normalized ? clips.filter(item=>item.text.toLowerCase().includes(normalized)) : [...clips]
     },
     async copy_clipboard_item() { return {ok:true,message:'演示记录已复制'} },
+    async paste_clipboard_item() { return {ok:true,pasted:false,message:'演示记录已复制'} },
+    async delete_clipboard_item(id:string) {
+      const idx = clips.findIndex(item => item.id === id)
+      if (idx >= 0) clips.splice(idx, 1)
+      return {ok:idx >= 0, message:idx >= 0 ? '已删除记录' : '记录不存在'}
+    },
+    async hide_clipboard_popup() { return {ok:true} },
     async clear_clipboard_history() { return {ok:true,message:'演示记录已清空'} },
     async get_android_devices() { await delay(); return {ok:true,devices:[...devices],output_dir:'D:\\Iris Demo'} },
     async get_android_device_info(serial:string) {

@@ -1,7 +1,7 @@
 /** 前端业务领域类型定义：剪贴板、截图、Android 设备、监听任务、提单流水线与 PC 日志等。 */
 
 /** 剪贴板历史条目 */
-export type Clip = { id:string; type?:'text'|'image'; text:string; time:string; image_data?:string; image_url?:string; width?:number; height?:number }
+export type Clip = { id:string; type?:'text'|'image'; text:string; time:string; image_data?:string; image_url?:string; full_image_url?:string; width?:number; height?:number }
 export type Point = { x:number; y:number }
 export type Selection = { x:number; y:number; w:number; h:number }
 /** 截图画布上的标注图形 */

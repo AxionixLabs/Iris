@@ -162,7 +162,8 @@ namespace Iris.Native
             return "";
         }
 
-        internal Dictionary<string, object> Install(string tool, Action beforeReplace, out bool sourceUnavailable)
+        internal Dictionary<string, object> Install(string tool, Action beforeReplace, out bool sourceUnavailable,
+            Action<string, string, long, long, int, string> onProgress = null)
         {
             sourceUnavailable = false;
             ToolSpec spec;
@@ -179,6 +180,7 @@ namespace Iris.Native
             string backupDir = "";
             try
             {
+                ReportProgress(onProgress, spec.Key, "resolving", 0, 0, -1, "正在获取内网工具索引...");
                 RemoteToolInfo remote;
                 string resolveError;
                 bool httpUnreachable;
@@ -194,8 +196,9 @@ namespace Iris.Native
 
                 long actualSize;
                 string actualSha256;
-                DownloadToFileAndHash(remote, tempZipPath, out actualSize, out actualSha256);
+                DownloadToFileAndHash(remote, tempZipPath, out actualSize, out actualSha256, onProgress);
 
+                ReportProgress(onProgress, spec.Key, "verifying", actualSize, actualSize, 100, "正在校验文件完整性...");
                 if (actualSize <= 0)
                     return Fail("下载的 " + spec.DisplayName + " 工具包为空");
                 if (actualSize > MaxPackageBytes)
@@ -206,6 +209,7 @@ namespace Iris.Native
                     !String.Equals(actualSha256, remote.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
                     return Fail(spec.DisplayName + " 工具包 SHA-256 校验失败，请确认文件完整后重试");
 
+                ReportProgress(onProgress, spec.Key, "extracting", actualSize, actualSize, 100, "正在解压并部署...");
                 stagingDir = Path.Combine(toolsRoot, spec.FolderName + ".staging." + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(stagingDir);
                 ExtractZipSafely(tempZipPath, stagingDir);
@@ -277,7 +281,8 @@ namespace Iris.Native
         /// <summary>
         /// 从内网服务器下载带苹果官方签名的 AppleMobileDeviceSupport64.msi，校验大小、SHA-256 与签名后以被动模式调用 msiexec 安装。
         /// </summary>
-        internal Dictionary<string, object> InstallAppleMobileDeviceDriver(out bool sourceUnavailable)
+        internal Dictionary<string, object> InstallAppleMobileDeviceDriver(out bool sourceUnavailable,
+            Action<string, string, long, long, int, string> onProgress = null)
         {
             sourceUnavailable = false;
             lock (gate)
@@ -289,6 +294,7 @@ namespace Iris.Native
             string tempMsiPath = "";
             try
             {
+                ReportProgress(onProgress, AppleDriverSpec.Key, "resolving", 0, 0, -1, "正在获取内网驱动索引...");
                 RemoteToolInfo remote;
                 string resolveError;
                 bool httpUnreachable;
@@ -304,8 +310,9 @@ namespace Iris.Native
 
                 long actualSize;
                 string actualSha256;
-                DownloadToFileAndHash(remote, tempMsiPath, out actualSize, out actualSha256);
+                DownloadToFileAndHash(remote, tempMsiPath, out actualSize, out actualSha256, onProgress);
 
+                ReportProgress(onProgress, AppleDriverSpec.Key, "verifying", actualSize, actualSize, 100, "正在校验苹果数字签名与完整性...");
                 if (actualSize <= 0)
                     return Fail("下载的 Apple USB 驱动安装包为空");
                 if (actualSize > MaxPackageBytes)
@@ -320,6 +327,7 @@ namespace Iris.Native
                 if (!VerifyAppleCodeSignature(tempMsiPath, out signerError))
                     return Fail("Apple USB 驱动数字签名校验未通过：" + signerError);
 
+                ReportProgress(onProgress, AppleDriverSpec.Key, "installing", actualSize, actualSize, 100, "正在调用 Windows 安装程序（请在弹框确认权限）...");
                 NativeLog.Write("apple driver msi verified version=" + remote.Version + " size=" + actualSize + " launching msiexec");
                 ProcessStartInfo psi = new ProcessStartInfo
                 {
@@ -615,7 +623,16 @@ namespace Iris.Native
             return true;
         }
 
-        private static void DownloadToFileAndHash(RemoteToolInfo remote, string destinationPath, out long totalBytes, out string sha256Hex)
+        private static void ReportProgress(Action<string, string, long, long, int, string> onProgress,
+            string key, string phase, long bytesReceived, long totalBytes, int percent, string message)
+        {
+            if (onProgress == null) return;
+            try { onProgress(key, phase, bytesReceived, totalBytes, percent, message ?? ""); }
+            catch { }
+        }
+
+        private static void DownloadToFileAndHash(RemoteToolInfo remote, string destinationPath, out long totalBytes, out string sha256Hex,
+            Action<string, string, long, long, int, string> onProgress = null)
         {
             totalBytes = 0;
             using (SHA256 sha = SHA256.Create())
@@ -632,17 +649,22 @@ namespace Iris.Native
                 using (Stream input = resp.GetResponseStream())
                 {
                     if (input == null) throw new IOException("下载响应流为空");
-                    CopyAndHash(input, output, sha, buffer, out totalBytes);
+                    long expectedTotal = resp.ContentLength > 0 ? resp.ContentLength : remote.Size;
+                    ReportProgress(onProgress, remote.Key, "downloading", 0, expectedTotal, expectedTotal > 0 ? 0 : -1, "正在下载...");
+                    CopyAndHash(input, output, sha, buffer, out totalBytes, expectedTotal, remote.Key, onProgress);
                 }
                 sha.TransformFinalBlock(new byte[0], 0, 0);
                 sha256Hex = BytesToLowerHex(sha.Hash);
             }
         }
 
-        private static void CopyAndHash(Stream input, Stream output, SHA256 sha, byte[] buffer, out long totalBytes)
+        private static void CopyAndHash(Stream input, Stream output, SHA256 sha, byte[] buffer, out long totalBytes,
+            long expectedTotal, string toolKey, Action<string, string, long, long, int, string> onProgress)
         {
             totalBytes = 0;
             int read;
+            Stopwatch throttle = Stopwatch.StartNew();
+            int lastPercent = -2;
             while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
             {
                 totalBytes += read;
@@ -650,8 +672,23 @@ namespace Iris.Native
                     throw new InvalidDataException("工具包大小超过限制");
                 sha.TransformBlock(buffer, 0, read, null, 0);
                 output.Write(buffer, 0, read);
+                if (onProgress != null && throttle.ElapsedMilliseconds >= 100)
+                {
+                    int percent = expectedTotal > 0 ? (int)Math.Min(100, (totalBytes * 100L) / expectedTotal) : -1;
+                    if (percent != lastPercent || throttle.ElapsedMilliseconds >= 250)
+                    {
+                        lastPercent = percent;
+                        throttle.Restart();
+                        ReportProgress(onProgress, toolKey, "downloading", totalBytes, expectedTotal, percent, "正在下载...");
+                    }
+                }
             }
             output.Flush();
+            if (onProgress != null)
+            {
+                long finalTotal = expectedTotal > 0 ? expectedTotal : totalBytes;
+                ReportProgress(onProgress, toolKey, "downloading", totalBytes, finalTotal, 100, "下载完成");
+            }
         }
 
         private static void ExtractZipSafely(string zipPath, string destinationDir)

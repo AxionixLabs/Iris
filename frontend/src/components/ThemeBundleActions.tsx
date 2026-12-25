@@ -19,7 +19,7 @@ export function ThemeBundleActions({themeId}:{themeId:string}){
   }catch(error){setMessage(String(error instanceof Error?error.message:error))}finally{setAction(null)}
  }
  return <div className="setting-row"><div><b>主题包</b><span>{message||'仅导入可信来源的 .iristheme，主题可以包含场景脚本'}</span></div><div className="theme-switch">
-  <Button variant="normal" disabled={!!action} busy={action==='import'} icon={<Download size={14}/>} onClick={()=>void run(true)}>导入主题包</Button>
-  <Button variant="normal" disabled={!!action} busy={action==='export'} icon={<Save size={14}/>} onClick={()=>void run(false)}>导出当前主题包</Button>
+  <Button variant="normal" className="tool" disabled={!!action} busy={action==='import'} icon={<Download size={14}/>} onClick={()=>void run(true)}>导入主题包</Button>
+  <Button variant="normal" className="tool" disabled={!!action} busy={action==='export'} icon={<Save size={14}/>} onClick={()=>void run(false)}>导出当前主题包</Button>
  </div></div>
 }

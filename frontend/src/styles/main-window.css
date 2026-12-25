@@ -75,7 +75,7 @@
   .device-workspace.separate-screen .device-tools-controls{height:auto;overflow:visible}
   .device-workspace.separate-screen .device-operation-panel{flex:none;min-height:128px;height:auto;overflow:visible;grid-template-rows:auto auto}
   .device-workspace.separate-screen .device-operation-list{overflow:visible}
-  .device-workspace .device-selector-bar{grid-template-columns:minmax(0,1fr) 34px}
+  .device-workspace .device-selector-bar{grid-template-columns:minmax(0,1fr) auto}
   .device-workspace .device-selector-identity{grid-column:1/-1}
   .device-workspace .device-select{grid-column:1}
 }

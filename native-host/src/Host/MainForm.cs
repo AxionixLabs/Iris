@@ -42,6 +42,31 @@ namespace Iris.Native
         private const int AetherPreferredViewportWidth = 1280;
         private const string AetherUrl = "http://192.168.2.85/#jobs";
         // 提单请求已将缺陷帧上传至服务端；一旦请求被受理，供系统查看器使用的本地快照即可删除。
+        private static readonly HashSet<string> BackgroundRpcMethods = new HashSet<string>(new[]
+        {
+            "validate_zentao_config", "save_zentao_config", "install_environment_tool",
+            "uninstall_environment_tool", "get_ios_patch_status", "install_ios_patch", "uninstall_ios_patch",
+            "get_ios_hotspot_status", "set_ios_log_only_mode",
+            "stage_submission_image", "discard_staged_submission_image",
+            "save_screenshot", "copy_screenshot", "get_android_devices", "get_device_tool_state",
+            "get_environment_status", "start_external_scrcpy", "stop_external_scrcpy",
+            "get_screenshot_history", "get_screenshot_history_item", "delete_screenshot_history",
+            "get_pc_app_status", "get_pc_app_details", "get_pc_log_files", "preview_pc_log_excerpt",
+            "submit_pc_log_analysis", "get_pc_log_analysis", "get_iris_projects",
+            "get_pc_zentao_products", "get_pc_zentao_users", "reanalyze_pc_log_analysis",
+            "confirm_pc_log_analysis", "start_android_monitor", "get_theme_packages",
+            "get_online_themes", "install_online_theme", "check_for_update",
+            "get_release_latest", "get_release_history", "get_release_detail",
+            "get_release_download_state", "download_release", "install_release",
+            "check_zentao_session", "reconnect_zentao_session", "device_asset_request",
+            "get_android_device_info", "get_android_device_imeis", "get_android_submission_precondition",
+            "get_android_log_apps", "get_android_log_records", "delete_android_log_records",
+            "clear_device_cache", "open_monitor_frame", "open_submission_image",
+            "prepare_android_log_record_analysis", "toggle_android_screen_power",
+            "submit_android_monitor_ai_analysis", "submit_android_log_record_ai_analysis",
+            "submit_screenshot_ai_analysis", "get_android_monitor_analysis",
+            "confirm_android_monitor_analysis", "confirm_android_monitor_bug", "stop_android_monitor"
+        }, StringComparer.Ordinal);
         private static readonly HashSet<string> SubmissionMethods = new HashSet<string>(StringComparer.Ordinal)
         {
             "submit_android_monitor_ai_analysis",
@@ -130,6 +155,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         private long windowVisibilityRevision;
         private bool quitting;
         private bool clipboardListenerRegistered;
+        private IntPtr clipboardReturnWindow = IntPtr.Zero;
         private bool screenshotActive;
         private Dictionary<string, object> pendingScreenshot;
         private ScreenshotCapture pendingScreenshotCapture;
@@ -210,6 +236,13 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             devices.RecordingInterrupted += OnRecordingInterrupted;
             devices.DeviceConnectionChanged += NotifyDeviceConnectionState;
             devices.DeviceRecordingStarted += OnDeviceRecordingStarted;
+            devices.EnvironmentInstallProgress += delegate(Dictionary<string, object> progress)
+            {
+                if (progress == null) return;
+                Dictionary<string, object> payload = new Dictionary<string, object>(progress);
+                payload["kind"] = "environment-install-progress";
+                PostScreenMirrorMessage(payload);
+            };
             devices.DevicesChanged += delegate(Dictionary<string, object> message)
             {
                 message["kind"] = "android-devices-changed";
@@ -1472,64 +1505,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             try
             {
                 response["ok"] = true;
-                bool runInBackground = String.Equals(method, "validate_zentao_config", StringComparison.Ordinal) ||
-                    String.Equals(method, "save_zentao_config", StringComparison.Ordinal) ||
-                    String.Equals(method, "install_environment_tool", StringComparison.Ordinal) ||
-                    String.Equals(method, "stage_submission_image", StringComparison.Ordinal) ||
-                    String.Equals(method, "discard_staged_submission_image", StringComparison.Ordinal) ||
-                    String.Equals(method, "save_screenshot", StringComparison.Ordinal) ||
-                    String.Equals(method, "copy_screenshot", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_devices", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_device_tool_state", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_environment_status", StringComparison.Ordinal) ||
-                    String.Equals(method, "start_external_scrcpy", StringComparison.Ordinal) ||
-                    String.Equals(method, "stop_external_scrcpy", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_screenshot_history", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_screenshot_history_item", StringComparison.Ordinal) ||
-                    String.Equals(method, "delete_screenshot_history", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_pc_app_status", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_pc_app_details", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_pc_log_files", StringComparison.Ordinal) ||
-                    String.Equals(method, "preview_pc_log_excerpt", StringComparison.Ordinal) ||
-                    String.Equals(method, "submit_pc_log_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_pc_log_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_iris_projects", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_pc_zentao_products", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_pc_zentao_users", StringComparison.Ordinal) ||
-                    String.Equals(method, "reanalyze_pc_log_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "confirm_pc_log_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "start_android_monitor", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_theme_packages", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_online_themes", StringComparison.Ordinal) ||
-                    String.Equals(method, "install_online_theme", StringComparison.Ordinal) ||
-                    String.Equals(method, "check_for_update", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_release_latest", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_release_history", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_release_detail", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_release_download_state", StringComparison.Ordinal) ||
-                    String.Equals(method, "download_release", StringComparison.Ordinal) ||
-                    String.Equals(method, "install_release", StringComparison.Ordinal) ||
-                    String.Equals(method, "check_zentao_session", StringComparison.Ordinal) ||
-                    String.Equals(method, "reconnect_zentao_session", StringComparison.Ordinal) ||
-                    String.Equals(method, "device_asset_request", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_device_info", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_device_imeis", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_submission_precondition", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_log_apps", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_log_records", StringComparison.Ordinal) ||
-                    String.Equals(method, "delete_android_log_records", StringComparison.Ordinal) ||
-                    String.Equals(method, "clear_device_cache", StringComparison.Ordinal) ||
-                    String.Equals(method, "open_monitor_frame", StringComparison.Ordinal) ||
-                    String.Equals(method, "open_submission_image", StringComparison.Ordinal) ||
-                    String.Equals(method, "prepare_android_log_record_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "toggle_android_screen_power", StringComparison.Ordinal) ||
-                    String.Equals(method, "submit_android_monitor_ai_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "submit_android_log_record_ai_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "submit_screenshot_ai_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "get_android_monitor_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "confirm_android_monitor_analysis", StringComparison.Ordinal) ||
-                    String.Equals(method, "confirm_android_monitor_bug", StringComparison.Ordinal) ||
-                    String.Equals(method, "stop_android_monitor", StringComparison.Ordinal);
+                bool runInBackground = BackgroundRpcMethods.Contains(method);
                 object result = runInBackground
                     ? await Task.Run(() => router.Invoke(method, callArgs, dragOwner))
                     : router.Invoke(method, callArgs, dragOwner);
@@ -1540,7 +1516,9 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                     PostConfigChanged(savedConfig, HasVisualConfigPatch(callArgs));
                 if (SubmissionMethods.Contains(method) && ResponseSucceeded(response["result"]))
                     router.ClearMonitorFrames();
-                if (String.Equals(method, "clear_clipboard_history", StringComparison.Ordinal) && ResponseSucceeded(response["result"]))
+                if ((String.Equals(method, "clear_clipboard_history", StringComparison.Ordinal) ||
+                    String.Equals(method, "delete_clipboard_item", StringComparison.Ordinal)) &&
+                    ResponseSucceeded(response["result"]))
                     PostClipboardChangedMessage();
             }
             catch (Exception exception)
@@ -2013,7 +1991,7 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
                 return;
             }
             // 录屏封尾期间排队的旧连接状态通知，绝不能在更新的连接状态已到达后才弹出。
-            if (snapshot.Revision < devices.CurrentDeviceSnapshot.Revision) return;
+            if (snapshot.Revision < devices.CurrentDeviceSnapshotRevision) return;
             if (deviceConnectionNotifications == null)
             {
                 IDesktopNotificationService notifications = EnsureDeviceNotifications();
@@ -2137,15 +2115,15 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
 
         private void OpenSubmissionFeedback(string submissionId, string analysisEndpoint)
         {
-            if (quitting) return;
+            if (quitting || !ready) return;
             NativeLog.Write("feedback notification activated: " + submissionId);
             if (screenshotActive)
             {
                 CloseScreenshot(false);
                 Execute("window.restoreMain&&window.restoreMain();");
             }
-            HideAether();
-            ShowMainWindow();
+            HideClipboardWindows();
+            // 禅道回显窗口是独立顶层 WebView2 窗口；点击系统通知时保持主窗口当前可见状态，不强行拉起主窗口。
             Execute("(function(){var attempts=0;function open(){if(typeof window.openSubmissionFeedback==='function'){" +
                 "window.openSubmissionFeedback(" + serializer.Serialize(submissionId) + "," +
                 serializer.Serialize(analysisEndpoint) + ");return;}if(attempts++<100)setTimeout(open,50);}open();})();");
@@ -2289,9 +2267,109 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
         internal void ShowClipboardWindow()
         {
             if (!ready || screenshotActive) return;
-            NativeLog.Write("show clipboard window");
+            IntPtr foreground = NativeMethods.GetForegroundWindow();
+            if (foreground != IntPtr.Zero && NativeMethods.IsWindowVisible(foreground))
+            {
+                uint pid = 0;
+                NativeMethods.GetWindowThreadProcessId(foreground, out pid);
+                if (pid != 0 && pid != (uint)Process.GetCurrentProcess().Id)
+                    clipboardReturnWindow = foreground;
+            }
+            NativeLog.Write("show clipboard window return_hwnd=" + clipboardReturnWindow);
             // 剪贴板历史使用独立置顶 WebView2 窗口，直接浮在当前页面上方，不隐藏主窗口或中断投屏。
             OpenWebViewDialog("clipboard", new Dictionary<string, object>());
+        }
+
+        internal Dictionary<string, object> HideClipboardPopup()
+        {
+            IntPtr target = clipboardReturnWindow;
+            clipboardReturnWindow = IntPtr.Zero;
+            HideClipboardWindows();
+            RestoreExternalForegroundWindow(target);
+            return new Dictionary<string, object> { { "ok", true } };
+        }
+
+        internal Dictionary<string, object> PasteClipboardItem(string itemId)
+        {
+            Dictionary<string, object> copied = clipboard.Copy(itemId);
+            if (!ResponseSucceeded(copied)) return copied;
+            IntPtr target = clipboardReturnWindow;
+            clipboardReturnWindow = IntPtr.Zero;
+            HideClipboardWindows();
+            bool hasExternalTarget = target != IntPtr.Zero &&
+                NativeMethods.IsWindow(target) &&
+                NativeMethods.IsWindowVisible(target);
+            if (!hasExternalTarget)
+            {
+                copied["pasted"] = false;
+                return copied;
+            }
+            RestoreExternalForegroundWindow(target);
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    // 等待目标窗口完成前台切换，并等热键修饰键释放后再发送标准 Ctrl+V，避免变成 Ctrl+Shift+V。
+                    for (int i = 0; i < 12; i++)
+                    {
+                        bool modHeld = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0 ||
+                            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_MENU) & 0x8000) != 0 ||
+                            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_LWIN) & 0x8000) != 0 ||
+                            (NativeMethods.GetAsyncKeyState(NativeMethods.VK_RWIN) & 0x8000) != 0;
+                        if (!modHeld && i >= 2) break;
+                        System.Threading.Thread.Sleep(25);
+                    }
+                    SendPasteShortcut();
+                }
+                catch (Exception ex)
+                {
+                    NativeLog.Write("clipboard auto-paste failed: " + ex.Message);
+                }
+            });
+            copied["pasted"] = true;
+            copied["message"] = "已粘贴";
+            return copied;
+        }
+
+        private static void RestoreExternalForegroundWindow(IntPtr target)
+        {
+            if (target == IntPtr.Zero || !NativeMethods.IsWindow(target) || !NativeMethods.IsWindowVisible(target))
+                return;
+            uint targetPid = 0;
+            uint targetThread = NativeMethods.GetWindowThreadProcessId(target, out targetPid);
+            if (targetPid == 0 || targetPid == (uint)Process.GetCurrentProcess().Id) return;
+            uint currentThread = NativeMethods.GetCurrentThreadId();
+            bool attached = targetThread != 0 && targetThread != currentThread &&
+                NativeMethods.AttachThreadInput(currentThread, targetThread, true);
+            try
+            {
+                if (NativeMethods.IsIconic(target))
+                    NativeMethods.ShowWindow(target, NativeMethods.SW_RESTORE);
+                NativeMethods.BringWindowToTop(target);
+                NativeMethods.SetForegroundWindow(target);
+            }
+            finally
+            {
+                if (attached) NativeMethods.AttachThreadInput(currentThread, targetThread, false);
+            }
+        }
+
+        private static void SendPasteShortcut()
+        {
+            NativeMethods.Input[] inputs = new NativeMethods.Input[4];
+            inputs[0].Type = NativeMethods.INPUT_KEYBOARD;
+            inputs[0].U.Ki.WVk = NativeMethods.VK_CONTROL;
+            inputs[1].Type = NativeMethods.INPUT_KEYBOARD;
+            inputs[1].U.Ki.WVk = NativeMethods.VK_V;
+            inputs[2].Type = NativeMethods.INPUT_KEYBOARD;
+            inputs[2].U.Ki.WVk = NativeMethods.VK_V;
+            inputs[2].U.Ki.DwFlags = NativeMethods.KEYEVENTF_KEYUP;
+            inputs[3].Type = NativeMethods.INPUT_KEYBOARD;
+            inputs[3].U.Ki.WVk = NativeMethods.VK_CONTROL;
+            inputs[3].U.Ki.DwFlags = NativeMethods.KEYEVENTF_KEYUP;
+            uint sent = NativeMethods.SendInput((uint)inputs.Length, inputs,
+                System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.Input)));
+            NativeLog.Write("clipboard auto-paste SendInput sent=" + sent);
         }
 
         private void HideClipboardWindows()
@@ -3431,21 +3509,26 @@ setTimeout(function(){window.dispatchEvent(new Event('irisready'));},0);
             NativeLog.Write("default font sizes migrated to 15/28/13/11");
         }
 
-        internal Rectangle GetClipboardWindowBounds()
+        internal Rectangle GetClipboardWindowBounds(Screen targetScreen = null)
         {
-            Screen screen = Screen.FromPoint(Cursor.Position);
+            Screen screen = targetScreen ?? Screen.FromPoint(Cursor.Position);
             Rectangle area = screen.WorkingArea;
             Rectangle screenBounds = screen.Bounds;
             int percent = Math.Max(60, Math.Min(100, JsonUtil.IntValue(ConfigValue("clipboard_history_width"), 100)));
             double totalScale = ResolveTotalScaleForScreen(screen);
-            int minWidth = (int)Math.Round(720 * totalScale);
+            int minWidth = (int)Math.Round(640 * totalScale);
+            int preferredHeight = (int)Math.Round(296 * totalScale);
             int minHeight = (int)Math.Round(260 * totalScale);
+            int maxHeight = (int)Math.Round(340 * totalScale);
+            int maxAllowedHeight = Math.Max(minHeight, Math.Min(area.Height, (int)Math.Round(screenBounds.Height * 0.42)));
             int width = Math.Min(area.Width, Math.Max(minWidth, area.Width * percent / 100));
-            int height = Math.Min(area.Height, Math.Max(minHeight, area.Height / 4));
-            // 使用显示器物理底边定位，使剪贴板弹窗紧贴屏幕底缘而非停在任务栏工作区上方。
-            int bottom = screenBounds.Bottom;
-            Rectangle bounds = new Rectangle(area.Left + (area.Width - width) / 2, bottom - height, width, height);
-            NativeLog.Write("clipboard bounds=" + bounds + " workArea=" + area);
+            int rawHeight = Math.Max(preferredHeight, Math.Min(maxHeight, area.Height / 4));
+            int height = Math.Min(area.Height, Math.Min(maxAllowedHeight, Math.Max(minHeight, rawHeight)));
+            // 使用显示器物理底边定位，使剪贴板弹窗紧贴屏幕底缘展示，同时约束宽度与高度在各分辨率下保持稳定不溢出。
+            int left = Math.Max(area.Left, Math.Min(area.Left + (area.Width - width) / 2, area.Right - width));
+            int top = Math.Max(screenBounds.Top, screenBounds.Bottom - height);
+            Rectangle bounds = new Rectangle(left, top, width, height);
+            NativeLog.Write("clipboard bounds=" + bounds + " workArea=" + area + " scale=" + totalScale.ToString("0.##"));
             return bounds;
         }
 

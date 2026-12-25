@@ -165,7 +165,8 @@ namespace Iris.Native
             };
         }
 
-        internal Dictionary<string, object> Install(Action beforeReplace)
+        internal Dictionary<string, object> Install(Action beforeReplace,
+            Action<string, string, long, long, int, string> onProgress = null)
         {
             lock (gate)
             {
@@ -176,12 +177,14 @@ namespace Iris.Native
             string backupDir = "";
             try
             {
+                ReportProgress(onProgress, "resolving", 0, 0, -1, "正在获取内网补丁索引...");
                 RemotePatchInfo remote;
                 string resolveError;
                 if (!TryResolveRemote(out remote, out resolveError))
                     return Fail(resolveError.Length > 0 ? resolveError : "无法从内网服务获取 iOS 补丁包");
 
-                byte[] zipBytes = DownloadPackageBytes(remote);
+                byte[] zipBytes = DownloadPackageBytes(remote, onProgress);
+                ReportProgress(onProgress, "verifying", zipBytes != null ? zipBytes.Length : 0, remote.Size > 0 ? remote.Size : (zipBytes != null ? zipBytes.Length : 0), 100, "正在校验补丁完整性...");
                 if (zipBytes == null || zipBytes.Length == 0)
                     return Fail("下载的 iOS 补丁包为空");
                 if (zipBytes.Length > MaxPackageBytes)
@@ -195,6 +198,7 @@ namespace Iris.Native
                         return Fail("iOS 补丁包 SHA-256 校验失败，请确认文件完整后重试");
                 }
 
+                ReportProgress(onProgress, "extracting", zipBytes.Length, zipBytes.Length, 100, "正在解压并部署...");
                 string toolsRoot = Path.Combine(localDataDirectory, "Tools");
                 Directory.CreateDirectory(toolsRoot);
                 stagingDir = Path.Combine(toolsRoot, "ios-pack.staging." + Guid.NewGuid().ToString("N"));
@@ -378,14 +382,24 @@ namespace Iris.Native
             };
         }
 
-        private static byte[] DownloadPackageBytes(RemotePatchInfo remote)
+        private static void ReportProgress(Action<string, string, long, long, int, string> onProgress,
+            string phase, long bytesReceived, long totalBytes, int percent, string message)
+        {
+            if (onProgress == null) return;
+            try { onProgress("ios_patch", phase, bytesReceived, totalBytes, percent, message ?? ""); }
+            catch { }
+        }
+
+        private static byte[] DownloadPackageBytes(RemotePatchInfo remote,
+            Action<string, string, long, long, int, string> onProgress = null)
         {
             if (remote.DownloadUri != null)
-                return DownloadHttpBytes(remote.DownloadUri, MaxPackageBytes, 30000);
+                return DownloadHttpBytes(remote.DownloadUri, MaxPackageBytes, 30000, remote.Size, onProgress);
             throw new InvalidOperationException("缺少有效的补丁包下载地址");
         }
 
-        private static byte[] DownloadHttpBytes(Uri uri, int maxBytes, int timeoutMs)
+        private static byte[] DownloadHttpBytes(Uri uri, int maxBytes, int timeoutMs,
+            long expectedSize = 0, Action<string, string, long, long, int, string> onProgress = null)
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(uri);
             request.Method = "GET";
@@ -398,17 +412,28 @@ namespace Iris.Native
                     throw new IOException("HTTP " + (int)response.StatusCode);
                 if (response.ContentLength > maxBytes)
                     throw new IOException("远端文件超过大小上限");
+                long expectedTotal = response.ContentLength > 0 ? response.ContentLength : expectedSize;
+                ReportProgress(onProgress, "downloading", 0, expectedTotal, expectedTotal > 0 ? 0 : -1, "正在下载...");
                 using (Stream stream = response.GetResponseStream())
                 using (MemoryStream ms = new MemoryStream())
                 {
                     byte[] buf = new byte[32768];
                     int read;
+                    System.Diagnostics.Stopwatch throttle = System.Diagnostics.Stopwatch.StartNew();
                     while ((read = stream.Read(buf, 0, buf.Length)) > 0)
                     {
                         if (ms.Length + read > maxBytes)
                             throw new IOException("下载内容超过大小上限");
                         ms.Write(buf, 0, read);
+                        if (onProgress != null && throttle.ElapsedMilliseconds >= 100)
+                        {
+                            throttle.Restart();
+                            int pct = expectedTotal > 0 ? (int)Math.Min(100, (ms.Length * 100L) / expectedTotal) : -1;
+                            ReportProgress(onProgress, "downloading", ms.Length, expectedTotal, pct, "正在下载...");
+                        }
                     }
+                    long finalTotal = expectedTotal > 0 ? expectedTotal : ms.Length;
+                    ReportProgress(onProgress, "downloading", ms.Length, finalTotal, 100, "下载完成");
                     return ms.ToArray();
                 }
             }

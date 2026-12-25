@@ -125,6 +125,26 @@ namespace Iris.Native
         internal event Action<AdbDeviceSnapshot> DeviceConnectionChanged;
         internal event Action<string, string, long> DeviceRecordingStarted;
         internal event Action<Dictionary<string, object>> DeviceTasksChanged;
+        internal event Action<Dictionary<string, object>> EnvironmentInstallProgress;
+
+        private void PublishEnvironmentInstallProgress(string key, string phase, long bytesReceived, long totalBytes, int progress, string message)
+        {
+            Action<Dictionary<string, object>> handler = EnvironmentInstallProgress;
+            if (handler == null) return;
+            try
+            {
+                handler(new Dictionary<string, object>
+                {
+                    { "key", key ?? "" },
+                    { "phase", phase ?? "" },
+                    { "bytes_received", bytesReceived },
+                    { "total_bytes", totalBytes },
+                    { "progress", progress },
+                    { "message", message ?? "" }
+                });
+            }
+            catch { }
+        }
 
         internal AndroidDeviceService(string analysisEndpoint, IPlatformServices platform, bool startTracking = true)
         {
@@ -180,7 +200,11 @@ namespace Iris.Native
 
         internal string OutputDirectory { get { return outputDirectory; } }
         internal string AnalysisEndpoint { get { return phoneMonitor.SubmissionEndpoint; } }
-        internal AdbDeviceSnapshot CurrentDeviceSnapshot { get { return BuildCombinedSnapshot(deviceManager.Current); } }
+        internal AdbDeviceSnapshot CurrentDeviceSnapshot { get { return BuildCombinedSnapshot(deviceManager.Current, false); } }
+        internal long CurrentDeviceSnapshotRevision
+        {
+            get { return Math.Max(Interlocked.Read(ref combinedSnapshotRevision), deviceManager.Current.Revision); }
+        }
 
         private bool IsIosDevice(string serial)
         {
@@ -200,7 +224,18 @@ namespace Iris.Native
             return iosPatchService.IsInstalled && iosDeviceManager != null ? iosDeviceManager.ConnectionRevisionOf(serial) : 0;
         }
 
-        private AdbDeviceSnapshot BuildCombinedSnapshot(AdbDeviceSnapshot adbSnapshot)
+        private long AdvanceCombinedSnapshotRevision(long adbRevision)
+        {
+            while (true)
+            {
+                long current = Interlocked.Read(ref combinedSnapshotRevision);
+                long next = Math.Max(current + 1, adbRevision);
+                if (Interlocked.CompareExchange(ref combinedSnapshotRevision, next, current) == current)
+                    return next;
+            }
+        }
+
+        private AdbDeviceSnapshot BuildCombinedSnapshot(AdbDeviceSnapshot adbSnapshot, bool advanceRevision = false)
         {
             if (adbSnapshot == null) return null;
             List<Dictionary<string, object>> combined = new List<Dictionary<string, object>>();
@@ -216,9 +251,11 @@ namespace Iris.Native
                     combined.Add(iosDevice);
                 }
             }
-            long revision = Interlocked.Increment(ref combinedSnapshotRevision);
+            long revision = advanceRevision
+                ? AdvanceCombinedSnapshotRevision(adbSnapshot.Revision)
+                : Math.Max(Interlocked.Read(ref combinedSnapshotRevision), adbSnapshot.Revision);
             return new AdbDeviceSnapshot(
-                Math.Max(revision, adbSnapshot.Revision),
+                revision,
                 adbSnapshot.Initialized,
                 adbSnapshot.Available,
                 adbSnapshot.Tracking,
@@ -371,7 +408,7 @@ namespace Iris.Native
         private void OnDeviceSnapshotChanged(AdbDeviceSnapshot snapshot)
         {
             if (Volatile.Read(ref disposed) != 0) return;
-            AdbDeviceSnapshot combined = BuildCombinedSnapshot(snapshot);
+            AdbDeviceSnapshot combined = BuildCombinedSnapshot(snapshot, true);
             // 在获取任何任务或详情锁前先通知宿主，避免 USB 拔出事件被 MP4 封尾或 getprop 命令阻塞。
             Action<AdbDeviceSnapshot> connectionHandler = DeviceConnectionChanged;
             if (connectionHandler != null)
@@ -987,7 +1024,7 @@ namespace Iris.Native
             {
                 // 若正在升级旧版补丁，先停掉运行中的 AirPlay 进程以解除文件占用
                 StopActiveAirPlaySession();
-            });
+            }, PublishEnvironmentInstallProgress);
             if (JsonUtil.BoolValue(result.ContainsKey("ok") ? result["ok"] : null, false))
             {
                 if (deviceTrackingStarted)
@@ -1076,7 +1113,8 @@ namespace Iris.Native
                     return Result(true, "Apple USB 驱动服务已就绪", detail);
 
                 bool driverSourceUnavailable;
-                Dictionary<string, object> driverResult = managedTools.InstallAppleMobileDeviceDriver(out driverSourceUnavailable);
+                Dictionary<string, object> driverResult = managedTools.InstallAppleMobileDeviceDriver(
+                    out driverSourceUnavailable, PublishEnvironmentInstallProgress);
                 if (JsonUtil.BoolValue(driverResult.ContainsKey("ok") ? driverResult["ok"] : null, false))
                 {
                     if (iosPatchService.IsInstalled && deviceTrackingStarted)
@@ -1114,7 +1152,7 @@ namespace Iris.Native
                 Dictionary<string, object> managedResult = managedTools.Install(tool, delegate
                 {
                     StopTasksUsingManagedTool(tool);
-                }, out sourceUnavailable);
+                }, out sourceUnavailable, PublishEnvironmentInstallProgress);
                 if (JsonUtil.BoolValue(managedResult.ContainsKey("ok") ? managedResult["ok"] : null, false))
                 {
                     InvalidateToolPathCache();

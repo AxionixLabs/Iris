@@ -285,6 +285,9 @@ namespace Iris.Native
                 case "open_submission_image": return OpenSubmissionImage(StringArg(args, 0));
                 case "get_clipboard_history": return clipboard.Search(StringArg(args, 0));
                 case "copy_clipboard_item": return clipboard.Copy(StringArg(args, 0));
+                case "paste_clipboard_item": return form.PasteClipboardItem(StringArg(args, 0));
+                case "delete_clipboard_item": return clipboard.Delete(StringArg(args, 0));
+                case "hide_clipboard_popup": return form.HideClipboardPopup();
                 case "clear_clipboard_history": return clipboard.Clear();
                 case "take_screenshot": return form.CaptureScreenshot(true);
                 case "get_pending_screenshot": return form.GetPendingScreenshotAsync();
